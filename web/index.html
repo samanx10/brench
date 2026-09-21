@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>API Benchmark - Load Testing Tool</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <h1>API Benchmark</h1>
+    <span class="subtitle">Local load testing • Use only on systems you own or are authorized to test</span>
+  </div>
+</header>
+
+<div class="wrap layout">
+  <aside class="panel config">
+    <h2>Test Configuration</h2>
+    <div class="warning">⚠️ Only test APIs you own or have explicit permission to test. This tool can generate significant traffic.</div>
+
+    <label>API URL
+      <input id="url" type="url" placeholder="https://api.example.com/users" />
+    </label>
+
+    <label>Method
+      <select id="method">
+        <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+      </select>
+    </label>
+
+    <fieldset class="headers-field">
+      <legend>Headers <button type="button" id="addHeader" class="mini">+ Add</button></legend>
+      <div id="headers"></div>
+    </fieldset>
+
+    <label>Request Body (JSON / raw)
+      <textarea id="body" rows="5" placeholder='{"name":"John"}'></textarea>
+    </label>
+
+    <div class="grid2">
+      <label>Workers <input id="workers" type="number" min="1" max="1000" value="50" /></label>
+      <label>Duration (s) <input id="duration" type="number" min="1" max="3600" value="30" /></label>
+      <label>Requests/sec (0=unlimited) <input id="rps" type="number" min="0" max="10000" value="0" /></label>
+      <label>Ramp-up (s) <input id="rampUp" type="number" min="0" value="0" /></label>
+      <label>Timeout (s) <input id="timeout" type="number" min="1" max="60" value="10" /></label>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn" class="primary">Start Test</button>
+      <button id="stopBtn" class="danger" disabled>Stop Test</button>
+      <button id="resetBtn" class="ghost">Reset</button>
+    </div>
+    <div id="statusLine" class="statusline">Idle</div>
+    <div class="exportRow">
+      <button id="exportJson" disabled>Export JSON</button>
+      <button id="exportCsv" disabled>Export CSV</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <section class="cards">
+      <div class="card"><div class="k">Requests/sec</div><div id="mRps" class="v">0</div></div>
+      <div class="card"><div class="k">Total Requests</div><div id="mTotal" class="v">0</div></div>
+      <div class="card"><div class="k">Success Rate</div><div id="mSuccess" class="v">0%</div></div>
+      <div class="card"><div class="k">Avg Latency</div><div id="mAvg" class="v">0 ms</div></div>
+      <div class="card"><div class="k">P95 Latency</div><div id="mP95" class="v">0 ms</div></div>
+      <div class="card"><div class="k">P99 Latency</div><div id="mP99" class="v">0 ms</div></div>
+      <div class="card"><div class="k">Errors</div><div id="mErrors" class="v">0</div></div>
+      <div class="card"><div class="k">Active Workers</div><div id="mWorkers" class="v">0</div></div>
+    </section>
+
+    <section class="charts">
+      <div class="chartBox"><h3>Throughput (RPS)</h3><canvas id="cRps" width="800" height="260"></canvas></div>
+      <div class="chartBox"><h3>Latency (ms) — avg / p95 / p99</h3><canvas id="cLat" width="800" height="260"></canvas></div>
+    </section>
+
+    <section class="tables">
+      <div class="tblBox">
+        <h3>Status Codes</h3>
+        <table id="tblStatus"><thead><tr><th>Status</th><th>Count</th><th>%</th></tr></thead><tbody><tr><td colspan="3" class="muted">No data yet</td></tr></tbody></table>
+      </div>
+      <div class="tblBox">
+        <h3>Errors</h3>
+        <table id="tblErrors"><thead><tr><th>Error</th><th>Count</th></tr></thead><tbody><tr><td colspan="2" class="muted">No errors</td></tr></tbody></table>
+      </div>
+    </section>
+
+    <section id="report" class="report" style="display:none">
+      <h2>Benchmark Complete</h2>
+      <pre id="reportPre"></pre>
+    </section>
+  </main>
+</div>
+
+<footer class="foot">Built with Go • Vanilla JS • WebSockets • <span id="footerInfo"></span></footer>
+<script src="app.js"></script>
+</body>
+</html>
