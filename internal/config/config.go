@@ -16,6 +16,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	EnablePprof     bool
 	CORSAllowOrigins string // "*" or comma-separated list
+	StorePath       string // file for history persistence (empty = memory only)
+	MaxHistory      int    // max runs to keep (default 1000)
 
 	Limits models.Limits
 }
@@ -28,6 +30,8 @@ func Default() Config {
 		ShutdownTimeout: 10 * time.Second,
 		EnablePprof:     false,
 		CORSAllowOrigins: "*",
+		StorePath:       "data/runs.json",
+		MaxHistory:      1000,
 		Limits:          models.DefaultLimits(),
 	}
 }
@@ -40,6 +44,8 @@ func LoadFromEnv() Config {
 	c.ShutdownTimeout = envDuration("SHUTDOWN_TIMEOUT", c.ShutdownTimeout)
 	c.EnablePprof = envBool("ENABLE_PPROF", c.EnablePprof)
 	c.CORSAllowOrigins = envOr("CORS_ALLOW_ORIGINS", c.CORSAllowOrigins)
+	c.StorePath = envOr("STORE_PATH", c.StorePath)
+	c.MaxHistory = envInt("MAX_HISTORY", c.MaxHistory)
 
 	c.Limits.MaxWorkers = envInt("MAX_WORKERS", c.Limits.MaxWorkers)
 	c.Limits.MaxDurationSeconds = envInt("MAX_DURATION_SECONDS", c.Limits.MaxDurationSeconds)
@@ -70,11 +76,15 @@ func ApplyFlags(c Config) Config {
 	maxDur := fs.Int("max-duration", c.Limits.MaxDurationSeconds, "max duration seconds (env MAX_DURATION_SECONDS)")
 	maxRPS := fs.Int("max-rps", c.Limits.MaxRPS, "max RPS (env MAX_REQUESTS_PER_SECOND)")
 	allowPrivate := fs.Bool("allow-private", c.Limits.AllowPrivate, "allow private IPs (env ALLOW_PRIVATE)")
+	storePath := fs.String("store-path", c.StorePath, "history store path (env STORE_PATH)")
+	maxHistory := fs.Int("max-history", c.MaxHistory, "max history runs (env MAX_HISTORY)")
 	_ = fs.Parse(os.Args[1:])
 	c.Limits.MaxWorkers = *maxWorkers
 	c.Limits.MaxDurationSeconds = *maxDur
 	c.Limits.MaxRPS = *maxRPS
 	c.Limits.AllowPrivate = *allowPrivate
+	c.StorePath = *storePath
+	c.MaxHistory = *maxHistory
 	return c
 }
 

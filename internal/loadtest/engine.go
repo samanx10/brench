@@ -100,6 +100,7 @@ func (e *Engine) FinalResult() models.FinalResult {
 	copy(ts, e.timeSeries)
 	e.tsMu.Unlock()
 	lat := e.metrics.LatencyStats()
+	ar := EvaluateAssertions(e.config.Assertions, snap, lat, successRate)
 	return models.FinalResult{
 		Test: models.Test{
 			ID:        e.id,
@@ -118,7 +119,53 @@ func (e *Engine) FinalResult() models.FinalResult {
 		StatusCodes: snap.StatusCodes,
 		Errors:      snap.Errors,
 		TimeSeries:  ts,
+		Assertions:  ar,
 	}
+}
+
+// EvaluateAssertions checks SLOs; returns nil if no assertions.
+func EvaluateAssertions(a *models.Assertions, snap models.MetricsSnapshot, lat models.LatencyStats, successRate float64) *models.AssertionResult {
+	if a == nil {
+		return nil
+	}
+	var failures []string
+	if a.MaxP95Ms > 0 && lat.P95 > a.MaxP95Ms {
+		failures = append(failures, fmt.Sprintf("p95 %.1fms > max %.1fms", lat.P95, a.MaxP95Ms))
+	}
+	if a.MaxP99Ms > 0 && lat.P99 > a.MaxP99Ms {
+		failures = append(failures, fmt.Sprintf("p99 %.1fms > max %.1fms", lat.P99, a.MaxP99Ms))
+	}
+	if a.MaxAvgMs > 0 && lat.Avg > a.MaxAvgMs {
+		failures = append(failures, fmt.Sprintf("avg %.1fms > max %.1fms", lat.Avg, a.MaxAvgMs))
+	}
+	if a.MaxErrorRate > 0 {
+		errRate := 0.0
+		if snap.TotalRequests > 0 {
+			errRate = float64(snap.FailedRequests) / float64(snap.TotalRequests) * 100
+		}
+		if errRate > a.MaxErrorRate {
+			failures = append(failures, fmt.Sprintf("errorRate %.2f%% > max %.2f%%", errRate, a.MaxErrorRate))
+		}
+	}
+	if a.MinSuccessRate > 0 && successRate < a.MinSuccessRate {
+		failures = append(failures, fmt.Sprintf("successRate %.2f%% < min %.2f%%", successRate, a.MinSuccessRate))
+	}
+	if len(a.RequireStatus) > 0 {
+		for code := range snap.StatusCodes {
+			if !a.RequireStatus[code] {
+				failures = append(failures, fmt.Sprintf("status %d not in required set", code))
+				break
+			}
+		}
+		if snap.FailedRequests > 0 && len(snap.StatusCodes) == 0 {
+			// network errors without status
+			failures = append(failures, "network errors present but RequireStatus set")
+		}
+	}
+	if len(failures) == 0 {
+		return &models.AssertionResult{Passed: true}
+	}
+	return &models.AssertionResult{Passed: false, Failures: failures}
 }
 
 func (e *Engine) setStatus(s string) {
@@ -266,13 +313,18 @@ func (e *Engine) runWorkers(ctx context.Context, limiter *rate.Limiter) {
 	workers := e.config.Workers
 	rampUp := e.config.RampUpSeconds
 
+	isScenario := e.config.Scenario != nil && len(e.config.Scenario.Steps) > 0
 	startWorker := func() {
 		wg.Add(1)
 		e.metrics.IncActiveWorkers(1)
 		go func() {
 			defer wg.Done()
 			defer e.metrics.IncActiveWorkers(-1)
-			worker(ctx, e.client, internalCfg, limiter, e.metrics, e.limits.MaxResponseBodyBytes)
+			if isScenario {
+				scenarioWorker(ctx, e.client, e.config, limiter, e.metrics, e.limits.MaxResponseBodyBytes)
+			} else {
+				worker(ctx, e.client, internalCfg, limiter, e.metrics, e.limits.MaxResponseBodyBytes)
+			}
 		}()
 	}
 

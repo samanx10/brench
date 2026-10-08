@@ -1,0 +1,8 @@
+api-benchmark
+api-benchmark.exe
+bench
+bench.exe
+data/
+*.tmp
+out.json
+out.xml

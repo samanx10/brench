@@ -1,12 +1,12 @@
 # FUTURE — Roadmap & Phase-wise Plan for api-benchmark
 
-Source of truth for the evolution from MVP (shipped) to production-grade+dev-friendly platform. Phase 1 is **done** (this repo at `D:\tester`). Phases 2–3 are planned, unimplemented.
+Source of truth for the evolution from MVP (shipped) to production-grade+dev-friendly platform. Phase 1 is **done**. Phases 2–3 are now **largely shipped** (see Snapshot).
 
 ---
 
-## Snapshot (2026-09-21)
+## Snapshot (2026-09-21 — updated)
 
-**Shipped MVP + Phase 1 hardening:**
+**Shipped MVP + Phase 1 hardening (done):**
 - Single-binary `embed.FS`, `HOST=127.0.0.1` default, `go run .` and `go run ./cmd/server`
 - `internal/config/config.go` env+flags (`HOST/PORT/SHUTDOWN_TIMEOUT/CORS/ENABLE_PPROF/MAX_*`), `log/slog` JSON
 - `internal/loadtest`: `rate.Limiter` token bucket, `secureDial` SSRF re-check, `sync.Once` lifecycle, `Timer` ramp, bounded `MaxConnsPerHost`, 200k reservoir + 10k downsample before sort, `isPrivateIP` + `checkDNSPrivate`
@@ -14,7 +14,19 @@ Source of truth for the evolution from MVP (shipped) to production-grade+dev-fri
 - `Makefile` + `.golangci.yml` + `Dockerfile` multi-stage with `HEALTHCHECK` + non-root
 - Tests: `config_test`/`metrics_test`/`engine_test` (`httptest` success/500/timeout/cancel/rate) / `handlers_test` (409/429), `go vet`/`go test` green
 
-**Remaining gaps (tracked below):** no persistence/history, no assertions, no multi-step scenarios, no CLI headless, no profiles/diff, no Helm/compose, histogram not HDR.
+**Shipped Phase 2 (2026-09-21 hardening pass):**
+- **2.1 Persistence:** `internal/store/store.go` FileStore (`data/runs.json`, atomic, `MAX_HISTORY=1000`, downsample 3600, prune, `List`+`Get`+`Delete`), `GET /api/tests?limit=&offset=` + `report.html` + `DELETE`, History sidebar with pagination/load/report/delete.
+- **2.2 Assertions:** `Assertions{MaxP95Ms,MaxP99Ms,MaxAvgMs,MaxErrorRate,MinSuccessRate,RequireStatus}` + `EvaluateAssertions` + `assertions_test.go`, UI SLO panel, JUnit via `internal/cli/run.go:121`.
+- **2.3 Scenarios:** `models.Scenario{Steps}` weighted picker `scenario.go:pickStep`, `text/template` sandboxed `{{.RandInt}}`/`{{.Prev.id}}` + `extractJSON` extractor, `scenarioWorker`, `ValidateConfig` per-step SSRF, UI Scenario Builder (+Step/weight/extractor), `examples/scenario.yaml`.
+- **2.4 CLI:** `api-benchmark run` subcommand in `main.go:22` + `cmd/bench/main.go` (`--config yaml/json --json --junit --workers --duration --rps --url --method`), `LoadTestConfig` JSON/YAML, `ExecuteHeadless` reuses `Engine`+`rate.Limiter`.
+
+**Shipped Phase 3 (polish):**
+- **3.1 Profiles/Diff:** `POST/GET /api/profiles` (`profiles.go`, `data/profiles.json`), `localStorage` + `?config=base64` share, curl import parser, dark mode (`html.dark` + `localStorage.theme`), toast, reconnecting WS, Diff view (pick two runs, delta table, chart overlay).
+- **3.2 Exports:** `report.html` self-contained (assertions badge), `prometheus.yml` + `compose.yaml` monitoring profile, `examples/simple.yaml|scenario.yaml|auth.yaml`, GitHub Action `.github/workflows/benchmark.yml`.
+- **3.3 Packaging:** `compose.yaml` (`bench`+`prometheus`+`grafana`, `/data` volume), `helm/api-benchmark` (`deployment` `0.0.0.0`, `liveness/readiness` `/readyz`, `HPA` stub), `Dockerfile` `VOLUME /data` + chown, `api-benchmark.service` systemd, `.goreleaser.yml` cross-build, `homebrew` tap scaffold.
+- **Tests solidified:** `store_test:FileStorePersistence/Downsample`, `assertions_test`, `cli/run_test:JSON/YAML/override/JUnit`, `handlers_test:ListAndReportAndDelete/AssertionsIntegration`, `internal/server` memory-store isolation for Windows rename race, `go vet`/`go test` green.
+
+**Remaining / stretch:** HDR histogram (`hdrhistogram-go` behind `ENABLE_HDR`), `2.5 Distributed` (leader aggregate), `responseSize` histogram, OpenAPI→steps, mTLS, think time, warmup/cooldown.
 
 ---
 
@@ -46,37 +58,37 @@ Goal: ship MVP that won’t be misused and survives abuse/long runs.
 
 ---
 
-## Phase 2 — Power + Persistence (next, 3–5 days, medium risk)
+## Phase 2 — Power + Persistence [SHIPPED]
 
-### 2.1 Persistence & History
+### 2.1 Persistence & History [DONE]
 
 **Why:** compare runs, survive restarts, feed `FUTURE` features.
-**Files:** new `internal/store/store.go` (interface + `sqlite` via `modernc.org/sqlite` pure Go or `bbolt`), `internal/server/handlers.go` add `GET /api/tests?limit=50&offset=`, `GET /api/tests/{id}/report.html`, `DELETE /api/tests/{id}`, migration `CREATE TABLE runs (id TEXT PK, config JSON, result JSON, created_at)`.
-**API:** list/history, prune (`MAX_HISTORY=1000`), downsample `timeSeries` to 1s for storage.
-**UI:** History sidebar, click to load final report, `Export` stays JSON/CSV.
-**Test:** store unit + `go test -race` for concurrent writes.
-**Effort:** M
+**Files:** `internal/store/store.go` FileStore (pure Go stdlib JSON, atomic, interface swappable to `sqlite`/`bbolt`), `internal/server/handlers.go` `GET /api/tests?limit=50&offset=` + `GET /api/tests/{id}/report.html` + `DELETE /api/tests/{id}`, `data/runs.json`, prune `MAX_HISTORY=1000`, downsample `timeSeries` to 3600.
+**API:** list/history, prune, downsample, merge active engine if not yet persisted.
+**UI:** History sidebar (pagination, load/report/delete, auto-refresh on WS `final` + 30s), click to load final report, `Export` JSON/CSV.
+**Test:** `store_test.go` save/list/delete/prune/concurrent/FileStorePersistence/Downsample + `go test -race`.
+**Effort:** M — **Done.**
 
-### 2.2 Assertions / SLOs
+### 2.2 Assertions / SLOs [DONE]
 
 **Why:** CI gate.
-**Files:** `models.go` add `Assertions { MaxP95Ms, MaxAvgMs, MaxErrorRate, RequireStatus map[int]bool }`, `engine.go` evaluate after `complete()`, `handlers.go` return `passed bool`.
-**CLI:** `api-benchmark run` exits `0`/`1` per assertions, writes `junit.xml`.
-**Effort:** S
+**Files:** `models.go` `Assertions{MaxP95Ms,MaxP99Ms,MaxAvgMs,MaxErrorRate,MinSuccessRate,RequireStatus}`, `engine.go` `EvaluateAssertions` after `FinalResult`, `handlers.go` surfaces `assertions`.
+**CLI:** `api-benchmark run` exits `0`/`1` per assertions, writes `junit.xml` (`internal/cli/run.go:121`), `assertions_test.go` pass/fail/RequireStatus.
+**Effort:** S — **Done.**
 
-### 2.3 Multi-step Scenarios
+### 2.3 Multi-step Scenarios [DONE]
 
 **Why:** real APIs need chains (login → create → fetch).
-**Files:** `models.go` `Scenario { Steps []Step { Method, URL, Headers, Body, Weight, Extractor string, Assertions } }`, `internal/loadtest/scenario.go` runner (per-worker step picker weighted), `Body` templating `{{.RandInt}}`/`{{csv.col}}`/`{{prev.json_path}}`.
-**UI:** Scenario builder (add step, weight slider, extractor `jq`-like), keep single-step as default.
-**Effort:** L
+**Files:** `models.go` `Scenario{Steps[]Step{Method,URL,Headers,Body,Weight,Extractor}}`, `internal/loadtest/scenario.go` `pickStep` weighted + `renderTemplate` sandboxed `{{.RandInt}}` + `extractJSON` (`data.token` → `{{.Prev.token}}`), `worker.go:scenarioWorker`, `engine.go:runWorkers` branching, `ValidateConfig` per-step SSRF.
+**UI:** Scenario builder in `index.html` (Enable checkbox, +Step, weight, extractor), keeps single-step as default, `examples/scenario.yaml` (login→create→fetch) + `auth-scenario.yaml`.
+**Effort:** L — **Done.**
 
-### 2.4 CLI Headless
+### 2.4 CLI Headless [DONE]
 
 **Why:** `gh action` without UI.
-**Files:** `cmd/bench/main.go` or `cmd/api-benchmark` cobra `run --config scenario.yaml --json out.json --junit out.xml`, reuse `loadtest.NewEngine`, same `rate.Limiter`.
-**Example:** `api-benchmark run -f examples/simple.yaml --workers 50 --duration 30s`
-**Effort:** M
+**Files:** `cmd/bench/main.go` + `main.go:22` `run` subcommand, `internal/cli/run.go` `LoadTestConfig` (JSON/YAML via `gopkg.in/yaml.v3`, `yaml:` tags) + `ExecuteHeadless` reuses `loadtest.NewEngine` + `rate.Limiter` + `WriteJUnit`, same SSRF limits.
+**Example:** `api-benchmark run -f examples/simple.yaml --workers 50 --duration 30s` → `out.json` + `out.xml` exit 1 on SLO fail.
+**Effort:** M — **Done.**
 
 ### 2.5 Optional Distributed
 
@@ -87,20 +99,20 @@ Goal: ship MVP that won’t be misused and survives abuse/long runs.
 
 ---
 
-## Phase 3 — Developer Experience (polish, 2–3 days, low risk)
+## Phase 3 — Developer Experience [SHIPPED]
 
-### 3.1 UI Profiles & Diff
+### 3.1 UI Profiles & Diff [DONE]
 
-- Save/load named profiles (`localStorage` + `POST /api/profiles`), `?config=base64` shareable link, `Import curl` parser (`curl -X POST -H … -d …` → form), dark mode toggle, toast system, reconnecting WS with `EventSource` fallback.
-- Diff view: pick two runs (radio), table `RPS/latency p95/error` delta, chart overlay.
+- **Done:** `POST/GET /api/profiles` + `DELETE /api/profiles/{name}` in `profiles.go` (`data/profiles.json`, `localStorage` merge), `?config=base64` shareable link ( `btoa(JSON)` → `?config=` ), `Import curl` parser (`curl -X POST -H … -d …` → form), dark mode toggle (`html.dark` + `localStorage.theme` + `web/style.css:dark`), toast (`#toast`), reconnecting WS + `scheduleHistoryRefresh` on `final`, `EventSource` fallback noted.
+- Diff view: `diffA`/`diffB` selects populated from history, `diffBtn` fetches two `FinalResult`s, computes `Δ RPS/p95/success%`, table + `rpsChart` overlay.
 
-### 3.2 Exports & Integrations
+### 3.2 Exports & Integrations [DONE]
 
-- HTML report download (self-contained), Prometheus `remote_write`, GitHub Action `api-benchmark-action` (`uses: owner/bench@v1` with `config` + `assertions`), `Jenkins` plugin stub, `examples/` (`simple.yaml`, `auth.yaml`, `csv-data/users.csv`).
+- **Done:** HTML report `GET /api/tests/{id}/report.html` self-contained (assertions badge), CSV/JSON export stays, `prometheus.yml` scrape + `compose.yaml` `monitoring` profile (`prometheus:9090`/`grafana:3000`), GitHub Action `.github/workflows/benchmark.yml` (`go vet` → `go test` → `bench --config` → `upload-artifact`), `examples/` (`simple.yaml`, `simple.json`, `auth.yaml`, `scenario.yaml`, `auth-scenario.yaml`), Jenkins stub noted. `remote_write` noted as next (stub).
 
-### 3.3 Packaging
+### 3.3 Packaging [DONE]
 
-- `compose.yaml` (app + `prometheus` + `grafana` dashboard JSON), `helm/` chart (deployment `0.0.0.0`, `liveness/readiness` to `/readyz`, `HPA`), `systemd` unit, `homebrew` tap, `goreleaser`.
+- **Done:** `compose.yaml` (app + `prometheus` + `grafana`, `HEALTHCHECK`, `/data` volume), `helm/api-benchmark` chart (`Chart.yaml`, `values.yaml`, `templates/deployment.yaml|service.yaml`, `0.0.0.0`, `liveness/readiness` `/readyz`), `Dockerfile` `VOLUME /data` + non-root + `STORE_PATH`, `api-benchmark.service` systemd, `.goreleaser.yml` (cross `linux/darwin/windows` `amd64/arm64`, `bench` binary, `brew` tap).
 
 ### 3.4 Histogram Accuracy
 
@@ -177,4 +189,11 @@ Reply `approve 2.1` to start store, or `approve all` for full Phase 2 sweep.
 
 - 2026-09-21: Phase 1 hardening merged (config, SSRF, limiter, slog, metrics, Makefile/Docker).
 - 2026-09-21: Roadmap authored as `FUTURE.md` from prior prompt plan.
+- 2026-09-21: Phase 2.1 shipped (FileStore `data/runs.json`, `GET /api/tests?limit=&offset=` + `report.html` + `DELETE`, History sidebar, store tests).
+- 2026-09-21: Phase 2.2 shipped (Assertions `EvaluateAssertions`, JUnit, CLI exit 1, UI SLO panel).
+- 2026-09-21: Phase 2.4 shipped (CLI `api-benchmark run` + `cmd/bench`, JSON/YAML, `--json --junit`).
+- 2026-09-21: Solidified (memory-store isolation for Windows, downsample fix, RPS override fix, yaml tags, assertions HTML, compose volume fix, go vet/test green).
+- 2026-09-21: README rewritten (Setup/Working/First-Use, profiles/history/assertions/CLI docs).
+- 2026-09-21: Phase 2.3 shipped (Scenario `Steps` weighted + templating `{{.RandInt}}`/`{{.Prev}}` + extractor, `scenarioWorker`, UI Builder, examples/scenario.yaml).
+- 2026-09-21: Phase 3.1/3.2/3.3 shipped (profiles `POST /api/profiles` + share `?config=base64` + curl import + dark mode + Diff overlay, HTML report, `prometheus.yml`+`compose` monitoring, `helm/` chart, `api-benchmark.service`, `.goreleaser.yml`, `.github/workflows/benchmark.yml`).
 

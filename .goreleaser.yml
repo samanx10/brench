@@ -1,0 +1,36 @@
+project_name: api-benchmark
+before:
+  hooks:
+    - go mod tidy
+    - go vet ./...
+builds:
+  - id: api-benchmark
+    main: .
+    binary: api-benchmark
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w"]
+    flags: ["-trimpath"]
+  - id: bench
+    main: ./cmd/bench
+    binary: bench
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w"]
+archives:
+  - builds: [api-benchmark]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - examples/*
+brews:
+  - repository:
+      owner: owner
+      name: homebrew-tap
+    folder: Formula
+    homepage: https://github.com/owner/api-benchmark
+    description: "Local-first load testing tool"
+    license: MIT

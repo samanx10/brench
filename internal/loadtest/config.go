@@ -11,42 +11,89 @@ import (
 
 // ValidateConfig checks user input and enforces safety limits
 func ValidateConfig(c models.TestConfig, limits models.Limits) error {
-	if strings.TrimSpace(c.URL) == "" {
-		return fmt.Errorf("URL is required")
-	}
-	u, err := url.Parse(c.URL)
-	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("only http and https schemes are allowed")
-	}
-	if u.Host == "" {
-		return fmt.Errorf("URL must have a host")
-	}
-	// block private IPs by default (SSRF protection) - check literal IP
-	if !limits.AllowPrivate {
-		host := u.Hostname()
-		if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-			return fmt.Errorf("private/internal IP addresses are blocked (set ALLOW_PRIVATE=true to allow)")
+	// Scenario mode: validate each step; skip single-URL checks
+	if c.Scenario != nil && len(c.Scenario.Steps) > 0 {
+		if len(c.Scenario.Steps) > 20 {
+			return fmt.Errorf("scenario max 20 steps (got %d)", len(c.Scenario.Steps))
 		}
-		// also block obvious localhost names
-		lower := strings.ToLower(host)
-		if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
-			return fmt.Errorf("localhost is blocked (set ALLOW_PRIVATE=true to allow private targets)")
+		for i, st := range c.Scenario.Steps {
+			if strings.TrimSpace(st.URL) == "" {
+				return fmt.Errorf("scenario step %d: URL is required", i)
+			}
+			u, err := url.Parse(st.URL)
+			if err != nil {
+				return fmt.Errorf("scenario step %d: invalid URL: %w", i, err)
+			}
+			if u.Scheme != "http" && u.Scheme != "https" {
+				return fmt.Errorf("scenario step %d: only http/https allowed", i)
+			}
+			if u.Host == "" {
+				return fmt.Errorf("scenario step %d: URL must have host", i)
+			}
+			if !limits.AllowPrivate {
+				host := u.Hostname()
+				if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
+					return fmt.Errorf("scenario step %d: private IP blocked", i)
+				}
+				lower := strings.ToLower(host)
+				if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
+					return fmt.Errorf("scenario step %d: localhost blocked", i)
+				}
+				if err := checkDNSPrivate(host); err != nil {
+					return fmt.Errorf("scenario step %d: %w", i, err)
+				}
+			}
+			if strings.TrimSpace(st.Method) != "" {
+				validMethods := map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true}
+				if !validMethods[strings.ToUpper(st.Method)] {
+					return fmt.Errorf("scenario step %d: unsupported method %q", i, st.Method)
+				}
+			}
+			if st.Weight < 0 {
+				return fmt.Errorf("scenario step %d: weight must be >=0", i)
+			}
+			if len(st.Body) > limits.MaxBodyBytes {
+				return fmt.Errorf("scenario step %d: body too large", i)
+			}
 		}
-		// DNS re-check: resolve hostname and ensure no private IPs (catches DNS rebinding)
-		if err := checkDNSPrivate(host); err != nil {
-			return err
+	} else {
+		if strings.TrimSpace(c.URL) == "" {
+			return fmt.Errorf("URL is required")
 		}
-	}
+		u, err := url.Parse(c.URL)
+		if err != nil {
+			return fmt.Errorf("invalid URL: %w", err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("only http and https schemes are allowed")
+		}
+		if u.Host == "" {
+			return fmt.Errorf("URL must have a host")
+		}
+		// block private IPs by default (SSRF protection) - check literal IP
+		if !limits.AllowPrivate {
+			host := u.Hostname()
+			if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
+				return fmt.Errorf("private/internal IP addresses are blocked (set ALLOW_PRIVATE=true to allow)")
+			}
+			// also block obvious localhost names
+			lower := strings.ToLower(host)
+			if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
+				return fmt.Errorf("localhost is blocked (set ALLOW_PRIVATE=true to allow private targets)")
+			}
+			// DNS re-check: resolve hostname and ensure no private IPs (catches DNS rebinding)
+			if err := checkDNSPrivate(host); err != nil {
+				return err
+			}
+		}
 
-	validMethods := map[string]bool{
-		"GET": true, "POST": true, "PUT": true, "PATCH": true,
-		"DELETE": true, "HEAD": true, "OPTIONS": true,
-	}
-	if !validMethods[strings.ToUpper(c.Method)] {
-		return fmt.Errorf("unsupported method %q (allowed: GET POST PUT PATCH DELETE HEAD OPTIONS)", c.Method)
+		validMethods := map[string]bool{
+			"GET": true, "POST": true, "PUT": true, "PATCH": true,
+			"DELETE": true, "HEAD": true, "OPTIONS": true,
+		}
+		if c.Method != "" && !validMethods[strings.ToUpper(c.Method)] {
+			return fmt.Errorf("unsupported method %q (allowed: GET POST PUT PATCH DELETE HEAD OPTIONS)", c.Method)
+		}
 	}
 	if c.Workers < 1 || c.Workers > limits.MaxWorkers {
 		return fmt.Errorf("workers must be between 1 and %d", limits.MaxWorkers)
@@ -74,6 +121,18 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 		lk := strings.ToLower(k)
 		if lk == "content-length" || lk == "host" {
 			// allow but will be overridden; not an error
+		}
+	}
+	if c.Assertions != nil {
+		a := c.Assertions
+		if a.MaxP95Ms < 0 || a.MaxP99Ms < 0 || a.MaxAvgMs < 0 {
+			return fmt.Errorf("assertion max latency must be >=0")
+		}
+		if a.MaxErrorRate < 0 || a.MaxErrorRate > 100 {
+			return fmt.Errorf("maxErrorRate must be 0..100")
+		}
+		if a.MinSuccessRate < 0 || a.MinSuccessRate > 100 {
+			return fmt.Errorf("minSuccessRate must be 0..100")
 		}
 	}
 	return nil

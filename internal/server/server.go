@@ -17,6 +17,7 @@ import (
 	"api-benchmark/internal/config"
 	"api-benchmark/internal/loadtest"
 	"api-benchmark/internal/models"
+	"api-benchmark/internal/store"
 )
 
 // Server holds state and limits
@@ -29,6 +30,7 @@ type Server struct {
 	current    *loadtest.Engine
 	engines    map[string]*loadtest.Engine // history
 	webFS      fs.FS
+	store      store.Store
 	// inbound rate limiter for POST /api/tests
 	rlMu   sync.Mutex
 	rlHits map[string][]time.Time
@@ -41,12 +43,18 @@ func New(limits models.Limits, webFS fs.FS) *Server {
 }
 
 func NewWithConfig(cfg config.Config, webFS fs.FS) *Server {
+	st, err := store.NewFileStore(cfg.StorePath, cfg.MaxHistory)
+	if err != nil {
+		slog.Error("store init failed, using memory", "err", err)
+		st, _ = store.NewMemoryStore(cfg.MaxHistory)
+	}
 	s := &Server{
 		config:  cfg,
 		limits:  cfg.Limits,
 		engines: make(map[string]*loadtest.Engine),
 		webFS:   webFS,
 		rlHits:  make(map[string][]time.Time),
+		store:   st,
 	}
 	mux := http.NewServeMux()
 	s.mux = mux
@@ -70,6 +78,24 @@ func NewWithConfig(cfg config.Config, webFS fs.FS) *Server {
 func (s *Server) Handler() http.Handler { return s.httpServer.Handler }
 
 func (s *Server) SetWebFS(f fs.FS) { s.webFS = f }
+
+func (s *Server) Store() store.Store { return s.store }
+
+// persistEngine waits for engine done then saves to store
+func (s *Server) persistEngine(e *loadtest.Engine) {
+	go func() {
+		e.Wait()
+		result := e.FinalResult()
+		// only persist completed/cancelled/failed (not idle)
+		if result.Test.Status == models.StatusCompleted || result.Test.Status == models.StatusCancelled || result.Test.Status == models.StatusFailed {
+			if err := s.store.Save(result); err != nil {
+				slog.Error("store save failed", "id", e.ID(), "err", err)
+			} else {
+				slog.Info("persisted run", "id", e.ID(), "status", result.Test.Status)
+			}
+		}
+	}()
+}
 
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
@@ -159,6 +185,8 @@ func (s *Server) routes() {
 	// API
 	s.mux.HandleFunc("/api/tests", s.handleCreateTest)
 	s.mux.HandleFunc("/api/tests/", s.handleTestSubroutes)
+	s.mux.HandleFunc("/api/profiles", s.handleProfiles)
+	s.mux.HandleFunc("/api/profiles/", s.handleProfileByName)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readyz", s.handleReadyz)
 	s.mux.HandleFunc("/metrics", s.handleMetrics)

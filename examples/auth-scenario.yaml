@@ -1,0 +1,16 @@
+# Auth scenario with templating and CSV-like parameterization via RandInt
+workers: 10
+durationSeconds: 20
+timeoutSeconds: 10
+scenario:
+  steps:
+    - method: POST
+      url: https://httpbin.org/post
+      body: '{"username":"user{{.RandInt}}","password":"secret"}'
+      weight: 1
+      extractor: ".json.username"
+    - method: GET
+      url: https://httpbin.org/bearer
+      headers:
+        Authorization: "Bearer {{.Prev.username}}"
+      weight: 4

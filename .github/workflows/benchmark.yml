@@ -1,0 +1,15 @@
+name: benchmark
+on: [push, pull_request]
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: go vet ./...
+      - run: go test ./... -count=1
+      - run: go run ./cmd/bench --config examples/simple.yaml --workers 5 --duration 5 --json out.json --junit out.xml
+      - uses: actions/upload-artifact@v4
+        with: { name: benchmark-results, path: out.* }
+      - run: cat out.json | jq .latency

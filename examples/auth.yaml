@@ -1,0 +1,15 @@
+# Auth chain example (multi-step via single endpoint with headers)
+url: https://httpbin.org/post
+method: POST
+headers:
+  Content-Type: application/json
+  Authorization: Bearer REPLACE_ME
+body: '{"username":"test","value":123}'
+workers: 10
+durationSeconds: 15
+rampUpSeconds: 5
+requestsPerSecond: 50
+timeoutSeconds: 10
+assertions:
+  maxP95Ms: 800
+  maxP99Ms: 1500

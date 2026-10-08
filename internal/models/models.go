@@ -13,17 +13,50 @@ const (
 	StatusCancelled = "cancelled"
 )
 
+// Assertions defines SLO gates for CI
+type Assertions struct {
+	MaxP95Ms       float64    `json:"maxP95Ms,omitempty" yaml:"maxP95Ms,omitempty"`
+	MaxP99Ms       float64    `json:"maxP99Ms,omitempty" yaml:"maxP99Ms,omitempty"`
+	MaxAvgMs       float64    `json:"maxAvgMs,omitempty" yaml:"maxAvgMs,omitempty"`
+	MaxErrorRate   float64    `json:"maxErrorRate,omitempty" yaml:"maxErrorRate,omitempty"`     // 0..100 percent
+	MinSuccessRate float64    `json:"minSuccessRate,omitempty" yaml:"minSuccessRate,omitempty"` // 0..100
+	RequireStatus  map[int]bool `json:"requireStatus,omitempty" yaml:"requireStatus,omitempty"`   // if set, all responses must be in this set
+}
+
+type AssertionResult struct {
+	Passed   bool     `json:"passed" yaml:"passed"`
+	Failures []string `json:"failures,omitempty" yaml:"failures,omitempty"`
+}
+
+// Step defines one endpoint in a scenario
+type Step struct {
+	Method    string            `json:"method" yaml:"method"`
+	URL       string            `json:"url" yaml:"url"`
+	Headers   map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Body      string            `json:"body,omitempty" yaml:"body,omitempty"`
+	Weight    int               `json:"weight,omitempty" yaml:"weight,omitempty"`       // relative weight for picker (default 1)
+	Extractor string            `json:"extractor,omitempty" yaml:"extractor,omitempty"` // jq-like e.g. ".id" or "data.token"
+}
+
+// Scenario groups multiple steps (login → create → fetch)
+type Scenario struct {
+	Name  string `json:"name,omitempty" yaml:"name,omitempty"`
+	Steps []Step `json:"steps" yaml:"steps"`
+}
+
 // TestConfig mirrors spec + safety limits
 type TestConfig struct {
-	URL               string            `json:"url"`
-	Method            string            `json:"method"`
-	Headers           map[string]string `json:"headers"`
-	Body              string            `json:"body"`
-	DurationSeconds   int               `json:"durationSeconds"`
-	Workers           int               `json:"workers"`
-	RequestsPerSecond int               `json:"requestsPerSecond"` // 0 = unlimited (concurrency-based)
-	RampUpSeconds     int               `json:"rampUpSeconds"`
-	TimeoutSeconds    int               `json:"timeoutSeconds"`
+	URL               string            `json:"url" yaml:"url"`
+	Method            string            `json:"method" yaml:"method"`
+	Headers           map[string]string `json:"headers" yaml:"headers"`
+	Body              string            `json:"body" yaml:"body"`
+	DurationSeconds   int               `json:"durationSeconds" yaml:"durationSeconds"`
+	Workers           int               `json:"workers" yaml:"workers"`
+	RequestsPerSecond int               `json:"requestsPerSecond" yaml:"requestsPerSecond"` // 0 = unlimited (concurrency-based)
+	RampUpSeconds     int               `json:"rampUpSeconds" yaml:"rampUpSeconds"`
+	TimeoutSeconds    int               `json:"timeoutSeconds" yaml:"timeoutSeconds"`
+	Assertions        *Assertions       `json:"assertions,omitempty" yaml:"assertions,omitempty"`
+	Scenario          *Scenario         `json:"scenario,omitempty" yaml:"scenario,omitempty"`
 }
 
 // Limits holds safety guardrails (from env)
@@ -94,6 +127,7 @@ type FinalResult struct {
 	StatusCodes map[int]int64     `json:"statusCodes"`
 	Errors      map[string]int64  `json:"errors"`
 	TimeSeries  []MetricsSnapshot `json:"timeSeries"`
+	Assertions  *AssertionResult  `json:"assertions,omitempty"`
 }
 
 type LatencyStats struct {

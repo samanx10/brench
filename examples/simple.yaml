@@ -1,0 +1,13 @@
+# Simple load test — run with:
+#   api-benchmark run -f examples/simple.yaml --json out.json --junit out.xml
+#   go run . run --config examples/simple.yaml --workers 50 --duration 10
+url: https://httpbin.org/get
+method: GET
+workers: 20
+durationSeconds: 10
+requestsPerSecond: 0
+timeoutSeconds: 10
+assertions:
+  maxP95Ms: 500
+  maxErrorRate: 1
+  minSuccessRate: 99

@@ -18,12 +18,17 @@ test-race:
 build:
 	go build -ldflags="-s -w" -o $(BINARY) .
 	go build -ldflags="-s -w" -o $(BINARY)-cmd ./cmd/server
+	go build -ldflags="-s -w" -o bench ./cmd/bench
 
 run:
 	go run .
+
+run-bench:
+	go run ./cmd/bench --help
 
 docker:
 	docker build -t api-benchmark .
 
 clean:
-	rm -f $(BINARY) $(BINARY)-cmd api-benchmark.exe
+	rm -f $(BINARY) $(BINARY)-cmd bench api-benchmark.exe bench.exe data/runs.json
+	rm -f out.json out.xml

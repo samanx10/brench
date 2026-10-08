@@ -1,0 +1,26 @@
+# Multi-step scenario: login → create → fetch
+# Run: api-benchmark run --config examples/scenario.yaml --json out.json --junit out.xml
+workers: 20
+durationSeconds: 30
+requestsPerSecond: 50
+timeoutSeconds: 10
+scenario:
+  name: "login-create-fetch"
+  steps:
+    - method: POST
+      url: https://httpbin.org/post
+      headers:
+        Content-Type: application/json
+      body: '{"user":"test-{{.RandInt}}","pass":"secret"}'
+      weight: 1
+      extractor: ".json.user"
+    - method: GET
+      url: https://httpbin.org/get?user={{.Prev.user}}
+      weight: 3
+    - method: POST
+      url: https://httpbin.org/post
+      body: '{"prev":"{{.Prev.user}}","value":{{.RandInt}}}'
+      weight: 2
+assertions:
+  maxP95Ms: 800
+  maxErrorRate: 2
