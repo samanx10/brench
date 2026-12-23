@@ -1,6 +1,6 @@
-module api-benchmark
+module github.com/samanx10/brench
 
-go 1.22
+go 1.24
 
 require (
 	github.com/gorilla/websocket v1.5.3

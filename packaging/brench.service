@@ -1,0 +1,25 @@
+# systemd unit for the brench web UI.
+#   sudo install -m 0755 brench /usr/local/bin/brench
+#   sudo install -m 0644 packaging/brench.service /etc/systemd/system/brench.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now brench
+# Listens on 127.0.0.1 only; reach it with an SSH tunnel (ssh -L 8080:127.0.0.1:8080 host).
+[Unit]
+Description=brench web UI (honest HTTP benchmarking)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=brench
+Environment=STORE_PATH=/var/lib/brench/runs.json
+Environment=MAX_HISTORY=1000
+ExecStart=/usr/local/bin/brench serve --host 127.0.0.1 --port 8080
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

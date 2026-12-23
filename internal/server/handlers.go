@@ -6,15 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
-	"api-benchmark/internal/loadtest"
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/models"
 )
 
 func generateID() string {
@@ -316,74 +315,6 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "test not found"})
-}
-
-func (s *Server) serveReportHTML(w http.ResponseWriter, r *http.Request, fr models.FinalResult) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	lat := fr.Latency
-	if lat.Avg == 0 && fr.Metrics.AvgLatencyMs != 0 {
-		lat = models.LatencyStats{Min: fr.Metrics.MinLatencyMs, Avg: fr.Metrics.AvgLatencyMs, P50: fr.Metrics.P50LatencyMs, P90: fr.Metrics.P90LatencyMs, P95: fr.Metrics.P95LatencyMs, P99: fr.Metrics.P99LatencyMs, Max: fr.Metrics.MaxLatencyMs}
-	}
-	statusRows := ""
-	for code, count := range fr.StatusCodes {
-		statusRows += fmt.Sprintf("<tr><td>%d</td><td>%d</td></tr>", code, count)
-	}
-	if statusRows == "" {
-		statusRows = "<tr><td colspan=2>no data</td></tr>"
-	}
-	errorRows := ""
-	for k, v := range fr.Errors {
-		errorRows += fmt.Sprintf("<tr><td>%s</td><td>%d</td></tr>", html.EscapeString(k), v)
-	}
-	if errorRows == "" {
-		errorRows = "<tr><td colspan=2>no errors</td></tr>"
-	}
-	assertRows := "<tr><td colspan=2>no assertions</td></tr>"
-	assertBadge := ""
-	if fr.Assertions != nil {
-		if fr.Assertions.Passed {
-			assertBadge = `<span style="background:#059669;color:#fff;padding:2px 6px;border-radius:4px">PASSED</span>`
-			assertRows = "<tr><td colspan=2>all assertions passed</td></tr>"
-		} else {
-			assertBadge = `<span style="background:#dc2626;color:#fff;padding:2px 6px;border-radius:4px">FAILED</span>`
-			assertRows = ""
-			for _, f := range fr.Assertions.Failures {
-				assertRows += fmt.Sprintf("<tr><td colspan=2>%s</td></tr>", html.EscapeString(f))
-			}
-		}
-	}
-	htmlBody := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><title>Report %s</title><style>body{font-family:system-ui;padding:24px;max-width:900px;margin:auto}h1{font-size:22px}table{border-collapse:collapse;width:100%%;margin:12px 0}th,td{border:1px solid #ddd;padding:8px;text-align:left}th{background:#f5f5f5} .muted{color:#666}</style></head><body>
-<h1>Benchmark Report — %s %s</h1>
-<p class="muted">%s • %s • %s</p>
-<table><tr><th>Metric</th><th>Value</th></tr>
-<tr><td>Duration</td><td>%.2fs</td></tr>
-<tr><td>Total Requests</td><td>%d</td></tr>
-<tr><td>Success Rate</td><td>%.2f%%</td></tr>
-<tr><td>Throughput</td><td>%.1f req/sec</td></tr>
-<tr><td>Avg Latency</td><td>%.1f ms</td></tr>
-<tr><td>P50</td><td>%.1f ms</td></tr>
-<tr><td>P95</td><td>%.1f ms</td></tr>
-<tr><td>P99</td><td>%.1f ms</td></tr>
-<tr><td>Min / Max</td><td>%.1f / %.1f ms</td></tr>
-</table>
-<h3>Assertions %s</h3><table><tr><th>Result</th></tr>%s</table>
-<h3>Status Codes</h3><table><tr><th>Code</th><th>Count</th></tr>%s</table>
-<h3>Errors</h3><table><tr><th>Error</th><th>Count</th></tr>%s</table>
-<p class="muted">Config: %s %s — Workers %d Duration %ds RPS %d</p>
-<pre>%s</pre>
-</body></html>`,
-		html.EscapeString(fr.Test.ID),
-		html.EscapeString(fr.Test.ID), assertBadge,
-		html.EscapeString(fr.Test.Config.Method),
-		html.EscapeString(fr.Test.Config.URL),
-		html.EscapeString(fr.Test.Status),
-		fr.DurationSec, fr.Metrics.TotalRequests, fr.SuccessRate, fr.Throughput, lat.Avg, lat.P50, lat.P95, lat.P99, lat.Min, lat.Max,
-		assertBadge, assertRows,
-		statusRows, errorRows,
-		html.EscapeString(fr.Test.Config.Method), html.EscapeString(fr.Test.Config.URL), fr.Test.Config.Workers, fr.Test.Config.DurationSeconds, fr.Test.Config.RequestsPerSecond,
-		html.EscapeString(fmt.Sprintf("%+v", fr)),
-	)
-	w.Write([]byte(htmlBody))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

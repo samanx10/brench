@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"api-benchmark/internal/config"
-	"api-benchmark/internal/loadtest"
-	"api-benchmark/internal/models"
-	"api-benchmark/internal/store"
+	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/store"
 )
 
 // Server holds state and limits
@@ -86,6 +86,15 @@ func (s *Server) persistEngine(e *loadtest.Engine) {
 	go func() {
 		e.Wait()
 		result := e.FinalResult()
+		// A run deleted while it was still running must not be saved when it
+		// finishes. Holding s.mu across the check and the save orders this
+		// with the delete handler, which removes the engine under s.mu before
+		// deleting from the store.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, live := s.engines[e.ID()]; !live {
+			return
+		}
 		// only persist completed/cancelled/failed (not idle)
 		if result.Test.Status == models.StatusCompleted || result.Test.Status == models.StatusCancelled || result.Test.Status == models.StatusFailed {
 			if err := s.store.Save(result); err != nil {

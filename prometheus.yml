@@ -1,7 +1,7 @@
 global:
   scrape_interval: 15s
 scrape_configs:
-  - job_name: 'api-benchmark'
+  - job_name: brench
     static_configs:
-      - targets: ['bench:8080']
+      - targets: ["brench:8080"]
     metrics_path: /metrics

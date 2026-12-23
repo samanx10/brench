@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/models"
 )
 
 // ValidateConfig checks user input and enforces safety limits
@@ -95,8 +96,31 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 			return fmt.Errorf("unsupported method %q (allowed: GET POST PUT PATCH DELETE HEAD OPTIONS)", c.Method)
 		}
 	}
-	if c.Workers < 1 || c.Workers > limits.MaxWorkers {
+	constantRate := c.Executor == models.ExecutorConstantRate || (c.Executor == "" && c.RequestsPerSecond > 0)
+	switch c.Executor {
+	case "", models.ExecutorClosed, models.ExecutorConstantRate:
+	default:
+		return fmt.Errorf("unknown executor %q (use %q or %q)", c.Executor, models.ExecutorClosed, models.ExecutorConstantRate)
+	}
+	if constantRate {
+		// Workers is only the default for maxInFlight here, so 0 is fine.
+		if c.RequestsPerSecond < 1 {
+			return fmt.Errorf("the constant-rate executor needs requestsPerSecond >= 1")
+		}
+		if c.Workers < 0 || c.Workers > limits.MaxWorkers {
+			return fmt.Errorf("workers must be between 0 and %d", limits.MaxWorkers)
+		}
+	} else if c.Workers < 1 || c.Workers > limits.MaxWorkers {
 		return fmt.Errorf("workers must be between 1 and %d", limits.MaxWorkers)
+	}
+	if maxIF := maxInFlightLimit(limits); c.MaxInFlight < 0 || c.MaxInFlight > maxIF {
+		return fmt.Errorf("maxInFlight must be between 0 and %d (0 = workers, or 1000)", maxIF)
+	}
+	if c.WarmupSeconds < 0 || c.WarmupSeconds > limits.MaxDurationSeconds {
+		return fmt.Errorf("warmupSeconds must be between 0 and %d", limits.MaxDurationSeconds)
+	}
+	if err := validateScenarioShape(c.Scenario); err != nil {
+		return err
 	}
 	if c.DurationSeconds < 1 || c.DurationSeconds > limits.MaxDurationSeconds {
 		return fmt.Errorf("duration must be between 1 and %d seconds", limits.MaxDurationSeconds)
@@ -125,7 +149,7 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	}
 	if c.Assertions != nil {
 		a := c.Assertions
-		if a.MaxP95Ms < 0 || a.MaxP99Ms < 0 || a.MaxAvgMs < 0 {
+		if a.MaxP95Ms < 0 || a.MaxP99Ms < 0 || a.MaxP999Ms < 0 || a.MaxAvgMs < 0 {
 			return fmt.Errorf("assertion max latency must be >=0")
 		}
 		if a.MaxErrorRate < 0 || a.MaxErrorRate > 100 {
@@ -134,8 +158,89 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 		if a.MinSuccessRate < 0 || a.MinSuccessRate > 100 {
 			return fmt.Errorf("minSuccessRate must be 0..100")
 		}
+		if a.MinRPS < 0 {
+			return fmt.Errorf("minRps must be >= 0")
+		}
 	}
 	return nil
+}
+
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// validateScenarioShape checks the v2 scenario fields: mode, extract and think time.
+func validateScenarioShape(sc *models.Scenario) error {
+	if sc == nil {
+		return nil
+	}
+	switch sc.Mode {
+	case "", models.ScenarioWeighted, models.ScenarioSequence:
+	default:
+		return fmt.Errorf("unknown scenario mode %q (use %q or %q)", sc.Mode, models.ScenarioWeighted, models.ScenarioSequence)
+	}
+	for i, st := range sc.Steps {
+		if st.ThinkTimeMs < 0 || st.ThinkTimeMs > 60_000 {
+			return fmt.Errorf("scenario step %d: thinkTimeMs must be between 0 and 60000", i)
+		}
+		for name, path := range st.Extract {
+			if !varName.MatchString(name) {
+				return fmt.Errorf("scenario step %d: extract variable %q must be a plain identifier (letters, digits, _)", i, name)
+			}
+			if strings.TrimPrefix(strings.TrimSpace(path), ".") == "" {
+				return fmt.Errorf("scenario step %d: extract %q needs a JSON path such as data.token", i, name)
+			}
+		}
+	}
+	return nil
+}
+
+// maxInFlightLimit caps concurrent requests of a constant-rate run.
+func maxInFlightLimit(limits models.Limits) int { return max(10*limits.MaxWorkers, 1000) }
+
+// normalizeConfig fills the defaults from the v2 contract so that the config
+// stored with the result is the one that actually ran:
+//   - executor: constant-rate when a rate is set, else closed
+//   - maxInFlight (constant-rate): workers, else 1000
+//   - scenario mode: weighted
+//   - method GET, timeout from the limits
+func normalizeConfig(c models.TestConfig, limits models.Limits) models.TestConfig {
+	if c.Method == "" {
+		c.Method = "GET"
+	}
+	c.Method = strings.ToUpper(c.Method)
+	if c.TimeoutSeconds == 0 {
+		c.TimeoutSeconds = limits.DefaultTimeoutSeconds
+		if c.TimeoutSeconds <= 0 {
+			c.TimeoutSeconds = 10
+		}
+	}
+	if c.Executor == "" {
+		c.Executor = models.ExecutorClosed
+		if c.RequestsPerSecond > 0 {
+			c.Executor = models.ExecutorConstantRate
+		}
+	}
+	if c.Executor == models.ExecutorConstantRate && c.MaxInFlight == 0 {
+		c.MaxInFlight = c.Workers
+		if c.MaxInFlight <= 0 {
+			c.MaxInFlight = 1000
+		}
+	}
+	if c.Scenario != nil {
+		sc := *c.Scenario // never mutate the caller's scenario
+		if sc.Mode == "" {
+			sc.Mode = models.ScenarioWeighted
+		}
+		c.Scenario = &sc
+	}
+	return c
+}
+
+// concurrency is the most requests a run can have in flight at once.
+func concurrency(c models.TestConfig) int {
+	if c.Executor == models.ExecutorConstantRate {
+		return max(1, c.MaxInFlight)
+	}
+	return max(1, c.Workers)
 }
 
 func checkDNSPrivate(host string) error {

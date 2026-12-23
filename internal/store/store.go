@@ -3,13 +3,14 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/models"
 )
 
 // Store persists FinalResult runs. Interface matches FUTURE.md 2.1 spec:
@@ -185,22 +186,48 @@ func (s *FileStore) load() error {
 	if len(data) == 0 {
 		return nil
 	}
-	var all []models.FinalResult
-	if err := json.Unmarshal(data, &all); err != nil {
-		// try legacy single object envelope
+	// Decode entry by entry so one damaged or incompatible run does not make
+	// the whole history unreadable.
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("load store: %w", err)
 	}
-	for _, r := range all {
-		// ensure CreatedAt set
-		if r.Test.CreatedAt.IsZero() && r.Test.StartedAt != nil {
-			r.Test.CreatedAt = *r.Test.StartedAt
+	skipped := 0
+	for _, entry := range raw {
+		var r models.FinalResult
+		if err := json.Unmarshal(entry, &r); err != nil || r.Test.ID == "" {
+			skipped++
+			continue
 		}
-		if r.Test.CreatedAt.IsZero() {
-			r.Test.CreatedAt = time.Now()
-		}
-		s.runs[r.Test.ID] = r
+		s.runs[r.Test.ID] = upgrade(r)
+	}
+	if skipped > 0 {
+		slog.Warn("skipped unreadable runs in history", "path", s.path, "count", skipped)
 	}
 	return nil
+}
+
+// upgrade normalises a run loaded from disk. Runs written before schema v2
+// have no schemaVersion: they are marked 1 so readers know to use the
+// cumulative timeSeries and to expect no v2 sections. Nothing else changes;
+// the v2 fields are additive, so a schema-1 run decodes as-is.
+func upgrade(r models.FinalResult) models.FinalResult {
+	if r.SchemaVersion == 0 {
+		r.SchemaVersion = 1
+	}
+	if r.Test.CreatedAt.IsZero() && r.Test.StartedAt != nil {
+		r.Test.CreatedAt = *r.Test.StartedAt
+	}
+	if r.Test.CreatedAt.IsZero() {
+		r.Test.CreatedAt = time.Now()
+	}
+	if r.StatusCodes == nil {
+		r.StatusCodes = map[int]int64{}
+	}
+	if r.Errors == nil {
+		r.Errors = map[string]int64{}
+	}
+	return r
 }
 
 // Ensure implements Store.

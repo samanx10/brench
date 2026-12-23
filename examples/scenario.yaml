@@ -1,26 +1,31 @@
-# Multi-step scenario: login → create → fetch
-# Run: api-benchmark run --config examples/scenario.yaml --json out.json --junit out.xml
+# Weighted scenario: every iteration picks ONE step at random by weight, like a
+# traffic mix (1 write for every 3 reads). For a login -> use flow where steps
+# run in order, see sequence-scenario.yaml.
+#   brench run -f examples/scenario.yaml --allow-private
+name: weighted-mix
 workers: 20
 durationSeconds: 30
-requestsPerSecond: 50
+requestsPerSecond: 200
 timeoutSeconds: 10
 scenario:
-  name: "login-create-fetch"
+  name: read-heavy-mix
+  mode: weighted
   steps:
-    - method: POST
-      url: https://httpbin.org/post
+    - name: read
+      method: GET
+      url: http://127.0.0.1:18090/
+      weight: 3
+    - name: slow read
+      method: GET
+      url: http://127.0.0.1:18090/sleep?ms=20
+      weight: 1
+    - name: write
+      method: POST
+      url: http://127.0.0.1:18090/
       headers:
         Content-Type: application/json
-      body: '{"user":"test-{{.RandInt}}","pass":"secret"}'
+      body: '{"value": {{.RandInt}}}'
       weight: 1
-      extractor: ".json.user"
-    - method: GET
-      url: https://httpbin.org/get?user={{.Prev.user}}
-      weight: 3
-    - method: POST
-      url: https://httpbin.org/post
-      body: '{"prev":"{{.Prev.user}}","value":{{.RandInt}}}'
-      weight: 2
 assertions:
-  maxP95Ms: 800
+  maxP95Ms: 100
   maxErrorRate: 2

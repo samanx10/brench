@@ -3,7 +3,7 @@ package loadtest
 import (
 	"testing"
 
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/models"
 )
 
 func TestValidateConfig(t *testing.T) {
@@ -70,4 +70,67 @@ func TestValidateConfig(t *testing.T) {
 			t.Fatalf("expected body too large")
 		}
 	})
+}
+
+func TestValidateConfigV2Fields(t *testing.T) {
+	limits := models.DefaultLimits()
+	base := models.TestConfig{URL: "https://example.com/", Method: "GET", DurationSeconds: 10, Workers: 10, TimeoutSeconds: 10}
+	bad := map[string]func(c *models.TestConfig){
+		"unknown executor":           func(c *models.TestConfig) { c.Executor = "poisson" },
+		"constant-rate without rate": func(c *models.TestConfig) { c.Executor = models.ExecutorConstantRate },
+		"negative maxInFlight":       func(c *models.TestConfig) { c.MaxInFlight = -1 },
+		"huge maxInFlight":           func(c *models.TestConfig) { c.MaxInFlight = 1 << 30 },
+		"negative warmup":            func(c *models.TestConfig) { c.WarmupSeconds = -1 },
+		"negative p99.9 gate":        func(c *models.TestConfig) { c.Assertions = &models.Assertions{MaxP999Ms: -1} },
+		"negative minRps gate":       func(c *models.TestConfig) { c.Assertions = &models.Assertions{MinRPS: -1} },
+		"unknown scenario mode":      func(c *models.TestConfig) { c.Scenario = scenario("random", models.Step{URL: "https://example.com/"}) },
+		"negative think time": func(c *models.TestConfig) {
+			c.Scenario = scenario("", models.Step{URL: "https://example.com/", ThinkTimeMs: -1})
+		},
+		"extract name not identifier": func(c *models.TestConfig) {
+			c.Scenario = scenario("", models.Step{URL: "https://example.com/", Extract: map[string]string{"a-b": "id"}})
+		},
+		"extract without path": func(c *models.TestConfig) {
+			c.Scenario = scenario("", models.Step{URL: "https://example.com/", Extract: map[string]string{"id": " "}})
+		},
+	}
+	for name, mut := range bad {
+		c := base
+		mut(&c)
+		if err := ValidateConfig(c, limits); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	good := base
+	good.Workers = 0
+	good.RequestsPerSecond = 100 // constant-rate: workers only defaults maxInFlight
+	good.WarmupSeconds = 5
+	good.Scenario = scenario(models.ScenarioSequence, models.Step{URL: "https://example.com/login", Extract: map[string]string{"token": "data.token"}, ThinkTimeMs: 100})
+	if err := ValidateConfig(good, limits); err != nil {
+		t.Fatalf("valid v2 config rejected: %v", err)
+	}
+}
+
+func scenario(mode string, steps ...models.Step) *models.Scenario {
+	return &models.Scenario{Mode: mode, Steps: steps}
+}
+
+func TestNormalizeConfig(t *testing.T) {
+	limits := models.DefaultLimits()
+	sc := &models.Scenario{Steps: []models.Step{{URL: "https://example.com/"}}}
+	c := normalizeConfig(models.TestConfig{URL: "https://example.com/", RequestsPerSecond: 50, Workers: 8, Scenario: sc}, limits)
+	if c.Executor != models.ExecutorConstantRate || c.MaxInFlight != 8 || c.Method != "GET" || c.TimeoutSeconds != limits.DefaultTimeoutSeconds {
+		t.Fatalf("constant-rate defaults: %+v", c)
+	}
+	if c.Scenario.Mode != models.ScenarioWeighted || sc.Mode != "" {
+		t.Fatalf("scenario mode default must not mutate the caller's scenario")
+	}
+	c = normalizeConfig(models.TestConfig{URL: "https://example.com/", RequestsPerSecond: 50}, limits)
+	if c.MaxInFlight != 1000 {
+		t.Fatalf("maxInFlight without workers = %d, want 1000", c.MaxInFlight)
+	}
+	c = normalizeConfig(models.TestConfig{URL: "https://example.com/", Workers: 4}, limits)
+	if c.Executor != models.ExecutorClosed || c.MaxInFlight != 0 {
+		t.Fatalf("closed defaults: %+v", c)
+	}
 }

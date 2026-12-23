@@ -1,0 +1,27 @@
+# Sequence scenario: every iteration runs all steps in order, like one user
+# logging in and then using the token. extract pulls a value out of a JSON
+# response; later steps of the same iteration use it as {{.Vars.<name>}}.
+#   brench run -f examples/sequence-scenario.yaml --allow-private
+name: login-then-fetch
+workers: 10
+durationSeconds: 20
+timeoutSeconds: 10
+scenario:
+  name: login-then-fetch
+  mode: sequence
+  steps:
+    - name: login
+      method: GET
+      url: http://127.0.0.1:18090/json      # returns {"id": n, "token": "t-n"}
+      extract:
+        id: id
+        token: token
+    - name: fetch item
+      method: GET
+      url: http://127.0.0.1:18090/sleep?ms=5&id={{.Vars.id}}
+      headers:
+        Authorization: "Bearer {{.Vars.token}}"
+      thinkTimeMs: 100                       # pause like a person would
+assertions:
+  maxP99Ms: 100
+  maxErrorRate: 1

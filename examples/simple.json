@@ -1,12 +1,12 @@
 {
-  "url": "https://httpbin.org/get",
+  "name": "simple-json",
+  "url": "http://127.0.0.1:18090/",
   "method": "GET",
   "workers": 20,
   "durationSeconds": 10,
-  "requestsPerSecond": 100,
   "timeoutSeconds": 10,
   "assertions": {
-    "maxP95Ms": 500,
+    "maxP95Ms": 50,
     "maxErrorRate": 1
   }
 }

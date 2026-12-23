@@ -1,0 +1,607 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/samanx10/brench/internal/models"
+)
+
+// ReportOptions controls the terminal report.
+type ReportOptions struct {
+	Color       bool
+	Interrupted bool // the user pressed Ctrl-C; numbers cover a partial run
+}
+
+const (
+	reportIndent = "  "
+	textWidth    = 74 // wrapped prose stays inside 80 columns with the indent
+	barWidth     = 28
+)
+
+// RenderReport prints the final, human-readable report for one run. It reads
+// only schema-v2 fields that are present: sections whose data is missing
+// (schema-1 results, or fields an engine did not fill) are left out.
+func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
+	s := style{on: o.Color}
+	p := &printer{w: w, s: s}
+
+	p.header(r, o)
+	p.summary(r, o)
+	if r.Metrics.TotalRequests > 0 {
+		p.latency(r)
+		p.histogram(r.Histogram)
+		p.intervals(r.Intervals)
+		p.phases(r.Phases)
+		p.steps(r.Steps)
+	}
+	p.responses(r)
+	p.omission(r)
+	p.assertions(r.Assertions)
+	p.footer(r)
+}
+
+type printer struct {
+	w io.Writer
+	s style
+}
+
+func (p *printer) line(format string, args ...any) {
+	fmt.Fprintf(p.w, reportIndent+format+"\n", args...)
+}
+
+func (p *printer) blank() { fmt.Fprintln(p.w) }
+
+// section prints a heading with an optional dim explanation on the right.
+func (p *printer) section(title, hint string) {
+	p.blank()
+	if hint == "" {
+		p.line("%s", p.s.head(title))
+		return
+	}
+	gap := textWidth - width(title) - width(hint)
+	if gap < 2 {
+		gap = 2
+	}
+	p.line("%s%s%s", p.s.head(title), strings.Repeat(" ", gap), p.s.dim(hint))
+}
+
+func (p *printer) prose(text string, color func(string) string) {
+	for _, l := range wrapText(text, textWidth-2) {
+		if color != nil {
+			l = color(l)
+		}
+		p.line("  %s", l)
+	}
+}
+
+func (p *printer) header(r models.FinalResult, o ReportOptions) {
+	cfg := r.Test.Config
+	p.blank()
+	target := runLabel(r)
+	if cfg.Name != "" && cfg.URL != "" {
+		target = cfg.Name + "  " + p.s.dim(strings.TrimSpace(cfg.Method+" "+cfg.URL))
+	}
+	p.line("%s  %s", p.s.bold("brench"), target)
+	pad := strings.Repeat(" ", len("brench")+2)
+	for _, l := range joinWrapped(loadParts(r), " · ", textWidth-len(pad)) {
+		p.line("%s%s", pad, p.s.dim(l))
+	}
+}
+
+// joinWrapped joins parts with sep, starting a new line before a part that
+// would make the line longer than n.
+func joinWrapped(parts []string, sep string, n int) []string {
+	var lines []string
+	cur := ""
+	for _, part := range parts {
+		switch {
+		case cur == "":
+			cur = part
+		case width(cur)+width(sep)+width(part) > n:
+			lines = append(lines, cur)
+			cur = part
+		default:
+			cur += sep + part
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+// loadDescription says how load was generated, in words, on one line.
+func loadDescription(r models.FinalResult) string {
+	return strings.Join(loadParts(r), " · ")
+}
+
+func loadParts(r models.FinalResult) []string {
+	cfg := r.Test.Config
+	var parts []string
+	switch effectiveExecutor(cfg) {
+	case models.ExecutorConstantRate:
+		target := r.TargetRPS
+		if target == 0 {
+			target = float64(cfg.RequestsPerSecond)
+		}
+		parts = append(parts, fmt.Sprintf("fixed rate %s req/s (open model)", fmtInt(int64(target))))
+		if cfg.MaxInFlight > 0 {
+			parts = append(parts, fmt.Sprintf("max %s in flight", fmtInt(int64(cfg.MaxInFlight))))
+		} else if cfg.Workers > 0 {
+			parts = append(parts, fmt.Sprintf("max %s in flight", fmtInt(int64(cfg.Workers))))
+		}
+	default:
+		parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
+		if cfg.RequestsPerSecond > 0 {
+			parts = append(parts, fmt.Sprintf("throttled to %s req/s", fmtInt(int64(cfg.RequestsPerSecond))))
+		}
+	}
+	if r.DurationSec > 0 {
+		parts = append(parts, fmtSeconds(round2(r.DurationSec))+" measured")
+	}
+	warm := r.WarmupSec
+	if warm == 0 {
+		warm = float64(cfg.WarmupSeconds)
+	}
+	if warm > 0 {
+		parts = append(parts, fmtSeconds(warm)+" warmup not counted")
+	}
+	return parts
+}
+
+func round2(v float64) float64 {
+	f, _ := strconv.ParseFloat(fmt.Sprintf("%.2f", v), 64)
+	return f
+}
+
+func (p *printer) summary(r models.FinalResult, o ReportOptions) {
+	m := r.Metrics
+	p.blank()
+	label := func(l string) string { return padRight(l, 10) }
+
+	status := r.Test.Status
+	switch {
+	case status == models.StatusFailed:
+		msg := "failed"
+		if r.Test.Error != "" {
+			msg += ": " + r.Test.Error
+		}
+		status = p.s.red(msg)
+	case o.Interrupted:
+		status = p.s.yellow("cancelled (Ctrl-C): numbers cover the part that ran")
+	case status == models.StatusCancelled:
+		status = p.s.yellow("cancelled")
+	case status == "":
+		status = "unknown"
+	}
+	p.line("%s%s", label("Result"), status)
+
+	p.line("%s%s in %s  %s  %s req/s", label("Requests"), p.s.bold(fmtInt(m.TotalRequests)),
+		fmtSeconds(round2(r.DurationSec)), p.s.dim("·"), p.s.bold(fmtRate(r.Throughput)))
+
+	if m.TotalRequests > 0 {
+		failed := m.FailedRequests
+		rate := fmtPct(r.SuccessRate)
+		if failed > 0 {
+			rate = p.s.red(rate)
+		}
+		extra := "no failures"
+		if failed > 0 {
+			extra = p.s.red(fmtInt(failed) + " failed")
+		}
+		p.line("%s%s  %s  %s", label("Success"), rate, p.s.dim("·"), extra)
+	}
+
+	dropped := m.DroppedIterations
+	if r.Omission != nil && r.Omission.DroppedIterations > dropped {
+		dropped = r.Omission.DroppedIterations
+	}
+	if dropped > 0 {
+		p.line("%s%s  %s", label("Dropped"), p.s.yellow(fmtInt(dropped)),
+			p.s.dim("scheduled requests not sent: max in flight was full"))
+	}
+}
+
+// percentileHint explains a percentile, and warns when there are too few
+// requests for it to mean more than "the max".
+func percentileHint(need int64, count int64, plain string) string {
+	if count > 0 && count < need {
+		return fmt.Sprintf("needs %s+ requests to differ from max", fmtInt(need))
+	}
+	return plain
+}
+
+func (p *printer) latency(r models.FinalResult) {
+	lat := r.Latency
+	count := lat.Count
+	if count == 0 {
+		count = r.Metrics.TotalRequests
+	}
+	hint := "service time: request sent to response"
+	switch {
+	case r.Omission != nil && r.Omission.Corrected:
+		hint = "from each request's scheduled send time"
+	case effectiveExecutor(r.Test.Config) == models.ExecutorConstantRate:
+		hint = "per request" // the engine did not say whether it corrected for queueing
+	}
+	p.section("Latency", hint)
+
+	row := func(name, value, h string, emphasise bool) {
+		v := padLeft(value, 10)
+		if emphasise {
+			v = p.s.bold(v)
+		}
+		p.line("  %s%s   %s", padRight(name, 8), v, p.s.dim(h))
+	}
+	row("p50", fmtMs(lat.P50), "half of requests were faster than this", false)
+	row("p90", fmtMs(lat.P90), "9 in 10 were faster", false)
+	row("p95", fmtMs(lat.P95), "19 in 20 were faster", false)
+	row("p99", fmtMs(lat.P99), percentileHint(100, count, "99 in 100 were faster: the slow end people notice"), true)
+	if lat.P999 > 0 {
+		row("p99.9", fmtMs(lat.P999), percentileHint(1000, count, "999 in 1,000 were faster"), false)
+	} else {
+		row("p99.9", "-", "not measured in this report", false)
+	}
+	row("max", fmtMs(lat.Max), "the single slowest request", false)
+	mean := "averages hide the slow tail: trust the percentiles"
+	if lat.StdDev > 0 {
+		mean = "± " + fmtMs(lat.StdDev) + " · averages hide the slow tail"
+	}
+	row("mean", fmtMs(lat.Avg), mean, false)
+	if st := r.ServiceTime; st != nil && st.P99 > 0 {
+		row("service", fmtMs(st.P99), "p99 from actual send; the gap above is queueing", false)
+	}
+}
+
+// histRow is one printed bar: requests with latency in (lo, hi].
+type histRow struct {
+	lo, hi float64
+	count  int64
+}
+
+// compactHistogram trims empty edges and merges neighbouring buckets so at
+// most maxRows bars remain. Buckets are log-spaced, so merged groups are too.
+func compactHistogram(b []models.HistogramBucket, maxRows int) []histRow {
+	first, last := -1, -1
+	for i, x := range b {
+		if x.Count > 0 {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 0 {
+		return nil
+	}
+	lowerBound := func(i int) float64 {
+		if i == 0 {
+			return 0
+		}
+		return b[i-1].LeMs
+	}
+	n := last - first + 1
+	groups := n
+	if groups > maxRows {
+		groups = maxRows
+	}
+	rows := make([]histRow, 0, groups)
+	for g := 0; g < groups; g++ {
+		lo := first + g*n/groups
+		hi := first + (g+1)*n/groups - 1
+		row := histRow{lo: lowerBound(lo), hi: b[hi].LeMs}
+		for i := lo; i <= hi; i++ {
+			row.count += b[i].Count
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (p *printer) histogram(b []models.HistogramBucket) {
+	rows := compactHistogram(b, 10)
+	if len(rows) == 0 {
+		return
+	}
+	var total, peak int64
+	for _, r := range rows {
+		total += r.count
+		if r.count > peak {
+			peak = r.count
+		}
+	}
+	p.section("Distribution", "requests that took up to each time")
+	for _, r := range rows {
+		n := int(float64(r.count) / float64(peak) * barWidth)
+		if n == 0 && r.count > 0 {
+			n = 1
+		}
+		bar := strings.Repeat("█", n) + strings.Repeat(" ", barWidth-n)
+		pct := float64(r.count) / float64(total) * 100
+		p.line("  %s  %s %s  %s", padLeft("≤ "+fmtMs(r.hi), 11), p.s.cyan(bar), padLeft(fmt.Sprintf("%.1f%%", pct), 6),
+			p.s.dim(fmtInt(r.count)))
+	}
+}
+
+func (p *printer) intervals(iv []models.IntervalStat) {
+	if len(iv) < 2 {
+		return
+	}
+	const cols = 60
+	rps := make([]float64, len(iv))
+	p99 := make([]float64, len(iv))
+	fails := make([]float64, len(iv))
+	anyFail := false
+	for i, x := range iv {
+		rps[i] = x.RPS
+		p99[i] = x.P99Ms
+		fails[i] = float64(x.Failed)
+		if x.Failed > 0 {
+			anyFail = true
+		}
+	}
+	hint := "one column per second"
+	if len(iv) > cols {
+		hint = fmt.Sprintf("%d seconds in %d columns", len(iv), cols)
+	}
+	p.section("Per second", hint)
+	rpsS := shrink(rps, cols, meanOf)
+	p99S := shrink(p99, cols, maxOf)
+	p.line("  %s%s  %s", padRight("req/s", 8), p.s.cyan(sparkline(rpsS)),
+		p.s.dim("min "+fmtRate(minOf(rps))+" · max "+fmtRate(maxOf(rps))))
+	p.line("  %s%s  %s", padRight("p99", 8), p.s.cyan(sparkline(p99S)),
+		p.s.dim("min "+fmtMs(minOf(p99))+" · max "+fmtMs(maxOf(p99))))
+	if anyFail {
+		p.line("  %s%s  %s", padRight("errors", 8), p.s.red(sparkline(shrink(fails, cols, maxOf))),
+			p.s.dim("max "+fmtInt(int64(maxOf(fails)))+" in one second"))
+	}
+}
+
+func (p *printer) phases(ph *models.PhaseStats) {
+	if ph == nil || (ph.TTFB.Count == 0 && ph.TTFB.P50 == 0 && ph.NewConns == 0) {
+		return
+	}
+	p.section("Where the time went", "p50 / p99, for requests that paid for the phase")
+	row := func(name string, l models.LatencyStats, hint string) {
+		if l.Count == 0 && l.P50 == 0 && l.P99 == 0 {
+			return
+		}
+		cnt := ""
+		if l.Count > 0 {
+			cnt = "×" + fmtInt(l.Count)
+		}
+		p.line("  %s%s / %s  %s  %s", padRight(name, 10), padLeft(fmtMs(l.P50), 9), padRight(fmtMs(l.P99), 9),
+			padLeft(cnt, 9), p.s.dim(hint))
+	}
+	row("DNS", ph.DNS, "host name lookup")
+	row("Connect", ph.Connect, "TCP connection setup")
+	row("TLS", ph.TLS, "HTTPS handshake")
+	row("TTFB", ph.TTFB, "server work + network")
+	row("Transfer", ph.Transfer, "reading the response body")
+	p.line("  %s", p.s.dim(fmt.Sprintf("%s new connections; %.1f%% of requests reused one", fmtInt(ph.NewConns), ph.ConnReusePct)))
+}
+
+func (p *printer) steps(steps []models.StepStats) {
+	if len(steps) == 0 {
+		return
+	}
+	p.section("Steps", "per scenario step")
+	nameW := 4
+	for _, st := range steps {
+		if w := width(st.Name); w > nameW {
+			nameW = w
+		}
+	}
+	if nameW > 28 {
+		nameW = 28
+	}
+	p.line("  %s %s %s %s %s", p.s.dim(padRight("step", nameW)), p.s.dim(padLeft("requests", 10)), p.s.dim(padLeft("failed", 8)),
+		p.s.dim(padLeft("p50", 10)), p.s.dim(padLeft("p99", 10)))
+	for _, st := range steps {
+		name := st.Name
+		if width(name) > nameW {
+			name = string([]rune(name)[:nameW-1]) + "…"
+		}
+		failed := padLeft(fmtInt(st.Failed), 8)
+		if st.Failed > 0 {
+			failed = p.s.red(failed)
+		}
+		p.line("  %s %s %s %s %s", padRight(name, nameW), padLeft(fmtInt(st.Requests), 10), failed,
+			padLeft(fmtMs(st.Latency.P50), 10), padLeft(fmtMs(st.Latency.P99), 10))
+	}
+}
+
+func (p *printer) responses(r models.FinalResult) {
+	codes := r.StatusCodes
+	if len(codes) == 0 {
+		codes = r.Metrics.StatusCodes
+	}
+	errs := r.Errors
+	if len(errs) == 0 {
+		errs = r.Metrics.Errors
+	}
+	if len(codes) == 0 && len(errs) == 0 {
+		return
+	}
+	p.section("Responses", "status codes and errors")
+	keys := make([]int, 0, len(codes))
+	var total int64
+	for k, v := range codes {
+		keys = append(keys, k)
+		total += v
+	}
+	// Real status codes in order, "no response" (code 0) last.
+	sort.Slice(keys, func(i, j int) bool {
+		if (keys[i] == 0) != (keys[j] == 0) {
+			return keys[j] == 0
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		label := strconv.Itoa(k)
+		hint := statusHint(k)
+		if k == 0 {
+			label = "none"
+		}
+		v := padLeft(fmtInt(codes[k]), 12)
+		if k == 0 || k >= 400 {
+			v = p.s.red(v)
+		}
+		pct := ""
+		if total > 0 {
+			pct = fmt.Sprintf("%.2f%%", float64(codes[k])/float64(total)*100)
+		}
+		p.line("  %s%s  %s  %s", padRight(label, 8), v, padLeft(pct, 7), p.s.dim(hint))
+	}
+	if len(errs) > 0 {
+		type kv struct {
+			k string
+			v int64
+		}
+		list := make([]kv, 0, len(errs))
+		for k, v := range errs {
+			list = append(list, kv{k, v})
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].v != list[j].v {
+				return list[i].v > list[j].v
+			}
+			return list[i].k < list[j].k
+		})
+		for _, e := range list {
+			p.line("  %s%s  %s", padRight("error", 8), p.s.red(padLeft(fmtInt(e.v), 12)), e.k)
+		}
+	}
+}
+
+func statusHint(code int) string {
+	switch {
+	case code == 0:
+		return "no HTTP response (network error, see below)"
+	case code < 300:
+		return "success"
+	case code < 400:
+		return "redirect (counted as success)"
+	case code == 429:
+		return "rate limited by the server"
+	case code < 500:
+		return "client error"
+	default:
+		return "server error"
+	}
+}
+
+func (p *printer) omission(r models.FinalResult) {
+	om := r.Omission
+	exec := effectiveExecutor(r.Test.Config)
+	if om != nil && om.Executor != "" {
+		exec = om.Executor
+	}
+	if r.Metrics.TotalRequests == 0 {
+		return
+	}
+	switch {
+	case om != nil && om.Corrected:
+		p.section("Coordinated omission", "queueing the server caused")
+		p.prose(fmt.Sprintf("A closed-loop tool would report p99 = %s (service time). Measured from when each request was due, people waited p99 = %s.",
+			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms)), nil)
+		if om.HiddenP99Ms > 0 {
+			p.prose(fmt.Sprintf("%s of that p99 was waiting in line behind slow requests.", fmtMs(om.HiddenP99Ms)), p.s.yellow)
+		}
+		var facts []string
+		if om.LateStartsPct > 0 {
+			facts = append(facts, fmt.Sprintf("%.1f%% of requests started late", om.LateStartsPct))
+		}
+		if om.MaxQueueDelayMs > 0 {
+			facts = append(facts, "longest wait to start "+fmtMs(om.MaxQueueDelayMs))
+		}
+		if om.DroppedIterations > 0 {
+			facts = append(facts, fmtInt(om.DroppedIterations)+" dropped")
+		}
+		if len(facts) > 0 {
+			p.prose(strings.Join(facts, " · "), p.s.dim)
+		}
+		if om.Verdict != "" {
+			p.prose(om.Verdict, p.s.bold)
+		}
+	case exec == models.ExecutorClosed:
+		p.section("Coordinated omission", "why these numbers can look too good")
+		p.prose("This was a closed-loop run: each connection waited for its response before sending the next request. When the server slows down, brench slows down with it, so queueing never shows up in the latency above.", nil)
+		p.line("  %s", p.s.yellow("To see what users would wait, rerun at a fixed rate: --rate N"))
+		if om != nil && om.Verdict != "" {
+			p.prose(om.Verdict, p.s.dim)
+		}
+	}
+}
+
+func (p *printer) assertions(a *models.AssertionResult) {
+	if a == nil {
+		return
+	}
+	p.blank()
+	if a.Passed {
+		p.line("%s  %s", p.s.head("Assertions"), p.s.green("✓ all passed"))
+		return
+	}
+	p.line("%s  %s", p.s.head("Assertions"), p.s.red(fmt.Sprintf("✗ %d failed", len(a.Failures))))
+	for _, f := range a.Failures {
+		p.line("  %s %s", p.s.red("✗"), f)
+	}
+}
+
+func (p *printer) footer(r models.FinalResult) {
+	p.blank()
+	var parts []string
+	if e := r.Environment; e != nil {
+		if e.BrenchVersion != "" {
+			parts = append(parts, "brench "+e.BrenchVersion)
+		}
+		if e.GoVersion != "" {
+			parts = append(parts, e.GoVersion)
+		}
+		if e.OS != "" {
+			parts = append(parts, e.OS+"/"+e.Arch)
+		}
+		if e.CPUs > 0 {
+			parts = append(parts, fmt.Sprintf("%d CPUs, GOMAXPROCS %d", e.CPUs, e.GOMAXPROCS))
+		}
+	}
+	if r.Test.ID != "" {
+		parts = append(parts, "run "+r.Test.ID)
+	}
+	if len(parts) > 0 {
+		p.line("%s", p.s.dim(strings.Join(parts, " · ")))
+		p.blank()
+	}
+}
+
+// quietLine is the one-line summary for --quiet, JUnit system-out and logs.
+func quietLine(r models.FinalResult) string {
+	status := r.Test.Status
+	if status == "" {
+		status = "unknown"
+	}
+	parts := []string{
+		fmt.Sprintf("%s %s", runLabel(r), status),
+		fmt.Sprintf("%s requests in %s", fmtInt(r.Metrics.TotalRequests), fmtSeconds(round2(r.DurationSec))),
+		fmt.Sprintf("%s req/s", fmtRate(r.Throughput)),
+		fmt.Sprintf("p50 %s", fmtMs(r.Latency.P50)),
+		fmt.Sprintf("p99 %s", fmtMs(r.Latency.P99)),
+	}
+	if r.Latency.P999 > 0 {
+		parts = append(parts, "p99.9 "+fmtMs(r.Latency.P999))
+	}
+	parts = append(parts, fmt.Sprintf("%s ok", fmtPct(r.SuccessRate)))
+	if r.Assertions != nil {
+		if r.Assertions.Passed {
+			parts = append(parts, "assertions passed")
+		} else {
+			parts = append(parts, fmt.Sprintf("assertions FAILED (%s)", strings.Join(r.Assertions.Failures, "; ")))
+		}
+	}
+	return "brench: " + strings.Join(parts, ", ")
+}

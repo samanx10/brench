@@ -1,0 +1,24 @@
+# Open model: 1,000 requests per second on a fixed schedule, whether or not
+# earlier requests came back. Latency is measured from when each request was
+# due, so queueing caused by a slow server shows up in the numbers.
+#
+# /stall pauses every request for 500 ms once every 2 s (like a GC pause or a
+# lock). Compare with a closed-loop run of the same URL to see coordinated
+# omission:
+#   brench run -f examples/constant-rate.yaml --allow-private
+#   brench run "http://127.0.0.1:18090/stall?every=2&for=500" -c 10 -d 10s --allow-private
+name: constant-rate-stall
+url: http://127.0.0.1:18090/stall?every=2&for=500
+method: GET
+executor: constant-rate      # the default whenever requestsPerSecond > 0
+requestsPerSecond: 1000
+maxInFlight: 1000            # more than this open at once -> counted as dropped
+warmupSeconds: 2             # runs first, left out of every number
+durationSeconds: 10
+rampUpSeconds: 0             # >0 ramps the rate up from 0
+timeoutSeconds: 10
+assertions:
+  maxP99Ms: 200              # expected to fail: the stalls should push p99 toward 500 ms
+  maxP999Ms: 600
+  minRps: 950
+  maxErrorRate: 1

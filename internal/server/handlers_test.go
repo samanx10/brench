@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"api-benchmark/internal/models"
-	"api-benchmark/internal/store"
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/store"
 )
 
 func newTestServer() *Server {

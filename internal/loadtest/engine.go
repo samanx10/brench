@@ -5,45 +5,81 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"api-benchmark/internal/models"
-
+	"github.com/samanx10/brench/internal/models"
 	"golang.org/x/time/rate"
 )
 
-// Engine manages one test lifecycle; holds cancel, metrics, etc.
+// Engine runs one load test.
+//
+// Lifecycle, decided in exactly one place (finish):
+//
+//	idle -> starting -> running -> completed   the measured window ran to its end
+//	                            -> cancelled   Stop() or the parent context ended
+//	idle/starting -> failed                    invalid config or setup error
+//
+// While running the status may read "stopping" between Stop() and the moment
+// in-flight requests have been aborted.
+//
+// A run is warmupSeconds of load that is never recorded, followed by the
+// measured window of durationSeconds. Every reported number covers the
+// measured window only.
 type Engine struct {
-	mu         sync.Mutex
-	id         string
-	config     models.TestConfig
-	limits     models.Limits
-	status     string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	metrics    *Metrics
-	timeSeries []models.MetricsSnapshot
-	tsMu       sync.Mutex
-	startTime  time.Time
-	endTime    *time.Time
-	errMsg     string
-	client     *http.Client
-	done       chan struct{}
-	once       sync.Once
+	id        string
+	limits    models.Limits
+	createdAt time.Time
+
+	mu          sync.Mutex
+	config      models.TestConfig // normalised by Start: what actually ran
+	status      string
+	errMsg      string
+	userStopped bool
+	startedAt   *time.Time
+	endedAt     *time.Time
+	stoppedAt   time.Time // when the context ended (zero while it has not)
+	windowEnd   time.Time // set by finish: end of the measured time actually covered
+	final       *models.FinalResult
+	intervals   []models.IntervalStat // published 1 s windows, in order
+
+	// Set by Start before any goroutine runs, read-only afterwards.
+	plan         *plan
+	client       *http.Client
+	rec          *recorder
+	runStart     time.Time // warmup begins
+	measureStart time.Time // measured window begins (runStart + warmup)
+	measureEnd   time.Time
+	ctx          context.Context
+	cancel       context.CancelFunc
+	workers      []*sender      // one per worker goroutine, created in Start
+	senders      []*senderState // their published state, read by the collector
+	tlsConfig    *tls.Config    // tests only: trust a local TLS server
+	sched        rateSchedule   // constant-rate only
+
+	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
+	activeWorkers atomic.Int64
+
+	// Owned by the collector goroutine, then by finish once it has exited.
+	nextWindow    int64   // first window not yet published
+	inflightAt    []int64 // in-flight gauge sampled at the end of each window
+	collectorDone chan struct{}
+
+	done chan struct{}
 }
 
+// NewEngine prepares a run; nothing happens until Start.
 func NewEngine(id string, cfg models.TestConfig, limits models.Limits) *Engine {
 	return &Engine{
-		id:      id,
-		config:  cfg,
-		limits:  limits,
-		status:  models.StatusIdle,
-		metrics: NewMetrics(),
-		done:    make(chan struct{}),
+		id:        id,
+		config:    cfg,
+		limits:    limits,
+		status:    models.StatusIdle,
+		createdAt: time.Now(),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -61,124 +97,17 @@ func (e *Engine) Error() string {
 	return e.errMsg
 }
 
-func (e *Engine) Config() models.TestConfig { return e.config }
-
-func (e *Engine) MetricsSnapshot() models.MetricsSnapshot {
+// Config is the configuration as run (defaults filled in once started).
+func (e *Engine) Config() models.TestConfig {
 	e.mu.Lock()
-	st := e.status
-	e.mu.Unlock()
-	return e.metrics.Snapshot(e.id, st)
+	defer e.mu.Unlock()
+	return e.config
 }
 
-func (e *Engine) TimeSeries() []models.MetricsSnapshot {
-	e.tsMu.Lock()
-	defer e.tsMu.Unlock()
-	cp := make([]models.MetricsSnapshot, len(e.timeSeries))
-	copy(cp, e.timeSeries)
-	return cp
-}
+// Wait blocks until the run has finished and its final result is ready.
+func (e *Engine) Wait() { <-e.done }
 
-func (e *Engine) FinalResult() models.FinalResult {
-	snap := e.MetricsSnapshot()
-	e.mu.Lock()
-	st := e.status
-	e.mu.Unlock()
-	elapsed := time.Since(e.startTime).Seconds()
-	if e.endTime != nil {
-		elapsed = e.endTime.Sub(e.startTime).Seconds()
-	}
-	if elapsed < 0.001 {
-		elapsed = 0.001
-	}
-	throughput := float64(snap.TotalRequests) / elapsed
-	successRate := 0.0
-	if snap.TotalRequests > 0 {
-		successRate = float64(snap.SuccessfulRequests) / float64(snap.TotalRequests) * 100
-	}
-	e.tsMu.Lock()
-	ts := make([]models.MetricsSnapshot, len(e.timeSeries))
-	copy(ts, e.timeSeries)
-	e.tsMu.Unlock()
-	lat := e.metrics.LatencyStats()
-	ar := EvaluateAssertions(e.config.Assertions, snap, lat, successRate)
-	return models.FinalResult{
-		Test: models.Test{
-			ID:        e.id,
-			Config:    e.config,
-			Status:    st,
-			CreatedAt: e.startTime,
-			StartedAt: &e.startTime,
-			EndedAt:   e.endTime,
-			Error:     e.errMsg,
-		},
-		Metrics:     snap,
-		DurationSec: elapsed,
-		SuccessRate: successRate,
-		Throughput:  throughput,
-		Latency:     lat,
-		StatusCodes: snap.StatusCodes,
-		Errors:      snap.Errors,
-		TimeSeries:  ts,
-		Assertions:  ar,
-	}
-}
-
-// EvaluateAssertions checks SLOs; returns nil if no assertions.
-func EvaluateAssertions(a *models.Assertions, snap models.MetricsSnapshot, lat models.LatencyStats, successRate float64) *models.AssertionResult {
-	if a == nil {
-		return nil
-	}
-	var failures []string
-	if a.MaxP95Ms > 0 && lat.P95 > a.MaxP95Ms {
-		failures = append(failures, fmt.Sprintf("p95 %.1fms > max %.1fms", lat.P95, a.MaxP95Ms))
-	}
-	if a.MaxP99Ms > 0 && lat.P99 > a.MaxP99Ms {
-		failures = append(failures, fmt.Sprintf("p99 %.1fms > max %.1fms", lat.P99, a.MaxP99Ms))
-	}
-	if a.MaxAvgMs > 0 && lat.Avg > a.MaxAvgMs {
-		failures = append(failures, fmt.Sprintf("avg %.1fms > max %.1fms", lat.Avg, a.MaxAvgMs))
-	}
-	if a.MaxErrorRate > 0 {
-		errRate := 0.0
-		if snap.TotalRequests > 0 {
-			errRate = float64(snap.FailedRequests) / float64(snap.TotalRequests) * 100
-		}
-		if errRate > a.MaxErrorRate {
-			failures = append(failures, fmt.Sprintf("errorRate %.2f%% > max %.2f%%", errRate, a.MaxErrorRate))
-		}
-	}
-	if a.MinSuccessRate > 0 && successRate < a.MinSuccessRate {
-		failures = append(failures, fmt.Sprintf("successRate %.2f%% < min %.2f%%", successRate, a.MinSuccessRate))
-	}
-	if len(a.RequireStatus) > 0 {
-		for code := range snap.StatusCodes {
-			if !a.RequireStatus[code] {
-				failures = append(failures, fmt.Sprintf("status %d not in required set", code))
-				break
-			}
-		}
-		if snap.FailedRequests > 0 && len(snap.StatusCodes) == 0 {
-			// network errors without status
-			failures = append(failures, "network errors present but RequireStatus set")
-		}
-	}
-	if len(failures) == 0 {
-		return &models.AssertionResult{Passed: true}
-	}
-	return &models.AssertionResult{Passed: false, Failures: failures}
-}
-
-func (e *Engine) setStatus(s string) {
-	e.mu.Lock()
-	e.status = s
-	e.mu.Unlock()
-}
-
-func (e *Engine) closeDone() {
-	e.once.Do(func() { close(e.done) })
-}
-
-// Start runs the load test in background goroutines
+// Start validates the config and launches the run in the background.
 func (e *Engine) Start(parent context.Context) error {
 	e.mu.Lock()
 	if e.status != models.StatusIdle {
@@ -186,264 +115,303 @@ func (e *Engine) Start(parent context.Context) error {
 		return fmt.Errorf("test already started")
 	}
 	e.status = models.StatusStarting
-	e.startTime = time.Now()
-	ctx, cancel := context.WithCancel(parent)
-	e.ctx = ctx
-	e.cancel = cancel
+	cfg := normalizeConfig(e.config, e.limits)
+	e.config = cfg
 	e.mu.Unlock()
 
-	if err := ValidateConfig(e.config, e.limits); err != nil {
-		e.setStatus(models.StatusFailed)
+	if err := ValidateConfig(cfg, e.limits); err != nil {
+		return e.fail(err)
+	}
+	p, err := newPlan(cfg)
+	if err != nil {
+		return e.fail(err)
+	}
+	conc := concurrency(cfg)
+	e.plan = p
+	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig)
+	e.ctx, e.cancel = context.WithCancel(parent)
+
+	now := time.Now()
+	e.runStart = now
+	e.measureStart = now.Add(time.Duration(cfg.WarmupSeconds) * time.Second)
+	e.measureEnd = e.measureStart.Add(time.Duration(cfg.DurationSeconds) * time.Second)
+	if cfg.Executor == models.ExecutorConstantRate {
+		e.sched = newRateSchedule(cfg.RequestsPerSecond, time.Duration(cfg.RampUpSeconds)*time.Second)
+	}
+	nShards := min(conc, 2*runtime.GOMAXPROCS(0), 64)
+	e.rec = newRecorder(nShards, e.measureStart, int64(cfg.DurationSeconds), p.stepNames())
+	e.inflightAt = make([]int64, cfg.DurationSeconds)
+	e.collectorDone = make(chan struct{})
+	// Create every sender before any goroutine runs: the collector and live
+	// snapshots read e.senders without a lock.
+	e.workers = make([]*sender, conc)
+	for i := range e.workers {
+		e.workers[i] = e.newSender(i)
+	}
+
+	e.mu.Lock()
+	e.startedAt = &now
+	e.status = models.StatusRunning
+	e.mu.Unlock()
+
+	// Remember when the context ended, so a cancelled run reports the
+	// measured time it actually covered.
+	context.AfterFunc(e.ctx, func() {
 		e.mu.Lock()
-		e.errMsg = err.Error()
+		if e.stoppedAt.IsZero() {
+			e.stoppedAt = time.Now()
+		}
 		e.mu.Unlock()
-		e.closeDone()
-		return err
-	}
+	})
 
-	// defense-in-depth: create dialer that re-checks private IPs on every connection
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}
-	secureDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		// addr is host:port — extract host
-		h, _, err := net.SplitHostPort(addr)
-		if err != nil {
-			h = addr
-		}
-		// if allowPrivate false, check both literal and resolved? dial uses IP already, so check IP
-		if !e.limits.AllowPrivate && h != "" {
-			// h may be IP after DNS; check
-			if ip := net.ParseIP(h); ip != nil && isPrivateIP(ip) {
-				return nil, fmt.Errorf("blocked private IP %s", h)
-			}
-			// also check original host's DNS again via separate lookup (already validated, but double-check)
-			if parsed, err := url.Parse(e.config.URL); err == nil {
-				if origHost := parsed.Hostname(); origHost != h {
-					if ip := net.ParseIP(origHost); ip == nil {
-						// orig was name, check if h resolves private
-						if ip2 := net.ParseIP(h); ip2 != nil && isPrivateIP(ip2) {
-							return nil, fmt.Errorf("blocked private IP %s", h)
-						}
-					}
-				}
-			}
-		}
-		return dialer.DialContext(ctx, network, addr)
-	}
-
-	maxConns := e.config.Workers * 2
-	if maxConns < 100 {
-		maxConns = 100
-	}
-	if maxConns > 2000 {
-		maxConns = 2000
-	}
-
-	transport := &http.Transport{
-		MaxIdleConns:          maxConns,
-		MaxIdleConnsPerHost:   maxConns,
-		MaxConnsPerHost:       maxConns,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: time.Duration(e.config.TimeoutSeconds) * time.Second,
-		DialContext:           secureDial,
-		TLSClientConfig:       &tls.Config{},
-		ForceAttemptHTTP2:     true,
-	}
-	e.client = &http.Client{
-		Transport: transport,
-		Timeout:   time.Duration(e.config.TimeoutSeconds) * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
-
-	e.metrics.Start()
-	e.setStatus(models.StatusRunning)
-	slog.Info("test started", "id", e.id, "method", e.config.Method, "url", e.config.URL, "workers", e.config.Workers, "duration", e.config.DurationSeconds, "rps", e.config.RequestsPerSecond)
-
-	// rate limiter using x/time/rate
-	var limiter *rate.Limiter
-	if e.config.RequestsPerSecond > 0 {
-		limiter = rate.NewLimiter(rate.Limit(e.config.RequestsPerSecond), e.config.RequestsPerSecond)
-	}
-
-	// ramp-up: gradually start workers
-	go e.runWorkers(ctx, limiter)
-
-	// duration timer
-	go func() {
-		select {
-		case <-time.After(time.Duration(e.config.DurationSeconds) * time.Second):
-			e.Stop()
-		case <-ctx.Done():
-		}
-	}()
-
-	// metrics ticker for timeSeries
-	go e.collectTimeSeries(ctx)
-
+	slog.Info("test started", "id", e.id, "executor", cfg.Executor, "workers", cfg.Workers,
+		"rate", cfg.RequestsPerSecond, "duration", cfg.DurationSeconds, "warmup", cfg.WarmupSeconds)
+	go e.run()
 	return nil
 }
 
-func (e *Engine) runWorkers(ctx context.Context, limiter *rate.Limiter) {
-	defer func() {
-		e.mu.Lock()
-		alreadyDone := e.status == models.StatusCompleted || e.status == models.StatusCancelled || e.status == models.StatusFailed
-		e.mu.Unlock()
-		if !alreadyDone {
-			e.complete()
-		}
-	}()
-
-	internalCfg := testConfigInternal{
-		url:     e.config.URL,
-		method:  e.config.Method,
-		headers: e.config.Headers,
-		body:    e.config.Body,
-	}
-
-	var wg sync.WaitGroup
-
-	workers := e.config.Workers
-	rampUp := e.config.RampUpSeconds
-
-	isScenario := e.config.Scenario != nil && len(e.config.Scenario.Steps) > 0
-	startWorker := func() {
-		wg.Add(1)
-		e.metrics.IncActiveWorkers(1)
-		go func() {
-			defer wg.Done()
-			defer e.metrics.IncActiveWorkers(-1)
-			if isScenario {
-				scenarioWorker(ctx, e.client, e.config, limiter, e.metrics, e.limits.MaxResponseBodyBytes)
-			} else {
-				worker(ctx, e.client, internalCfg, limiter, e.metrics, e.limits.MaxResponseBodyBytes)
-			}
-		}()
-	}
-
-	if rampUp <= 0 {
-		for i := 0; i < workers; i++ {
-			startWorker()
-		}
-	} else {
-		interval := time.Duration(rampUp) * time.Second / time.Duration(workers)
-		if interval < 10*time.Millisecond {
-			interval = 10 * time.Millisecond
-		}
-		timer := time.NewTimer(0)
-		defer timer.Stop()
-		for i := 0; i < workers; i++ {
-			select {
-			case <-ctx.Done():
-				break
-			default:
-			}
-			startWorker()
-			if i < workers-1 {
-				// wait for interval or cancellation
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(interval)
-				select {
-				case <-timer.C:
-				case <-ctx.Done():
-					break
-				}
-			}
-		}
-	}
-
-	<-ctx.Done()
-	wg.Wait()
+// fail ends a run that could not start.
+func (e *Engine) fail(err error) error {
+	now := time.Now()
+	e.mu.Lock()
+	e.status = models.StatusFailed
+	e.errMsg = err.Error()
+	e.endedAt = &now
+	e.mu.Unlock()
+	fr := e.buildResult()
+	e.mu.Lock()
+	e.final = &fr
+	e.mu.Unlock()
+	close(e.done)
+	return err
 }
 
-func (e *Engine) collectTimeSeries(ctx context.Context) {
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			snap := e.MetricsSnapshot()
-			e.tsMu.Lock()
-			e.timeSeries = append(e.timeSeries, snap)
-			if len(e.timeSeries) > 4096 {
-				e.timeSeries = e.timeSeries[len(e.timeSeries)-4096:]
-			}
-			e.tsMu.Unlock()
-		}
-	}
-}
-
+// Stop ends the run early. The result is kept and marked cancelled.
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	if e.status != models.StatusRunning && e.status != models.StatusStarting {
 		e.mu.Unlock()
 		return
 	}
+	e.userStopped = true
 	e.status = models.StatusStopping
 	cancel := e.cancel
 	e.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	go func() {
-		select {
-		case <-e.done:
-			return
-		case <-time.After(2 * time.Second):
-		}
-		e.complete()
-	}()
 }
 
-func (e *Engine) complete() {
-	e.mu.Lock()
-	if e.status == models.StatusCompleted || e.status == models.StatusCancelled || e.status == models.StatusFailed {
-		e.mu.Unlock()
-		return
-	}
-	ctxErr := e.ctx != nil && e.ctx.Err() != nil
-	prevStatus := e.status
-	e.mu.Unlock()
+// drainGrace is how long requests still in flight at the end of the measured
+// window may take to finish before they are aborted. It is longer than the
+// request timeout, so in practice every request finishes or times out (and is
+// counted as a timeout) instead of being silently cut off.
+func (e *Engine) drainGrace() time.Duration {
+	return time.Duration(e.config.TimeoutSeconds)*time.Second + time.Second
+}
 
-	var newStatus string
-	if ctxErr && prevStatus == models.StatusStopping {
-		newStatus = models.StatusCancelled
+func (e *Engine) run() {
+	go e.collect()
+	var wg sync.WaitGroup
+	if e.config.Executor == models.ExecutorConstantRate {
+		e.runConstantRate(&wg)
 	} else {
-		newStatus = models.StatusCompleted
+		e.runClosed(&wg)
 	}
 
-	e.mu.Lock()
-	// re-check after acquiring
-	if e.status == models.StatusCompleted || e.status == models.StatusCancelled || e.status == models.StatusFailed {
-		e.mu.Unlock()
-		return
-	}
-	e.status = newStatus
-	now := time.Now()
-	e.endTime = &now
-	e.mu.Unlock()
+	workersDone := make(chan struct{})
+	go func() { wg.Wait(); close(workersDone) }()
 
-	e.closeDone()
-	if e.client != nil {
-		e.client.CloseIdleConnections()
+	drain := time.NewTimer(time.Until(e.measureEnd) + e.drainGrace())
+	defer drain.Stop()
+	select {
+	case <-workersDone:
+	case <-e.ctx.Done():
+		<-workersDone
+	case <-drain.C:
+		slog.Warn("aborting requests still in flight after the drain grace period", "id", e.id)
+		e.cancel()
+		<-workersDone
 	}
-	slog.Info("test completed", "id", e.id, "status", newStatus)
+	e.finish()
 }
 
-func (e *Engine) Wait() {
-	<-e.done
+// finish decides the final status, builds the result once and releases Wait.
+func (e *Engine) finish() {
+	now := time.Now()
+	e.mu.Lock()
+	if e.ctx.Err() != nil && e.stoppedAt.IsZero() {
+		e.stoppedAt = now // the AfterFunc may not have run yet
+	}
+	cutShort := !e.stoppedAt.IsZero() && e.stoppedAt.Before(e.measureEnd)
+	status := models.StatusCompleted
+	e.windowEnd = e.measureEnd
+	if e.userStopped || cutShort {
+		status = models.StatusCancelled
+		e.windowEnd = earliest(e.stoppedAt, e.measureEnd)
+	}
+	e.status = status
+	e.endedAt = &now
+	e.mu.Unlock()
+	e.cancel()
+	<-e.collectorDone
+	e.publishWindows(int64(e.windowCount()))
+
+	fr := e.buildResult()
+	e.mu.Lock()
+	e.final = &fr
+	e.mu.Unlock()
+	e.client.CloseIdleConnections()
+	close(e.done)
+	slog.Info("test finished", "id", e.id, "status", status, "requests", fr.Metrics.TotalRequests)
+}
+
+// runClosed starts the closed-model workers: each sends its next iteration
+// as soon as the previous one finished, optionally throttled to a total rate.
+// With a ramp, worker i starts at i/workers of the ramp.
+func (e *Engine) runClosed(wg *sync.WaitGroup) {
+	n := e.config.Workers
+	var limiter *rate.Limiter
+	if e.config.RequestsPerSecond > 0 {
+		limiter = rate.NewLimiter(rate.Limit(e.config.RequestsPerSecond), 1)
+	}
+	ramp := time.Duration(e.config.RampUpSeconds) * time.Second
+	for i, s := range e.workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ramp > 0 && i > 0 {
+				if !sleepUntil(e.ctx, e.runStart.Add(ramp*time.Duration(i)/time.Duration(n))) {
+					return
+				}
+			}
+			e.activeWorkers.Add(1)
+			defer e.activeWorkers.Add(-1)
+			s.closedLoop(limiter)
+		}()
+	}
+}
+
+func (s *sender) closedLoop(limiter *rate.Limiter) {
+	e := s.e
+	for s.ctx.Err() == nil {
+		if limiter != nil && limiter.Wait(s.ctx) != nil {
+			return
+		}
+		now := time.Now()
+		if !now.Before(e.measureEnd) {
+			return
+		}
+		s.state.sec.Store(e.windowOf(now))
+		s.iteration(now, !now.Before(e.measureStart))
+		s.state.sec.Store(idleSec)
+	}
+}
+
+// windowOf returns the measured-window second t falls in; negative during warmup.
+func (e *Engine) windowOf(t time.Time) int64 {
+	d := t.Sub(e.measureStart)
+	if d < 0 {
+		return -1 - int64(-d/time.Second)
+	}
+	return int64(d / time.Second)
+}
+
+func earliest(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// sleepUntil waits for t or for ctx to end; it reports whether t was reached.
+func sleepUntil(ctx context.Context, t time.Time) bool {
+	d := time.Until(t)
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// inFlight counts requests currently on the wire.
+func (e *Engine) inFlight() int64 {
+	var n int64
+	for _, s := range e.senders {
+		if s.busy.Load() {
+			n++
+		}
+	}
+	return n
+}
+
+// MetricsSnapshot is the live cumulative view of the measured window.
+func (e *Engine) MetricsSnapshot() models.MetricsSnapshot {
+	e.mu.Lock()
+	status, final := e.status, e.final
+	e.mu.Unlock()
+	if final != nil {
+		return final.Metrics
+	}
+	snap := models.MetricsSnapshot{
+		TestID:      e.id,
+		Status:      status,
+		StatusCodes: map[int]int64{},
+		Errors:      map[string]int64{},
+		Timestamp:   time.Now(),
+	}
+	if e.rec == nil { // not started yet
+		return snap
+	}
+	now := time.Now()
+	snap.Phase = "measure"
+	if now.Before(e.measureStart) {
+		snap.Phase = "warmup"
+	}
+	elapsed := min(max(now.Sub(e.measureStart), 0), e.measureEnd.Sub(e.measureStart))
+	c := e.rec.liveCounts()
+	e.fillSnapshot(&snap, c, elapsed)
+	return snap
+}
+
+func (e *Engine) fillSnapshot(snap *models.MetricsSnapshot, c *counts, elapsed time.Duration) {
+	lat := c.latency.Stats()
+	snap.ElapsedSeconds = roundTo(elapsed.Seconds(), 3)
+	snap.TotalRequests = c.total()
+	snap.SuccessfulRequests = c.ok
+	snap.FailedRequests = c.failed
+	if elapsed > 0 {
+		snap.RequestsPerSecond = roundTo(float64(c.total())/elapsed.Seconds(), 2)
+	}
+	snap.AvgLatencyMs = lat.Avg
+	snap.P50LatencyMs = lat.P50
+	snap.P90LatencyMs = lat.P90
+	snap.P95LatencyMs = lat.P95
+	snap.P99LatencyMs = lat.P99
+	snap.P999LatencyMs = lat.P999
+	snap.MinLatencyMs = lat.Min
+	snap.MaxLatencyMs = lat.Max
+	snap.ActiveWorkers = int(e.activeWorkers.Load())
+	snap.InFlight = e.inFlight()
+	snap.StatusCodes = c.status
+	snap.Errors = c.errors
+	snap.Interval = e.lastInterval()
+}
+
+// FinalResult is the report. Once the run has finished it is computed once
+// and returned unchanged; while running it reflects the requests so far.
+func (e *Engine) FinalResult() models.FinalResult {
+	e.mu.Lock()
+	final := e.final
+	e.mu.Unlock()
+	if final != nil {
+		return *final
+	}
+	return e.buildResult()
 }

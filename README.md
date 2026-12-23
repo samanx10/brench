@@ -1,628 +1,391 @@
-# API Benchmark — Production-Grade Load Testing Tool (Go)
+# brench
 
-[![Go 1.22](https://img.shields.io/badge/Go-1.22-00ADD8?style=flat&logo=go)](https://go.dev)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker)](Dockerfile)
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen)](#testing)
+**Honest HTTP benchmarks from one Go binary: in your terminal, in CI, and in a local web UI.**
 
-Self-contained, single-binary API load testing & benchmarking tool. Go backend, vanilla JS frontend embedded via `embed.FS`, WebSocket live streaming, tuned `net/http` transport, and hardened for local/offline use. **Now with persistence, assertions, history, profiles, CLI headless, and CI-ready exports.**
-
-> **Safety first:** Only test systems you own or are explicitly authorized to test. Binds to `127.0.0.1` by default, enforces worker/duration/RPS/body caps, `context.Context` cancellation, and blocks private/internal IPs (`10/8`, `172.16/12`, `192.168/16`, `127/8`, `169.254`, `fc00::/7`) unless `ALLOW_PRIVATE=true`. No stealth/IP-rotation/CAPTCHA bypass.
-
----
-
-## Table of Contents
-
-- [What Is It?](#what-is-it)
-- [Features](#features)
-- [Setup](#setup)
-- [How It Works](#how-it-works)
-- [First Use (5-minute Walkthrough)](#first-use-5-minute-walkthrough)
-- [Configuration](#configuration)
-- [Benchmark Configuration (UI & API)](#benchmark-configuration-ui--api)
-- [Profiles, History & Diff](#profiles-history--diff)
-- [Assertions / SLOs](#assertions--slos)
-- [CLI Headless & CI](#cli-headless--ci)
-- [Usage (UI / curl / CLI)](#usage-ui--curl--cli)
-- [API Reference](#api-reference)
-- [Metrics Explained](#metrics-explained)
-- [Architecture](#architecture)
-- [Security](#security)
-- [Observability](#observability)
-- [Testing](#testing)
-- [Docker & Deployment](#docker--deployment)
-- [Makefile](#makefile)
-- [Troubleshooting](#troubleshooting)
-- [Development](#development)
-- [Roadmap](#roadmap)
-- [License](#license)
-
----
-
-## What Is It?
-
-`api-benchmark` is a local-first alternative to `k6`/`vegeta`/`wrk` that gives you:
-1. **Clickable UI** — no browser deps, canvas charts, WebSocket live metrics.
-2. **CI-friendly CLI** — `api-benchmark run --config scenario.yaml --json out.json --junit out.xml` with assertion gates.
-3. **Single binary** — `go:embed` frontend, pure Go stdlib + `x/time`, optional file persistence (`data/runs.json`).
-
-Keep backend in pure Go, frontend vanilla JS, no Node/Python.
-
----
-
-## Features
-
-**Backend / Engine**
-- Shared `http.Client` + tuned `http.Transport` (`MaxIdleConns`, `MaxConnsPerHost`, `IdleConnTimeout`, `TLSHandshakeTimeout`, `ResponseHeaderTimeout`) — see `internal/loadtest/engine.go:244`
-- Concurrency via `goroutines`/`sync.WaitGroup`/`context.WithCancel` + `x/time/rate.Limiter` token bucket (no goroutine leak)
-- Ramp-up with `time.Timer`, graceful stop via `Stop()` → `sync.Once` `closeDone`, `CloseIdleConnections`, `Wait()` for persistence
-- Per-connection SSRF re-check in `DialContext`
-
-**Metrics**
-- Throughput: `total`, `RPS`, `success/failed RPS`
-- Latency: `min/avg/p50/p90/p95/p99/max` (monotonic `time.Since`, reservoir 200k + 10k downsample before sort, downsampled 10k for storage)
-- Status distribution (`map[int]int64` + %), categorized errors (`timeout`, `connection refused`, `DNS failure`, `TLS failure`, `connection reset`, `context cancellation`)
-- Success = `2xx`/`3xx` (extensible)
-
-**Persistence & History (Phase 2.1)**
-- File store `internal/store/store.go:26` (`data/runs.json`, atomic write, `MAX_HISTORY=1000`, downsample `timeSeries` to 3600 cap)
-- `GET /api/tests?limit=&offset=` + `GET /api/tests/{id}/report.html` + `DELETE /api/tests/{id}`
-
-**Assertions / SLOs (Phase 2.2)**
-- `Assertions{MaxP95Ms, MaxP99Ms, MaxAvgMs, MaxErrorRate, MinSuccessRate, RequireStatus}` evaluated after `FinalResult`, surfaced in UI + JUnit
-- CLI exits `1` on failure, writes `junit.xml` for CI gates
-
-**Scenarios (Phase 2.3)**
-- `Scenario{Steps[]Step{Method,URL,Headers,Body,Weight,Extractor}}` with weighted picker and `text/template` body `{{.RandInt}}` / `{{csv.col}}` / `{{prev.field}}`
-- Single-step remains default; multi-step via `scenario.yaml` or UI Scenario Builder
-
-**Real-time**
-- `WS /ws/tests/{id}` every 500 ms + final `{"type":"final","result":…}`, `GET /api/tests/{id}` poll fallback
-- Canvas charts (RPS + avg/p95/p99) — no frontend framework
-
-**Safety & DX**
-- Single binary (`go:embed` in `web/fs.go:6`), `HOST=127.0.0.1` default, `X-Request-ID`, `CORS`, `X-Content-Type-Options`/`X-Frame-Options`, inbound `POST /api/tests` limit 10/min/IP, `MaxBytesReader 1MiB`
-- Structured `log/slog` JSON, `GET /health`/`/readyz`/`/metrics` (Prometheus), `pprof` gated by `ENABLE_PPROF`
-- `Makefile` + `golangci-lint` + `HEALTHCHECK` + non-root Docker, `compose.yaml` + `helm/` + `Dockerfile` volume `/data`
-
-**UI Polish (Phase 3.1)**
-- History sidebar (load/report/delete, pagination), Profiles save/load/share (`localStorage` + `?config=base64`), curl import, dark mode, toasts, reconnecting WS, Diff view (pick two runs, delta table + overlay)
-
----
-
-## Setup
-
-### Prerequisites
-
-- **Go 1.22+** — `go version` (no Node/npm/Python)
-- **Git** (optional), **Docker** (optional, for containerized run)
-- **gcc** only for `go test -race` on Windows (`mingw-w64`); without it `go test` still passes
-
-### Clone & Install
+brench sends load to an HTTP service you own and tells you how long people would wait, including the queueing most quick load tools leave out. Every number comes with a one-line explanation, so you can read the report on your first day and still defend it in a design review.
 
 ```bash
-git clone <repo> && cd api-benchmark
-go mod download
-go vet ./...
-go test ./...
+go install github.com/samanx10/brench@latest
+brench https://example.com -c 50 -d 10s
 ```
 
-### Run (pick one)
+Replace `https://example.com` with a service you own or have permission to test.
+
+- **Two load models, clearly labelled.** Fixed concurrency (closed loop) answers "how fast can 50 clients go?". Fixed rate (`--rate`, open model) answers "what do users wait at 500 requests per second?" and measures latency from when each request was *due*.
+- **Percentiles you can trust.** p50 to p99.9 and the exact max come from an HDR histogram of every request, not a sample. Warmup is run and then left out.
+- **Made for CI.** Assertions on p95, p99, p99.9, error rate and throughput; exit codes; JUnit XML; a Markdown summary for pull requests; a versioned JSON report.
+- **Local and safe by default.** One binary, no account, nothing leaves your machine. Private and loopback addresses are blocked unless you say they are yours.
+
+> brench is new. The report format (schema v2) and the features below are what this branch implements; see [docs/ROADMAP.md](docs/ROADMAP.md) for what is coming.
+
+## Contents
+
+- [Quickstart](#quickstart)
+- [Why "honest" numbers](#why-honest-numbers)
+- [Reading the report](#reading-the-report)
+- [CLI reference](#cli-reference)
+- [Config files](#config-files)
+- [Using brench in CI](#using-brench-in-ci)
+- [Web UI and HTTP API](#web-ui-and-http-api)
+- [Safety model](#safety-model)
+- [How brench compares](#how-brench-compares)
+- [Building, Docker and releases](#building-docker-and-releases)
+- [Contributing](#contributing)
+
+## Quickstart
+
+You need Go 1.24 or newer.
 
 ```bash
-# 1) Root binary (go:embed)
-go run .
+go install github.com/samanx10/brench@latest   # puts brench in $(go env GOPATH)/bin
 
-# 2) cmd/server sub-binary (same config)
-go run ./cmd/server
-
-# 3) Built binary
-go build -o api-benchmark .
-./api-benchmark
-# or
-make build && ./api-benchmark
-
-# 4) Docker (HOST=0.0.0.0 inside container)
-docker build -t api-benchmark .
-docker run --rm -p 8080:8080 -e HOST=0.0.0.0 api-benchmark
-# with persistence
-docker run --rm -p 8080:8080 -e HOST=0.0.0.0 -v bench_data:/data api-benchmark
-
-# 5) Compose (app + optional monitoring)
-docker compose up --build
-docker compose --profile monitoring up   # + prometheus @9090, grafana @3000
+brench https://example.com -c 50 -d 10s        # 50 connections for 10 seconds
+brench https://example.com --rate 200 -d 30s   # 200 requests per second, on a schedule
+brench serve                                   # web UI on http://127.0.0.1:8080
 ```
 
-Open `http://127.0.0.1:8080` (or `http://localhost:8080` in Docker).
-
-### Verify
+Testing something on your own machine? Loopback is blocked by default, so say so:
 
 ```bash
-curl -s http://127.0.0.1:8080/health | jq
-curl -s http://127.0.0.1:8080/readyz | jq
-curl -s http://127.0.0.1:8080/metrics | head
+brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s
 ```
 
----
+While a run is going you see one live line (requests per second and p99 for the last second, errors, requests in flight). Press Ctrl-C once to stop early: brench finishes the requests already in flight and still prints and writes the report. Press it twice to quit immediately.
 
-## How It Works
+## Why "honest" numbers
 
-1. **Config** — `internal/config/config.go:26` loads defaults → env (`HOST`, `PORT`, `STORE_PATH`, `MAX_HISTORY`, `ALLOW_PRIVATE`, `MAX_*`, `ENABLE_PPROF`, `CORS_ALLOW_ORIGINS`) → flags (`--host`, `--port`, `--store-path`, `--max-history`, `--allow-private` …). `ApplyFlags` uses `flag.NewFlagSet`.
-2. **Server** — `internal/server/server.go:44` creates `FileStore` (`data/runs.json` → `MaxHistory` prune), `http.ServeMux` + middleware `requestID→logging→securityHeaders→cors`, `http.Server` with `ReadHeaderTimeout 10s`.
-3. **Create Test** — `POST /api/tests` validates `TestConfig`/`Scenario` via `internal/loadtest/config.go:13` (URL, method, workers, duration, RPS, ramp, timeout, body size, private IP DNS re-check). Enforces single active test (`409`), per-IP rate limit `allowCreate` (`server.go:154`).
-4. **Engine** — `internal/loadtest/engine.go:39` holds `context.WithCancel`, `Metrics`, `timeSeries`, `http.Client` with `secureDial`. `Start` spawns `runWorkers` (ramp timer), duration timer `Stop()`, `collectTimeSeries` (1s ticker, 4096 cap). `worker.go:15` loops `limiter.Wait(ctx)` → `NewRequestWithContext` → `client.Do` → `Metrics.Record`.
-5. **Live** — `websocket.go:19` upgrades `WS /ws/tests/{id}`, ticks 500ms `Snapshot`, pings, closes with `{"type":"final","result":FinalResult}`. UI falls back to polling `GET /results`.
-6. **Persist** — `server.go:85` `persistEngine` goroutine `Wait()`→`FinalResult()` (assertions evaluated)→`store.Save()` (downsample, prune, atomic `Rename`). `GET /api/tests?limit=&offset=` merges active engine if not yet persisted.
-7. **Assertions/CLI** — `internal/loadtest/engine.go:126` `EvaluateAssertions` checks `p95/p99/avg/errorRate/successRate/RequireStatus`. `internal/cli/run.go:62` `ExecuteHeadless` reuses `Engine` + writes JUnit.
-8. **Frontend** — `web/app.js:1` vanilla JS, canvas charts, history sidebar (`fetchHistory` 30s poll + WS close hook), profiles (`localStorage` + `?config=base64`), `curl` parser, dark mode, diff.
+Most quick load tools run a fixed number of connections, and each connection sends its next request only after the previous one returns. That is a fine way to ask "how fast can 50 clients go?". It is a poor way to ask "what do my users wait?", because of **coordinated omission**: when the server slows down, the load tool slows down with it, and the requests that would have queued up are never sent, so they are never measured.
 
----
+A small example. A server answers in 1 ms, but once during a 10-second test it freezes for 1 second.
 
-## First Use (5-minute Walkthrough)
+- **Closed loop, 1 connection.** About 9,000 requests take 1 ms. One request takes 1,000 ms. The tool reports **p99 = 1 ms**. The freeze is a single slow request out of nine thousand.
+- **What users saw.** Users kept arriving at 1,000 per second. The 1,000 who arrived during the freeze waited anywhere from 1 to 1,000 ms. That is 10% of all requests, so **p99 is about 900 ms**.
 
-### 1) Start the server
+Same server, same freeze; the first number is off by nearly 1000x.
 
-```bash
-go run .
-# → API Benchmark Server addr=127.0.0.1:8080
-# → SSRF protection enabled (private IPs blocked)
+brench handles this in two ways:
+
+1. **`--rate N` (constant-rate executor).** Requests are scheduled at fixed times (`start + k/rate`), whether or not earlier ones came back, up to `--max-in-flight`. Latency is measured from the scheduled time, so waiting in line counts. If too many requests are already open, the extra ones are counted as **dropped**, never silently skipped. Service time (from the actual send) is reported next to it; the gap between the two is the queueing the server caused.
+2. **Closed-loop runs say what they cannot see.** A `-c N` run without a rate reports service time and prints a note that queueing is not visible in it.
+
+The rules brench follows for every number are written down in [.agents/skills/benchmark-methodology/SKILL.md](.agents/skills/benchmark-methodology/SKILL.md): every request goes into an HDR histogram (3 significant digits), percentiles are never computed from samples or averaged across windows, the time series holds independent 1-second windows instead of running averages, warmup is excluded, and percentiles with too few requests behind them are flagged.
+
+## Reading the report
+
+The terminal report is built from the same JSON report that `--json` writes. Sections that have no data are left out. An example, from the test fixture of a constant-rate run against a server that stalls for 500 ms every 2 seconds (abridged):
+
+```text
+  brench  checkout API  GET http://127.0.0.1:18090/stall?every=2&for=500
+          fixed rate 1,000 req/s (open model) · max 1,000 in flight
+          10 s measured · 2 s warmup not counted
+
+  Result    completed
+  Requests  10,000 in 10 s  ·  999.6 req/s
+  Success   99.85%  ·  15 failed
+  Dropped   4  scheduled requests not sent: max in flight was full
+
+  Latency                            from each request's scheduled send time
+    p50        1.12 ms   half of requests were faster than this
+    p90        2.31 ms   9 in 10 were faster
+    p95        3.90 ms   19 in 20 were faster
+    p99         471 ms   99 in 100 were faster: the slow end people notice
+    p99.9       508 ms   999 in 1,000 were faster
+    max         512 ms   the single slowest request
+    mean       24.3 ms   ± 88.1 ms · averages hide the slow tail
+    service    3.20 ms   p99 from actual send; the gap above is queueing
+
+  Per second                                           one column per second
+    req/s   ██████████  min 1,000.0 · max 1,000.0
+    p99     ▂█▂█▂█▂█▂█  min 3.00 ms · max 480 ms
+
+  Coordinated omission                            queueing the server caused
+    A closed-loop tool would report p99 = 3.20 ms (service time). Measured
+    from when each request was due, people waited p99 = 471 ms.
+    468 ms of that p99 was waiting in line behind slow requests.
+
+  Assertions  ✗ 1 failed
+    ✗ p99 471.0ms > max 200.0ms
 ```
 
-Open `http://127.0.0.1:8080`.
+The full report also has a latency histogram, a breakdown of where the time went (DNS, connect, TLS, time to first byte, transfer, connection reuse), per-step numbers for scenarios, and status codes and errors. Colours appear only on a terminal; `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
 
-### 2) Run your first test (UI)
+| Term | Meaning |
+|---|---|
+| p50, p90, p95, p99, p99.9 | p99 = 99 of 100 requests were faster than this. Tail percentiles (p99, p99.9) are what users notice. With fewer than 100 (p99) or 1,000 (p99.9) requests they are close to the max, and the report says so. |
+| max | The slowest single request, exact. |
+| mean | The average. Shown, but averages hide the slow tail. |
+| service time | Actual send to response. In a closed-loop run this is the only latency there is. |
+| dropped | Requests the schedule wanted to send while `--max-in-flight` were already open. |
+| req/s | Achieved throughput over the measured window (warmup excluded). |
 
-1. **Target:** `https://httpbin.org/get` , `GET`
-2. **Headers:** click `+ Add` → `Authorization: Bearer …` (optional)
-3. **Load:** `Workers=10`, `Duration=10`, `RPS=0` (unlimited), `Ramp=0`, `Timeout=10`
-4. **Assertions (optional):** expand → `Max p95 500ms`, `Max error 1%`
-5. **Start Test** → cards (`RPS`, `Total`, `Success Rate`, `Avg`, `p95`, `p99`, `Errors`, `Active Workers`) update live, charts draw, tables show `%` and errors.
-6. **Stop Test** anytime, or wait for expiry → `FinalResult` + `Export JSON/CSV`. Check **History** (right sidebar) → **Load** / **Report** / **Delete**. Use pagination `Prev/Next`, `↻ Refresh` (auto on completion).
+The JSON report is documented field by field in [docs/report-schema.md](docs/report-schema.md).
 
-> **First-time SSRF:** targeting `http://127.0.0.1:8080/health` or `localhost` is blocked by default. Run `ALLOW_PRIVATE=true go run .` or `go run . --allow-private` to allow. Only do this for systems you own — see **Security**.
+## CLI reference
 
-### 3) Try CLI headless (CI mode)
-
-```bash
-# JSON one-liner
-go run ./cmd/bench --url https://httpbin.org/get --workers 20 --duration 10 --json out.json
-
-# YAML + JUnit (CI gate)
-go run . run --config examples/simple.yaml --json out.json --junit out.xml
-# or bench binary
-go run ./cmd/bench --config examples/simple.yaml --json out.json --junit out.xml
-cat out.json | jq .latency
-cat out.xml   # <testsuite><testcase><failure> if assertions failed (exit 1)
-
-# Override config
-go run . run -f examples/simple.yaml --workers 50 --duration 30 --rps 100
+```text
+brench <URL> [flags]          benchmark a URL (same as brench run)
+brench run [URL] [flags]      benchmark a URL or a config file
+brench serve [flags]          start the local web UI
+brench version                print version, commit, build date, Go version and platform
+brench help [command]         help for run, serve or version
 ```
 
-`examples/simple.yaml` includes `assertions: maxP95Ms: 500`. Exit code `0` = pass, `1` = assertions failed or error — ideal for `GitHub Action`.
+Running `brench` with no arguments prints help. Flags and the URL can come in any order.
 
-### 4) Try history & profiles (UI)
+### Run flags
 
-- **History:** after a run, click any history item → **Load** — charts/cards repopulate from `GET /api/tests/{id}/results`, **Report** opens `report.html` (self-contained, includes assertions badge).
-- **Profiles:** edit fields → `Save Profile` (name it) — stored in `localStorage` + `POST /api/profiles` (if server supports). `Share` copies `?config=base64` link. `Import curl` → paste `curl -X POST -H … -d … https://…` → form auto-fills. `Dark mode` toggle at topbar.
-- **Diff:** in History, select two runs (radio) → `Diff` → table `RPS/latency p95/error` delta + chart overlay.
+| Flag | Default | Meaning |
+|---|---|---|
+| `-c, --concurrency N` | 10 | Closed loop: number of connections. Constant rate: default max in flight. |
+| `-d, --duration D` | 10s | How long to measure. `10s`, `2m`, `1m30s` or plain seconds. Rounded up to whole seconds. |
+| `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
+| `--executor E` | auto | `closed` or `constant-rate`. Auto: constant-rate when a rate is set, otherwise closed. `closed` with `--rate` throttles the connections instead. |
+| `--max-in-flight N` | `-c` if given, else 1000 | Constant rate: most requests open at once. More arrivals are counted as dropped. |
+| `--warmup D` | 0 | Send load for D first and leave it out of every number. |
+| `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. |
+| `--timeout D` | 10s | Per-request timeout (1 to 60 s). |
+| `-m, --method M` | GET | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS. |
+| `-H, --header "K: V"` | | Request header. Repeat for more. |
+| `-b, --body S` | | Request body. |
+| `--body-file PATH` | | Read the request body from a file. |
+| `-f, --config PATH` | | YAML or JSON config file. Flags override its values. |
+| `--name S` | | Label for the run in reports and history. |
+| `--json PATH` | | Write the full report (schema v2) as JSON. |
+| `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion fails. |
+| `--md PATH` | | Write a Markdown summary for a PR comment or a CI job summary. |
+| `-q, --quiet` | | Print one summary line instead of the full report. |
+| `--no-color` | | No ANSI colours. Also off with `NO_COLOR`, `TERM=dumb`, or when output is not a terminal. |
+| `--allow-private` | | Allow loopback, private and link-local targets. See [Safety model](#safety-model). |
 
-### 5) Verify persistence
+Use `-` as the path for `--json`, `--junit` or `--md` to write it to stdout; the human report then goes to stderr so the two never mix. Older flag names from api-benchmark still work: `--workers` (`-c`), `--rps` (`-r`), `--url`.
 
-```bash
-curl -s http://127.0.0.1:8080/api/tests?limit=5 | jq
-# restart server → same list survives (data/runs.json)
-ls data/runs.json
-```
+Written reports never contain secret-looking header values (`Authorization`, `Cookie`, anything with `token`, `key`, `secret`, `password`, `auth` or `session` in the name) or request bodies; they are replaced with `[redacted]`.
 
----
+### Exit codes
 
-## Configuration
+| Code | Meaning |
+|---|---|
+| 0 | The run finished and every assertion passed (or there were none). |
+| 1 | The run finished and at least one assertion failed. |
+| 2 | Usage or config error, including a target the safety rules block. |
+| 3 | The run could not start or failed, or an output file could not be written. |
+| 130 | Stopped with Ctrl-C. The partial report is still printed and written. |
 
-Precedence: **flags > env > defaults**. All env vars also available as flags (`--host`, `--port`, `--max-workers`, `--max-duration`, `--max-rps`, `--allow-private`, `--pprof`, `--cors`, `--shutdown-timeout`, `--store-path`, `--max-history`).
+### Environment variables
 
-| Variable | Flag | Default | Description |
-|----------|------|---------|-------------|
-| `HOST` | `--host` | `127.0.0.1` | Bind address. Use `0.0.0.0` in Docker. |
-| `PORT` | `--port` | `8080` | Listen port. |
-| `SHUTDOWN_TIMEOUT` | `--shutdown-timeout` | `10s` | Graceful shutdown wait (`time.Duration` or seconds). |
-| `ENABLE_PPROF` | `--pprof` | `false` | Enable `net/http/pprof` at `/debug/pprof/*` (guarded). |
-| `CORS_ALLOW_ORIGINS` | `--cors` | `*` | `*` or comma list (`https://app.example.com,https://other.io`). |
-| `STORE_PATH` | `--store-path` | `data/runs.json` | History file; `""` = memory-only. |
-| `MAX_HISTORY` | `--max-history` | `1000` | Max runs to keep (prune oldest). |
-| `MAX_WORKERS` | `--max-workers` | `1000` | Max concurrent workers (`1..MAX`). |
-| `MAX_DURATION_SECONDS` | `--max-duration` | `3600` | Max test duration. |
-| `MAX_REQUESTS_PER_SECOND` | `--max-rps` | `10000` | Max RPS (`0`=unlimited). |
-| `MAX_BODY_BYTES` | — | `1048576` | Max request body (1 MiB). |
-| `MAX_RESPONSE_BODY_BYTES` | — | `1048576` | Max response body drained for conn reuse. |
-| `DEFAULT_TIMEOUT_SECONDS` | — | `10` | Default request timeout if `0` sent. |
-| `ALLOW_PRIVATE` | `--allow-private` | `false` | `true`/`1` to allow `localhost`/`10/8`/`192.168/16`/`172.16/12`/`169.254`/`fc00`. Also checks DNS-resolved IPs. |
+`brench run` and `brench serve` share these safety limits:
 
-`internal/config/config.go:26` defines `Config`; `LoadFromEnv()` + `ApplyFlags()` in `main.go:22`.
+| Variable | Default | Meaning |
+|---|---|---|
+| `ALLOW_PRIVATE` | false | Same as `--allow-private`. |
+| `MAX_WORKERS` | 1000 | Highest allowed concurrency. |
+| `MAX_DURATION_SECONDS` | 3600 | Longest allowed run. |
+| `MAX_REQUESTS_PER_SECOND` | 10000 | Highest allowed rate. |
+| `MAX_BODY_BYTES` | 1048576 | Largest request body. |
+| `MAX_RESPONSE_BODY_BYTES` | 1048576 | Response bytes read per request. |
+| `DEFAULT_TIMEOUT_SECONDS` | 10 | Timeout when none is given. |
 
-Example:
-```bash
-HOST=0.0.0.0 PORT=9000 ALLOW_PRIVATE=true STORE_PATH=/data/runs.json MAX_WORKERS=500 go run .
-go run . --host 0.0.0.0 --port 9000 --allow-private --max-rps 5000 --pprof --store-path ./data/runs.json
-```
+## Config files
 
----
+Anything you can say with flags you can put in a YAML or JSON file, plus assertions and multi-step scenarios. Unknown fields are an error, so a typo fails loudly instead of being ignored. Runnable examples live in [examples/](examples/); a test parses and validates every one of them.
 
-## Benchmark Configuration (UI & API)
-
-| Field | UI | API (`TestConfig`) | Notes |
-|-------|----|--------------------|-------|
-| **Target** | URL input | `url` | `http`/`https` only, validated via `net/url`. |
-| | Method select | `method` | `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`. |
-| **Headers** | + Add rows | `headers: map[string]string` | Arbitrary; `Content-Length`/`Host`/`Connection` stripped server-side. |
-| **Body** | textarea | `body: string` | Sent as fresh `bytes.Reader` per request; `Content-Type: application/json` auto if body present. |
-| **Load** | Workers | `workers` | `1..MAX_WORKERS`. Ramped if `rampUpSeconds>0`. |
-| | Duration (s) | `durationSeconds` | `1..MAX_DURATION_SECONDS`. Timer calls `Stop()` then `complete()`. |
-| | Requests/sec | `requestsPerSecond` | `0`=unlimited (concurrency bound), else `x/time/rate.Limiter` (`internal/loadtest/engine.go:271`). |
-| | Ramp-up (s) | `rampUpSeconds` | `0..duration`, interval `ramp/duration / workers` (`10ms` floor). |
-| | Timeout (s) | `timeoutSeconds` | `1..60`, sets `http.Client.Timeout` + `ResponseHeaderTimeout`. |
-| **Assertions** | SLO panel | `assertions: {maxP95Ms, maxP99Ms, maxAvgMs, maxErrorRate, minSuccessRate, requireStatus}` | CI gate; evaluated in `EvaluateAssertions`. |
-| **Scenario** | Builder | `scenario: {steps: [{method,url,headers,body,weight,extractor}]}` | Weighted picker; keep single-step as default. |
-
-Workflow: Start → backend validates → `POST /api/tests` `201 {id}` → `WS /ws/tests/{id}` → cards/charts/tables live → Stop/expire → `FinalResult` (with `assertions`) + `Export JSON/CSV` + persisted `data/runs.json` (`timeSeries` downsampled 3600).
-
----
-
-## Profiles, History & Diff
-
-**History (Phase 2.1):** right sidebar lists `GET /api/tests?limit=20&offset=0`, sorted newest-first, shows `method url • rps • success% • p95 • status • ID`. **Load** fetches `GET /api/tests/{id}/results` and repopulates charts; **Report** opens `GET /api/tests/{id}/report.html`; **Delete** `DELETE /api/tests/{id}` removes from both memory and file. Pagination `Prev/Next`, auto-refresh on WS `final` + 30s poll.
-
-**Profiles (Phase 3.1):** `Save Profile` stores `TestConfig` (+ assertions + scenario) to `localStorage` + `POST /api/profiles` (if implemented). `Load` restores form. `Share` encodes `?config=base64(JSON)` — opening link auto-fills. `Import curl` parses `curl -X METHOD -H 'Key: Val' -d 'body' url` via JS regex into fields. `Dark mode` toggles `html.dark` + `localStorage.theme`. `Toast` shows `statusLine` errors.
-
-**Diff:** select two history items (radio) → `Diff` computes delta `RPS`, `avg/p95/p99`, `successRate`, `errors` and overlays charts (`rpsChart.draw` both series).
-
----
-
-## Assertions / SLOs
-
-Define in UI panel or JSON/YAML:
-
-```json
-{
-  "url": "https://api.example.com/users",
-  "method": "GET",
-  "workers": 50,
-  "durationSeconds": 30,
-  "assertions": {
-    "maxP95Ms": 300,
-    "maxP99Ms": 800,
-    "maxAvgMs": 200,
-    "maxErrorRate": 1,
-    "minSuccessRate": 99,
-    "requireStatus": {"200": true, "201": true}
-  }
-}
-```
-
-Evaluation (`internal/loadtest/engine.go:126`):
-- `p95 > maxP95Ms` → `p95 350.0ms > max 300.0ms`
-- `p99`, `avg` similar
-- `errorRate = failed/total*100 > maxErrorRate`
-- `successRate < minSuccessRate`
-- `statusCodes` contains key not in `RequireStatus`
-
-`FinalResult.assertions: {passed, failures[]}`. UI report shows `✅ PASSED` / `❌ FAILED` + failures list. CLI `api-benchmark run` exits `1` on `!passed` and writes JUnit (`internal/cli/run.go:121`).
-
----
-
-## CLI Headless & CI
-
-**Single binary:**
-```bash
-api-benchmark run --config examples/simple.yaml --json out.json --junit out.xml --workers 50
-```
-
-**Separate bench binary:**
-```bash
-go run ./cmd/bench --config examples/simple.yaml --json out.json --junit out.xml
-go run ./cmd/bench --url https://example.com --workers 20 --duration 10 --rps 100
-```
-
-Flags: `--config`/`-f` (JSON or YAML with `yaml:` tags), `--json`, `--junit`, `--workers`, `--duration`, `--rps` (`-1` not set, `0`=unlimited), `--url`, `--method`. Precedence: CLI flags override file. Uses `ALLOW_PRIVATE` from env, same `ValidateConfig` + `secureDial`.
-
-**JUnit:** `internal/cli/run.go:121` writes `<testsuite name="api-benchmark" tests=1 failures=0|1><testcase classname="benchmark" name="GET https://…" time="12.3"><failure message="…">…</failure></testcase></testsuite>` — consume in Jenkins/GitHub.
-
-**GitHub Action (Phase 3.2) stub:**
 ```yaml
-- uses: owner/api-benchmark-action@v1
-  with:
-    config: examples/simple.yaml
-    assertions: '{"maxP95Ms":500}'
-- name: Check results
-  run: cat out.json | jq .latency
+# bench.yaml
+name: checkout-api
+url: https://staging.example.com/api/checkout
+method: POST
+headers:
+  Content-Type: application/json
+body: '{"cart": 42}'
+requestsPerSecond: 500        # constant-rate executor
+maxInFlight: 500
+warmupSeconds: 5
+durationSeconds: 60
+timeoutSeconds: 5
+assertions:
+  maxP99Ms: 250
+  maxP999Ms: 800
+  maxErrorRate: 0.5           # percent
+  minRps: 480
 ```
-
-**Headless example:** `api-benchmark run -f examples/simple.yaml --workers 50 --duration 30s` (see `FUTURE.md:78`).
-
----
-
-## Usage (UI / curl / CLI)
-
-### UI
-1. `go run .` → `http://127.0.0.1:8080`
-2. Enter `https://httpbin.org/get`, choose `GET`, add `Authorization: Bearer …` if needed, set `Workers=50`, `Duration=30`, `RPS=0`, `Ramp=5`, `Timeout=10`
-3. **Start Test** → metric cards update, RPS chart, latency `avg/p95/p99`, status `%` table, errors table
-4. **Stop Test** anytime (propagates `context.Cancel` to workers/requests/timers/limiters)
-5. **Export JSON** (full `FinalResult`) or **CSV** (timeSeries) when completed, or via History → **Report** → save HTML
-
-> UI state: disables inputs while `running`, shows `statusLine`, handles WS disconnect → polls `GET /api/tests/{id}/results`, auto-refetches history.
-
-### curl
 
 ```bash
-# create
-curl -s -X POST http://127.0.0.1:8080/api/tests \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"https://httpbin.org/get","method":"GET","workers":10,"durationSeconds":10,"timeoutSeconds":10}' | jq
-
-# poll live
-curl -s http://127.0.0.1:8080/api/tests/<id> | jq .metrics
-
-# list history
-curl -s "http://127.0.0.1:8080/api/tests?limit=10&offset=0" | jq
-
-# report html
-curl -s http://127.0.0.1:8080/api/tests/<id>/report.html | head
-
-# metrics (Prometheus)
-curl -s http://127.0.0.1:8080/metrics
-
-# stop
-curl -s -X POST http://127.0.0.1:8080/api/tests/<id>/stop
-
-# results (with assertions)
-curl -s http://127.0.0.1:8080/api/tests/<id>/results | jq .assertions
+brench run -f bench.yaml --json result.json
 ```
 
-### CLI (see above)
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | | Label for history and reports. |
+| `url`, `method`, `headers`, `body` | `method: GET` | The request. Not needed when `scenario` is set. |
+| `workers` | 10 | Closed: connections. Constant rate: default `maxInFlight`. |
+| `requestsPerSecond` | 0 | Target rate. Above 0 selects constant-rate unless `executor` says otherwise. |
+| `executor` | auto | `closed` or `constant-rate`. |
+| `maxInFlight` | `workers` | Constant-rate concurrency cap; overflow is counted as dropped. |
+| `durationSeconds` | 10 | Measured window. |
+| `warmupSeconds` | 0 | Run first, excluded from results. |
+| `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate from 0. |
+| `timeoutSeconds` | 10 | Per request, 1 to 60. |
+| `assertions` | | See below. |
+| `scenario` | | See below. |
 
----
+**Assertions** turn a run into a pass or fail (exit code 1 and a JUnit failure when one fails). Latencies are in milliseconds, rates in percent.
 
-## API Reference
+| Field | Fails when |
+|---|---|
+| `maxP95Ms`, `maxP99Ms`, `maxP999Ms`, `maxAvgMs` | that latency is above the value |
+| `maxErrorRate` | failed requests are above this percentage |
+| `minSuccessRate` | successful (2xx/3xx) requests are below this percentage |
+| `minRps` | achieved throughput is below this |
+| `requireStatus` | any response has a status not in this set, e.g. `{200: true, 201: true}` |
 
-| Method | Path | Body/Query | Success | Error |
-|--------|------|------------|---------|-------|
-| `GET` | `/` | — | `200 text/html` UI | — |
-| `GET` | `/health` | — | `200 {"status":"ok","service":"api-benchmark"}` | — |
-| `GET` | `/readyz` | — | `200 {"status":"ready"}` (K8s readiness) | — |
-| `GET` | `/metrics` | — | `200 text/plain` Prometheus (`api_benchmark_requests_total`, `rps`, `latency_ms`) | — |
-| `GET` | `/debug/pprof/*` | — | `200` when `ENABLE_PPROF=true` | `404` otherwise |
-| `POST` | `/api/tests` | `TestConfig` JSON (1 MiB limit) | `201 {id,status,config}` | `400` validation, `409` active test, `429` 10/min/IP |
-| `GET` | `/api/tests` | `?limit=50&offset=0` | `200 {tests:[FinalResult], total, limit, offset}` | — |
-| `GET` | `/api/tests/{id}` | — | `200 {id,status,config,metrics,error}` or `200 {result:FinalResult}` (from store) | `404` |
-| `GET` | `/api/tests/{id}/results` | — | `200 FinalResult` (with `assertions`) | `404` |
-| `GET` | `/api/tests/{id}/report.html` | — | `200 text/html` self-contained report | `404` |
-| `POST` | `/api/tests/{id}/stop` | — | `200 {id,status}` | `404` |
-| `DELETE` | `/api/tests/{id}` | — | `200 {status:"deleted"}` | `404` |
-| `WS` | `/ws/tests/{id}` | — | stream `MetricsSnapshot` q500ms + final `{"type":"final","result":FinalResult}` | `404` |
-| `POST` | `/api/profiles` | `{name, config}` | `201` | — |
-| `GET` | `/api/profiles` | — | `200 [{name,config}]` | — |
+### Scenarios
 
-`TestConfig` (+ `assertions`, `scenario`):
+A scenario replaces the single `url` with up to 20 steps.
 
-```json
-{
-  "url": "https://api.example.com/users",
-  "method": "GET",
-  "headers": {"Authorization":"Bearer …","Content-Type":"application/json"},
-  "body": "{\"name\":\"John\"}",
-  "durationSeconds": 60,
-  "workers": 50,
-  "requestsPerSecond": 0,
-  "rampUpSeconds": 10,
-  "timeoutSeconds": 10,
-  "assertions": {"maxP95Ms": 500, "maxErrorRate": 1},
-  "scenario": {"steps": [{"method":"POST","url":"https://…/login","weight":1},{"method":"GET","url":"https://…/users","weight":3}]}
-}
-```
+- `mode: weighted` (default): each iteration picks one step at random by `weight`. Use it for a traffic mix.
+- `mode: sequence`: each iteration runs every step in order, like one user logging in and then using the token. `extract` pulls values out of a JSON response for later steps, and `thinkTimeMs` pauses after a step.
 
-`MetricsSnapshot` (WS):
-```json
-{
-  "testId":"abc123","status":"running","elapsedSeconds":12.4,
-  "totalRequests":15420,"successfulRequests":15280,"failedRequests":140,
-  "requestsPerSecond":1243.5,"avgLatencyMs":82.4,"p50LatencyMs":61.2,"p95LatencyMs":143.7,"p99LatencyMs":281.4,
-  "minLatencyMs":12.1,"maxLatencyMs":842.7,"activeWorkers":50,
-  "statusCodes":{"200":15280,"500":140},"errors":{"timeout":20}
-}
-```
-
----
-
-## Metrics Explained
-
-- **Throughput:** `totalRequests`, `requestsPerSecond = total/elapsed`, `successfulRequests` (`2xx`/`3xx`), `failedRequests` (`4xx`/`5xx` + network errors), `activeWorkers`.
-- **Latency:** monotonic `time.Since(start)` per request, stored up to 200k via reservoir (`metrics.go:59`), snapshot downsampled to 10k before `sort` (`metrics.go:102`), `pX = sorted[(X*n/100)]`. `avg=sum/us/1000`, `min/max` from sorted ends. `timeSeries` capped 4096 points (`engine.go:377`), persisted downsampled to 3600 (`store.go:58`).
-- **Status distribution:** `statusCodes[code]++` locked, rendered as `% = count/total*100` in `web/app.js:107`.
-- **Errors:** `categorizeError` (`worker.go:78`) maps `timeout`, `connection refused`, `DNS failure`, `TLS failure`, `connection reset`, `context cancellation`, else `network error:…` (truncated 120 chars).
-- **Histograms:** sort+downsample default; `hdrhistogram` behind `ENABLE_HDR` flag (Phase 3.4) for `p99.9` under 1M+ samples.
-
----
-
-## Architecture
-
-```
-api-benchmark/
-├── main.go                # config.LoadFromEnv+ApplyFlags, slog JSON, signal, ShutdownTimeout, run subcommand
-├── cmd/server/main.go     # same entry for Docker (go build .)
-├── cmd/bench/main.go      # CLI headless (run --config --json --junit)
-├── internal/config/config.go # envOr/int/bool/duration, flags, Default(), STORE_PATH/MAX_HISTORY
-├── internal/models/models.go # TestConfig(+Assertions+Scenario)/Limits/Test/MetricsSnapshot/FinalResult/LatencyStats
-├── internal/loadtest/     # engine.go (rate.Limiter, secureDial, Once, ramp Timer), worker.go, metrics.go, config.go (Validate + checkDNSPrivate + isPrivateIP), scenario.go, assertions
-├── internal/store/store.go # FileStore (JSON atomic, prune, downsample, mutex)
-├── internal/cli/run.go    # LoadTestConfig (json/yaml), ExecuteHeadless, WriteJUnit
-├── internal/server/       # server.go (NewWithConfig, requestID/logging/securityHeaders/cors, clientIP, allowCreate, /metrics), handlers.go (list/report/delete), websocket.go
-└── web/                   # fs.go go:embed *, index.html, style.css, app.js (WS, canvas charts, export, history, profiles, diff, dark mode)
-```
-
-**Concurrency:** `Engine.Start` creates `context.WithCancel(parent)` (`engine.go:189`), `runWorkers` spawns `Workers` goroutines + `WaitGroup`, each `worker` loops `select <-ctx.Done()` then `limiter.Wait(ctx)` then `http.NewRequestWithContext(ctx)` + `client.Do`. `context.Cancel` propagates to transport/dial, `wg.Wait` after `<-ctx.Done()`, `collectTimeSeries` ticker, `Stop` sets `StatusStopping` then `cancel()` then `complete()` via `sync.Once`.
-
-**Lifecycle:** `idle` → `starting` → `running` → `stopping` → `cancelled`/`completed`/`failed`. Single active test enforced in `handlers.go:88` (`409`). `persistEngine` waits `Wait()` then `store.Save`.
-
----
-
-## Security
-
-- **Input validation:** `ValidateConfig` (`config.go:13`) rejects empty/malformed URL, non-`http/https`, unsupported method, out-of-range workers/duration/RPS/ramp/timeout, oversize body, empty header name, bad assertions.
-- **SSRF:** literal IP `isPrivateIP` covers `10/8` `172.16/12` `192.168/16` `127/8` `0/8`/`169.254`/`fc00`, name `localhost`+`*.localhost`, plus `checkDNSPrivate` `net.LookupIP` and `secureDial` per-conn re-check (`engine.go:209`). Allow via `ALLOW_PRIVATE`.
-- **Transport:** `TLSHandshakeTimeout 10s`, `ResponseHeaderTimeout = timeoutSeconds`, `DialContext` timeout 10s, `MaxConnsPerHost = Workers*2` bounded 100..2000.
-- **Server:** `ReadHeaderTimeout 10s`/`ReadTimeout 30s`/`WriteTimeout 30s`, `MaxBytesReader 1MiB`, `POST /api/tests` 10/min/IP, `X-Request-ID` echo, `CORS`, `nosniff`/`DENY`/`no-referrer`, `X-Forwarded-For` trusted, sensitive headers (`Authorization` etc.) stripped before storage and never logged (see `handlers.go:54` + `slog` avoids bodies).
-- **Recommendations:** Keep `HOST=127.0.0.1` unless Docker (`0.0.0.0` + firewall), put behind reverse proxy for TLS/auth if exposed, only target authorized systems, set `CORS_ALLOW_ORIGINS` narrowly, rotate `ALLOW_PRIVATE` per env.
-
----
-
-## Observability
-
-- **Logging:** `log/slog` JSON to stdout (`slog.Info` in `engine.go:268`, `server.go:131`, `handlers.go:119`), fields `method/path/status/dur/ip/rid`. `health`/`readyz`/`ws` at `Debug` vs `Info`.
-- **Health:** `GET /health` liveness, `GET /readyz` readiness, `HEALTHCHECK` in `Dockerfile:16` (`wget /readyz`), `compose.yaml` healthcheck.
-- **Metrics:** `GET /metrics` Prometheus (`requests_total{status}`, `rps`, `latency_ms{quantile}`) from `handlers.go:340`. Scrape via `prometheus.yml` (`compose --profile monitoring`).
-- **Pprof:** `ENABLE_PPROF=true` or `--pprof` exposes `/debug/pprof/*` (import `_ "net/http/pprof"` in `server.go:10`), otherwise `404`.
-- **Traces:** `X-Request-ID` in response headers for correlation.
-- **History:** `data/runs.json` (or `STORE_PATH`) persists `FinalResult` with `assertions`.
-
----
-
-## Testing
-
-```bash
-go fmt ./...
-go vet ./...
-go test ./... -count=1
-CGO_ENABLED=1 go test -race ./... -count=1   # needs gcc on Windows
-make test && make vet
-```
-
-Coverage:
-- `internal/loadtest/config_test.go` — valid/invalid URL/method/workers/duration/RPS/ramp/timeout, private IP blocked/allowed, body too large, assertions ranges
-- `internal/loadtest/metrics_test.go` — counts/status/error/latency percentiles, concurrent `Snapshot`, bounded 200k
-- `internal/loadtest/engine_test.go` — `httptest` success/500/timeout/cancel/rate-limit
-- `internal/loadtest/assertions_test.go` — pass/fail/RequireStatus/nil
-- `internal/server/handlers_test.go` — `POST /api/tests` validation, create/get, `409` active, `POST /stop`, `GET /health`, `GET /api/tests` list, `report.html`, `DELETE`, assertions integration
-- `internal/store/store_test.go` — save/list/delete/prune, concurrent, file persistence, downsample 8000→3600
-- `internal/cli/run_test.go` — JSON/YAML load, override, JUnit
-
-Manual:
-1. `go run .` → `http://127.0.0.1:8080` (or `--allow-private` for `127.0.0.1` target)
-2. Target `https://httpbin.org/get` or `http://127.0.0.1:18081/health` (with allow), `Workers=10`, `Duration=10`
-3. Start → live cards/charts, Stop → `cancelled`, Export JSON/CSV, History → Report/Load/Delete
-
----
-
-## Docker & Deployment
-
-**Dockerfile** (`golang:1.22-alpine` builder `go vet` + `-trimpath -ldflags "-s -w"`; `alpine:3.19` run `ca-certificates`, non-root `appuser`, `VOLUME /data`, `HEALTHCHECK`):
-```bash
-docker build -t api-benchmark .
-docker run --rm -p 8080:8080 -e HOST=0.0.0.0 api-benchmark
-docker run --rm -p 8080:8080 -e HOST=0.0.0.0 -e ALLOW_PRIVATE=true -e MAX_WORKERS=500 -v bench_data:/data api-benchmark --pprof
-```
-
-K8s probe:
 ```yaml
-livenessProbe: { httpGet: { path: /health, port: 8080 } }
-readinessProbe: { httpGet: { path: /readyz, port: 8080 } }
+name: login-then-fetch
+workers: 10
+durationSeconds: 20
+scenario:
+  mode: sequence
+  steps:
+    - name: login
+      method: POST
+      url: https://staging.example.com/login
+      body: '{"user": "load-{{.RandInt}}"}'
+      extract:
+        token: data.token          # dot path into the JSON response
+    - name: profile
+      url: https://staging.example.com/me
+      headers:
+        Authorization: "Bearer {{.Vars.token}}"
+      thinkTimeMs: 100
 ```
 
-**Compose:**
-```bash
-docker compose up --build
-docker compose --profile monitoring up  # + prometheus@9090 + grafana@3000 (admin/admin)
-```
-`compose.yaml` mounts `bench_data:/data` for persistence, `prometheus.yml` scrapes `bench:8080/metrics`.
+Step fields: `name` (defaults to `METHOD path`), `method`, `url`, `headers`, `body`, `weight`, `extract`, `thinkTimeMs`. URLs, headers and bodies are Go templates with `{{.RandInt}}`, `{{.Vars.<name>}}` and the functions `randInt min max`, `upper` and `lower`. The older single-value `extractor` field and `{{.Prev.<field>}}` still work. The report shows latency, failures and status codes per step.
 
-**Helm:**
-```bash
-helm upgrade --install bench ./helm/api-benchmark --set image.tag=latest
-kubectl port-forward svc/api-benchmark 8080:8080
-```
-Values control `replicaCount`, `image`, `service.type`, `env.HOST/STORE_PATH`, `persistence`, `liveness/readiness`.
+## Using brench in CI
 
-**Systemd / Homebrew / Goreleaser** — see `FUTURE.md:103` (planned; `goreleaser.yml` scaffold).
+Start the service in the job, benchmark it, and let the exit code gate the build:
 
----
-
-## Makefile
-
-```bash
-make fmt       # gofmt -w .
-make vet       # go vet ./...
-make test      # go test -count=1
-make test-race # CGO_ENABLED=1 go test -race
-make build     # -o api-benchmark . + -o api-benchmark-cmd ./cmd/server + -o bench ./cmd/bench
-make run       # go run .
-make run-bench # go run ./cmd/bench --help
-make docker    # docker build
-make clean     # rm binaries + data/runs.json + out.*
+```yaml
+# .github/workflows/bench.yml
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go install github.com/samanx10/brench@latest
+      - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
+      - name: benchmark
+        run: |
+          brench run -f bench.yaml --allow-private \
+            --junit brench.xml --json brench.json --md - >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: brench, path: "brench.*" }
 ```
 
-Also `go vet` runs in Docker builder.
+- The step fails with exit code 1 when an assertion fails, 2 on a config mistake, 3 when the run itself failed.
+- `--md -` writes a Markdown summary (headline table, coordinated-omission note, assertions, folded details) to stdout for the job summary or a PR comment. The full terminal report still appears in the log, on stderr.
+- `--junit` gives test-report tools one test case per run.
+- `--json` keeps the full schema v2 report for later comparison.
 
----
+CI machines are noisy. A single run against a tight threshold will flake; leave headroom, or compare against a baseline run on the same machine. Built-in repeated runs with a statistical comparison are on the [roadmap](docs/ROADMAP.md).
 
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `private/internal IP blocked` | `ALLOW_PRIVATE=false` default | `ALLOW_PRIVATE=true go run .` or `--allow-private` |
-| `another test is already running` `409` | Single active test | `POST /api/tests/{id}/stop` then retry |
-| `rate limit: max 10 tests per minute` `429` | Per-IP `allowCreate` | Wait 60s or use different IP via `X-Forwarded-For` (trusted proxy) |
-| `WS closed` | `Stop`/expire or network | UI auto-polls `GET /results`; reconnect or `Reset` |
-| `context deadline exceeded` errors | Target slow + `timeoutSeconds` low | Increase timeout or lower workers |
-| `no such host` | DNS failure | Check URL, outbound connectivity |
-| `pprof 404` | `ENABLE_PPROF=false` | `--pprof` or `ENABLE_PPROF=true` |
-| `CGO_ENABLED=1` race needs `gcc` | Windows without gcc | Install `mingw-w64` or run `go test` without `-race` |
-| High latency `p99` | Target overloaded or `MaxConnsPerHost` low | Lower `workers`/`RPS` or check target, metrics downsample is 10k |
-| `Access is denied` rename `data/runs.json.tmp` | File locked on Windows (tests) | Uses memory store in tests; ensure `data/` writable in prod |
-
-Logs are JSON; filter with `jq`:
-```bash
-go run . 2>&1 | jq 'select(.msg=="test started")'
-curl -v http://127.0.0.1:8080/health -H "X-Request-ID: myid"
-```
-
----
-
-## Development
+## Web UI and HTTP API
 
 ```bash
-# structure
-tree -L 3 -I ".git"
-# add new limit
-# 1. internal/models/models.go Limits.Default
-# 2. internal/config/config.go envOr/int
-# 3. internal/loadtest/config.go Validate
-# 4. README table
-# add scenario step
-# 1. models.Scenario
-# 2. loadtest/scenario.go runner
-# 3. handlers validation
+brench serve                  # http://127.0.0.1:8080
+brench serve --port 9000 --allow-private
 ```
 
-PR checklist: `make fmt && make vet && make test`, update `CHANGELOG`, add `*.go` tests for new validation/engine paths, ensure `docker build` passes `HEALTHCHECK`.
+The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print.
 
----
+`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`, empty keeps history in memory), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, `*`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
 
-## Roadmap
+The UI talks to a small JSON API you can script against:
 
-- **Phase 1 [DONE]** — hardening (config, SSRF, limiter, slog, metrics, Makefile/Docker)
-- **Phase 2.1 [DONE]** — persistence (`internal/store` file JSON, `GET /api/tests?limit=&offset=` , `report.html`, `DELETE`, `data/runs.json`)
-- **Phase 2.2 [DONE]** — assertions (`maxP95Ms/maxP99Ms/maxAvgMs/maxErrorRate/minSuccessRate/requireStatus`, JUnit)
-- **Phase 2.3 [IN PROGRESS]** — multi-step scenarios (`Scenario{Steps}` weighted, templating `{{.RandInt}}`/`{{prev.json}}`)
-- **Phase 2.4 [DONE]** — CLI headless (`api-benchmark run` + `cmd/bench`, `--config yaml/json`, `--json --junit`, exit 1 on assertions)
-- **Phase 3.1 [DONE]** — UI profiles (`localStorage`+`?config=base64`, curl import, dark mode), History sidebar, Diff view
-- **Phase 3.2 [PARTIAL]** — HTML report, `prometheus.yml` + Grafana, `examples/` (`simple.yaml`, `auth.yaml`), GH Action stub
-- **Phase 3.3 [PARTIAL]** — `compose.yaml`, `helm/`, `Dockerfile` volume, `systemd`/`goreleaser` pending
-- **Phase 3.4** — HDR histogram (`hdrhistogram-go`) for `p99.9`
-- **2.5 Distributed** — stretch, leader aggregate
+| Method and path | Does |
+|---|---|
+| `POST /api/tests` | Start a run. Body: a config as in [Config files](#config-files). At most 10 per minute per client. |
+| `GET /api/tests?limit=&offset=` | List past runs. |
+| `GET /api/tests/{id}` | Status of a run. |
+| `POST /api/tests/{id}/stop` | Stop a run. |
+| `GET /api/tests/{id}/results` | The report (schema v2 JSON). |
+| `GET /api/tests/{id}/report.html` | Self-contained HTML report. |
+| `DELETE /api/tests/{id}` | Delete a run from history. |
+| `GET, POST /api/profiles`, `GET, DELETE /api/profiles/{name}` | Saved configs. |
+| `GET /ws/tests/{id}` | WebSocket of live snapshots (about every 500 ms). |
+| `GET /health`, `GET /readyz` | Liveness and readiness. |
+| `GET /metrics` | Prometheus metrics for the current run. |
 
-See [`FUTURE.md`](FUTURE.md) for full phased plan and effort estimates.
+## Safety model
 
----
+brench is a load generator. Pointed at the wrong place it is a denial-of-service tool, so it is careful by default:
+
+- **Only test what you own** or have written permission to test. That includes staging environments run by other teams and third-party APIs.
+- **Private targets are blocked** unless you pass `--allow-private` (or `ALLOW_PRIVATE=true`): loopback (`127.0.0.0/8`, `::1`), `0.0.0.0/8`, private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local (`169.254/16`, `fe80::/10`) and `localhost`. Host names are resolved and checked before the run starts.
+- **Limits** cap concurrency, rate, duration, timeouts and body sizes ([environment variables](#environment-variables)). Request methods are limited to the usual seven; redirects are followed at most three times.
+- **The web UI binds to 127.0.0.1.** Do not run `brench serve --host 0.0.0.0 --allow-private`: anyone who can reach the port could use your machine to send load into your private network. brench prints a warning if you do.
+- **Reports hold no secrets or personal data**: secret-looking headers and request bodies are redacted in written reports, and the environment section records only brench and Go versions, OS, architecture and CPU count, never host names, user names or IP addresses.
+- No stealth features, IP rotation or protection bypasses, now or later.
+
+## How brench compares
+
+All of these are good tools. This is how they differ as of December 2026, as far as we know; check each project's docs for the current state.
+
+| | brench | [k6](https://github.com/grafana/k6) | [oha](https://github.com/hatoo/oha) | [vegeta](https://github.com/tsenart/vegeta) | [wrk2](https://github.com/giltene/wrk2) |
+|---|---|---|---|---|---|
+| Written in | Go | Go | Rust | Go | C |
+| Load model | closed (`-c`) or constant rate (`--rate`) | closed and open (arrival-rate executors) | closed; `-q` sets a rate | constant rate | constant rate (`-R` is required) |
+| Coordinated omission | constant-rate latency from scheduled time, service time beside it, CO section in the report | arrival-rate executors keep sending while the target is slow | optional `--latency-correction` | open model by design | latency corrected from the schedule |
+| Scenarios | YAML: weighted or ordered steps, JSON extraction | JavaScript | single URL | targets list | Lua scripts |
+| Live view | terminal line, local web UI | terminal; web dashboard | terminal UI | periodic text reports; `vegeta plot` after the run | none |
+| CI gates | assertions, exit codes, JUnit, Markdown | thresholds with a failing exit code | none built in | none built in | none built in |
+| Protocols | HTTP/1.1, HTTP/2 | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
+
+When to pick something else:
+
+- **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, or run large distributed tests. It is far more mature than brench.
+- **oha** for a quick, pretty look at an endpoint from the terminal.
+- **vegeta** when you want a Go library or to compose attacks and reports with Unix pipes.
+- **wrk2** for very high request rates from a small C binary with Lua hooks.
+
+brench aims at the gap between them: honest open-model numbers by default when you give a rate, explanations a beginner can follow, and reports that drop straight into CI and pull requests.
+
+## Building, Docker and releases
+
+```bash
+git clone https://github.com/samanx10/brench && cd brench
+make build          # ./brench with version, commit and date stamped in
+make check          # gofmt check, go vet, go test -race
+make smoke          # build and run against a throwaway local server
+make help           # every target
+```
+
+Docker (the image runs `brench serve`; publish the port on loopback only):
+
+```bash
+docker build -t brench .
+docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench
+docker compose up                         # same, via compose.yaml
+docker compose --profile monitoring up    # plus Prometheus and Grafana on 127.0.0.1
+```
+
+A systemd unit for a long-running UI is in [packaging/brench.service](packaging/brench.service). Tagged versions (`v*`) are built by [goreleaser](.goreleaser.yml) for Linux, macOS and Windows on amd64 and arm64 and attached to the GitHub release with checksums.
+
+## Contributing
+
+brench is built by people and coding agents together. Start with [AGENTS.md](AGENTS.md) (principles, layout, checks, how parallel work is organised) and [HANDOFF.md](HANDOFF.md) (current state). Every number brench prints follows [the methodology rules](.agents/skills/benchmark-methodology/SKILL.md); changes to the engine are checked with real runs as described in [verify-brench](.agents/skills/verify-brench/SKILL.md).
+
+Bug reports with the `--json` report attached are the most useful kind.
 
 ## License
 
-MIT — see `LICENSE` (add file if missing). Contributions welcome.
+[MIT](LICENSE) © 2026 Saman Pandey

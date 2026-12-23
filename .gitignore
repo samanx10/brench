@@ -1,8 +1,8 @@
-api-benchmark
-api-benchmark.exe
-bench
-bench.exe
+/brench
+/brench.exe
+/dist/
 data/
 *.tmp
 out.json
 out.xml
+out.md
