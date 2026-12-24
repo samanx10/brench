@@ -2,6 +2,7 @@ package gate
 
 import (
 	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -56,10 +57,11 @@ func TestSignificanceIsRequired(t *testing.T) {
 	// A 3x slowdown on 3 runs per side cannot reach p < 0.05 (min exact p is
 	// 0.1): not a regression, with a warning saying how many runs are needed.
 	r := Evaluate(fixed([]float64{10, 10.1, 10.2}, 100, 100), fixed([]float64{30, 30.1, 30.2}, 100, 100), DefaultOptions())
-	if r.Regressed || metricOf(t, r, "p99").Status != StatusUnchanged {
+	if r.Regressed || metricOf(t, r, "p50").Status != StatusUnchanged {
 		t.Fatalf("insignificant change regressed: %q", r.Verdict)
 	}
-	if len(r.Warnings) == 0 || !strings.Contains(strings.Join(r.Warnings, " "), "use at least 4 runs") {
+	// 4 runs would do for one metric; Holm over the 3 default gated metrics needs 5.
+	if len(r.Warnings) == 0 || !strings.Contains(strings.Join(r.Warnings, " "), "use at least 5 runs") {
 		t.Fatalf("warnings %v", r.Warnings)
 	}
 }
@@ -138,18 +140,18 @@ func TestZeroBaselineMetricIsUnchanged(t *testing.T) {
 }
 
 func TestOptionsDefaultsAndConfigWarning(t *testing.T) {
-	base := fixed([]float64{10, 10, 10, 10}, 100, 100)
-	cur := fixed([]float64{10, 10, 10, 10}, 100, 100)
+	base := fixed([]float64{10, 10, 10, 10, 10}, 100, 100)
+	cur := fixed([]float64{10, 10, 10, 10, 10}, 100, 100)
 	cur[0].Test.Config.Workers = 50
 	r := Evaluate(base, cur, Options{})
-	if r.Options != DefaultOptions() {
+	if !reflect.DeepEqual(r.Options, DefaultOptions()) {
 		t.Fatalf("zero options must become the defaults: %+v", r.Options)
 	}
 	// The load mismatch, plus the drift warning every sequential gate carries.
 	if len(r.Warnings) != 2 || !strings.Contains(r.Warnings[0], "different load") || r.Warnings[1] != SequentialDriftWarning {
 		t.Fatalf("warnings %v", r.Warnings)
 	}
-	if r.Verdict != "No regression: no metric changed by more than 10% with p < 0.05." {
+	if r.Verdict != "No regression: no gated metric (p50, throughput, errorRate) changed by more than 10% with Holm-adjusted p < 0.05." {
 		t.Fatalf("verdict %q", r.Verdict)
 	}
 	if configWarnings(nil, cur) != nil {

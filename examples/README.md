@@ -119,8 +119,7 @@ When one machine runs out of CPU or sockets, split the load across machines you 
 ```bash
 brench run https://staging.example.com/api/health --rate 6000 -d 60s --warmup 5s \
   --agents ssh://ubuntu@load1,ssh://ubuntu@load2,ssh://ubuntu@load3 \
-  --json dist.json
-brench report dist.json --share-dir dist-share/   # distributed runs do not write --share-dir yet
+  --json dist.json --share-dir dist-share/
 ```
 
 The rate (or `-c`) is split evenly, the agents start at one clock-corrected time, and their exact HDR histograms are merged. If an agent fails, the report is labelled partial and the exit code is 3. Each agent applies its own safety limits; to load private addresses the agent itself must run with `--allow-private` (`--agent-cmd "brench agent --stdio --allow-private"`).
@@ -128,13 +127,13 @@ The rate (or `-c`) is split evenly, the agents start at one clock-corrected time
 This recipe is documented, not run in CI here. To rehearse the protocol on one machine, use TCP agents on loopback:
 
 ```bash
-brench agent --listen 127.0.0.1:7070 --token demo --allow-private &
-brench agent --listen 127.0.0.1:7071 --token demo --allow-private &
+brench agent --listen 127.0.0.1:7070 --token demo --allow-private &   # prints fingerprint sha256:AAA...
+brench agent --listen 127.0.0.1:7071 --token demo --allow-private &   # prints fingerprint sha256:BBB...
 brench run "http://127.0.0.1:18090/sleep?ms=5" --rate 200 -d 5s --allow-private \
-  --agents 127.0.0.1:7070,127.0.0.1:7071 --agent-token demo
+  --agents "127.0.0.1:7070#sha256:AAA...,127.0.0.1:7071#sha256:BBB..." --agent-token demo
 ```
 
-That rehearsal was run (on other ports): both agents completed 500 requests each at 100 req/s. TCP agents are not encrypted; prefer ssh between machines. Details: [docs/distributed.md](../docs/distributed.md).
+Paste the fingerprints each agent printed. A run of this shape (two TLS agents on loopback, `--rate 1000 -d 5s`, other ports) completed 2,500 requests per agent. TCP agents use TLS with pinned certificates; ssh is still simpler between machines. Details: [docs/distributed.md](../docs/distributed.md).
 
 ## brench in Claude Code (MCP)
 

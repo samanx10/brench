@@ -3,6 +3,7 @@ package dist
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +27,21 @@ type AgentOptions struct {
 	Version string
 	// Progress is how often live counters are sent (default 1 s).
 	Progress time.Duration
+	// HandshakeTimeout bounds hello, auth and ready on connections that
+	// support deadlines (TCP, TLS); default 10 s.
+	HandshakeTimeout time.Duration
+	// Logger receives agent warnings; nil means slog.Default().
+	Logger *slog.Logger
 }
+
+func (o AgentOptions) logger() *slog.Logger {
+	if o.Logger != nil {
+		return o.Logger
+	}
+	return slog.Default()
+}
+
+type deadliner interface{ SetDeadline(time.Time) error }
 
 // maxStartAhead bounds how far in the future a start time may be.
 const maxStartAhead = 2 * time.Minute
@@ -36,13 +51,25 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 	if opts.Progress <= 0 {
 		opts.Progress = time.Second
 	}
+	if opts.HandshakeTimeout <= 0 {
+		opts.HandshakeTimeout = 10 * time.Second
+	}
 	c := newConn(rw)
+	c.max = maxLinePreAuth
+	dl, hasDeadline := rw.(deadliner)
+	if hasDeadline {
+		_ = dl.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
+	}
 	if err := c.send(Message{Type: MsgHello, Agent: opts.Version, NeedAu: opts.Token != ""}); err != nil {
 		return err
 	}
 	if opts.Token != "" {
 		m, err := c.recv()
 		if err != nil {
+			var ve *VersionError
+			if errors.As(err, &ve) {
+				_ = c.send(Message{Type: MsgError, Error: ve.Error()})
+			}
 			return err
 		}
 		if m.Type != MsgAuth || subtle.ConstantTimeCompare([]byte(m.Token), []byte(opts.Token)) != 1 {
@@ -53,6 +80,10 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 	if err := c.send(Message{Type: MsgReady}); err != nil {
 		return err
 	}
+	if hasDeadline {
+		_ = dl.SetDeadline(time.Time{})
+	}
+	c.max = maxLineControl
 
 	msgs := make(chan Message)
 	readErr := make(chan error, 1)
@@ -60,6 +91,10 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 		for {
 			m, err := c.recv()
 			if err != nil {
+				var ve *VersionError
+				if errors.As(err, &ve) {
+					_ = c.send(Message{Type: MsgError, Error: ve.Error()})
+				}
 				readErr <- err
 				return
 			}
@@ -157,6 +192,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	go func() { eng.Wait(); close(done) }()
 	tick := time.NewTicker(opts.Progress)
 	defer tick.Stop()
+	var pt progressTracker
 	for running := true; running; {
 		select {
 		case <-done:
@@ -177,11 +213,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 				_ = c.send(Message{Type: MsgPong, Seq: mm.Seq, TimeNs: agentNow()})
 			}
 		case <-tick.C:
-			s := eng.MetricsSnapshot()
-			p := &Progress{Phase: s.Phase, Elapsed: s.ElapsedSeconds, Requests: s.TotalRequests, Failed: s.FailedRequests, RPS: s.RequestsPerSecond, InFlight: s.InFlight}
-			if s.Interval != nil {
-				p.RPS = s.Interval.RPS
-			}
+			p := pt.next(eng)
 			if err := c.send(Message{Type: MsgProgress, RunID: m.RunID, Snapshot: p}); err != nil {
 				eng.Stop()
 				<-done
@@ -189,11 +221,52 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 			}
 		}
 	}
+	// A last progress message carries the final windows and histograms, so
+	// the controller's live view ends on the agent's complete numbers.
+	if err := c.send(Message{Type: MsgProgress, RunID: m.RunID, Snapshot: pt.next(eng)}); err != nil {
+		return err
+	}
 	if err := c.send(Message{Type: MsgResult, RunID: m.RunID, Partial: eng.Partial()}); err != nil {
-		slog.Warn("agent: could not send result", "err", err)
+		opts.logger().Warn("agent: could not send result", "err", err)
 		return err
 	}
 	return nil
+}
+
+// progressTracker builds progress messages: cumulative counters plus what
+// the histograms and the published windows gained since the last message.
+type progressTracker struct {
+	lat, svc  *loadtest.Histogram
+	intervals int
+}
+
+func (t *progressTracker) next(eng *loadtest.Engine) *Progress {
+	v := eng.Live()
+	s := v.Snapshot
+	p := &Progress{Phase: s.Phase, Elapsed: s.ElapsedSeconds, Requests: s.TotalRequests, Failed: s.FailedRequests, RPS: s.RequestsPerSecond, InFlight: s.InFlight,
+		Backlog: v.Backlog, TargetRPS: v.TargetRPS, Errors: s.Errors, StatusCodes: s.StatusCodes}
+	if s.Interval != nil {
+		p.RPS = s.Interval.RPS
+	}
+	if lat, svc := eng.LiveHistograms(); lat != nil {
+		dl, ok1 := lat.EncodeSince(t.lat)
+		ds, ok2 := svc.EncodeSince(t.svc)
+		if !ok1 || !ok2 {
+			dl, ds, p.Reset = lat.Encode(), svc.Encode(), true
+		}
+		if dl.Count > 0 || p.Reset {
+			p.Latency = &dl
+		}
+		if ds.Count > 0 || p.Reset {
+			p.Service = &ds
+		}
+		t.lat, t.svc = lat, svc
+	}
+	if len(v.Intervals) > t.intervals {
+		p.Intervals = v.Intervals[t.intervals:]
+		t.intervals = len(v.Intervals)
+	}
+	return p
 }
 
 // ListenOptions configure a TCP agent.
@@ -201,6 +274,11 @@ type ListenOptions struct {
 	Addr string
 	// Public allows a non-loopback listen address. Off by default.
 	Public bool
+	// Cert is the agent's TLS certificate. Every session is TLS 1.3 unless
+	// Insecure is set; ListenAndServe refuses to start with neither.
+	Cert *tls.Certificate
+	// Insecure serves plaintext TCP: the token travels in clear text.
+	Insecure bool
 	AgentOptions
 	// Ready, if set, receives the bound address once listening.
 	Ready func(net.Addr)
@@ -234,6 +312,12 @@ func ListenAndServe(ctx context.Context, opts ListenOptions) error {
 	if !loop && !opts.Public {
 		return ErrPublicListen
 	}
+	if opts.Cert == nil && !opts.Insecure {
+		return errors.New("a TCP agent needs a TLS certificate (or explicitly --insecure)")
+	}
+	if opts.HandshakeTimeout <= 0 {
+		opts.HandshakeTimeout = 10 * time.Second
+	}
 	ln, err := net.Listen("tcp", opts.Addr)
 	if err != nil {
 		return err
@@ -254,8 +338,19 @@ func ListenAndServe(ctx context.Context, opts ListenOptions) error {
 		// One session at a time: a load generator should not run two tests.
 		sctx, cancel := context.WithCancel(ctx)
 		go func() { <-sctx.Done(); nc.Close() }()
-		if err := Serve(sctx, nc, opts.AgentOptions); err != nil {
-			slog.Warn("agent session ended", "err", err)
+		var rw io.ReadWriter = nc
+		if opts.Cert != nil && !opts.Insecure {
+			tc := tls.Server(nc, serverTLS(*opts.Cert))
+			_ = nc.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
+			if err := tc.HandshakeContext(sctx); err != nil {
+				opts.logger().Warn("agent: TLS handshake failed (a controller without TLS needs this agent to run with --insecure)", "err", err)
+				cancel()
+				continue
+			}
+			rw = tc
+		}
+		if err := Serve(sctx, rw, opts.AgentOptions); err != nil {
+			opts.logger().Warn("agent session ended", "err", err)
 		}
 		cancel()
 	}

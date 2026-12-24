@@ -59,10 +59,12 @@ type Engine struct {
 	workers      []*sender      // one per worker goroutine, created in Start
 	senders      []*senderState // their published state, read by the collector
 	tlsConfig    *tls.Config    // tests only: trust a local TLS server
+	dialRate     int            // new connections per second; 0 = DefaultDialRate, < 0 = unlimited
 	sched        rateSchedule   // constant-rate only
 
 	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
 	activeWorkers atomic.Int64
+	drainCut      atomic.Bool // the drain grace ran out and in-flight requests were aborted
 
 	// Owned by the collector goroutine, then by finish once it has exited.
 	nextWindow    int64   // first window not yet published
@@ -71,6 +73,11 @@ type Engine struct {
 
 	done chan struct{}
 }
+
+// SetDialRate limits how many new connections per second the run may open
+// (0: TestConfig.MaxDialsPerSec, else DefaultDialRate; negative: no limit).
+// It overrides the config. Call it before Start.
+func (e *Engine) SetDialRate(perSec int) { e.dialRate = perSec }
 
 // NewEngine prepares a run; nothing happens until Start.
 func NewEngine(id string, cfg models.TestConfig, limits models.Limits) *Engine {
@@ -118,19 +125,27 @@ func (e *Engine) Start(parent context.Context) error {
 	e.status = models.StatusStarting
 	cfg := normalizeConfig(e.config, e.limits)
 	e.config = cfg
+	// Under the lock: Stop may run while the run is still starting and must
+	// see the cancel func (it cancels the context; the run then ends at once).
+	e.ctx, e.cancel = context.WithCancel(parent)
 	e.mu.Unlock()
 
 	if err := ValidateConfig(cfg, e.limits); err != nil {
+		e.cancel()
 		return e.fail(err)
 	}
 	p, err := newPlan(cfg)
 	if err != nil {
+		e.cancel()
 		return e.fail(err)
 	}
 	conc := concurrency(cfg)
 	e.plan = p
-	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig)
-	e.ctx, e.cancel = context.WithCancel(parent)
+	dials := e.dialRate
+	if dials == 0 {
+		dials = cfg.MaxDialsPerSec
+	}
+	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
 
 	now := clock.Now()
 	e.runStart = now
@@ -152,7 +167,9 @@ func (e *Engine) Start(parent context.Context) error {
 
 	e.mu.Lock()
 	e.startedAt = &now
-	e.status = models.StatusRunning
+	if e.status == models.StatusStarting { // not if Stop already ran
+		e.status = models.StatusRunning
+	}
 	e.mu.Unlock()
 
 	// Remember when the context ended, so a cancelled run reports the
@@ -208,8 +225,13 @@ func (e *Engine) Stop() {
 // request timeout, so in practice every request finishes or times out (and is
 // counted as a timeout) instead of being silently cut off.
 func (e *Engine) drainGrace() time.Duration {
-	return time.Duration(e.config.TimeoutSeconds)*time.Second + time.Second
+	return time.Duration(e.config.TimeoutSeconds)*time.Second + drainSlack
 }
+
+// drainSlack is how much longer than the request timeout the drain waits.
+// A request can only outlive it when timers fire very late (a starved
+// machine); tests shorten it to make that happen on purpose.
+var drainSlack = time.Second
 
 func (e *Engine) run() {
 	go e.collect()
@@ -231,6 +253,7 @@ func (e *Engine) run() {
 		<-workersDone
 	case <-drain.C:
 		slog.Warn("aborting requests still in flight after the drain grace period", "id", e.id)
+		e.drainCut.Store(true) // before cancel: senders read it once their request is aborted
 		e.cancel()
 		<-workersDone
 	}

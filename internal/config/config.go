@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -86,7 +87,7 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 	fs.StringVar(&c.StorePath, "store-path", c.StorePath, "history store path (env STORE_PATH)")
 	fs.IntVar(&c.MaxHistory, "max-history", c.MaxHistory, "max history runs (env MAX_HISTORY)")
 	if err := fs.Parse(args); err != nil {
-		return c, err
+		return c, flagx.Explain(err, fs)
 	}
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))

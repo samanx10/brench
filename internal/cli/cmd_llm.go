@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/llm"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
@@ -65,12 +66,12 @@ func parseConcurrency(s string) ([]int, error) {
 		}
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 {
-			return nil, fmt.Errorf("bad concurrency %q (want a list like 1,4,16)", p)
+			return nil, fmt.Errorf("invalid -c value %q: want positive whole numbers separated by commas, for example -c 1,4,16", p)
 		}
 		out = append(out, n)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("empty concurrency list")
+		return nil, errors.New("-c is empty: give the concurrency levels to sweep, for example -c 1,4,16")
 	}
 	return out, nil
 }
@@ -115,7 +116,7 @@ func (a *App) llm(args []string) int {
 	fs.BoolVar(&help, "help", false, "")
 	fs.BoolVar(&help, "h", false, "")
 	if err := fs.Parse(args); err != nil {
-		fmt.Fprintf(a.stderr, "brench llm: %v\nRun 'brench help llm' for usage.\n", err)
+		fmt.Fprintf(a.stderr, "brench llm: %v\nRun 'brench help llm' for usage.\n", flagx.Explain(err, fs))
 		return ExitUsage
 	}
 	if help {
@@ -135,7 +136,7 @@ func (a *App) llm(args []string) int {
 	if promptFile != "" {
 		b, err := os.ReadFile(promptFile)
 		if err != nil {
-			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", readErr(promptFile, "--prompt-file", err))
 			return ExitUsage
 		}
 		cfg.Prompt = string(b)
@@ -145,7 +146,7 @@ func (a *App) llm(args []string) int {
 	if keyEnv != "" {
 		opt.APIKey = a.getenv(keyEnv)
 		if opt.APIKey == "" {
-			fmt.Fprintf(a.stderr, "brench llm: environment variable %s is empty or not set\n", keyEnv)
+			fmt.Fprintf(a.stderr, "brench llm: --api-key-env %s: that environment variable is empty or not set; export it first (export %s=...), or drop --api-key-env for a server without auth\n", keyEnv, keyEnv)
 			return ExitUsage
 		}
 	}
@@ -208,13 +209,13 @@ func (a *App) llm(args []string) int {
 			enc.SetIndent("", "  ")
 			return enc.Encode(run)
 		}); err != nil {
-			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr("--json", jsonOut, err))
 			return ExitRunFailed
 		}
 	}
 	if mdOut != "" {
 		if err := a.writeOutput(mdOut, func(w io.Writer) error { llm.WriteMarkdown(w, run); return nil }); err != nil {
-			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr("--md", mdOut, err))
 			return ExitRunFailed
 		}
 	}

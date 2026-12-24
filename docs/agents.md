@@ -102,7 +102,7 @@ printf '%s\n' \
 
 `compare_targets`, `benchmark_llm` and `check_regression` are backed by the same code as `brench vs`, `brench llm` and `brench gate`. Comparisons are saved to `compares.json` and LLM runs to `llm-runs.json` next to the run history, where `brench serve` finds them. `check_regression` compares runs that already exist (history ids or report paths); it does not start new runs.
 
-`run_benchmark` takes the same fields as a brench JSON config (`url`, `method`, `headers`, `body`, `durationSeconds`, `warmupSeconds`, `workers`, `requestsPerSecond`, `maxInFlight`, `rampUpSeconds`, `timeoutSeconds`, `executor`, `assertions`, `scenario`), plus `allowPrivate`, `includeHistogram`, `includeIntervals` and `save`. Unknown fields are rejected so typos do not silently fall back to defaults. If the client sends a `progressToken`, the server sends `notifications/progress` once a second; `notifications/cancelled` stops the run and returns the numbers for the part that ran.
+`run_benchmark` takes the same fields as a brench JSON config (`url`, `method`, `headers`, `body`, `durationSeconds`, `warmupSeconds`, `workers`, `requestsPerSecond`, `maxInFlight`, `maxDialsPerSec`, `rampUpSeconds`, `timeoutSeconds`, `executor`, `assertions`, `scenario`), plus `allowPrivate`, `includeHistogram`, `includeIntervals` and `save`. Unknown fields are rejected so typos do not silently fall back to defaults. If the client sends a `progressToken`, the server sends `notifications/progress` once a second; `notifications/cancelled` stops the run and returns the numbers for the part that ran.
 
 Headers such as `Authorization` and request bodies are used for the run but never stored, written to the report or returned. Query strings are shown as `?…` in summaries.
 

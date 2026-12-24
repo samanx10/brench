@@ -147,3 +147,14 @@
   .docs-menu, .docs-side, .toc, .pager { display: none !important; }
   .docs { display: block; }
 }
+
+/* ---------- generated pages (scripts/sitegen) ---------- */
+.doc-head .eyebrow { margin: 0 0 var(--s-2); }
+.docs-side ul + .label, .docs-menu ul + .label { margin-top: var(--s-5); }
+.docs-menu .label { padding: var(--s-2) var(--s-3) 0; }
+.doc img { height: auto; border: var(--hair); border-radius: var(--r-3); }
+.doc td img { display: block; }
+.doc blockquote { margin: 0 0 var(--s-5); padding-left: var(--s-4); border-left: 3px solid var(--line-strong); color: var(--ink-muted); }
+.doc hr { margin: var(--s-8) 0; border: 0; border-top: var(--hair); }
+.doc-source { margin-top: var(--s-8); font-size: var(--t-13); color: var(--ink-muted); }
+.docs-side nav, .toc { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

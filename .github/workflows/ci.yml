@@ -92,6 +92,27 @@ jobs:
       - name: install scripts
         run: shellcheck scripts/install.sh
 
+  site:
+    name: docs site is generated
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: regenerate site/docs
+        run: go run ./scripts/sitegen
+      - name: no diff after regenerating
+        run: |
+          if [ -n "$(git status --porcelain -- site)" ]; then
+            echo "::error::site/docs is stale: run 'go run ./scripts/sitegen' and commit the result"
+            git status --short -- site
+            git diff --stat -- site
+            exit 1
+          fi
+      - name: links and anchors
+        run: go run ./scripts/sitegen -check
+
   lint:
     name: golangci-lint (staticcheck, govet, unused, ...)
     runs-on: ubuntu-latest

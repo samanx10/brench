@@ -136,6 +136,9 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	if maxIF := maxInFlightLimit(limits); c.MaxInFlight < 0 || c.MaxInFlight > maxIF {
 		return fmt.Errorf("maxInFlight is %d but must be between 0 and %d (--max-in-flight, maxInFlight in a config file; 0 = workers, or 1000)", c.MaxInFlight, maxIF)
 	}
+	if c.MaxDialsPerSec < -1 {
+		return fmt.Errorf("maxDialsPerSec is %d: use 0 for the default pacing, -1 for no limit or a positive number of new connections per second (--max-dials-per-sec, maxDialsPerSec in a config file)", c.MaxDialsPerSec)
+	}
 	if c.WarmupSeconds < 0 || c.WarmupSeconds > limits.MaxDurationSeconds {
 		return fmt.Errorf("warmup is %ds but must be between 0 and %d seconds (--warmup, warmupSeconds in a config file); MAX_DURATION_SECONDS raises the cap", c.WarmupSeconds, limits.MaxDurationSeconds)
 	}

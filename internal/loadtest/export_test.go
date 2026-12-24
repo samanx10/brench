@@ -56,3 +56,35 @@ func TestMergePartialsIsExact(t *testing.T) {
 		t.Fatalf("counts: total %d, 200s %d, throughput %v", fr.Metrics.TotalRequests, fr.StatusCodes[200], fr.Throughput)
 	}
 }
+
+func TestEncodeSinceAddsUpToTheWhole(t *testing.T) {
+	var prev, cur Histogram
+	for i := 1; i <= 500; i++ {
+		d := time.Duration(i*37%1000) * time.Microsecond * 13
+		cur.Record(d)
+		if i <= 200 {
+			prev.Record(d)
+		}
+	}
+	e, ok := cur.EncodeSince(&prev)
+	if !ok || e.Count != 300 {
+		t.Fatalf("ok %v count %d", ok, e.Count)
+	}
+	inc, err := DecodeHistogram(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum Histogram
+	sum.Merge(&prev)
+	sum.Merge(inc)
+	if sum.Stats() != cur.Stats() {
+		t.Fatalf("prev+increment %+v, want %+v", sum.Stats(), cur.Stats())
+	}
+	// Not a superset: ok is false.
+	if _, ok := prev.EncodeSince(&cur); ok {
+		t.Fatal("a smaller histogram must not encode as an increment")
+	}
+	if e, ok := cur.EncodeSince(nil); !ok || e.Count != 500 {
+		t.Fatal("nil prev must encode everything")
+	}
+}

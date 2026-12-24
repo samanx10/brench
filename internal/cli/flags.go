@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -44,6 +45,7 @@ type runOptions struct {
 	warmup      seconds
 	ramp        seconds
 	maxInFlight int
+	maxDials    int // --max-dials-per-sec; see dialRate
 	executor    string
 	configPath  string
 	name        string
@@ -71,6 +73,9 @@ type seconds struct {
 }
 
 func (s *seconds) String() string { return strconv.Itoa(s.n) + "s" }
+
+// Kind says what the flag takes, for flagx's error messages.
+func (s *seconds) Kind() string { return "a duration, for example 10s, 2m or 90 (seconds)" }
 
 func (s *seconds) Set(v string) error {
 	n, rounded, err := parseSeconds(v)
@@ -105,6 +110,9 @@ type headerList []string
 
 func (h *headerList) String() string { return strings.Join(*h, ", ") }
 
+// Kind says what the flag takes, for flagx's error messages.
+func (h *headerList) Kind() string { return `a header, for example -H "Authorization: Bearer $TOKEN"` }
+
 func (h *headerList) Set(v string) error {
 	name, _, ok := strings.Cut(v, ":")
 	if !ok || strings.TrimSpace(name) == "" {
@@ -119,7 +127,9 @@ var errHelp = flag.ErrHelp
 
 // parseRunArgs parses `brench run` arguments. Flags and the URL may come in any
 // order ("brench https://x -c 5" and "brench -c 5 https://x" both work).
-func parseRunArgs(args []string) (runOptions, error) {
+// extra names flags the calling command parses itself (vs, gate, --agents),
+// so an unknown flag can be matched against them too.
+func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 	o := runOptions{set: map[string]bool{}}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -170,6 +180,7 @@ func parseRunArgs(args []string) (runOptions, error) {
 	valVar(&o.warmup, "warmup")
 	valVar(&o.ramp, "ramp", "ramp-up")
 	intVar(&o.maxInFlight, "max-in-flight")
+	intVar(&o.maxDials, "max-dials-per-sec")
 	strVar(&o.executor, "executor")
 	strVar(&o.configPath, "config", "f")
 	strVar(&o.name, "name")
@@ -190,7 +201,7 @@ func parseRunArgs(args []string) (runOptions, error) {
 			if errors.Is(err, flag.ErrHelp) {
 				return o, errHelp
 			}
-			return o, usageError{err}
+			return o, usageError{flagx.Explain(err, fs, append(extra, distFlagNames...)...)}
 		}
 		rest := fs.Args()
 		consumed := len(args) - len(rest)
@@ -217,6 +228,20 @@ func parseRunArgs(args []string) (runOptions, error) {
 		return o, usagef("expected one URL, got %d arguments: %s", len(positional), strings.Join(positional, " "))
 	}
 	return o, nil
+}
+
+// dialRate is the engine's connection pacing for --max-dials-per-sec: not
+// given = the engine default, 0 = no limit, N = N new connections per second.
+func (o runOptions) dialRate() (int, error) {
+	switch {
+	case !o.set["max-dials-per-sec"]:
+		return 0, nil
+	case o.maxDials < 0:
+		return 0, usagef("--max-dials-per-sec must be 0 (no limit) or a positive number of new connections per second, got %d", o.maxDials)
+	case o.maxDials == 0:
+		return -1, nil
+	}
+	return o.maxDials, nil
 }
 
 // testConfig merges the config file (if any), flags and defaults into the
@@ -294,6 +319,13 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	}
 	if o.set["executor"] {
 		cfg.Executor = o.executor
+	}
+	if o.set["max-dials-per-sec"] {
+		d, err := o.dialRate()
+		if err != nil {
+			return cfg, models.Limits{}, nil, err
+		}
+		cfg.MaxDialsPerSec = d
 	}
 	if o.set["name"] {
 		cfg.Name = o.name

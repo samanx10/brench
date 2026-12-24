@@ -39,6 +39,7 @@ type Config struct {
 // StreamTiming is the server-side ground truth of one stream.
 type StreamTiming struct {
 	Arrived time.Time       // handler entered (request fully received)
+	Queued  time.Duration   // Arrived to a generation slot (0 without Slots)
 	TTFT    time.Duration   // Arrived to the first content token written
 	Gaps    []time.Duration // between consecutive content tokens
 	Gen     time.Duration   // first content token to [DONE] written
@@ -73,6 +74,7 @@ func Handler(cfg Config) http.Handler {
 			http.Error(w, `{"error":{"message":"injected failure"}}`, http.StatusInternalServerError)
 			return
 		}
+		var queued time.Duration
 		if slots != nil {
 			// Like a GPU with a fixed batch size: requests beyond the slots
 			// queue, which shows up as TTFT, and throughput stops scaling.
@@ -82,6 +84,7 @@ func Handler(cfg Config) http.Handler {
 			case <-r.Context().Done():
 				return
 			}
+			queued = time.Since(arrived)
 		}
 		n := cfg.Tokens
 		if req.MaxTokens > 0 && req.MaxTokens < n {
@@ -149,7 +152,7 @@ func Handler(cfg Config) http.Handler {
 		}
 		send("data: [DONE]\n\n")
 		if cfg.Observe != nil && len(written) > 0 {
-			st := StreamTiming{Arrived: arrived, TTFT: written[0].Sub(arrived), Gen: time.Since(written[0]), Tokens: len(written)}
+			st := StreamTiming{Arrived: arrived, Queued: queued, TTFT: written[0].Sub(arrived), Gen: time.Since(written[0]), Tokens: len(written)}
 			for i := 1; i < len(written); i++ {
 				st.Gaps = append(st.Gaps, written[i].Sub(written[i-1]))
 			}

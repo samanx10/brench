@@ -202,6 +202,8 @@ Running `brench` with no arguments prints help. Flags and the URL can come in an
 | `--allow-private` | | Allow loopback, private and link-local targets. See [Safety model](#safety-model). |
 | `--agents LIST` | | Run the load from brench agents: `ssh://[user@]host[:port]` or `host:port`, comma-separated. See [Distributed load](#distributed-load-brench-agent). |
 | `--agent-token T` | | Token for `host:port` agents (or `BRENCH_AGENT_TOKEN`). |
+| `--agent-fingerprint FP` | | Pin TCP agents' TLS certificates (`sha256:...`, printed by `brench agent`); or `host:port#sha256:...` in `--agents`. |
+| `--agent-insecure` | | Plaintext TCP to agents started with `--insecure` (warns). |
 | `--agent-cmd CMD` | `brench agent --stdio` | Remote command for `ssh://` agents. |
 
 Use `-` as the path for `--json`, `--junit` or `--md` to write it to stdout; the human report then goes to stderr so the two never mix. Older flag names from api-benchmark still work: `--workers` (`-c`), `--rps` (`-r`), `--url`.
@@ -373,7 +375,7 @@ CI machines are noisy. A single run against a tight threshold will flake; leave 
 
 ### brench gate and the GitHub Action
 
-`brench gate` fails a pull request only on a regression that is statistically significant **and** bigger than `--max-regression`. The recommended mode is **interleaved**: start the base build and the PR build side by side and pass `--baseline-target`; brench measures them in alternating rounds (like `brench vs`), so drift on a shared CI runner hits both sides and cancels, and tests the paired per-round ratios with an exact Wilcoxon signed-rank test (default 6 rounds, threshold 10%). The fallback is **sequential**: compare against runs saved earlier with a Mann–Whitney U test; it cannot tell runner drift from a code change, so it warns and its default threshold is 25%. Error rate uses `--max-error-increase` in percentage points (default 1). When nothing regressed but p50 scatters more than `--max-noise` (default 20%), the result is "too noisy to judge" (exit 0 with a warning, 1 with `--fail-on-noise`).
+`brench gate` fails a pull request only on a regression that is statistically significant **and** bigger than `--max-regression`. The recommended mode is **interleaved**: start the base build and the PR build side by side and pass `--baseline-target`; brench measures them in alternating rounds (like `brench vs`), so drift on a shared CI runner hits both sides and cancels, and tests the paired per-round ratios with an exact Wilcoxon signed-rank test (default 8 rounds, threshold 10%). Only p50, throughput and error rate can fail the gate by default (`--metrics` adds p95/p99), and their p-values are Holm-adjusted together so an unchanged build fails at most alpha (5%) of the time. The fallback is **sequential**: compare against runs saved earlier with a Mann–Whitney U test; it cannot tell runner drift from a code change, so it warns and its default threshold is 25%. Error rate uses `--max-error-increase` in percentage points (default 1). When nothing regressed but p50 scatters more than `--max-noise` (default 20%), the result is "too noisy to judge" (exit 0 with a warning, 1 with `--fail-on-noise`).
 
 ```bash
 # interleaved: base build on :8080, PR build on :8081
@@ -425,7 +427,7 @@ brench run https://api.example.com/health --rate 6000 -d 60s \
   --agents ssh://ubuntu@load1,ssh://ubuntu@load2,ssh://ubuntu@load3
 ```
 
-`ssh://` agents run `brench agent --stdio` over ssh (no open ports, no token). TCP agents use `brench agent --listen 127.0.0.1:7070 --token T` and `--agent-token T` on the controller; a non-loopback listen address needs `--listen-public` and is not encrypted. Each agent enforces its own safety limits. A run where some agents did not report is labelled partial and exits 3. Details: [docs/distributed.md](docs/distributed.md).
+`ssh://` agents run `brench agent --stdio` over ssh (no open ports, no token). TCP agents use `brench agent --listen 127.0.0.1:7070 --token T`, which speaks TLS 1.3 and prints its certificate fingerprint; the controller pins it with `--agents 127.0.0.1:7070#sha256:...` and sends `--agent-token T` only inside the verified session. A non-loopback listen address needs `--listen-public`; plaintext needs `--insecure` and `--agent-insecure`. The live dashboard and `--share-dir` work as for a single run. Each agent enforces its own safety limits. A run where some agents did not report is labelled partial and exits 3. Details: [docs/distributed.md](docs/distributed.md).
 
 ## Web UI and HTTP API
 

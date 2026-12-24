@@ -1,6 +1,7 @@
 package loadtest
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -11,6 +12,29 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	"golang.org/x/time/rate"
+)
+
+// DefaultDialRate and DefaultDialBurst pace new connections.
+//
+// When the target or the generator stalls, a constant-rate run's queued
+// slots all need a connection at once and the pool grows by hundreds of
+// dials in a few milliseconds (a closed run with many workers does the same
+// at start). Each dial completes in the kernel and waits in the target's
+// accept queue until the server calls accept. On Windows a Go listener's
+// queue holds 200 connections and the kernel refuses the rest with a reset
+// (measured: 300 simultaneous dials to a listener that is not accepting give
+// 200 connected and 100 "connection refused"; Linux and macOS drop the SYN
+// and the client retries a second later). The storm is made by the load
+// generator, not by the users it models, so brench paces it: a burst of 50
+// new connections, then 500 per second. That keeps the queue under 200 for
+// an accept stall of up to 0.3 s and still opens 1000 connections in under
+// 2 s. Keep-alive reuse means a steady run dials rarely, so this only shapes
+// ramp-up and recovery. The wait happens inside the request, so it counts in
+// latency and service time, never hidden; --max-dials-per-sec changes it.
+const (
+	DefaultDialRate  = 500
+	DefaultDialBurst = 50
 )
 
 // newHTTPClient builds the client every sender shares.
@@ -18,7 +42,8 @@ import (
 // conns is the expected peak concurrency; the idle pool is sized to it so
 // keep-alive connections are reused instead of re-dialled. Compression is off:
 // a load tool should measure the bytes the server sends, not Go's gzip.
-func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCfg *tls.Config) *http.Client {
+// dialRate paces new connections (see DefaultDialRate; < 0 = unlimited).
+func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCfg *tls.Config, dialRate int) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if !limits.AllowPrivate {
 		// Check the address actually being connected to. Control runs after
@@ -42,9 +67,22 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 		tlsCfg = &tls.Config{}
 	}
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
+	dial := dialer.DialContext
+	if dialRate == 0 {
+		dialRate = DefaultDialRate
+	}
+	if dialRate > 0 {
+		lim := rate.NewLimiter(rate.Limit(dialRate), min(DefaultDialBurst, dialRate))
+		dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if err := lim.Wait(ctx); err != nil {
+				return nil, err
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+	}
 	transport := &http.Transport{
 		Proxy:                 nil, // never route a benchmark through an ambient proxy
-		DialContext:           dialer.DialContext,
+		DialContext:           dial,
 		MaxIdleConns:          conns + 100,
 		MaxIdleConnsPerHost:   conns,
 		IdleConnTimeout:       90 * time.Second,

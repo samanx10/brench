@@ -1,0 +1,116 @@
+goos: linux
+goarch: amd64
+pkg: github.com/samanx10/brench/internal/loadtest
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkRequestTiming-8             	 1538851	       962.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1427055	       961.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1393346	       863.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1000000	      1088 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1521920	       983.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1256924	       914.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1245302	      1092 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1000000	      1254 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1307068	      1145 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8             	 1258687	      1144 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	18560894	        77.50 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	15870356	        73.54 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	16039303	        86.06 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	16067872	        79.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	14127820	        74.23 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	15347026	        81.62 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	14958068	        70.34 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	17750631	        71.88 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	17190903	        76.81 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecord-8                    	15311182	        67.87 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	58583028	        19.11 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	100000000	        20.67 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	65132781	        23.10 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	65054832	        17.70 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	64420539	        26.67 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	63346851	        19.74 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	61215272	        27.26 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	100000000	        19.04 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	100000000	        27.25 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecord-8           	74791048	        17.40 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	187942947	         5.491 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	235141752	         4.793 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	267276164	         5.665 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	216704257	         5.165 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	251610450	         5.263 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	161626818	         6.523 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	227556157	         5.326 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	269081205	         4.895 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	260971665	         5.163 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramRecordParallel-8   	248674651	         4.872 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 4434644	       257.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 9509746	       199.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 6901857	       194.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 6173468	       245.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 5130782	       215.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 4859138	       237.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 8393982	       136.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 4215934	       286.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 8680554	       165.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRecorderRecord-8            	 4674126	       272.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	159172432	         7.614 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	160005327	         7.589 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	155257086	         7.780 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	244449288	         4.167 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	283568751	         4.903 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	201974865	         7.189 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	156490261	         7.057 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	153811618	         7.725 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	304257452	         6.725 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAt-8                	147231584	         7.502 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	73829824	        17.50 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        12.42 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        13.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        16.40 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        19.41 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        10.18 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        11.44 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        14.07 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	69509049	        19.93 ns/op	       0 B/op	       0 allocs/op
+BenchmarkScheduleAtRamp-8            	100000000	        17.36 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   46108	     23780 ns/op	       2 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   61513	     17968 ns/op	       1 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   49647	     21765 ns/op	       2 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   41263	     31677 ns/op	       2 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   35994	     31820 ns/op	       2 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   71272	     20692 ns/op	       1 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   61310	     18959 ns/op	       1 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   57865	     19535 ns/op	       1 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   48498	     25472 ns/op	       2 B/op	       0 allocs/op
+BenchmarkHistogramMerge-8            	   66548	     19233 ns/op	       1 B/op	       0 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   13773	     90249 ns/op	  114912 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   10000	    101841 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   12794	     93732 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   10000	    102979 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   13732	     89674 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   12318	     99313 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   12042	     98928 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   12738	     94710 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   13334	     97913 ns/op	  114913 B/op	      23 allocs/op
+BenchmarkHistogramEncodeDecode-8     	   10000	    101453 ns/op	  114912 B/op	      23 allocs/op
+BenchmarkHistogramStats-8            	   36228	     30215 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   30657	     41928 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   31441	     43075 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   35612	     37118 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   50305	     28869 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   53437	     28998 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   64651	     36779 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   34521	     33392 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   38408	     28843 ns/op	      48 B/op	       1 allocs/op
+BenchmarkHistogramStats-8            	   28708	     41704 ns/op	      48 B/op	       1 allocs/op
+BenchmarkEngineLoopback-8            	       1	1027753171 ns/op	     21378 req/s	145264792 B/op	 1620019 allocs/op
+BenchmarkEngineLoopback-8            	       1	1031767970 ns/op	     20539 req/s	139124120 B/op	 1555469 allocs/op
+BenchmarkEngineLoopback-8            	       1	1048091082 ns/op	     18515 req/s	125701616 B/op	 1402972 allocs/op
+BenchmarkEngineLoopback-8            	       1	1037065076 ns/op	     18109 req/s	122384296 B/op	 1362234 allocs/op
+BenchmarkEngineLoopback-8            	       1	1018148448 ns/op	     11141 req/s	77008696 B/op	  839471 allocs/op
+BenchmarkEngineLoopback-8            	       1	1024289910 ns/op	     19574 req/s	132127840 B/op	 1481323 allocs/op
+BenchmarkEngineLoopback-8            	       1	1031221841 ns/op	     19085 req/s	129018792 B/op	 1440087 allocs/op
+BenchmarkEngineLoopback-8            	       1	1028801816 ns/op	     21564 req/s	145976976 B/op	 1625985 allocs/op
+BenchmarkEngineLoopback-8            	       1	1031523922 ns/op	     21823 req/s	147655816 B/op	 1652659 allocs/op
+BenchmarkEngineLoopback-8            	       1	1019363092 ns/op	     19083 req/s	128948600 B/op	 1445339 allocs/op
+PASS
+ok  	github.com/samanx10/brench/internal/loadtest	170.336s

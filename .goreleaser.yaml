@@ -35,10 +35,17 @@ archives:
         formats: [zip]
     # brench_0.2.0_linux_amd64.tar.gz; scripts/install.sh and install.ps1 rely on this name.
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Fixed modes and times: a checkout on Windows or with odd umasks must not
+    # ship world-writable docs, and archives stay reproducible.
     files:
-      - LICENSE
-      - README.md
-      - CHANGELOG.md
+      - src: LICENSE
+        info: &docinfo
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *docinfo
+      - src: CHANGELOG.md
+        info: *docinfo
 
 checksum:
   name_template: checksums.txt
@@ -122,7 +129,10 @@ homebrew_casks:
       email: samanx10@users.noreply.github.com
     commit_msg_template: "brew: brench {{ .Tag }}"
     skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
-    # The binaries are not notarized; without this Gatekeeper blocks the first run.
+    # The binaries are not notarized; without this Gatekeeper blocks the first
+    # run. install_steps is Homebrew's declarative steps DSL (goreleaser >= 2.19
+    # renders it as `postflight_steps do`, with {{ .StagedPath }} becoming
+    # Homebrew's {{staged_path}} placeholder); not arbitrary Ruby.
     hooks:
       post:
         install_steps: |

@@ -18,8 +18,10 @@ import (
 	"github.com/samanx10/brench/internal/models"
 )
 
-// ProtocolVersion is bumped on any incompatible message change.
-const ProtocolVersion = 1
+// ProtocolVersion is bumped on any incompatible message change. Version 2
+// added live histograms to progress messages and TLS for TCP agents; a peer
+// speaking another version is refused with a VersionError.
+const ProtocolVersion = 2
 
 // Message types.
 const (
@@ -55,7 +57,10 @@ type Message struct {
 	Partial *loadtest.Partial `json:"partial,omitempty"`
 }
 
-// Progress is the small live view an agent streams about once a second.
+// Progress is the live view an agent streams about once a second. The
+// counters are cumulative; Latency, Service and Intervals are increments
+// since the previous progress message, so a message stays small (a few KB)
+// however long the run is.
 type Progress struct {
 	Phase    string  `json:"phase,omitempty"`
 	Elapsed  float64 `json:"elapsed"`
@@ -63,20 +68,64 @@ type Progress struct {
 	Failed   int64   `json:"failed"`
 	RPS      float64 `json:"rps"`
 	InFlight int64   `json:"inFlight"`
+	// Backlog is constant-rate slots due but not yet sent; TargetRPS is this
+	// agent's share of the rate (both 0 for closed-loop runs).
+	Backlog     int64            `json:"backlog,omitempty"`
+	TargetRPS   float64          `json:"targetRps,omitempty"`
+	Errors      map[string]int64 `json:"errors,omitempty"`
+	StatusCodes map[int]int64    `json:"statusCodes,omitempty"`
+	// Latency (from the intended send) and Service (from the actual send)
+	// hold what the agent's histograms gained since the previous message.
+	// Reset means they are the full histograms: replace, do not add.
+	Latency *loadtest.EncodedHistogram `json:"latency,omitempty"`
+	Service *loadtest.EncodedHistogram `json:"service,omitempty"`
+	Reset   bool                       `json:"reset,omitempty"`
+	// Intervals are the per-second windows published since the previous message.
+	Intervals []models.IntervalStat `json:"intervals,omitempty"`
 }
 
-// maxLine caps one protocol line (results carry histograms and samples).
-const maxLine = 64 << 20
+// Line caps. Before authentication an agent reads at most maxLinePreAuth
+// bytes per line, so an unauthenticated peer cannot make it buffer much.
+// Controller -> agent messages (a run config with headers and body) are
+// capped at maxLineControl; agent -> controller results carry histograms and
+// samples and are capped at maxLine.
+const (
+	maxLine        = 64 << 20
+	maxLineControl = 16 << 20
+	maxLinePreAuth = 64 << 10
+)
+
+// VersionError is a peer speaking another protocol version.
+type VersionError struct {
+	Got, Want int
+	Peer      string // peer's brench version, when known (hello)
+}
+
+func (e *VersionError) Error() string {
+	peer := ""
+	if e.Peer != "" {
+		peer = " (brench " + e.Peer + ")"
+	}
+	return fmt.Sprintf("protocol mismatch: peer speaks agent protocol v%d%s, this brench speaks v%d: install the same brench version on the controller and every agent", e.Got, peer, e.Want)
+}
 
 // conn wraps a stream with a line reader and a locked writer.
 type conn struct {
-	r  *bufio.Reader
-	w  io.Writer
-	mu sync.Mutex
+	r   *bufio.Reader
+	w   io.Writer
+	mu  sync.Mutex
+	max int // line cap for recv (maxLine when 0)
 }
 
 func newConn(rw io.ReadWriter) *conn {
 	return &conn{r: bufio.NewReaderSize(rw, 64<<10), w: rw}
+}
+
+func (c *conn) limit() int {
+	if c.max > 0 {
+		return c.max
+	}
+	return maxLine
 }
 
 func (c *conn) send(m Message) error {
@@ -100,19 +149,28 @@ func (c *conn) recv() (Message, error) {
 			return Message{}, err
 		}
 		line = append(line, chunk...)
-		if len(line) > maxLine {
-			return Message{}, fmt.Errorf("protocol: line longer than %d bytes", maxLine)
+		if len(line) > c.limit() {
+			return Message{}, fmt.Errorf("protocol: message longer than %d bytes", c.limit())
 		}
 		if !isPrefix {
 			break
 		}
 	}
+	// Read the version first, so a future message shape that does not parse
+	// as this version's Message still gives a version error.
+	var head struct {
+		V     int    `json:"v"`
+		Agent string `json:"agent"`
+	}
+	if err := json.Unmarshal(line, &head); err != nil {
+		return Message{}, fmt.Errorf("protocol: bad message (is the peer a brench agent of the same version?): %w", err)
+	}
+	if head.V != ProtocolVersion {
+		return Message{}, &VersionError{Got: head.V, Want: ProtocolVersion, Peer: head.Agent}
+	}
 	var m Message
 	if err := json.Unmarshal(line, &m); err != nil {
 		return Message{}, fmt.Errorf("protocol: bad message: %w", err)
-	}
-	if m.V != ProtocolVersion {
-		return Message{}, fmt.Errorf("protocol: version %d, this brench speaks %d", m.V, ProtocolVersion)
 	}
 	return m, nil
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,7 +15,7 @@ import (
 type Screen struct {
 	mu     sync.Mutex
 	w      io.Writer
-	lines  int // lines of the frame on screen now
+	lines  int // terminal rows the frame on screen now takes
 	hidden bool
 }
 
@@ -35,7 +36,7 @@ func (s *Screen) Draw(frame string) {
 	// Clear each line's tail as we go: cheaper than a full clear and no flash.
 	b.WriteString(strings.ReplaceAll(frame, "\n", "\x1b[K\n"))
 	b.WriteString("\x1b[K\x1b[J")
-	s.lines = strings.Count(frame, "\n") + 1
+	s.lines = rows(frame, s.cols())
 	io.WriteString(s.w, b.String())
 }
 
@@ -65,4 +66,29 @@ func (s *Screen) Clear() {
 	if b.Len() > 0 {
 		io.WriteString(s.w, b.String())
 	}
+}
+
+// cols is the terminal width behind the writer, 0 when unknown.
+func (s *Screen) cols() int {
+	if f, ok := s.w.(*os.File); ok {
+		c, _ := Size(f)
+		return c
+	}
+	return 0
+}
+
+// rows is how many terminal rows frame occupies at cols columns. A line wider
+// than the terminal wraps onto more rows (a window narrower than MinWidth, or
+// one shrunk during a run); rewinding by lines alone would then leave copies
+// of the frame in scrollback.
+func rows(frame string, cols int) int {
+	n := 0
+	for _, line := range strings.Split(frame, "\n") {
+		if v := visible(line); cols > 0 && v > cols {
+			n += (v + cols - 1) / cols
+		} else {
+			n++
+		}
+	}
+	return n
 }

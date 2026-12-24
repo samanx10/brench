@@ -44,6 +44,8 @@ func TestLiveChoice(t *testing.T) {
 		{"TERM=dumb: never", true, true, map[string]string{"TERM": "dumb"}, true, false, false, false, false},
 		{"NO_COLOR: off by default", true, true, map[string]string{"NO_COLOR": "1"}, false, false, false, false, false},
 		{"NO_COLOR with --live: monochrome dashboard", true, true, map[string]string{"NO_COLOR": "1"}, true, false, false, false, true},
+		{"60 columns: too narrow, even with --live", true, true, map[string]string{"COLUMNS": "60"}, true, false, false, false, false},
+		{"61 columns: fits", true, true, map[string]string{"COLUMNS": "61"}, true, false, false, false, true},
 	}
 	for _, c := range cases {
 		a, _, _, _ := ttyApp(t, c.stdoutTTY, c.stderrTTY, c.env)

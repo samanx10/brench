@@ -386,3 +386,36 @@ func TestNormalizeMatchesServer(t *testing.T) {
 		t.Fatalf("normalize: %+v %+v", cfg, st)
 	}
 }
+
+// TestMaxDialsPerSecReachesTheConfig: the flag lands in TestConfig, so vs,
+// the interleaved gate and distributed agents get it too (0 = no limit is
+// -1 in the config, where 0 means the default).
+func TestMaxDialsPerSecReachesTheConfig(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"http://example.com/"}, 0},
+		{[]string{"http://example.com/", "--max-dials-per-sec", "0"}, -1},
+		{[]string{"http://example.com/", "--max-dials-per-sec", "200"}, 200},
+	} {
+		o, err := parseRunArgs(c.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, _, err := o.testConfig(func(string) string { return "" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.MaxDialsPerSec != c.want {
+			t.Errorf("%v: maxDialsPerSec %d, want %d", c.args, cfg.MaxDialsPerSec, c.want)
+		}
+	}
+	o, err := parseRunArgs([]string{"http://example.com/", "--max-dials-per-sec", "-3"})
+	if err == nil {
+		_, _, _, err = o.testConfig(func(string) string { return "" })
+	}
+	if err == nil {
+		t.Fatal("negative --max-dials-per-sec accepted")
+	}
+}

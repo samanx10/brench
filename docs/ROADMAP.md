@@ -31,11 +31,8 @@ they exist in the code; until then they live here. Dates are targets, not promis
   Scoop bucket and a run of the workflows on GitHub are checked.
 - **PNG export.** Posters and social cards as PNG without an external
   converter, for sites that do not accept SVG previews.
-- **TLS for TCP agents**, so `brench agent --listen` is safe off loopback
-  without an ssh tunnel.
 - **Per-window histograms from agents**, so per-second percentiles of a
   distributed run are exact instead of the worst agent's value.
-- **`--share-dir` for distributed runs** (`run`, `vs`, `llm` and `report` have it).
 
 ## Later
 

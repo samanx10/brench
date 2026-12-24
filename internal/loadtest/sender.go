@@ -122,19 +122,19 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	resp, err := s.e.client.Do(req)
 	status, errCat := 0, ""
 	if err != nil {
-		if s.ctx.Err() != nil { // run stopped: an aborted request is not a target error
+		if s.ctx.Err() != nil && !s.e.drainCut.Load() { // run stopped: an aborted request is not a target error
 			s.state.busy.Store(false)
 			return
 		}
-		errCat = categorizeError(err)
+		errCat = s.abortedOr(err)
 	} else {
 		status = resp.StatusCode
 		if rerr := s.readBody(resp, st.needsBody()); rerr != nil {
-			if s.ctx.Err() != nil {
+			if s.ctx.Err() != nil && !s.e.drainCut.Load() {
 				s.state.busy.Store(false)
 				return
 			}
-			errCat = categorizeError(rerr)
+			errCat = s.abortedOr(rerr)
 		}
 	}
 	end := clock.Now()
@@ -147,6 +147,18 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 		s.tr.result(end, &s.rec.phases)
 		s.finish(i, intended, start, end, status, errCat)
 	}
+}
+
+// errCutOff is the error category of a request still in flight when the
+// drain grace after the measured window ran out. It was sent (late: its slot
+// was backlogged) and did not finish, so it is a failure, not a vanished slot.
+const errCutOff = "cut off at end of run"
+
+func (s *sender) abortedOr(err error) string {
+	if s.ctx.Err() != nil && s.e.drainCut.Load() {
+		return errCutOff
+	}
+	return categorizeError(err)
 }
 
 func (s *sender) finish(step int, intended, start, end time.Time, status int, errCat string) {

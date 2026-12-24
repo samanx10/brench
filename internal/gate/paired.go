@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+	"strings"
 
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/stats"
@@ -73,33 +74,30 @@ func EvaluatePaired(base, cur []models.FinalResult, o Options) Report {
 		rep.Target = cur[0].Test.Config.URL
 		rep.BaselineTarget = base[0].Test.Config.URL
 	}
-	if need := MinPairsForSignificance(o.Alpha); n < need {
+	if need := MinPairsFor(o); n < need {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf(
-			"with %d paired rounds no difference can be significant at alpha %.2g; use at least %d rounds", n, o.Alpha, need))
+			"with %d paired rounds no difference can be significant at alpha %.2g over %d gated metrics; use at least %d rounds", n, o.Alpha, o.FamilySize(), need))
 	}
 
-	var regressed, improved []string
 	for _, ex := range extractors {
 		m := Metric{Name: ex.name, Unit: ex.unit, LowerIsBetter: ex.lowerIsBetter}
 		for i := range base {
 			m.BaselineRuns = append(m.BaselineRuns, ex.get(base[i]))
 			m.CurrentRuns = append(m.CurrentRuns, ex.get(cur[i]))
 		}
-		evalPaired(&m, o)
-		switch m.Status {
-		case StatusRegression:
-			regressed = append(regressed, describe(m))
-		case StatusImprovement:
-			improved = append(improved, describe(m))
-		}
+		evalPaired(&m)
 		rep.Metrics = append(rep.Metrics, m)
 	}
+	regressed, improved, notes := decide(rep.Metrics, o)
+	rep.Warnings = append(rep.Warnings, notes...)
 	rep.Noise = sanitize(cv(pairedRatios(metricByName(rep.Metrics, "p50"))))
 	finish(&rep, regressed, improved, "paired rounds")
 	return rep
 }
 
-func evalPaired(m *Metric, o Options) {
+// evalPaired computes the medians, the raw Wilcoxon p and the median
+// per-round ratio with its CI. decide sets the status.
+func evalPaired(m *Metric) {
 	m.Baseline = stats.Median(m.BaselineRuns)
 	m.Current = stats.Median(m.CurrentRuns)
 	m.P = 1
@@ -121,14 +119,7 @@ func evalPaired(m *Metric, o Options) {
 		if m.Baseline > 0 {
 			m.Ratio = m.Current / m.Baseline
 		}
-		w := stats.WilcoxonSignedRank(diffs)
-		m.P = w.P
-		m.Significant = w.P < o.Alpha
-		if m.Significant && m.Delta > o.MaxErrorIncrease {
-			m.Status = StatusRegression
-		} else if m.Significant && m.Delta < -o.MaxErrorIncrease {
-			m.Status = StatusImprovement
-		}
+		m.P = stats.WilcoxonSignedRank(diffs).P
 		return
 	}
 	m.Delta = m.Current - m.Baseline
@@ -140,23 +131,10 @@ func evalPaired(m *Metric, o Options) {
 	for i, r := range ratios {
 		logs[i] = math.Log(r)
 	}
-	w := stats.WilcoxonSignedRank(logs)
-	m.P = w.P
-	m.Significant = w.P < o.Alpha
+	m.P = stats.WilcoxonSignedRank(logs).P
 	m.Ratio = stats.Median(ratios)
 	m.CILow, m.CIHigh = bootstrapMedian(ratios, 0.95, 2000, 1)
-	if !m.Significant || math.Abs(m.Ratio-1) <= o.MaxRegression {
-		return
-	}
-	worse := m.Ratio > 1
-	if !m.LowerIsBetter {
-		worse = m.Ratio < 1
-	}
-	if worse {
-		m.Status = StatusRegression
-	} else {
-		m.Status = StatusImprovement
-	}
+	m.hasRatio = true
 }
 
 // pairedRatios returns cur_i/base_i for every pair where both are positive.
@@ -229,6 +207,9 @@ func withDefaults(o Options) Options {
 	if o.MaxNoise <= 0 {
 		o.MaxNoise = DefaultMaxNoise
 	}
+	if len(o.GatedMetrics) == 0 {
+		o.GatedMetrics = append([]string(nil), DefaultGatedMetrics...)
+	}
 	return o
 }
 
@@ -251,6 +232,6 @@ func finish(rep *Report, regressed, improved []string, what string) {
 		rep.Verdict = "No regression. Improved: " + join(improved) + "."
 	default:
 		rep.Status = GatePass
-		rep.Verdict = fmt.Sprintf("No regression: no metric changed by more than %s with p < %.2g.", pct(o.MaxRegression), o.Alpha)
+		rep.Verdict = fmt.Sprintf("No regression: no gated metric (%s) changed by more than %s with Holm-adjusted p < %.2g.", strings.Join(o.GatedMetrics, ", "), pct(o.MaxRegression), o.Alpha)
 	}
 }

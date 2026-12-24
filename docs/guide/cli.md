@@ -39,6 +39,7 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 | `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
 | `--executor E` | auto | `closed` or `constant-rate`. Auto means constant-rate when a rate is set, otherwise closed. `--executor closed --rate N` throttles the connections instead. |
 | `--max-in-flight N` | see note | Constant rate: most requests open at once. More arrivals are counted as dropped. |
+| `--max-dials-per-sec N` | 500 | New connections per second after a burst of 50; `0` = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to `vs`, `gate` and `run --agents` (split across agents like the rate); in a config file or the API it is `maxDialsPerSec` (`-1` = no limit). See [FAQ](faq.md). |
 | `--warmup D` | 0 | Send load for D first and leave it out of every number. |
 | `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration. |
 | `--timeout D` | 10s | Per-request timeout, 1 to 60 seconds. |
@@ -77,7 +78,9 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 |---|---|---|
 | `--allow-private` | off | Allow loopback, private and link-local targets. Only ones you own. |
 | `--agents LIST` | | Run the load from brench agents: `ssh://user@host` (preferred) or `host:port`, comma-separated. See [Distributed load](distributed.md). |
-| `--agent-token T` | `BRENCH_AGENT_TOKEN` | Shared token for `host:port` agents. |
+| `--agent-token T` | `BRENCH_AGENT_TOKEN` | Shared token for `host:port` agents, sent only inside TLS. |
+| `--agent-fingerprint FP` | | Pin TCP agents' TLS certificates: `sha256:...` as printed by `brench agent`, comma-separated. `host:port#sha256:...` in `--agents` pins one agent. |
+| `--agent-insecure` | | Plaintext TCP to agents started with `--insecure`. Warns; only for loopback or an ssh tunnel. |
 | `--agent-cmd CMD` | `brench agent --stdio` | Remote command for `ssh://` agents, if `brench` is not on the remote `PATH`. |
 
 Older flag names still work as hidden aliases: `--workers` (`-c`), `--rps` (`-r`), `--url`, `--ramp-up` (`--ramp`), `-X` (`-m`) and `--markdown` (`--md`).
@@ -131,7 +134,7 @@ How to read it:
 - **latency**: p50, p99 and p99.9 so far. For `--rate` runs, *corrected* is measured from each scheduled send time (what users wait) and *service* from the actual send (what a closed-loop tool reports). The yellow line explains a gap. For closed-loop runs there is one row and a reminder that queueing is hidden. The sample above was captured on Windows before brench timed latency with `QueryPerformanceCounter`, so its service times below about 0.4 ms read as 0 ms; current builds measure them (see [timing.md](../timing.md)).
 - **p99 /s** and **req /s**: one bar per closed 1 s window (by scheduled send time), newest on the right. A window is shown once nothing can still land in it, so during a backlog they lag a little.
 - **spread**: the latency distribution so far on a log scale from the fastest to the slowest request; in colour, the body (up to p50), p50 to p99 and the tail beyond p99 are tinted differently.
-- **errors**: counts by class (timeout, connection refused, `HTTP 503`, ...).
+- **errors**: counts by class (timeout, connection refused, `HTTP 503`, `cut off at end of run`, ...).
 
 The dashboard is on by default only when nothing machine-readable goes to stdout (`--json -` and friends turn it off), `--quiet` is off and `NO_COLOR` is unset. `--live` turns it on whenever stderr is a terminal, even when stdout is piped (with `NO_COLOR` it is drawn without colours). `--no-live` always turns it off. When stderr is not a terminal or `TERM=dumb`, brench never draws it: on a terminal it redraws one progress line four times a second, otherwise it prints one plain line every 5 seconds. A captured frame is in [docs/samples/terminal-live.txt](../samples/terminal-live.txt) (`terminal-live.ansi` has the colours: `cat` it in a terminal).
 
@@ -206,6 +209,7 @@ Guide: [Share and badges](share.md).
 ## brench gate
 
 ```text
+brench gate --baseline-target URL [--rounds N] <run flags: current URL ...>   interleaved
 brench gate --baseline base.json --current cur.json [flags]
 brench gate --baseline base.json [--runs N] <run flags: URL or -f config ...>
 brench gate --baseline-url URL   [--runs N] <run flags ...>
@@ -214,18 +218,24 @@ brench gate --save-baseline out.json [--runs N] <run flags ...>
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `--baseline-target URL` | | The base build's URL: interleaved mode, paired rounds like `brench vs`, judged with a Wilcoxon signed-rank test. |
+| `--current-target URL` | | The current build's URL in interleaved mode (or give it as the URL argument). |
+| `--rounds N` | 8 | Paired rounds in interleaved mode. The minimum depends on how many metrics are gated: 7 with the default three, 6 for one, 8 for five; fewer is refused. |
 | `--baseline PATH` | | Baseline file. Repeatable; `brench run --json` files also work. |
 | `--baseline-url URL` | | Download the baseline over HTTP(S). |
 | `--current PATH` | | Current runs from files instead of running. Repeatable. |
-| `--runs N` | 5 | Runs to make when benchmarking. 4 is the minimum that can ever be significant at alpha 0.05. |
+| `--runs N` | 5 | Runs to make when benchmarking (sequential). 5 is the minimum that can be significant at alpha 0.05 with the default gated metrics. |
 | `--save-baseline PATH` | | Run N times and write a baseline file, no comparison. |
-| `--max-regression F` | 10% | Relative change that fails: `0.1` or `10%`. A regression must be significant **and** larger than this. |
+| `--max-regression F` | 10% interleaved, 25% sequential | Relative change that fails: `0.1` or `10%`. A regression must be significant **and** larger than this. |
 | `--max-error-increase F` | 1 | Error-rate increase, in percentage points, that fails. |
-| `--alpha F` | 0.05 | Significance level. |
+| `--alpha F` | 0.05 | Significance level of the whole gate. |
+| `--metrics LIST` | `p50,throughput,errorRate` | Metrics that can fail the gate (`p95`, `p99`, `all` too); their p-values are Holm-adjusted together. Every metric is reported. |
+| `--max-noise F` | 20% | p50 scatter above which a pass becomes "too noisy to judge". |
+| `--fail-on-noise` | off | Exit 1 when the result is too noisy to judge. |
 | `--md PATH`, `--json PATH` | | PR-comment Markdown or JSON. `-` writes to stdout. |
 | `--ref S` | | Label stored in a saved baseline, for example a commit. |
 
-Every other flag is a `brench run` flag (`-f bench.yaml`, `-c`, `--rate`, ...) and applies to each of the N runs. Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. Guide: [CI gate](ci.md).
+Every other flag is a `brench run` flag (`-f bench.yaml`, `-c`, `--rate`, ...) and applies to each run or round. Exit codes: 0 no regression (or too noisy to judge, without `--fail-on-noise`), 1 regression, 2 usage error, 3 a run failed, 130 interrupted. Guide: [CI gate](ci.md).
 
 ## brench llm
 
@@ -293,9 +303,11 @@ A worker that takes part of a distributed run.
 | Flag | Meaning |
 |---|---|
 | `--stdio` | Speak the agent protocol on stdin and stdout (used over ssh; no token). |
-| `--listen ADDR` | Accept controllers on TCP ADDR, one session at a time. |
+| `--listen ADDR` | Accept controllers on TCP ADDR over TLS 1.3, one session at a time. Prints the certificate fingerprint for the controller to pin. |
 | `--token T` | Shared secret a TCP controller must send (or `BRENCH_AGENT_TOKEN`). Required with `--listen`. |
-| `--listen-public` | Allow a non-loopback `--listen` address. The protocol is not encrypted; prefer ssh. |
+| `--tls-cert F`, `--tls-key K` | Certificate and key to present, created when both are missing, so the fingerprint survives restarts. Default: a new self-signed certificate at every start. |
+| `--insecure` | Plaintext TCP instead of TLS (the controller needs `--agent-insecure`). Warns. |
+| `--listen-public` | Allow a non-loopback `--listen` address. Prefer ssh. |
 | `--allow-private` | Let this agent load private and loopback targets. |
 
 The agent applies its own `MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND` and `MAX_DURATION_SECONDS`; a controller cannot raise them. Guide: [Distributed load](distributed.md).
@@ -317,6 +329,7 @@ Checks the things that quietly distort a benchmark and says what to do about eac
 | `open-files` | `ulimit -n` on Linux and macOS (warns below 10000, each connection needs one). Not applicable on Windows. |
 | `ephemeral-ports` | The outgoing port range (`/proc/sys/net/ipv4/ip_local_port_range`, `sysctl`, `netsh`); warns below 16384 ports. |
 | `time-wait` | How many new connections per second the port range sustains if the target closes connections (ports / TIME_WAIT: 60 s Linux, 30 s macOS, 120 s Windows). |
+| `accept-queue` | Windows only: a local server queues about 200 unaccepted connections and refuses the rest; how brench paces new connections (`--max-dials-per-sec`). |
 | `clock` | Linux clock source (warns if not `tsc`); on macOS the measured `time.Now` step. On Windows, the clock brench times latency with: `QueryPerformanceCounter` (0.1 µs steps) instead of Go's runtime clock, which moves in 0.3 to 1 ms steps there; warns if `BRENCH_CLOCK=runtime` forces the coarse clock or the counter is unavailable. See [timing.md](../timing.md). |
 | `power` | Linux CPU governor and turbo, the Windows power plan, macOS Low Power Mode. |
 | `target` | With a URL: loopback targets share CPUs with brench (warn), private targets need `--allow-private`. Resolved addresses are not printed. |

@@ -3,10 +3,12 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 // progress shows a live status line on stderr while a run is going. On a
@@ -21,6 +23,7 @@ type progress struct {
 	warmup   float64
 	duration float64
 	cfg      models.TestConfig
+	caps     tui.Caps // terminal size for the in-place line
 	drawn    bool
 }
 
@@ -31,7 +34,12 @@ const (
 
 func (a *App) newProgress(cfg models.TestConfig, quiet bool, started time.Time) *progress {
 	tty := a.isTTY(a.stderr) && a.getenv("TERM") != "dumb"
+	var caps tui.Caps
+	if tty {
+		caps = a.termCaps(a.stderr)
+	}
 	return &progress{
+		caps:     caps,
 		w:        a.stderr,
 		s:        style{on: tty && a.getenv("NO_COLOR") == ""},
 		tty:      tty,
@@ -58,7 +66,11 @@ func (p *progress) start() {
 	r := models.FinalResult{Test: models.Test{Config: p.cfg}}
 	parts := append(loadParts(r), "measuring "+fmtSeconds(p.duration), "Ctrl-C to stop")
 	fmt.Fprintf(p.w, "brench: %s\n", runLabel(r))
-	for _, l := range joinWrapped(parts, " · ", textWidth) {
+	width := textWidth
+	if w := p.width(); w > 0 && w-2 < width {
+		width = max(w-2, 20) // the lines are indented by two spaces
+	}
+	for _, l := range joinWrapped(parts, " · ", width) {
 		fmt.Fprintf(p.w, "  %s\n", l)
 	}
 }
@@ -126,7 +138,7 @@ func (p *progress) update(snap models.MetricsSnapshot) {
 	} else {
 		bar = p.s.cyan(bar)
 	}
-	fmt.Fprintf(p.w, "\r\x1b[2K  %s %s  %s", bar, padRight(clock, 8), strings.Join(stats, p.s.dim(" · ")))
+	fmt.Fprintf(p.w, "\r\x1b[2K%s", fitLine(bar, padRight(clock, 8), stats, p.s.dim(" · "), p.width()))
 	p.drawn = true
 }
 
@@ -136,4 +148,49 @@ func (p *progress) clear() {
 		fmt.Fprint(p.w, "\r\x1b[2K")
 		p.drawn = false
 	}
+}
+
+// width is the usable width of the terminal for the in-place line, or 0
+// when unknown (then nothing is cut).
+func (p *progress) width() int {
+	if p.caps.Width <= 0 {
+		if _, ok := p.w.(*os.File); !ok {
+			return 0
+		}
+	}
+	w, _ := liveSize(p.w, p.caps)
+	return w
+}
+
+// fitLine builds the in-place progress line and keeps it inside width
+// columns: a line wider than the terminal wraps, and each "\r" redraw then
+// leaves the wrapped part behind (seen at 50 columns: 17 stacked lines in
+// 4 s). Trailing stats go first, then the bar; the clock is cut last.
+func fitLine(bar, clock string, stats []string, sep string, width int) string {
+	build := func(bar string, stats []string) string {
+		line := "  "
+		if bar != "" {
+			line += bar + " "
+		}
+		line += clock
+		if len(stats) > 0 {
+			line += "  " + strings.Join(stats, sep)
+		}
+		return line
+	}
+	line := build(bar, stats)
+	if width <= 0 {
+		return line
+	}
+	for len(stats) > 0 && tui.VisibleWidth(line) > width {
+		stats = stats[:len(stats)-1]
+		line = build(bar, stats)
+	}
+	if tui.VisibleWidth(line) > width {
+		line = build("", stats)
+	}
+	if tui.VisibleWidth(line) > width {
+		line = tui.TruncatePlain(tui.StripANSI(line), width)
+	}
+	return line
 }

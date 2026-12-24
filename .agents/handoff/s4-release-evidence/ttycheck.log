@@ -1,0 +1,31 @@
+== 80 x 32: PASS
+  ok   in place: 0 cursor-up, 38 cursor-position, 919 erase sequences; 0 lines scrolled during the live phase (58452 bytes)
+  ok   width:    widest live cell column 79 of 80; 0 cells in the last column; 0 wraps
+  ok   report:   final report after Ctrl-C (Verdict + Responses)
+  ok   exit:     130 (want 130)
+  frames: <worktree>\docs\samples\tty\conpty-80.ansi, -live.txt, -final.txt
+== 120 x 32: PASS
+  ok   in place: 0 cursor-up, 39 cursor-position, 1095 erase sequences; 0 lines scrolled during the live phase (67000 bytes)
+  ok   width:    widest live cell column 119 of 120; 0 cells in the last column; 0 wraps
+  ok   report:   final report after Ctrl-C (Verdict + Responses)
+  ok   exit:     130 (want 130)
+  frames: <worktree>\docs\samples\tty\conpty-120.ansi, -live.txt, -final.txt
+== 50 x 32: FAIL
+  FAIL in place: 0 cursor-up, 1 cursor-position, 1 erase sequences; 0 lines scrolled during the live phase (2704 bytes)
+  FAIL width:    widest live cell column 50 of 50; 17 cells in the last column; 17 wraps
+  ok   report:   final report after Ctrl-C (Verdict + Responses)
+  ok   exit:     130 (want 130)
+  frames: frames\narrow-50.ansi, -live.txt, -final.txt
+ttycheck: 1 of 1 widths failed
+== 80 x 32: PASS
+  ok   in place: 40 cursor-up, 0 cursor-position, 875 erase sequences; 0 lines scrolled during the live phase (88046 bytes)
+  ok   width:    widest live cell column 79 of 80; 0 cells in the last column; 0 wraps
+  ok   report:   final report after Ctrl-C (Verdict + Responses)
+  ok   exit:     130 (want 130)
+  frames: <worktree>\docs\samples\tty\script-linux-80.ansi, -live.txt, -final.txt
+== 120 x 32: PASS
+  ok   in place: 41 cursor-up, 0 cursor-position, 907 erase sequences; 0 lines scrolled during the live phase (106483 bytes)
+  ok   width:    widest live cell column 119 of 120; 0 cells in the last column; 0 wraps
+  ok   report:   final report after Ctrl-C (Verdict + Responses)
+  ok   exit:     130 (want 130)
+  frames: <worktree>\docs\samples\tty\script-linux-120.ansi, -live.txt, -final.txt

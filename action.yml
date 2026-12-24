@@ -28,10 +28,19 @@ inputs:
       cached baseline is used. Recommended.
     default: ""
   rounds:
-    description: Paired rounds in interleaved mode. 6 is the minimum that can be significant at alpha 0.05.
-    default: "6"
+    description: >-
+      Paired rounds in interleaved mode. Empty uses brench's default: 8 with
+      the default gated metrics (7 is the minimum after the Holm correction).
+    default: ""
+  metrics:
+    description: >-
+      Metrics that can fail the gate, comma-separated (p50, p95, p99,
+      throughput, errorRate or all). Empty: p50,throughput,errorRate. Their
+      p-values are Holm-adjusted together so an unchanged build fails at most
+      alpha of the time.
+    default: ""
   runs:
-    description: Runs per side in cached-baseline (sequential) mode. 4 is the minimum that can ever be significant at alpha 0.05; 5-7 is a good default.
+    description: Runs per side in cached-baseline (sequential) mode. 5 is the minimum that can be significant at alpha 0.05 with the default gated metrics; 6-8 is better.
     default: "5"
   max-regression:
     description: >-
@@ -51,7 +60,7 @@ inputs:
     description: Error-rate increase, in percentage points, that fails the gate.
     default: "1"
   alpha:
-    description: Significance level of the Mann-Whitney U test.
+    description: Significance level of the whole gate (p-values are Holm-adjusted across the gated metrics).
     default: "0.05"
   mode:
     description: >-
@@ -176,6 +185,7 @@ runs:
         BENCH_ARGS: ${{ inputs.command }}
         RUNS: ${{ inputs.runs }}
         ROUNDS: ${{ inputs.rounds }}
+        METRICS: ${{ inputs.metrics }}
         BASELINE_TARGET: ${{ inputs.baseline-target }}
         MAX_NOISE: ${{ inputs.max-noise }}
         MAX_REGRESSION: ${{ inputs.max-regression }}

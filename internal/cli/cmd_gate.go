@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/compare"
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/gate"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
@@ -40,7 +42,12 @@ change, so the default --max-regression is 25% and the report warns. Drift of
 interleaving fixes that.
 
 Either way a metric regresses only when the change is significant AND bigger
-than --max-regression. If nothing regressed but p50 scatters more than
+than --max-regression. Only the gated metrics (--metrics, default p50,
+throughput and errorRate) can fail the gate, and their p-values are adjusted
+together with the Holm-Bonferroni correction, so an unchanged build fails at
+most alpha of the time however many metrics are gated. p95 and p99 are
+reported but not gated by default: they scatter more from run to run, and
+the report warns when one of them would have failed on its own. If nothing regressed but p50 scatters more than
 --max-noise, the result is "too noisy to judge" (exit 0 with a warning, or 1
 with --fail-on-noise).
 
@@ -48,19 +55,26 @@ Interleaved flags:
       --baseline-target URL   URL of the baseline build (for example the base
                               branch, started next to the PR build)
       --current-target URL    URL of the current build (or give it as the URL)
-      --rounds N              paired rounds (default 6, the minimum that can
-                              reach p < 0.05); each round lasts --duration
+      --rounds N              paired rounds (default 8 with the default metrics:
+                              one more than the 7 that can reach significance
+                              after the Holm correction); each round lasts
+                              --duration
 
 Gate flags:
       --baseline PATH         baseline file (repeatable; brench run --json files also work)
       --baseline-url URL      download the baseline over HTTP(S)
       --current PATH          current runs instead of running (repeatable)
-      --runs N                runs to make when benchmarking (default 5; 4 is the
-                              minimum that can ever be significant at alpha 0.05)
+      --runs N                runs to make when benchmarking (default 5, the
+                              minimum that can be significant at alpha 0.05
+                              over the 3 default gated metrics)
       --save-baseline PATH    run N times and write a baseline file, no comparison
       --max-regression F      relative change that fails (default 0.10 = 10%; "10%" works)
       --max-error-increase F  error rate increase in percentage points that fails (default 1)
-      --alpha F               significance level (default 0.05)
+      --alpha F               significance level (default 0.05) for the whole
+                              gate: an unchanged build fails at most this often
+      --metrics LIST          metrics that can fail the gate (default
+                              p50,throughput,errorRate; also p95, p99 or all).
+                              Every metric is reported either way
       --max-noise F           noise limit, coefficient of variation of p50
                               (default 0.20 = 20%)
       --fail-on-noise         exit 1 when the result is too noisy to judge
@@ -99,7 +113,16 @@ func (g gateOptions) interleaved() bool { return g.baselineTarget != "" }
 var gateValueFlags = map[string]bool{
 	"baseline": true, "baseline-url": true, "current": true, "runs": true, "save-baseline": true,
 	"max-regression": true, "max-error-increase": true, "alpha": true, "json": true, "md": true, "ref": true,
-	"baseline-target": true, "current-target": true, "rounds": true, "max-noise": true,
+	"baseline-target": true, "current-target": true, "rounds": true, "max-noise": true, "metrics": true,
+}
+
+// gateFlagNames are every flag gate parses itself, for "did you mean".
+func gateFlagNames() []string {
+	names := []string{"fail-on-noise"}
+	for n := range gateValueFlags {
+		names = append(names, n)
+	}
+	return names
 }
 
 // parseGateArgs pulls gate flags out of args; everything else is left for
@@ -155,10 +178,12 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			runsSet = true
 		case "rounds":
 			g.rounds, err = strconv.Atoi(val)
-			if err == nil && (g.rounds < 6 || g.rounds > 100) {
-				err = errors.New("must be 6-100 (fewer than 6 paired rounds can never reach p < 0.05)")
+			if err == nil && (g.rounds < 2 || g.rounds > 100) {
+				err = errors.New("must be 2-100")
 			}
 			roundsSet = true
+		case "metrics":
+			g.opts.GatedMetrics, err = gate.ParseMetrics(val)
 		case "baseline-target":
 			g.baselineTarget = val
 		case "current-target":
@@ -188,6 +213,15 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			return g, usagef("invalid value %q for --%s: %v", val, name, err)
 		}
 	}
+	// An unknown flag is reported now, with suggestions from both the gate
+	// and the run flags, instead of after the baseline was read (or as
+	// "run flags are not used" next to --current).
+	if _, err := parseRunArgs(g.runArgs, gateFlagNames()...); err != nil {
+		var u *flagx.UnknownFlagError
+		if errors.As(err, &u) {
+			return g, err
+		}
+	}
 	nb := len(g.baselines)
 	if g.baselineURL != "" {
 		nb++
@@ -207,8 +241,12 @@ func parseGateArgs(args []string) (gateOptions, error) {
 		case g.currentTarget == "" && len(g.runArgs) == 0:
 			return g, usagef("give the current build's URL (--current-target URL or as the URL argument)")
 		}
+		need := gate.MinPairsFor(g.opts)
 		if g.rounds == 0 {
-			g.rounds = 6
+			g.rounds = gate.DefaultRounds(g.opts)
+		} else if g.rounds < need {
+			return g, usagef("--rounds %d is too few: with %d gated metrics (%s) at alpha %g no difference can be significant with fewer than %d paired rounds; use --rounds %d or more (or gate fewer metrics with --metrics)",
+				g.rounds, g.opts.FamilySize(), strings.Join(g.opts.GatedMetrics, ","), g.opts.Alpha, need, gate.DefaultRounds(g.opts))
 		}
 		return g, nil
 	}
@@ -220,7 +258,7 @@ func parseGateArgs(args []string) (gateOptions, error) {
 	case g.saveBaseline != "" && (nb > 0 || len(g.currents) > 0):
 		return g, usagef("--save-baseline cannot be combined with --baseline, --baseline-url or --current")
 	case g.saveBaseline == "" && nb == 0:
-		return g, usagef("need --baseline, --baseline-url or --save-baseline")
+		return g, usagef("need a baseline: --baseline FILE or --baseline-url URL to compare against, --save-baseline FILE to record one, or --baseline-target URL to measure the base build side by side")
 	case len(g.currents) > 0 && len(g.runArgs) > 0:
 		return g, usagef("--current compares files; run flags (%s) are not used with it", strings.Join(g.runArgs, " "))
 	case len(g.currents) == 0 && len(g.runArgs) == 0:
@@ -274,7 +312,7 @@ func (a *App) gate(args []string) int {
 		for _, p := range g.baselines {
 			b, err := readBaselineFile(p)
 			if err != nil {
-				fmt.Fprintf(a.stderr, "brench: baseline %s: %v\n", p, err)
+				fmt.Fprintf(a.stderr, "brench: %v\n", gateFileErr(p, "baseline", err))
 				return ExitUsage
 			}
 			base = append(base, b.Runs...)
@@ -298,7 +336,7 @@ func (a *App) gate(args []string) int {
 		for _, p := range g.currents {
 			b, err := readBaselineFile(p)
 			if err != nil {
-				fmt.Fprintf(a.stderr, "brench: current %s: %v\n", p, err)
+				fmt.Fprintf(a.stderr, "brench: %v\n", gateFileErr(p, "current", err))
 				return ExitUsage
 			}
 			cur = append(cur, b.Runs...)
@@ -314,12 +352,12 @@ func (a *App) gate(args []string) int {
 	if g.saveBaseline != "" {
 		b := gate.Baseline{SchemaVersion: gate.BaselineSchemaVersion, CreatedAt: time.Now().UTC(), Ref: g.ref, Runs: cur}
 		if err := a.writeOutput(g.saveBaseline, func(w io.Writer) error { return gate.Encode(w, b) }); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write baseline %s: %v\n", g.saveBaseline, err)
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr("--save-baseline", g.saveBaseline, err))
 			return ExitRunFailed
 		}
 		fmt.Fprintf(human, "brench gate: saved %d runs to %s\n", len(cur), g.saveBaseline)
-		if need := gate.MinRunsForSignificance(g.opts.Alpha); len(cur) < need {
-			fmt.Fprintf(a.stderr, "note: %d runs cannot show a significant difference at alpha %.2g; save at least %d\n", len(cur), g.opts.Alpha, need)
+		if need := gate.MinRunsFor(g.opts); len(cur) < need {
+			fmt.Fprintf(a.stderr, "note: %d runs cannot show a significant difference at alpha %.2g over %d gated metrics; save at least %d\n", len(cur), g.opts.Alpha, g.opts.FamilySize(), need)
 		}
 		return ExitOK
 	}
@@ -342,7 +380,7 @@ func (a *App) gateReport(g gateOptions, rep gate.Report, human io.Writer) int {
 			continue
 		}
 		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
 			code = ExitRunFailed
 		}
 	}
@@ -354,6 +392,16 @@ func (a *App) gateReport(g gateOptions, rep gate.Report, human io.Writer) int {
 		return ExitAssertions
 	}
 	return ExitOK
+}
+
+// gateFileErr explains a baseline or current file that cannot be used: a
+// read error in plain words, or a decode error with what the file must be.
+func gateFileErr(path, what string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return readErr(path, what, err)
+	}
+	return fmt.Errorf("%s %s: %v; it must be a file from 'brench gate --save-baseline' or 'brench run --json'", what, path, err)
 }
 
 func readBaselineFile(path string) (gate.Baseline, error) {
@@ -376,7 +424,7 @@ func fetchBaseline(url string) (gate.Baseline, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return gate.Baseline{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return gate.Baseline{}, fmt.Errorf("the server answered HTTP %d %s; check the URL and that the file is reachable without login from this machine", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	return gate.Decode(io.LimitReader(resp.Body, 64<<20))
 }
@@ -384,7 +432,7 @@ func fetchBaseline(url string) (gate.Baseline, error) {
 // gateRuns runs the configured benchmark g.runs times, one after another, and
 // returns every result. Ctrl-C stops the current run and abandons the gate.
 func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
-	opts, err := parseRunArgs(g.runArgs)
+	opts, err := parseRunArgs(g.runArgs, gateFlagNames()...)
 	if errors.Is(err, errHelp) {
 		fmt.Fprint(a.stdout, gateHelp)
 		return nil, ExitUsage
@@ -450,7 +498,7 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 // gateInterleaved runs the baseline and current targets side by side in
 // alternating rounds with the brench vs runner and gates the paired rounds.
 func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
-	opts, err := parseRunArgs(g.runArgs)
+	opts, err := parseRunArgs(g.runArgs, gateFlagNames()...)
 	if errors.Is(err, errHelp) {
 		fmt.Fprint(a.stdout, gateHelp)
 		return ExitUsage

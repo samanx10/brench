@@ -35,7 +35,7 @@
 <header class="site-header"><div class="wrap">
   <a class="brand" href="./index.html" aria-current="page"><img src="./favicon.svg" alt="" width="20" height="20"> brench</a>
   <nav class="site-nav" aria-label="Main">
-    <a href="./docs/index.html">Docs</a><a href="./docs/concepts.html">Concepts</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
+    <a href="./docs/index.html">Docs</a><a href="./docs/case-studies/index.html">Case studies</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
   </nav>
   <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme"></button>
 </div></header>
@@ -64,28 +64,28 @@
     </div>
 
     <figure class="term" aria-labelledby="term-cap">
-      <div class="term-bar"><code class="term-cmd">brench URL --rate 1000 -d 10s --warmup 2s</code><span class="tag">Terminal report</span></div>
-      <pre data-no-copy tabindex="0" aria-label="Example brench terminal report"><code>  <b>brench</b>  checkout API  GET /stall?every=2&amp;for=500
+      <div class="term-bar"><code class="term-cmd">brench URL --rate 1000 -d 20s --warmup 2s</code><span class="tag">Terminal report</span></div>
+      <pre data-no-copy tabindex="0" aria-label="Example brench terminal report"><code>  <b>brench</b>  open model, 1000 req/s
+          GET /stall?every=2&amp;for=500
           fixed rate 1,000 req/s (open model)
-          10 s measured · 2 s warmup not counted
+          20 s measured · 2 s warmup not counted
 
-  Requests  10,000 in 10 s  ·  999.6 req/s
-  Success   99.85%  ·  15 failed
-  Dropped   4  scheduled requests not sent
+  Requests  20,000 in 20 s  ·  1,000.0 req/s
+  Success   100.00%  ·  no failures
 
   <span class="k">Latency          from each request's scheduled send time</span>
-    p50      1.12 ms   <span class="k">half of requests were faster</span>
-    p99   <span class="hl"> 471 ms</span>   <span class="k">99 in 100 were faster</span>
-    p99.9  508 ms   <span class="k">999 in 1,000 were faster</span>
-    service <span class="ok">3.20 ms</span>   <span class="k">p99 from actual send</span>
+    p50     10.9 ms   <span class="k">half of requests were faster</span>
+    p90      345 ms   <span class="k">9 in 10 were faster</span>
+    p99   <span class="hl"> 511 ms</span>   <span class="k">99 in 100 were faster</span>
+    p99.9    599 ms   <span class="k">999 in 1,000 were faster</span>
+    service  507 ms   <span class="k">p99 from actual send</span>
 
-  <span class="k">Coordinated omission</span>
-    Service time p99 (send to response) = <span class="ok">3.20 ms</span>.
-    Measured from when each request was due,
-    people waited p99 = <span class="hl">471 ms</span>.
+  <span class="k">Per second</span>
+    p99   ▆▇▆▇▇▇▆██▇▆▇▆▇▆▇▆▇▇▇  <span class="k">min 471 ms · max 618 ms</span>
 
-  Assertions  <span class="bad">✗ p99 471.0ms &gt; max 200.0ms</span></code></pre>
-      <figcaption id="term-cap">Abridged from the report test fixture: a constant-rate run against a server that stalls for 500 ms every 2 seconds.</figcaption>
+  <span class="k">Same server, 10 closed-loop connections:</span>
+    p99   <span class="ok">22.5 ms</span>   <span class="k">the stalls were barely sampled</span></code></pre>
+      <figcaption id="term-cap">A real run from the <a href="./docs/case-studies/p99-hiding.html">case study</a>, abridged: 1,000 requests per second against a server that stalls for 500 ms every 2 seconds, on a laptop.</figcaption>
     </figure>
   </div>
 </section>
@@ -238,7 +238,7 @@
       <div>
         <h3>What brench does about it</h3>
         <p>With <code>--rate N</code>, requests are scheduled at fixed times (<code>start + k/rate</code>) whether or not earlier ones came back, up to <code>--max-in-flight</code>. Latency is measured from the scheduled time, so waiting in line counts. Requests that could not be sent because too many were already open are counted as <strong>dropped</strong>, never skipped silently.</p>
-        <p>Service time (from the actual send) is reported next to it. The gap between the two is the queueing the server caused.</p>
+        <p>Service time (from the actual send) is reported next to it. The gap between the two is time requests waited before they could be sent. Requests the server holds after they were sent count in both, so for a server-side stall the fair comparison is a separate closed-loop run, as in the <a href="./docs/case-studies/p99-hiding.html">case study</a>.</p>
       </div>
       <div>
         <h3>And when you use connections instead</h3>
@@ -254,7 +254,7 @@
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">What is in the binary</p>
-      <h2 id="features-title">Seven commands, one set of honest numbers</h2>
+      <h2 id="features-title">One binary, one set of honest numbers</h2>
       <p>Each command uses the same engine, the same safety limits and the same versioned JSON report.</p>
     </div>
     <div class="specs">
@@ -266,6 +266,7 @@
           <ul>
             <li>p50, p90, p95, p99, p99.9 and the exact max</li>
             <li>Per-second windows, DNS/connect/TLS/TTFB breakdown, connection reuse</li>
+            <li>A live terminal dashboard: rate, in flight, the backlog of requests due but not sent, corrected and service p99, per-second sparklines</li>
             <li>Ctrl-C once stops early and still writes the report</li>
           </ul>
         </div>
@@ -305,16 +306,16 @@
         <p class="spec-name">gate<small>CI</small></p>
         <div class="spec-body">
           <h3>Fail a pull request only on a real regression</h3>
-          <p>Runs the benchmark several times and compares the distribution of p50, p95, p99, throughput and error rate against a saved baseline. It fails only when a change is both statistically significant and larger than <code>--max-regression</code> (10% by default), so one noisy CI run does not block a merge.</p>
+          <p>Starts the base build next to the pull request and measures them in alternating rounds, so a noisy runner slows both sides alike. A paired Wilcoxon test on the per-round ratios decides; a change fails only when it is significant and larger than <code>--max-regression</code> (10%). A result too noisy to judge says so instead of passing.</p>
           <ul>
             <li>Markdown PR comment, JSON, exit code 1 on regression</li>
-            <li>A composite GitHub Action that caches the baseline and updates one comment</li>
+            <li>A composite GitHub Action that updates one comment; a sequential mode with a cached baseline when the base build cannot run in the job</li>
           </ul>
         </div>
-        <div class="spec-code"><pre><code><span class="c"># on the default branch</span>
-brench gate --save-baseline base.json --runs 5 -f bench.yaml
-<span class="c"># on a pull request</span>
-brench gate --baseline base.json --runs 5 -f bench.yaml --md -</code></pre></div>
+        <div class="spec-code"><pre><code><span class="c"># base build on :8080, the pull request on :8081</span>
+brench gate --baseline-target http://127.0.0.1:8080/api \
+  http://127.0.0.1:8081/api -c 10 -d 10s --rounds 6 \
+  --allow-private --md comment.md</code></pre></div>
       </article>
 
       <article class="spec" id="f-llm">
@@ -347,15 +348,65 @@ claude mcp add brench -- brench mcp</code></pre></div>
         <p class="spec-name">agent<small>Distributed</small></p>
         <div class="spec-body">
           <h3>Load from several machines, one merged report</h3>
-          <p>Start workers over SSH (no open ports) or on a listening port with a token. The controller splits the rate or connections across them, starts them at the same moment, and merges their exact histograms into one report. Clock skew is measured and corrected, and partial results are labelled and exit with code 3.</p>
+          <p>Start workers over SSH (no open ports) or on a TLS port with a token, pinned by certificate fingerprint. The controller splits the rate or connections across them, starts them at the same moment, shows a live dashboard with one row per agent, and merges their exact histograms into one report (<code>--share-dir</code> works too). Clock skew is measured and corrected, and partial results are labelled and exit with code 3.</p>
         </div>
-        <div class="spec-code"><pre><code><span class="c"># on each worker</span>
+        <div class="spec-code"><pre><code><span class="c"># on each worker: prints its fingerprint</span>
 brench agent --listen 127.0.0.1:7070 --token "$T"
-<span class="c"># on the controller</span>
+<span class="c"># on the controller: pin each one</span>
 brench run https://staging.example.com --rate 2000 -d 60s \
-  --agents w1:7070,w2:7070 --agent-token "$T"</code></pre></div>
+  --agents "w1:7070#sha256:$FP1,w2:7070#sha256:$FP2" \
+  --agent-token "$T"</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-doctor">
+        <p class="spec-name">doctor<small>Machine check</small></p>
+        <div class="spec-body">
+          <h3>Is this machine fit to benchmark on?</h3>
+          <p>Checks what quietly distorts numbers and says what to change: the open-file limit, outgoing ports, CPUs and <code>GOMAXPROCS</code>, the power plan or CPU governor, how the binary was built, and the clock brench measures with. Given a URL, it says whether the target shares the machine with the load. It changes nothing and sends nothing.</p>
+          <ul>
+            <li>On Windows, latency is timed with <code>QueryPerformanceCounter</code> (0.1 µs steps), because Go's clock moves in 0.3 to 1 ms steps there; <a href="./docs/reference/timing.html">how the clock works</a></li>
+            <li><code>--json</code> for scripts and agents</li>
+          </ul>
+        </div>
+        <div class="spec-code"><pre><code>brench doctor
+brench doctor http://127.0.0.1:8080/ --json</code></pre></div>
       </article>
     </div>
+  </div>
+</section>
+
+<!-- ============ case studies ============ -->
+<section class="section" id="case-studies" aria-labelledby="cases-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Case studies</p>
+      <h2 id="cases-title">Real runs, with the commands and the caveats</h2>
+      <p>Each study ran against the test servers in the repository on one busy laptop. Every number comes from the saved <code>result.json</code>, and every card below was written by <code>--share-dir</code>.</p>
+    </div>
+    <div class="cases">
+      <a class="case" href="./docs/case-studies/p99-hiding.html">
+        <img src="./docs/case-studies/p99-hiding/open/og.svg" alt="Card for the open-model run: p99 511 ms at 1,000 requests per second" width="1200" height="630" loading="lazy" decoding="async">
+        <span class="case-body">
+          <span class="case-title">The p99 your load tester is hiding</span>
+          <span class="case-text">Same stalling server: 10 closed-loop connections report p99 22.5 ms; 1,000 requests per second on a schedule report p99 511 ms.</span>
+        </span>
+      </a>
+      <a class="case" href="./docs/case-studies/is-it-faster.html">
+        <img src="./docs/case-studies/is-it-faster/slower-12-rounds/og.svg" alt="Card for the 12-round comparison of a 10 ms and an 11 ms server: p99 within noise" width="1200" height="630" loading="lazy" decoding="async">
+        <span class="case-body">
+          <span class="case-title">Is it actually faster?</span>
+          <span class="case-text">No false winner on identical servers. A 10% slowdown: missed with 4 rounds, found at p50 with 6 (p = 0.045) and 12 (p = 0.002).</span>
+        </span>
+      </a>
+      <a class="case" href="./docs/case-studies/llm-knee.html">
+        <img src="./docs/case-studies/llm-knee/sweep/og.svg" alt="Card for the LLM concurrency sweep: throughput flat after concurrency 4" width="1200" height="630" loading="lazy" decoding="async">
+        <span class="case-body">
+          <span class="case-title">Finding the knee of an LLM server</span>
+          <span class="case-text">A server with 4 slots tops out at about 175 tokens/s. Past concurrency 4, time to first token goes from 214 ms to 4.59 s.</span>
+        </span>
+      </a>
+    </div>
+    <p class="cases-more">New to load testing? <a href="./docs/tutorial.html">Your first honest benchmark in 10 minutes</a> walks through a run, an SLO check and a comparison on your own machine.</p>
   </div>
 </section>
 
@@ -377,8 +428,9 @@ brench run https://staging.example.com --rate 2000 -d 60s \
           <tr><th scope="row">Load model</th><td>closed (<code>-c</code>) or constant rate (<code>--rate</code>)</td><td>closed and open (arrival-rate executors)</td><td>closed; <code>-q</code> sets a rate</td><td>constant rate</td><td>constant rate (<code>-R</code> is required)</td></tr>
           <tr><th scope="row">Coordinated omission</th><td>constant-rate latency from scheduled time, service time beside it, CO section in the report</td><td>arrival-rate executors keep sending while the target is slow</td><td>optional <code>--latency-correction</code></td><td>open model by design</td><td>latency corrected from the schedule</td></tr>
           <tr><th scope="row">Scenarios</th><td>YAML: weighted or ordered steps, JSON extraction</td><td>JavaScript</td><td>single URL</td><td>targets list</td><td>Lua scripts</td></tr>
-          <tr><th scope="row">Live view</th><td>terminal line, local web UI</td><td>terminal; web dashboard</td><td>terminal UI</td><td>periodic text reports; <code>vegeta plot</code> after the run</td><td>none</td></tr>
-          <tr><th scope="row">CI gates</th><td>assertions, exit codes, JUnit, Markdown</td><td>thresholds with a failing exit code</td><td>none built in</td><td>none built in</td><td>none built in</td></tr>
+          <tr><th scope="row">Live view</th><td>terminal dashboard with backlog and corrected p99, local web UI</td><td>terminal; web dashboard</td><td>terminal UI</td><td>periodic text reports; <code>vegeta plot</code> after the run</td><td>none</td></tr>
+          <tr><th scope="row">A/B comparison</th><td><code>brench vs</code>: interleaved rounds, significance test</td><td>not built in</td><td>not built in</td><td>not built in</td><td>not built in</td></tr>
+          <tr><th scope="row">CI gates</th><td>assertions, exit codes, JUnit, Markdown; <code>brench gate</code> with interleaved rounds and a paired test</td><td>thresholds with a failing exit code</td><td>none built in</td><td>none built in</td><td>none built in</td></tr>
           <tr><th scope="row">Protocols</th><td>HTTP/1.1, HTTP/2</td><td>HTTP, WebSocket, gRPC and more</td><td>HTTP/1.1, HTTP/2</td><td>HTTP/1.1, HTTP/2</td><td>HTTP/1.1</td></tr>
         </tbody>
       </table>
@@ -404,25 +456,19 @@ brench run https://staging.example.com --rate 2000 -d 60s \
     <div class="install">
       <div>
         <h3>With Go</h3>
-        <p>Go 1.27.5 or newer. The binary lands in <code>$(go env GOPATH)/bin</code>.</p>
+        <p>Go 1.27.5 or newer. The binary lands in <code>$(go env GOPATH)/bin</code>. This works today.</p>
         <pre><code>go install github.com/samanx10/brench@latest</code></pre>
       </div>
       <div>
-        <h3>Release binaries</h3>
-        <p>Tagged versions are built by goreleaser for Linux, macOS and Windows on amd64 and arm64, with checksums, on the <a href="https://github.com/samanx10/brench/releases">GitHub releases page</a>.</p>
-        <pre><code>brench version</code></pre>
-      </div>
-      <div>
-        <h3>Docker</h3>
-        <p>The image runs <code>brench serve</code>. Publish the port on loopback only.</p>
-        <pre><code>docker build -t brench .
-docker run --rm -p 127.0.0.1:8080:8080 brench</code></pre>
-      </div>
-      <div>
         <h3>From source</h3>
-        <p>Stamps version, commit and date into <code>./brench</code>.</p>
+        <p>Stamps version, commit and date into <code>./brench</code>. Docker users can build the image from the same checkout and publish the port on loopback only.</p>
         <pre><code>git clone https://github.com/samanx10/brench
-cd brench &amp;&amp; make build</code></pre>
+cd brench &amp;&amp; make build
+docker build -t brench . &amp;&amp; docker run --rm -p 127.0.0.1:8080:8080 brench</code></pre>
+      </div>
+      <div class="install-wide">
+        <h3>Release builds <span class="tag">not published yet</span></h3>
+        <p>Install scripts that check the SHA-256, archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image <code>ghcr.io/samanx10/brench</code> are set up in the release pipeline. They work from the first tagged release, v0.2.0, which has not been published. Until then, use Go or build from source. <a href="./docs/reference/install.html">Install</a> has every option.</p>
       </div>
     </div>
   </div>
@@ -454,7 +500,11 @@ cd brench &amp;&amp; make build</code></pre>
       </details>
       <details>
         <summary>Can I trust a single run in CI?</summary>
-        <div class="faq-a"><p>CI machines are noisy, so one run against a tight threshold will flake. Leave headroom on assertions, or use <code>brench gate</code>, which runs several times and only fails when a change is statistically significant and bigger than your limit.</p></div>
+        <div class="faq-a"><p>CI machines are noisy, so one run against a tight threshold will flake. Leave headroom on assertions, or use <code>brench gate</code> with <code>--baseline-target</code>: it measures the base build and the pull request in alternating rounds in the same job, fails only on a significant change larger than the threshold, and reports "too noisy to judge" instead of passing when the runner was too noisy. <a href="./docs/ci.html">CI gate</a> shows the workflow.</p></div>
+      </details>
+      <details>
+        <summary>Are sub-millisecond numbers right on Windows?</summary>
+        <div class="faq-a"><p>Go's own clock on Windows moves in steps of 0.3 to 1 ms, which would turn fast requests into 0 ms or 1 ms. brench times latency with <code>QueryPerformanceCounter</code> instead, which has 0.1 µs steps, and <code>brench doctor</code> shows which clock is in use. Timer wake-ups on Windows are still late by a fraction of a millisecond, so very high rates are better generated from Linux. <a href="./docs/reference/timing.html">Timing</a> has the details.</p></div>
       </details>
       <details>
         <summary>Does brench send any data anywhere?</summary>
@@ -477,6 +527,7 @@ cd brench &amp;&amp; make build</code></pre>
     <h2 id="closing-title">Measure what your users wait for.</h2>
     <div class="hero-actions">
       <a class="btn btn-primary" href="./docs/index.html">Read the docs</a>
+      <a class="btn" href="./docs/tutorial.html">Your first benchmark, step by step</a>
       <a class="btn" href="./gallery/index.html">See example reports</a>
       <a class="btn" href="https://github.com/samanx10/brench">Source on GitHub</a>
     </div>
@@ -487,7 +538,7 @@ cd brench &amp;&amp; make build</code></pre>
 
 <footer class="site-footer"><div class="wrap">
   <span>brench is open source under the <a href="https://github.com/samanx10/brench/blob/main/LICENSE">MIT licence</a>. Only test systems you own or may test.</span>
-  <nav aria-label="Footer"><a href="./docs/index.html">Docs</a><a href="./docs/concepts.html">Concepts</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a></nav>
+  <nav aria-label="Footer"><a href="./docs/index.html">Docs</a><a href="./docs/concepts.html">Concepts</a><a href="./docs/case-studies/index.html">Case studies</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a></nav>
 </div></footer>
 </body>
 </html>

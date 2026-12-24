@@ -50,18 +50,23 @@ func TestPairedSamePasses(t *testing.T) {
 }
 
 func TestPairedTwentyPercentSlowerFails(t *testing.T) {
-	base, cur := pairs(6, 1.2, flat, smallJitter)
+	base, cur := pairs(DefaultRounds(DefaultOptions()), 1.2, flat, smallJitter)
 	r := EvaluatePaired(base, cur, DefaultOptions())
 	if !r.Regressed || r.Status != GateFail {
 		t.Fatalf("20%% slower passed: %s", r.Verdict)
 	}
-	for _, n := range []string{"p50", "p95", "p99", "throughput"} {
+	for _, n := range []string{"p50", "throughput"} {
 		if s := status(r, n); s != StatusRegression {
 			t.Errorf("%s = %s, want regression", n, s)
 		}
 	}
+	for _, n := range []string{"p95", "p99"} {
+		if s := status(r, n); s != StatusNotGated {
+			t.Errorf("%s = %s, want not-gated", n, s)
+		}
+	}
 	m := metricByName(r.Metrics, "p50")
-	if m.Ratio < 1.15 || m.Ratio > 1.25 || m.P > 0.05 || m.CILow > m.Ratio || m.CIHigh < m.Ratio {
+	if m.Ratio < 1.15 || m.Ratio > 1.25 || m.AdjustedP > 0.05 || m.AdjustedP < m.P || m.CILow > m.Ratio || m.CIHigh < m.Ratio {
 		t.Errorf("p50: %+v", m)
 	}
 }
@@ -137,16 +142,21 @@ func TestPairedFiveRoundsWarns(t *testing.T) {
 	if r.Regressed {
 		t.Fatalf("5 pairs cannot be significant: %s", r.Verdict)
 	}
-	if !strings.Contains(strings.Join(r.Warnings, " "), "at least 6 rounds") {
+	if !strings.Contains(strings.Join(r.Warnings, " "), "at least 7 rounds") {
 		t.Fatalf("warnings: %v", r.Warnings)
 	}
 	if MinPairsForSignificance(0.05) != 6 {
 		t.Fatalf("min pairs = %d", MinPairsForSignificance(0.05))
 	}
+	one := DefaultOptions()
+	one.GatedMetrics = []string{"p50"}
+	if d, d1 := DefaultRounds(DefaultOptions()), DefaultRounds(one); d != 8 || d1 != 7 {
+		t.Fatalf("default rounds = %d (3 metrics), %d (p50 only)", d, d1)
+	}
 }
 
 func TestPairedErrorRate(t *testing.T) {
-	base, cur := pairs(6, 1, flat, smallJitter)
+	base, cur := pairs(8, 1, flat, smallJitter)
 	for i := range cur {
 		cur[i].SuccessRate = 95 - float64(i)*0.1
 	}

@@ -26,7 +26,7 @@ func NewGuardedClient(allowPrivate bool, conns int, timeout time.Duration) *http
 		secs = 1
 	}
 	cfg := models.TestConfig{TimeoutSeconds: secs}
-	return newHTTPClient(cfg, models.Limits{AllowPrivate: allowPrivate}, max(1, conns), nil)
+	return newHTTPClient(cfg, models.Limits{AllowPrivate: allowPrivate}, max(1, conns), nil, 0)
 }
 
 // ValidateTargetURL checks scheme and host and, unless allowPrivate, refuses

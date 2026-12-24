@@ -1,0 +1,78 @@
+--- 1. powershell 5.1, -Version v0.0.1-next -Dir temp -NoPath
+brench-install: downloading brench_0.0.1-next_windows_amd64.zip (v0.0.1-next)
+brench-install: checksum ok (1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c62948ddf8)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, windows/amd64) to <scratch>\ps-inst1\brench.exe
+
+exit=0
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, windows/amd64)
+--- 2. env version without v, via iex-style scriptblock
+brench-install: downloading brench_0.0.1-next_windows_amd64.zip (v0.0.1-next)
+brench-install: checksum ok (1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c62948ddf8)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, windows/amd64) to <scratch>\ps-inst2\brench.exe
+
+exit=0
+--- 3. tampered checksum must fail
+brench-install: downloading brench_0.0.1-next_windows_amd64.zip (v0.0.1-next)
+powershell : checksum mismatch for brench_0.0.1-next_windows_amd64.zip: want 
+At line:13 char:10
++ $out += (powershell -NoProfile -ExecutionPolicy Bypass -File $ps1 -Ve ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (checksum mismat...md64.zip: want :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c629480000, got 
+1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c62948ddf8
+At <worktree>\scripts\install.ps1:65 char:27
++ ... -ne $got) { throw "checksum mismatch for ${archive}: want $want, got  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (checksum mismat...84f73c62948ddf8:String) [], RuntimeException
+    + FullyQualifiedErrorId : checksum mismatch for brench_0.0.1-next_windows_amd64.zip: want 1323aef5543b613d2a0daffa 
+   a3537648583cabb8dcfc5728484f73c629480000, got 1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c62948ddf8
+ 
+
+exit=1; installed: False
+--- 4. missing version must fail
+brench-install: downloading brench_9.9.9_windows_amd64.zip (v9.9.9)
+powershell : Invoke-WebRequest : The remote server returned an error: (404) Not Found.
+At line:16 char:10
++ $out += (powershell -NoProfile -ExecutionPolicy Bypass -File $ps1 -Ve ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Invoke-WebReque...404) Not Found.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+At <worktree>\scripts\install.ps1:55 char:5
++     Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) [Invoke-WebRequest], WebExc 
+   eption
+    + FullyQualifiedErrorId : WebCmdletWebResponseException,Microsoft.PowerShell.Commands.InvokeWebRequestCommand
+ 
+
+exit=1
+--- pwsh not installed
+--- rerun after install.ps1 change (dist2 snapshot)
+brench-install: downloading brench_0.0.1-next_windows_amd64.zip (v0.0.1-next)
+brench-install: checksum ok (239199afd72dfd646397518a83a0c21162172ca1a1a17b6e5ea25b79e192d1f2)
+brench-install: installed brench v0.0.1-next (commit 350307f, built 2026-12-24T07:59:39Z, go1.27.5, windows/amd64) to <scratch>\ps-inst6\brench.exe
+
+exit=0
+brench v0.0.1-next (commit 350307f, built 2026-12-24T07:59:39Z, go1.27.5, windows/amd64)
+brench-install: downloading brench_9.9.9_windows_amd64.zip (v9.9.9)
+powershell : download failed: http://127.0.0.1:18353/good/brench_9.9.9_windows_amd64.zip (The remote server returned 
+an error: 
+At line:6 char:8
++ $o += (powershell -NoProfile -ExecutionPolicy Bypass -File $ps1 -Vers ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (download failed...rned an error: :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(404) Not Found.)
+At <worktree>\scripts\install.ps1:57 char:17
++ ...     catch { throw "download failed: $($f[0]) ($($_.Exception.Message) ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (download failed...04) Not Found.):String) [], RuntimeException
+    + FullyQualifiedErrorId : download failed: http://127.0.0.1:18353/good/brench_9.9.9_windows_amd64.zip (The remote  
+   server returned an error: (404) Not Found.)
+ 
+
+exit=1

@@ -80,11 +80,16 @@ type Options struct {
 	MaxRegression    float64 `json:"maxRegression"`    // relative change that counts as a regression (default 0.10 = 10%)
 	MaxErrorIncrease float64 `json:"maxErrorIncrease"` // error rate: percentage points that count as a regression (default 1)
 	MaxNoise         float64 `json:"maxNoise"`         // noise limit (coefficient of variation of p50) above which a pass is "too noisy to judge" (default 0.20)
+	// GatedMetrics are the metrics that can fail the gate (default p50,
+	// throughput, errorRate). Their p-values are Holm-adjusted together so
+	// an unchanged build fails with probability at most Alpha.
+	GatedMetrics []string `json:"gatedMetrics"`
 }
 
 // DefaultOptions returns the documented defaults.
 func DefaultOptions() Options {
-	return Options{Alpha: 0.05, MaxRegression: 0.10, MaxErrorIncrease: 1, MaxNoise: DefaultMaxNoise}
+	return Options{Alpha: 0.05, MaxRegression: 0.10, MaxErrorIncrease: 1, MaxNoise: DefaultMaxNoise,
+		GatedMetrics: append([]string(nil), DefaultGatedMetrics...)}
 }
 
 // Status of one metric.
@@ -97,20 +102,25 @@ const (
 
 // Metric is the comparison of one metric between baseline and current.
 type Metric struct {
-	Name          string    `json:"name"` // p50, p95, p99, throughput, errorRate
-	Unit          string    `json:"unit"`
-	LowerIsBetter bool      `json:"lowerIsBetter"`
-	Baseline      float64   `json:"baseline"` // median of baseline runs
-	Current       float64   `json:"current"`  // median of current runs
-	Ratio         float64   `json:"ratio"`    // current / baseline (NaN-free: 0 when undefined)
-	CILow         float64   `json:"ciLow"`
-	CIHigh        float64   `json:"ciHigh"`
-	Delta         float64   `json:"delta"` // current - baseline (used for errorRate)
-	P             float64   `json:"p"`
-	Significant   bool      `json:"significant"`
-	Status        string    `json:"status"`
-	BaselineRuns  []float64 `json:"baselineRuns"`
-	CurrentRuns   []float64 `json:"currentRuns"`
+	Name          string  `json:"name"` // p50, p95, p99, throughput, errorRate
+	Unit          string  `json:"unit"`
+	LowerIsBetter bool    `json:"lowerIsBetter"`
+	Baseline      float64 `json:"baseline"` // median of baseline runs
+	Current       float64 `json:"current"`  // median of current runs
+	Ratio         float64 `json:"ratio"`    // current / baseline (NaN-free: 0 when undefined)
+	CILow         float64 `json:"ciLow"`
+	CIHigh        float64 `json:"ciHigh"`
+	Delta         float64 `json:"delta"`       // current - baseline (used for errorRate)
+	P             float64 `json:"p"`           // raw p-value of this metric's test
+	AdjustedP     float64 `json:"adjustedP"`   // Holm-adjusted across the gated metrics (= p when not gated)
+	Gated         bool    `json:"gated"`       // can this metric fail the gate (Options.GatedMetrics)
+	Significant   bool    `json:"significant"` // adjustedP < alpha
+
+	Status       string    `json:"status"`
+	BaselineRuns []float64 `json:"baselineRuns"`
+	CurrentRuns  []float64 `json:"currentRuns"`
+
+	hasRatio bool // a ratio test ran (both sides measured > 0)
 }
 
 // Report is the outcome of a gate.
@@ -185,13 +195,12 @@ func Evaluate(base, cur []models.FinalResult, o Options) Report {
 		rep.Target = cur[0].Test.Config.URL
 	}
 	rep.Warnings = append(rep.Warnings, configWarnings(base, cur)...)
-	if need := MinRunsForSignificance(o.Alpha); len(base) < need || len(cur) < need {
+	if need := MinRunsFor(o); len(base) < need || len(cur) < need {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf(
-			"with %d baseline and %d current runs no difference can be significant at alpha %.2g; use at least %d runs on each side",
-			len(base), len(cur), o.Alpha, need))
+			"with %d baseline and %d current runs no difference can be significant at alpha %.2g over %d gated metrics; use at least %d runs on each side",
+			len(base), len(cur), o.Alpha, o.FamilySize(), need))
 	}
 
-	var regressed, improved []string
 	for _, ex := range extractors {
 		m := Metric{Name: ex.name, Unit: ex.unit, LowerIsBetter: ex.lowerIsBetter}
 		for _, r := range base {
@@ -200,15 +209,11 @@ func Evaluate(base, cur []models.FinalResult, o Options) Report {
 		for _, r := range cur {
 			m.CurrentRuns = append(m.CurrentRuns, ex.get(r))
 		}
-		evalMetric(&m, o)
-		switch m.Status {
-		case StatusRegression:
-			regressed = append(regressed, describe(m))
-		case StatusImprovement:
-			improved = append(improved, describe(m))
-		}
+		evalMetric(&m)
 		rep.Metrics = append(rep.Metrics, m)
 	}
+	regressed, improved, notes := decide(rep.Metrics, o)
+	rep.Warnings = append(rep.Warnings, notes...)
 	p50 := metricByName(rep.Metrics, "p50")
 	rep.Noise = sanitize(math.Max(cv(p50.BaselineRuns), cv(p50.CurrentRuns)))
 	rep.Warnings = append(rep.Warnings, SequentialDriftWarning)
@@ -216,33 +221,27 @@ func Evaluate(base, cur []models.FinalResult, o Options) Report {
 	return rep
 }
 
-func evalMetric(m *Metric, o Options) {
+// evalMetric computes the medians, the raw Mann–Whitney p and the ratio
+// with its CI. decide sets the status once every metric's p is known.
+func evalMetric(m *Metric) {
 	m.Baseline = stats.Median(m.BaselineRuns)
 	m.Current = stats.Median(m.CurrentRuns)
 	m.Delta = m.Current - m.Baseline
+	m.P = 1
 	if len(m.BaselineRuns) < 3 || len(m.CurrentRuns) < 3 {
 		m.Status = StatusTooFewRuns
-		m.P = 1
 		if m.Baseline != 0 {
 			m.Ratio = m.Current / m.Baseline
 		}
 		return
 	}
-	mw := stats.MannWhitney(m.BaselineRuns, m.CurrentRuns)
-	m.P = mw.P
-	m.Significant = mw.P < o.Alpha
+	m.P = stats.MannWhitney(m.BaselineRuns, m.CurrentRuns).P
 	m.Status = StatusUnchanged
-
 	if m.Name == "errorRate" {
 		// Error rates are often 0 on both sides, where a ratio means nothing:
-		// judge them by the change in percentage points instead.
+		// they are judged by the change in percentage points instead.
 		if m.Baseline > 0 {
 			m.Ratio = m.Current / m.Baseline
-		}
-		if m.Significant && m.Delta > o.MaxErrorIncrease+thresholdEps {
-			m.Status = StatusRegression
-		} else if m.Significant && m.Delta < -o.MaxErrorIncrease-thresholdEps {
-			m.Status = StatusImprovement
 		}
 		return
 	}
@@ -251,18 +250,7 @@ func evalMetric(m *Metric, o Options) {
 	}
 	ci := stats.BootstrapMedianRatio(m.BaselineRuns, m.CurrentRuns, 0.95, 2000, 1)
 	m.Ratio, m.CILow, m.CIHigh = sanitize(ci.Ratio), sanitize(ci.Low), sanitize(ci.High)
-	if !m.Significant || math.Abs(m.Ratio-1) <= o.MaxRegression+thresholdEps {
-		return
-	}
-	worse := m.Ratio > 1
-	if !m.LowerIsBetter {
-		worse = m.Ratio < 1
-	}
-	if worse {
-		m.Status = StatusRegression
-	} else {
-		m.Status = StatusImprovement
-	}
+	m.hasRatio = true
 }
 
 // thresholdEps absorbs float rounding at the threshold: 11/10 - 1 is
@@ -278,10 +266,14 @@ func sanitize(v float64) float64 {
 }
 
 func describe(m Metric) string {
-	if m.Name == "errorRate" {
-		return fmt.Sprintf("error rate %.2f%% -> %.2f%% (p=%s)", m.Baseline, m.Current, FormatP(m.P))
+	p := "p=" + FormatP(m.P)
+	if m.Gated {
+		p = "adjusted p=" + FormatP(m.AdjustedP)
 	}
-	return fmt.Sprintf("%s %s (%.2fx, 95%% CI %.2fx-%.2fx, p=%s)", m.Name, change(m.Ratio), m.Ratio, m.CILow, m.CIHigh, FormatP(m.P))
+	if m.Name == "errorRate" {
+		return fmt.Sprintf("error rate %.2f%% -> %.2f%% (%s)", m.Baseline, m.Current, p)
+	}
+	return fmt.Sprintf("%s %s (%.2fx, 95%% CI %.2fx-%.2fx, %s)", m.Name, change(m.Ratio), m.Ratio, m.CILow, m.CIHigh, p)
 }
 
 func change(ratio float64) string {

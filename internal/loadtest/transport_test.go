@@ -12,7 +12,7 @@ import (
 
 func privateBlockedClient() *http.Client {
 	cfg := normalizeConfig(models.TestConfig{TimeoutSeconds: 2}, models.DefaultLimits())
-	return newHTTPClient(cfg, models.DefaultLimits(), 1, nil)
+	return newHTTPClient(cfg, models.DefaultLimits(), 1, nil, 0)
 }
 
 // The dialer must refuse private addresses even when the URL has a name

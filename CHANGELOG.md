@@ -13,6 +13,29 @@ the first release of brench under this name.
 
 ### Added
 
+- **Distributed runs, Sprint 4.** `brench run --agents` draws the live
+  dashboard (merged exact percentiles plus a row per agent with status, rate,
+  errors, p99 and clock offset) and writes `--share-dir`. TCP agents speak TLS
+  1.3 by default with a self-signed certificate whose SHA-256 fingerprint the
+  agent prints and the controller pins (`--agent-fingerprint` or
+  `host:port#sha256:...`); the token is sent only after the pin checks out.
+  Plaintext needs `--insecure` and `--agent-insecure`. Agent protocol v2:
+  progress messages carry histogram increments; a version mismatch is refused
+  with a clear error; handshake timeout and message size caps.
+- **Connection pacing.** New connections are paced (a burst of 50, then
+  500/s; `--max-dials-per-sec N`, `0` for no limit, `maxDialsPerSec` in a config
+  file or the API, where `-1` is no limit) so a pool that grows after a stall
+  cannot overflow the target's accept queue ("connection refused" on Windows,
+  which queues about 200). The wait counts in latency. `vs`, both gate modes,
+  `serve`, `mcp` and distributed agents honour it; `run --agents` splits it
+  across agents. `brench doctor` explains the Windows accept queue.
+- **"Did you mean" for flags and commands.** `--concurency` suggests
+  `--concurrency` in every command (including `--agents`, `--agent-fingerprint`
+  and the TLS agent flags); bad values name the flag and the kind expected.
+- **Site generator.** `go run ./scripts/sitegen` renders `site/docs/` (guides,
+  tutorial, case studies, reference pages) from the Markdown in `docs/`;
+  `-check` fails on a stale page or a broken link, and CI runs it.
+
 - **Honest engine.** Every request is recorded in an HDR histogram (p50 to
   p99.9 plus the exact max, no sampling). Two load models, clearly labelled:
   fixed concurrency (closed loop) and fixed rate (`--rate`, open model) that
@@ -34,7 +57,7 @@ the first release of brench under this name.
   baseline and one updated PR comment. Guide in `docs/ci.md`.
 - **Interleaved gate.** `brench gate --baseline-target URL [--current-target URL]`
   measures the base and the PR build side by side in paired rounds
-  (`--rounds`, default 6) and judges each metric on the per-round ratios with an
+  (`--rounds`, default 8) and judges each metric on the per-round ratios with an
   exact Wilcoxon signed-rank test, so machine drift cancels out. A noise guard
   (`--max-noise`, default 20% CV of p50) reports "too noisy to judge" instead of
   passing (`--fail-on-noise` makes that exit 1). Sequential gates now warn about
@@ -119,6 +142,23 @@ the first release of brench under this name.
 
 ### Fixed
 
+- `brench gate` corrects for testing several metrics: only gated metrics can
+  fail (`--metrics`, default `p50,throughput,errorRate`) and their p-values are
+  Holm-adjusted together (`adjustedP`, `gated`, `options.gatedMetrics` in the
+  JSON). In a seeded simulation of unchanged builds the false-fail rate fell
+  from 6.7–8.6% to 0.4–1.4% while a 20% slowdown was still caught every time.
+  Interleaved gates therefore need at least 7 rounds (default 8) and sequential
+  gates 5 runs per side.
+- A request still in flight when the drain grace ran out was recorded nowhere;
+  it now counts as a failure `cut off at end of run`.
+- A run stopped while it was still starting (`vs` stop, Ctrl-C right after
+  start) could miss the stop and run its whole duration; found by `-race`.
+- In a terminal of 60 columns or fewer the live dashboard wrapped every line
+  and left each frame in scrollback; it now falls back to the progress line,
+  which is cut to the terminal width.
+- `brench llm` stored a level's `wallSeconds` rounded to milliseconds, so a
+  very fast level could report 0 and an infinite tokens/s.
+
 - The coordinated-omission section no longer claims what a closed-loop tool
   "would report": service time is labelled "send to response", and a closed-loop
   tool typically reports less than both numbers. "No hidden queueing" now needs
@@ -155,9 +195,8 @@ the first release of brench under this name.
   is timed with `QueryPerformanceCounter` (see `docs/timing.md`).
 - Sequential `brench gate` (baseline files measured earlier) is still exposed to
   drift between the two measurements; prefer the interleaved mode in CI.
-- With 6 paired rounds each metric reaches significance only when all six
-  rounds move the same way, but four metrics are tested without a
-  multiple-comparison correction, so on a noisy machine an unchanged build can
-  occasionally fail at the 10% threshold on a tail percentile.
+- Per-second percentiles of a distributed run are the worst agent's value (an
+  upper bound); run-level percentiles are exact.
+- Controller and agents must run the same brench version (agent protocol v2).
 
 [Unreleased]: https://github.com/samanx10/brench/commits/main

@@ -1,3 +1,37 @@
+# Sprint board — Sprint 4: quality, distributed, site, release
+
+Status 2026-12-24: **integrated on local branch `sprint4`** (Windows, Go 1.27.5). Not pushed, not tagged. Merged in this order: `s4/quality`, `s4/dist`, `s4/site`, `s4/release`. Handoffs: `.agents/handoff/s4-*.md`.
+
+| Workstream | State | What landed |
+|---|---|---|
+| quality | done | Holm-adjusted gate with `--metrics`; load-proof engine/vs/llm tests; `internal/flagx` did-you-mean; `cut off at end of run`; connection pacing `--max-dials-per-sec`; llm `wallSeconds` precision |
+| dist | done | agent protocol v2, live dashboard for `run --agents`, `--share-dir`, TLS 1.3 TCP agents pinned by fingerprint, threat model docs |
+| site | done | `scripts/sitegen` (+ `-check`, CI job, `TestSiteUpToDate`), guides brought up to date, landing page, report-schema top half restored |
+| release | done | `-race` in a Linux container (race fixed), goreleaser snapshot, install scripts verified, `scripts/ttycheck` ConPTY harness, narrow-terminal dashboard fix, benchmark reruns |
+
+Integration (sprint4 commits after the merges):
+- `TestConfig.maxDialsPerSec` (contract request from s4-quality): CLI flag → config, engine reads it, serve API validates it (< -1 rejected), vs/interleaved gate get it through the base config, `run --agents` splits it (the default too) across agents, MCP `run_benchmark` takes it. Tests: `TestDialRateFromConfig`, `TestValidateMaxDialsPerSec`, `TestSplitConfigSplitsDialPacing`, `TestMaxDialsPerSecReachesTheConfig`, `TestCreateTestMaxDialsPerSec`.
+- did-you-mean knows `--agent-fingerprint`, `--agent-insecure`, `--tls-cert`, `--tls-key`, `--insecure`, `--max-dials-per-sec`.
+- docs/report-schema.md checked field by field against `internal/models`: full TestConfig, Assertions, Scenario/Step, MetricsSnapshot tables, error categories (incl. `cut off at end of run`, `invalid request`, `blocked: private address`); gate section already had `adjustedP`, `gated`, `options.gatedMetrics`.
+- More load-proof tests: clock bracket checks, fakellm mean ITL, dist slot invariant and live window, engine ramp/warmup/intervals/codes, vs starved-round detection, gate slow route may be "too noisy".
+- Progress line and its header cut/wrapped to the terminal width (release leftover: at 50 columns the line wrapped and stacked).
+- Guides: CI guide on Holm and 8 rounds, distributed guide (dashboard, share-dir, TLS, limits), landing page dist example pins fingerprints; site regenerated.
+
+Evidence: `go test ./... -count=3` with an 8-goroutine burner (PID started and stopped by the integrator): all 19 packages ok (run 4, after three rounds of fixes; runs 1–3 found the tests fixed above). `go test ./... -count=2` on the final tree, gofmt, `go vet` (also GOOS=linux/darwin), staticcheck, govulncheck ("No vulnerabilities found"), actionlint clean; cross-builds for linux/darwin/windows × amd64/arm64. Smoke with real binaries on 127.0.0.1:18360–18364: `serve` /health and API (maxDialsPerSec -2 → 400, 20 → 201), `run`, `report --share-dir`, `vs`, `doctor`, `llm` vs fakellm, interleaved gate (8 rounds, gatedMetrics p50/throughput/errorRate), distributed run with two pinned TLS agents (`--share-dir`, 1,200 requests, 200/s per agent, no agent port or fingerprint in the outputs), wrong pin → exit 3 "the token was not sent". ttycheck (ConPTY): dist dashboard PASS at 80/120; vs and llm dashboards in place with no wraps and exit 130 (the harness's report check looks for the run report's "Verdict + Responses" and so flags them); progress line at 50 columns PASS, 40 columns no wraps and nothing scrolled.
+
+## Sprint 4 remaining
+
+- [ ] Push, then the first GitHub run of ci.yml, pages.yml and release.yml; tag v0.2.0.
+- [ ] Homebrew tap and Scoop bucket repos and tokens; `brew install` of the generated cask on a Mac, `scoop install` from the manifest.
+- [ ] `-race` on the final sprint4 tree (ran on `s4/release` only; skipped here, C: had < 500 MB free). CI runs it once pushed.
+- [ ] Quiet-machine benchmark rerun (bare-metal Linux), and re-check the dial pacing defaults (burst 50, 500/s) on Linux/macOS where backlogs are larger.
+- [ ] Exact per-second percentiles for distributed runs (per-window histograms from agents); today the worst agent's value.
+- [ ] macOS terminal check of the dashboards; `scripts/ttycheck` report check should learn the vs/llm report markers.
+- [ ] Gallery JSON in `site/` still comes from a `-dirty` build; case-study table scrolls sideways at 375 px.
+- [ ] The web UI's run form has no field for `maxDialsPerSec` (API only).
+
+---
+
 # Sprint board — Sprint 3: harden, release prep, live terminal, launch docs
 
 Status 2026-12-24: **integrated on local branch `sprint3`** (Windows, Go 1.27.5, no `-race`: no gcc). Not pushed, not tagged. Six workstreams merged in this order: `s3/harden`, `s3/release`, `s3/tui`, `s3/launch`, `s3/clock`, `s3/gate`. Handoffs: `.agents/handoff/s3-*.md`.
@@ -17,15 +51,15 @@ Verification (2026-12-24, commit at the end of the integration): `go build ./...
 
 ## Sprint 3 remaining
 
-- [ ] `-race` (needs gcc or the Mac / Linux CI).
-- [ ] `goreleaser release --snapshot --clean` to completion and archive names vs install scripts; Homebrew tap and Scoop bucket repos and tokens; workflows have never run on GitHub.
-- [ ] Interactive check of the live dashboard in Windows Terminal, conhost and a macOS terminal (only piped/non-TTY output was tested).
-- [ ] Re-run docs/performance.md benchmarks and the clock throughput A/B on a quiet machine (ideally Linux, `-count=10`).
-- [ ] Regenerate `site/docs/*.html` from `docs/guide/*.md` (no generator in the repo; site pages do not mention `--live`, doctor's clock check or the interleaved gate yet).
-- [ ] Still load-sensitive, pass alone: `TestKneeFromSaturatedServer` (scripts/fakellm), `TestVsRealDetectsSlowerTarget` (p50 p ≤ 0.01 assertion), `TestReportV2Sections`, `TestLLMCommand`. One unexplained run of `TestConstantRateCountsQueueing` did not finish within 13 s and the test took 111 s; not reproduced in 14 later runs (looks like the whole process was starved).
-- [ ] Gate: four metrics share alpha 0.05 without a multiple-comparison correction, so an unchanged build can fail on a noisy tail percentile; consider Holm or gating on p50 + throughput by default.
-- [ ] Cold 1000 req/s run with connection refused on Windows (harden item 4; listen backlog during the dial storm), `--bogus` flag "did you mean", vs/report/llm error-message review.
-- [ ] Distributed runs: no dashboard, no `--share-dir`, TCP agents unencrypted.
+- [x] `-race`: run on `s4/release` in `golang:1.27.5` (Linux container); one data race found and fixed (a9e3b83, Stop during Start), 0 races in two full runs after it. Evidence: `.agents/handoff/s4-release.md`, `s4-release-evidence/`.
+- [~] goreleaser: `release --snapshot --clean --skip=publish` completed (6 archives, checksums, SBOMs, cask, scoop, images), archive names match the install scripts, install.sh/install.ps1 verified against them. Still open: tap and bucket repos and tokens, the first GitHub run of the workflows, `brew`/`scoop install`.
+- [x] Interactive live dashboard: `scripts/ttycheck` (ConPTY on Windows, `script` on Linux) passes at 80 and 120 columns for run, and in sprint4 for `run --agents` with two TLS agents and the vs and llm dashboards (in place, no wraps, exit 130). macOS terminal not checked.
+- [~] Benchmarks re-run (Linux `-count=10`, clock A/B on Linux and Windows) in docs/performance.md, but not on a quiet machine.
+- [x] `scripts/sitegen` generates `site/docs/` from `docs/`; CI and `TestSiteUpToDate` check it.
+- [x] Load-sensitive tests rewritten to assert invariants (s4-quality, then sprint4): `go test ./... -count=3` passes with an 8-goroutine CPU burner.
+- [x] Gate: Holm–Bonferroni over gated metrics (default p50, throughput, errorRate).
+- [x] Connection pacing for the cold-start storm (`--max-dials-per-sec`), "did you mean" for flags/commands, error-message review.
+- [x] Distributed runs: live dashboard, `--share-dir`, TLS-pinned TCP agents.
 
 ---
 
@@ -101,6 +135,7 @@ Owns `web/`, `internal/server/report.go`. Banger Standard track; reach ≥ 85 on
 ---
 
 ## Contract requests
+- [x] (s4-quality, done in sprint4) `TestConfig.MaxDialsPerSec int` (0 = engine default 500/s after a burst of 50, -1 = no limit), so `serve`, `vs`, `gate --baseline-target` and agents can set connection pacing; today only `run` and sequential `gate` take `--max-dials-per-sec` (`Engine.SetDialRate`), everything else uses the default. Also an error-category list in the schema doc that includes `cut off at end of run`.
 - (dist) `Environment.Agents []AgentEnv` (label "agent N", brenchVersion, os/arch/cpus, clockOffsetMs, rttMs, share rate/workers, requests, status, error) and `FinalResult.Partial bool`. Today the merged report carries the controller environment only and the partial label lives in `test.error`.
 
 ## Integration log

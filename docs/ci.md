@@ -13,25 +13,32 @@ There are two ways to get the numbers it compares, and they are not equally trus
 
 ## How the decision is made
 
-For each metric (p50, p95, p99, throughput, error rate) brench takes one value per run (sequential) or per round and side (interleaved).
+For each metric (p50, p95, p99, throughput, error rate) brench takes one value per run (sequential) or per round and side (interleaved). Every metric is reported; only the **gated** metrics can fail the gate.
 
-**Interleaved** (`--baseline-target`, `--rounds N`, default 6):
+**Gated metrics and the multiple-comparison correction.** Testing five metrics at alpha 0.05 each gives an unchanged build five chances to fail: in a simulation of unchanged builds with realistic scatter (p50 and throughput 4%, p95 10%, p99 30% per run) the uncorrected gate false-failed 7–9% of the time instead of 5%. brench therefore:
+
+- gates on **p50, throughput and errorRate by default** (`--metrics`, for example `--metrics p50,p99,throughput` or `--metrics all`). p95 and p99 are still measured and shown, marked "not gated"; if one of them would have failed on its own the report says so and gives the `--metrics` flag that would gate on it;
+- adjusts the p-values of the gated metrics together with the **Holm–Bonferroni** correction: sort the k p-values, multiply the smallest by k, the next by k−1 and so on, and keep them monotone. A gated metric is significant when its adjusted p < `--alpha`. This keeps the chance that an unchanged build fails at most alpha whatever the correlation between the metrics. The same simulation gives a false-fail rate of 0.4–1.8% (alpha 0.05) with the correction in both modes, and a 20% slowdown is still caught in 100% of 500 comparisons. The test is `internal/gate/sim_test.go`.
+
+The report shows both: `p` is each metric's own test, `adjustedP` (JSON), "Adjusted p" (Markdown) and the `p*` column (terminal) are what the gate decided on.
+
+**Interleaved** (`--baseline-target`, `--rounds N`, default 8 with the default metrics):
 
 - **Test:** exact two-sided Wilcoxon signed-rank test on the paired per-round differences, on a log scale (log of current/baseline). Pairing is what cancels drift; an unpaired test would only spread the drift over both samples.
 - **Size:** median of the per-round ratios current/baseline, with a bootstrap 95% confidence interval.
-- **Minimum:** with n pairs the smallest possible p is 2/2^n, so 5 rounds can never reach p < 0.05 and `--rounds` must be at least 6. More rounds give more power; each round runs `--duration` on each side (default 10s), plus `--warmup` once per side.
+- **Minimum:** with n pairs the smallest possible p is 2/2^n, and under Holm the most significant of k gated metrics must beat alpha/k. With the default three metrics that is 0.0167, so at least 7 rounds are needed (2/128 = 0.016) and the default is 8, which still detects a regression when one round goes the other way. One gated metric needs 6 (default 7); all five need 8 (default 9). brench refuses `--rounds` below the minimum. More rounds give more power; each round runs `--duration` on each side (default 10s), plus `--warmup` once per side.
 - **Default `--max-regression`: 10%.**
 
 **Sequential** (`--baseline` / `--baseline-url` / `--current`):
 
 - **Test:** two-sided Mann–Whitney U on the per-run values (no assumption that they are normally distributed).
 - **Size:** median of current / median of baseline, with a bootstrap 95% confidence interval.
-- Fewer than 3 runs on a side: the metric is reported as "too few runs" and never fails. With 3 runs per side no difference can reach p < 0.05 at all, so brench warns; **use at least 4, ideally 5–7 runs**.
+- Fewer than 3 runs on a side: the metric is reported as "too few runs" and never fails. With the default three gated metrics, fewer than 5 runs per side can never reach the Holm threshold, so brench warns; **use at least 5, ideally 6–8 runs** (4 is enough with `--metrics p50`).
 - **Default `--max-regression`: 25%**, because drift between the two measurement times adds to any real difference. The report always carries a warning that the sides were measured at different times.
 
 **Both modes:**
 
-- **Regression** when p < `--alpha` (default 0.05) **and** the ratio is worse than `--max-regression`. For throughput, worse means lower.
+- **Regression** when a gated metric's adjusted p < `--alpha` (default 0.05) **and** the ratio is worse than `--max-regression`. For throughput, worse means lower.
 - **Error rate** is judged in percentage points (`--max-error-increase`, default 1), because a ratio of zero errors means nothing. Interleaved mode tests the paired per-round differences.
 - **Too noisy to judge.** If nothing regressed but p50 scatters more than `--max-noise` (default 20%, a coefficient of variation), the result is "too noisy to judge" rather than a pass: a real regression could be hiding in the noise. Interleaved mode measures the scatter of the per-round ratios, which stays low under drift; sequential mode uses the larger of the two sides' per-run scatter. The exit code is 0 with a warning, or 1 with `--fail-on-noise`. Fix it with longer rounds, more rounds, `--warmup`, or a quieter runner.
 
@@ -41,7 +48,7 @@ The baseline and the current runs should measure the same thing (same URL path, 
 
 ```bash
 # Interleaved (recommended): base build on :8080, your build on :8081.
-brench gate --baseline-target http://127.0.0.1:8080/api --rounds 6 --md comment.md \
+brench gate --baseline-target http://127.0.0.1:8080/api --rounds 8 --md comment.md \
   http://127.0.0.1:8081/api -c 10 -d 10s --warmup 2s --allow-private
 
 # Sequential: save a baseline: 5 runs of the same benchmark.
@@ -63,7 +70,8 @@ Every flag that is not a gate flag is a normal `brench run` flag; `-f config.yam
 |---|---|---|
 | `--baseline-target URL` | | Baseline build's URL: interleaved mode. |
 | `--current-target URL` | | Current build's URL in interleaved mode (or give it as the URL argument). |
-| `--rounds N` | 6 | Paired rounds in interleaved mode (minimum 6). Each round lasts `--duration` per side. |
+| `--rounds N` | 8 | Paired rounds in interleaved mode. Default and minimum depend on the gated metrics: 8 / 7 for the default three, 7 / 6 for one, 9 / 8 for all five. Each round lasts `--duration` per side. |
+| `--metrics LIST` | `p50,throughput,errorRate` | Metrics that can fail the gate: any of `p50`, `p95`, `p99`, `throughput`, `errorRate`, or `all`. Their p-values are Holm-adjusted together. |
 | `--baseline PATH` | | Baseline file; repeatable. A `brench run --json` result counts as one run. |
 | `--baseline-url URL` | | Download the baseline over HTTP(S). |
 | `--current PATH` | | Current runs from files instead of running; repeatable. |
@@ -71,7 +79,7 @@ Every flag that is not a gate flag is a normal `brench run` flag; `-f config.yam
 | `--save-baseline PATH` | | Run N times and write a baseline file. |
 | `--max-regression F` | 10% interleaved, 25% sequential | Relative change that fails (`0.1` or `10%`). |
 | `--max-error-increase F` | 1 | Error-rate increase in percentage points that fails. |
-| `--alpha F` | 0.05 | Significance level. |
+| `--alpha F` | 0.05 | Significance level of the whole gate (after the Holm correction). |
 | `--max-noise F` | 20% | Noise limit (coefficient of variation of p50) above which a pass becomes "too noisy to judge". |
 | `--fail-on-noise` | off | Exit 1 when the result is too noisy to judge. |
 | `--md PATH`, `--json PATH` | | PR-comment Markdown / machine-readable report (`-` for stdout). |
@@ -142,7 +150,7 @@ jobs:
         with:
           baseline-target: http://127.0.0.1:8080/api/items
           command: http://127.0.0.1:8081/api/items -c 10 -d 10s --warmup 2s --allow-private
-          rounds: "6"
+          rounds: "8"
 ```
 
 Both servers share the runner, so give them the same resources (same build flags, same database seed) and make sure one does not starve the other: brench only loads one at a time, but a background job in one server still steals CPU from the other. This repository's own [example workflow](../.github/workflows/brench-gate-example.yml) does exactly this with `scripts/target`.
@@ -192,13 +200,14 @@ jobs:
 |---|---|---|
 | `command` | required | `brench run` flags: URL or `-f config.yaml` plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file. |
 | `baseline-target` | empty | Baseline build's URL. Setting it selects interleaved mode. |
-| `rounds` | `6` | Paired rounds (interleaved). |
+| `rounds` | empty | Paired rounds (interleaved). Empty uses brench's default (8 with the default metrics). |
+| `metrics` | empty | Metrics that can fail the gate (`--metrics`). Empty: p50, throughput, errorRate. |
 | `runs` | `5` | Runs per side (sequential). |
 | `max-regression` | empty | Relative change that fails. Empty: 10% interleaved, 25% sequential. |
 | `max-noise` | empty | Noise limit; empty is 20%. |
 | `fail-on-noise` | `false` | Fail the job when the result is too noisy to judge. |
 | `max-error-increase` | `1` | Error-rate increase in percentage points that fails. |
-| `alpha` | `0.05` | Significance level. |
+| `alpha` | `0.05` | Significance level of the whole gate (Holm-adjusted). |
 | `mode` | `auto` | `auto`: interleaved when `baseline-target` is set; otherwise save on non-PR events on the default branch and gate otherwise. Or force `interleaved` / `save` / `gate`. |
 | `cache-key` | `default` | Separate baselines for several gates in one repo. |
 | `comment` | `true` | Post/update the PR comment. |

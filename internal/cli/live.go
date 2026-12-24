@@ -43,6 +43,11 @@ func (a *App) liveChoice(live, noLive, quiet, machineToStdout bool) (tui.Caps, b
 	if !caps.TTY {
 		return caps, false
 	}
+	// Frames are at least tui.MinWidth wide and drawn one column short of the
+	// edge (liveSize); a narrower window would wrap every line.
+	if caps.Width > 0 && caps.Width <= tui.MinWidth {
+		return caps, false
+	}
 	if live {
 		return caps, true
 	}

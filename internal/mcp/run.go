@@ -34,6 +34,7 @@ type runArgs struct {
 	TimeoutSeconds    int                `json:"timeoutSeconds"`
 	Executor          string             `json:"executor"`
 	MaxInFlight       int                `json:"maxInFlight"`
+	MaxDialsPerSec    int                `json:"maxDialsPerSec"`
 	WarmupSeconds     int                `json:"warmupSeconds"`
 	Assertions        *models.Assertions `json:"assertions"`
 	Scenario          *models.Scenario   `json:"scenario"`
@@ -48,7 +49,7 @@ func (a runArgs) config() models.TestConfig {
 		Name: a.Name, URL: a.URL, Method: a.Method, Headers: a.Headers, Body: a.Body,
 		DurationSeconds: a.DurationSeconds, Workers: a.Workers, RequestsPerSecond: a.RequestsPerSecond,
 		RampUpSeconds: a.RampUpSeconds, TimeoutSeconds: a.TimeoutSeconds, Executor: a.Executor,
-		MaxInFlight: a.MaxInFlight, WarmupSeconds: a.WarmupSeconds, Assertions: a.Assertions, Scenario: a.Scenario,
+		MaxInFlight: a.MaxInFlight, MaxDialsPerSec: a.MaxDialsPerSec, WarmupSeconds: a.WarmupSeconds, Assertions: a.Assertions, Scenario: a.Scenario,
 	}
 }
 

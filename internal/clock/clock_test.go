@@ -19,10 +19,18 @@ func TestMonotonic(t *testing.T) {
 }
 
 func TestSinceUntil(t *testing.T) {
+	// time.Sleep is timed by the runtime clock, which moves in coarse steps
+	// on Windows, so a "2 ms" sleep can be shorter on the QPC clock (seen:
+	// 0.86 ms). Check Since against the runtime clock's own reading of the
+	// interval, read inside it, less one runtime step at each end.
 	a := Now()
+	r := time.Now()
 	time.Sleep(2 * time.Millisecond)
-	if d := Since(a); d < time.Millisecond || d > time.Second {
-		t.Fatalf("Since after a 2 ms sleep = %v", d)
+	rd := time.Since(r)
+	d := Since(a)
+	step := max(Describe().RuntimeStep, time.Microsecond)
+	if d <= 0 || d < rd-2*step-time.Millisecond || d > time.Second {
+		t.Fatalf("Since after a 2 ms sleep = %v (runtime clock saw %v, step %v)", d, rd, step)
 	}
 	if d := Until(a.Add(time.Hour)); d < 59*time.Minute || d > time.Hour {
 		t.Fatalf("Until = %v", d)
@@ -30,13 +38,25 @@ func TestSinceUntil(t *testing.T) {
 }
 
 // TestTracksRuntimeClock checks that Now does not drift from time.Now over a
-// short interval (beyond the runtime clock's own step).
+// short interval (beyond the runtime clock's own step). Each Now read is
+// bracketed by two time.Now reads, so the clock's elapsed time must lie
+// between the inner and the outer runtime interval. Being descheduled between
+// reads (a busy machine) only widens the bracket; it cannot break it.
 func TestTracksRuntimeClock(t *testing.T) {
-	a, ra := Now(), time.Now()
+	r0 := time.Now()
+	a := Now()
+	r1 := time.Now()
 	time.Sleep(200 * time.Millisecond)
-	d, rd := Since(a), time.Since(ra)
-	if diff := (d - rd).Abs(); diff > 20*time.Millisecond {
-		t.Fatalf("clock elapsed %v, runtime elapsed %v", d, rd)
+	r2 := time.Now()
+	d := Since(a)
+	r3 := time.Now()
+	inner, outer := r2.Sub(r1), r3.Sub(r0)
+	// Slack: one runtime clock step at each end (coarse on Windows), plus
+	// 0.1% rate difference between the two counters and 1 ms.
+	step := max(Describe().RuntimeStep, time.Microsecond)
+	slack := 2*step + time.Millisecond + outer/1000
+	if d < inner-slack || d > outer+slack {
+		t.Fatalf("clock elapsed %v, outside the runtime bracket [%v, %v] (slack %v)", d, inner, outer, slack)
 	}
 }
 

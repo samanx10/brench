@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+
+	"github.com/samanx10/brench/internal/flagx"
 )
 
 // Exit codes. Documented in README "Exit codes"; CI scripts depend on them.
@@ -88,12 +90,17 @@ func (a *App) Main(args []string) int {
 		return a.run(args)
 	}
 	fmt.Fprintf(a.stderr, "brench: unknown command %q\n", args[0])
-	if strings.Contains(args[0], ".") || strings.Contains(args[0], ":") {
+	if s := flagx.Suggest(args[0], commandNames); len(s) > 0 {
+		fmt.Fprintf(a.stderr, "Did you mean 'brench %s'?\n", s[0])
+	} else if strings.Contains(args[0], ".") || strings.Contains(args[0], ":") {
 		fmt.Fprintf(a.stderr, "To benchmark a URL, include the scheme: brench https://%s\n", args[0])
 	}
 	fmt.Fprintln(a.stderr, "Run 'brench help' for usage.")
 	return ExitUsage
 }
+
+// commandNames are the subcommands, for "did you mean".
+var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "report", "vs", "doctor", "version", "help"}
 
 func (a *App) helpTopic(topic string) int {
 	switch topic {
@@ -166,6 +173,9 @@ Load:
   -r, --rate N            requests per second on a fixed schedule; implies --executor constant-rate
       --executor E        closed | constant-rate (default: constant-rate if --rate is set, else closed)
       --max-in-flight N   constant-rate: most requests open at once; over it, arrivals are counted as dropped
+      --max-dials-per-sec N  pace new connections (default 500/s after a burst of
+                          50; 0 = no limit). Stops a slow target's accept queue
+                          overflowing ("connection refused") when the pool grows
       --warmup D          run load first for D, leave it out of every number (default 0)
       --ramp D            closed: start workers gradually; constant-rate: ramp the rate from 0
       --timeout D         per-request timeout (default 10s)

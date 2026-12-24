@@ -203,3 +203,40 @@ func TestAssertionsIntegration(t *testing.T) {
 	}
 	t.Logf("warning: assertions result not yet available, id %s", id)
 }
+
+// TestCreateTestMaxDialsPerSec: the API takes maxDialsPerSec in the config
+// like the CLI flag, keeps it, and rejects values below -1.
+func TestCreateTestMaxDialsPerSec(t *testing.T) {
+	s := newTestServer()
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer target.Close()
+	post := func(dials int) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]any{"url": target.URL, "method": "GET", "workers": 2, "durationSeconds": 1, "timeoutSeconds": 5, "maxDialsPerSec": dials})
+		req := httptest.NewRequest(http.MethodPost, "/api/tests", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		return w
+	}
+	if w := post(-2); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "maxDialsPerSec") {
+		t.Fatalf("maxDialsPerSec -2: %d %s", w.Code, w.Body.String())
+	}
+	w := post(7)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create failed %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	s.mu.Lock()
+	eng := s.engines[resp.ID]
+	s.mu.Unlock()
+	if eng == nil {
+		t.Fatalf("no engine for %q", resp.ID)
+	}
+	eng.Wait()
+	if got := eng.Config().MaxDialsPerSec; got != 7 {
+		t.Fatalf("engine maxDialsPerSec %d, want 7", got)
+	}
+}

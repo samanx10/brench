@@ -1,0 +1,22 @@
+  brench  GET http://127.0.0.1:18350/stall?every=2&for=500               ● live
+  fixed rate 500 req/s (open model) · max 10 in flight · 30 s measured
+
+  ████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   15%  4s / 30s · 26s left
+
+  rate      529.7 / 500.0 req/s          in flight  1 / 10          backlog  0
+  requests  2,359                        errors     0
+
+  latency            p50        p99      p99.9
+  corrected      36.0 ms     507 ms     521 ms   from each scheduled send
+  service        7.15 ms    82.6 ms     518 ms   from the actual send
+  ▲ queueing adds 424 ms to p99: requests waited for a free sender
+
+  p99 /s  ▂█▃                                                            190 ms
+  req /s  ███                                                             500.0
+          last 3 s · peak p99 518 ms · peak 500.0 req/s
+
+  spread  ▂▂▂▂▁▂▂▁▂▁▂▃▂▂▂▃▂▂▂▂▂▂▃▄▃▂▃▃▅▃▅▅▄▅▇▅▆▅▅▆█▆▆▆▇▇█▆▅▅▅█▆▆▅▄▄▆▅▆▄▄▄▆▅▅▅▆▇
+          0.155 ms                       log scale                       522 ms
+
+  errors  none
+  Ctrl-C stops early and still prints the report

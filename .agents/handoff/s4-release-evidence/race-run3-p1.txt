@@ -1,0 +1,35 @@
+=== go test -race -p 1 ./... -count=1
+ok  	github.com/samanx10/brench/internal/buildinfo	1.011s
+ok  	github.com/samanx10/brench/internal/cli	70.923s
+ok  	github.com/samanx10/brench/internal/clock	1.278s
+ok  	github.com/samanx10/brench/internal/compare	25.421s
+ok  	github.com/samanx10/brench/internal/config	1.022s
+ok  	github.com/samanx10/brench/internal/dist	23.178s
+ok  	github.com/samanx10/brench/internal/gate	1.847s
+ok  	github.com/samanx10/brench/internal/llm	2.250s
+--- FAIL: TestConstantRateRamp (4.05s)
+    constant_rate_test.go:100: sent 136, want 400
+--- FAIL: TestConstantRateWarmupSlotsNotRecorded (2.31s)
+    constant_rate_test.go:108: recorded 0, want the 100 measured slots only
+--- FAIL: TestIntervalsConstantRateAreFlatAndComplete (3.15s)
+    intervals_test.go:30: interval 2: {T:3 Requests:215 RPS:215 OK:215 Failed:0 P50Ms:2.321 P95Ms:42.399 P99Ms:226.815 MaxMs:244.161 InFlight:5 Dropped:35} (want t=3, 250 requests: windows are per second, not cumulative)
+--- FAIL: TestIntervalsShowAStall (7.09s)
+    intervals_test.go:75: stall window p50 695.3 ms, calm window p99 1595.4 ms
+--- FAIL: TestIntervalsLiveAndCancelled (3.00s)
+    intervals_test.go:116: partial window {T:2.796 Requests:0 RPS:0 OK:0 Failed:0 P50Ms:0 P95Ms:0 P99Ms:0 MaxMs:0 InFlight:0 Dropped:80}
+--- FAIL: TestPhasesOverTLS (4.00s)
+    phases_test.go:49: connReusePct 71.4 with keep-alive
+--- FAIL: TestReportV2Sections (2.68s)
+    result_test.go:27: 2311 samples from 2311 requests, want 5000
+FAIL
+FAIL	github.com/samanx10/brench/internal/loadtest	86.319s
+ok  	github.com/samanx10/brench/internal/mcp	29.399s
+ok  	github.com/samanx10/brench/internal/render	1.795s
+ok  	github.com/samanx10/brench/internal/server	10.128s
+ok  	github.com/samanx10/brench/internal/stats	10.488s
+ok  	github.com/samanx10/brench/internal/store	3.718s
+ok  	github.com/samanx10/brench/internal/tui	1.615s
+ok  	github.com/samanx10/brench/scripts/fakellm	19.907s
+ok  	github.com/samanx10/brench/scripts/target	1.249s
+FAIL
+exit=1

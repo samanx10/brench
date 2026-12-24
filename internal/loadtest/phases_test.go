@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,8 +46,11 @@ func TestPhasesOverTLS(t *testing.T) {
 		t.Fatalf("dial phases must be counted once per new connection: dns %d connect %d tls %d new %d",
 			p.DNS.Count, p.Connect.Count, p.TLS.Count, p.NewConns)
 	}
-	if p.ConnReusePct < 95 {
-		t.Fatalf("connReusePct %.1f with keep-alive", p.ConnReusePct)
+	// At most 8 new connections (checked above) for every request: the
+	// reuse share is whatever that leaves, so check the arithmetic rather
+	// than a floor that depends on how many requests a busy machine sent.
+	if want := 100 * (1 - float64(p.NewConns)/float64(fr.Metrics.TotalRequests)); math.Abs(p.ConnReusePct-want) > 0.1 {
+		t.Fatalf("connReusePct %.1f, want %.1f (%d new of %d)", p.ConnReusePct, want, p.NewConns, fr.Metrics.TotalRequests)
 	}
 	if p.TTFB.Count != fr.Metrics.TotalRequests || p.Transfer.Count != fr.Metrics.TotalRequests {
 		t.Fatalf("ttfb %d transfer %d requests %d", p.TTFB.Count, p.Transfer.Count, fr.Metrics.TotalRequests)

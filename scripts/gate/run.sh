@@ -4,7 +4,7 @@
 #
 # Env: BRENCH (path to the binary), MODE (save | gate), BENCH_ARGS (run flags,
 #      split on whitespace: no quotes; use -f config.yaml for headers/bodies),
-#      RUNS, ROUNDS, BASELINE_TARGET, MAX_REGRESSION (empty: brench's default,
+#      RUNS, ROUNDS (empty: brench's default), METRICS, BASELINE_TARGET, MAX_REGRESSION (empty: brench's default,
 #      10% interleaved / 25% sequential), MAX_NOISE, MAX_ERROR_INCREASE, ALPHA,
 #      BASELINE_FILE, OUT_DIR, REF, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 # Exit: 0 ok or regression (the decision is in the "exit-code" output; the
@@ -21,6 +21,9 @@ common=(--runs "${RUNS:-5}" --quiet)
 judge=(--max-error-increase "${MAX_ERROR_INCREASE:-1}" --alpha "${ALPHA:-0.05}")
 [ -n "${MAX_REGRESSION:-}" ] && judge+=(--max-regression "$MAX_REGRESSION")
 [ -n "${MAX_NOISE:-}" ] && judge+=(--max-noise "$MAX_NOISE")
+[ -n "${METRICS:-}" ] && judge+=(--metrics "$METRICS")
+rounds=()
+[ -n "${ROUNDS:-}" ] && rounds=(--rounds "$ROUNDS")
 
 # report writes the outputs of a gate that ran (gate or interleaved mode).
 report() {
@@ -49,7 +52,7 @@ report() {
 case "$MODE" in
 interleaved)
   : "${BASELINE_TARGET:?interleaved mode needs BASELINE_TARGET}"
-  "$BRENCH" gate --baseline-target "$BASELINE_TARGET" --rounds "${ROUNDS:-6}" --quiet "${judge[@]}" \
+  "$BRENCH" gate --baseline-target "$BASELINE_TARGET" "${rounds[@]}" --quiet "${judge[@]}" \
     --md "$OUT_DIR/gate.md" --json "$OUT_DIR/gate.json" "${args[@]}"
   report $?
   ;;

@@ -43,39 +43,39 @@ type Options struct {
 func Validate(cfg *models.LLMConfig, allowPrivate bool) error {
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if cfg.BaseURL == "" {
-		return errors.New("base URL is required (e.g. http://127.0.0.1:11434/v1)")
+		return errors.New("no server given: pass --base-url with the OpenAI-compatible API root, for example --base-url http://127.0.0.1:11434/v1 (Ollama) or http://127.0.0.1:8000/v1 (vLLM)")
 	}
 	if err := loadtest.ValidateTargetURL(cfg.BaseURL, allowPrivate); err != nil {
 		return err
 	}
 	if cfg.Model == "" {
-		return errors.New("model is required (--model)")
+		return errors.New("no model given: pass --model NAME with a model the server has loaded (for example --model llama3.2; GET BASE_URL/models lists them)")
 	}
 	if len(cfg.Concurrency) == 0 {
 		cfg.Concurrency = []int{1}
 	}
 	if len(cfg.Concurrency) > MaxLevels {
-		return fmt.Errorf("at most %d concurrency levels", MaxLevels)
+		return fmt.Errorf("-c lists %d concurrency levels; at most %d are allowed: drop some, for example -c 1,4,16,64", len(cfg.Concurrency), MaxLevels)
 	}
 	for _, c := range cfg.Concurrency {
 		if c < 1 || c > MaxConcurrency {
-			return fmt.Errorf("concurrency %d out of range 1..%d", c, MaxConcurrency)
+			return fmt.Errorf("concurrency %d in -c is out of range: each level must be 1-%d", c, MaxConcurrency)
 		}
 	}
 	if cfg.RequestsPerLevel < 0 || cfg.RequestsPerLevel > MaxRequestsLevel {
-		return fmt.Errorf("requests per level out of range 0..%d", MaxRequestsLevel)
+		return fmt.Errorf("-n %d is out of range: requests per level must be 0-%d (0 means run each level for --duration)", cfg.RequestsPerLevel, MaxRequestsLevel)
 	}
 	if cfg.RequestsPerLevel == 0 && cfg.DurationSeconds <= 0 {
 		cfg.DurationSeconds = 30
 	}
 	if cfg.DurationSeconds > MaxDurationSeconds {
-		return fmt.Errorf("duration per level at most %ds", MaxDurationSeconds)
+		return fmt.Errorf("--duration %ds per level is over the %ds limit: shorten it, or use -n to send a fixed number of requests per level", cfg.DurationSeconds, MaxDurationSeconds)
 	}
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = 256
 	}
 	if cfg.MaxTokens > MaxTokensLimit {
-		return fmt.Errorf("max tokens at most %d", MaxTokensLimit)
+		return fmt.Errorf("--max-tokens %d is over the limit of %d", cfg.MaxTokens, MaxTokensLimit)
 	}
 	if cfg.TimeoutSeconds <= 0 {
 		cfg.TimeoutSeconds = 120
@@ -85,7 +85,7 @@ func Validate(cfg *models.LLMConfig, allowPrivate bool) error {
 			cfg.PromptSet = "medium"
 		}
 		if _, ok := PromptSets[cfg.PromptSet]; !ok {
-			return fmt.Errorf("unknown prompt set %q (short, medium, long)", cfg.PromptSet)
+			return fmt.Errorf("unknown prompt set %q: choose short, medium or long, or give your own with --prompt-file", cfg.PromptSet)
 		}
 	} else {
 		cfg.PromptSet = ""
@@ -353,7 +353,10 @@ func aggregate(conc int, results []result, wall time.Duration) models.LLMLevel {
 	}
 	lv.TTFT, lv.ITL, lv.E2E = ttft.Stats(), itl.Stats(), e2e.Stats()
 	lv.PerStreamTokensPerSec = floatStats(perStream)
-	lv.WallSeconds = round(wall.Seconds(), 3)
+	// Microseconds, not milliseconds: a fast level (a local fake server) can
+	// finish in under 0.5 ms, and rounding that to 0 s made the stored wall
+	// time disagree with the tokens/s computed from it.
+	lv.WallSeconds = round(wall.Seconds(), 6)
 	if wall > 0 {
 		lv.OutputTokensPerSec = round(float64(lv.OutputTokens)/wall.Seconds(), 2)
 	}

@@ -105,6 +105,11 @@ type TestConfig struct {
 	WarmupSeconds int         `json:"warmupSeconds,omitempty" yaml:"warmupSeconds,omitempty"`
 	Assertions    *Assertions `json:"assertions,omitempty" yaml:"assertions,omitempty"`
 	Scenario      *Scenario   `json:"scenario,omitempty" yaml:"scenario,omitempty"`
+	// MaxDialsPerSec paces new connections: 0 (absent) = the engine default
+	// (a burst of 50, then 500/s), -1 = no limit, N = N new connections per
+	// second. The wait counts in latency. A distributed run splits it across
+	// agents like the rate.
+	MaxDialsPerSec int `json:"maxDialsPerSec,omitempty" yaml:"maxDialsPerSec,omitempty"`
 }
 
 // Limits holds safety guardrails (from env)

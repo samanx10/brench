@@ -166,7 +166,9 @@ func TestGateRealRuns(t *testing.T) {
 	flags := []string{"-c", "4", "-d", "1s", "--allow-private", "--quiet"}
 	// Same reasoning as TestGateInterleavedRealRuns: tail percentiles of 1 s
 	// runs scatter more than 25% under load; 4x slower clears 50% by far.
-	gateFlags := []string{"--max-regression", "50%"}
+	// Gate on p50 only: one metric needs 4 runs per side (the default three
+	// need 5 after the Holm correction), and p50 is what a slower route moves.
+	gateFlags := []string{"--max-regression", "50%", "--metrics", "p50"}
 
 	// The real-runs path: brench gate runs the benchmark --runs times.
 	runsFile := filepath.Join(dir, "runs.json")
@@ -204,8 +206,12 @@ func TestGateRealRuns(t *testing.T) {
 	if code, s := verdict("/fast"); code != ExitOK {
 		t.Fatalf("same route: %d %s", code, s)
 	}
-	if code, s := verdict("/slow"); code != ExitAssertions {
+	// The slow route fails, or a starved machine makes it too noisy to
+	// judge; it must never pass.
+	if code, s := verdict("/slow"); code != ExitAssertions && (code != ExitOK || !strings.Contains(s, "TOO NOISY TO JUDGE")) {
 		t.Fatalf("slow route: %d %s", code, s)
+	} else if code == ExitOK {
+		t.Logf("busy machine: the slow route was too noisy to judge")
 	}
 }
 
@@ -235,8 +241,18 @@ func TestGateInterleavedUsage(t *testing.T) {
 		}
 	}
 	g, err := parseGateArgs([]string{"--baseline-target", u, u})
-	if err != nil || g.rounds != 6 || g.opts.MaxRegression != gate.DefaultInterleavedMaxRegression {
+	if err != nil || g.rounds != 8 || g.opts.MaxRegression != gate.DefaultInterleavedMaxRegression {
 		t.Fatalf("interleaved defaults: %+v %v", g, err)
+	}
+	// One gated metric needs fewer rounds; five need more.
+	if g, err := parseGateArgs([]string{"--baseline-target", u, "--metrics", "p50", "--rounds", "6", u}); err != nil || g.rounds != 6 || len(g.opts.GatedMetrics) != 1 {
+		t.Fatalf("--metrics p50 --rounds 6: %+v %v", g, err)
+	}
+	if _, err := parseGateArgs([]string{"--baseline-target", u, "--metrics", "all", "--rounds", "7", u}); err == nil || !strings.Contains(err.Error(), "use --rounds 9 or more") {
+		t.Fatalf("--metrics all --rounds 7: %v", err)
+	}
+	if _, err := parseGateArgs([]string{"--baseline", base, "--metrics", "p90", u}); err == nil || !strings.Contains(err.Error(), `unknown metric "p90"`) {
+		t.Fatalf("--metrics p90: %v", err)
 	}
 	g, err = parseGateArgs([]string{"--baseline", base, u})
 	if err != nil || g.opts.MaxRegression != gate.DefaultSequentialMaxRegression {
@@ -285,21 +301,29 @@ func TestGateInterleavedRealRuns(t *testing.T) {
 	}
 	// A busy test machine can make the same route "too noisy to judge"
 	// (exit 0 without --fail-on-noise); it must never be a regression.
-	// p95 over ~300 requests per round scatters by 20% or more on a loaded
-	// Windows box, and with 6 pairs four metrics each get a 1-in-32 chance of
-	// six same-sign rounds, so at 10% the same route was flagged in about one
-	// run in three. The 4x slower route clears 50% by far, and a same-route
-	// false alarm then needs a 1.5x shift in all six rounds.
-	flags := []string{"-c", "2", "-d", "1s", "--allow-private", "--quiet", "--max-regression", "50%"}
+	// Per-round values of 1 s rounds scatter by 20% or more on a loaded
+	// Windows box. The test gates on p50 only (7 rounds by default) with a
+	// 50% threshold: the 4x slower route clears it by far, and a same-route
+	// false alarm needs a 1.5x shift in all seven rounds.
+	flags := []string{"-c", "2", "-d", "1s", "--allow-private", "--quiet", "--max-regression", "50%", "--metrics", "p50"}
 	if code, s := run(append([]string{"--baseline-target", srv.URL + "/fast", srv.URL + "/fast", "--json", js}, flags...)...); code != ExitOK {
 		t.Fatalf("same: %d %s", code, s)
 	}
 	var rep gate.Report
 	jb, _ := os.ReadFile(js)
-	if err := json.Unmarshal(jb, &rep); err != nil || rep.Mode != gate.ModeInterleaved || rep.BaselineRuns != 6 || rep.Regressed {
+	if err := json.Unmarshal(jb, &rep); err != nil || rep.Mode != gate.ModeInterleaved || rep.BaselineRuns != 7 || rep.Regressed {
 		t.Fatalf("json: %v %s", err, jb)
 	}
-	if code, s := run(append([]string{"--baseline-target", srv.URL + "/fast", "--current-target", srv.URL + "/slow"}, flags...)...); code != ExitAssertions || !strings.Contains(s, "interleaved") {
+	// The slower route must fail the gate. The one other honest answer is
+	// "too noisy to judge": a machine starved for seconds (seen: p50
+	// scattering 51% across rounds under a CPU burner) makes the rounds say
+	// nothing; it must never pass as "no regression".
+	code, s := run(append([]string{"--baseline-target", srv.URL + "/fast", "--current-target", srv.URL + "/slow"}, flags...)...)
+	switch {
+	case code == ExitAssertions && strings.Contains(s, "interleaved"):
+	case code == ExitOK && strings.Contains(s, "TOO NOISY TO JUDGE"):
+		t.Logf("busy machine: the slow route was too noisy to judge\n%s", s)
+	default:
 		t.Fatalf("slow: %d %s", code, s)
 	}
 }

@@ -7,7 +7,7 @@ import (
 )
 
 func TestRenderRunGolden(t *testing.T) {
-	frames := map[string]RunFrame{"stall": stallFrame(), "closed": closedFrame(), "warmup": warmupFrame()}
+	frames := map[string]RunFrame{"stall": stallFrame(), "closed": closedFrame(), "warmup": warmupFrame(), "dist": distFrame(), "connecting": connectingFrame()}
 	for name, f := range frames {
 		for _, w := range []int{60, 80, 120} {
 			for _, color := range []bool{false, true} {
@@ -51,6 +51,28 @@ func TestRenderRunContent(t *testing.T) {
 	}
 	if strings.Contains(closed, "backlog") || strings.Contains(closed, "corrected") {
 		t.Errorf("closed-loop frame must not claim corrected latency or a backlog\n%s", closed)
+	}
+}
+
+func TestRenderRunAgents(t *testing.T) {
+	for _, w := range []int{60, 80, 120} {
+		got := squash(RenderRun(distFrame(), Options{Width: w}))
+		for _, want := range []string{"agents status req/s errors", "agent 1", "measure 500 / 500", "agent 2", "498 / 500 7", "-312.6 ms", "agent 3", "failed agent refused the config", "2 of 3 agents running", "exact over all agents"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("width %d: dist frame missing %q\n%s", w, want, got)
+			}
+		}
+		if w == 120 && (!strings.Contains(got, "127.0.0.1:18311") || !strings.Contains(got, "482 ms")) {
+			t.Errorf("wide dist frame should show addresses and per-agent p99\n%s", got)
+		}
+	}
+	got := RenderRun(connectingFrame(), Options{Width: 80})
+	if !strings.Contains(got, "● connecting") || !strings.Contains(got, "connecting to agents") {
+		t.Errorf("connecting frame:\n%s", got)
+	}
+	// The skewed clock is drawn as a warning in colour.
+	if c := RenderRun(distFrame(), Options{Width: 80, Color: true}); !strings.Contains(c, "\x1b[33m-312.6 ms") {
+		t.Errorf("skewed clock not highlighted")
 	}
 }
 

@@ -44,6 +44,10 @@ type RunFrame struct {
 	Histogram   []models.HistogramBucket
 	MinMs       float64
 	MaxMs       float64
+
+	// Agents, when set, are a distributed run's load agents; everything
+	// else in the frame is then the merged view over them.
+	Agents []AgentRow
 }
 
 const indent = "  "
@@ -77,6 +81,14 @@ func RenderRun(f RunFrame, o Options) string {
 		add(l)
 	}
 	blank()
+
+	// Distributed runs: one row per agent.
+	if len(f.Agents) > 0 {
+		for _, l := range agentRows(f, p, in) {
+			add(l)
+		}
+		blank()
+	}
 
 	// Latency table: corrected and service time side by side.
 	for _, l := range latencyRows(f, p, in) {
@@ -115,6 +127,10 @@ func phaseBadge(f RunFrame, p pen) string {
 		return p.bold("■ done")
 	case f.Stopping:
 		return p.yellow("● stopping")
+	case f.Phase == "connecting":
+		return p.yellow("● connecting")
+	case f.Phase == "starting":
+		return p.yellow("● starting")
 	case f.Phase == "warmup":
 		return p.yellow("● warmup")
 	default:
@@ -396,12 +412,21 @@ func errorLine(f RunFrame, p pen, in int) string {
 }
 
 func footer(f RunFrame) string {
+	var s string
 	switch {
 	case f.Done:
-		return "finished: writing the report"
+		s = "finished: writing the report"
 	case f.Stopping:
-		return "stopping: finishing in-flight requests (Ctrl-C again to quit now)"
+		s = "stopping: finishing in-flight requests (Ctrl-C again to quit now)"
+	case f.Phase == "connecting":
+		s = "connecting to agents and measuring their clocks"
+	case f.Phase == "starting":
+		s = "agents start together in a moment"
 	default:
-		return "Ctrl-C stops early and still prints the report"
+		s = "Ctrl-C stops early and still prints the report"
 	}
+	if len(f.Agents) > 0 {
+		s = agentsSummary(f.Agents) + " · " + s
+	}
+	return s
 }

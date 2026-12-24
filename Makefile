@@ -6,7 +6,7 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 SMOKE_PORT ?= 18091
 
-.PHONY: help fmt fmt-check vet lint vuln test test-race check build install serve smoke docker release-check release-snapshot clean
+.PHONY: help fmt fmt-check vet lint vuln test test-race check build install serve smoke site site-check docker release-check release-snapshot clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -47,6 +47,12 @@ smoke: build ## short real run against a throwaway local server on 127.0.0.1:$(S
 	@python3 -m http.server $(SMOKE_PORT) --bind 127.0.0.1 >/dev/null 2>&1 & pid=$$!; \
 	trap "kill $$pid" EXIT; sleep 1; \
 	./$(BINARY) run http://127.0.0.1:$(SMOKE_PORT)/ -c 4 -d 3s --allow-private --json out.json --junit out.xml --md out.md
+
+site: ## regenerate site/docs from docs/ (commit the result)
+	go run ./scripts/sitegen
+
+site-check: ## fail if site/docs is stale or a link in site/ is broken
+	go run ./scripts/sitegen -check
 
 docker: ## build the container image from source
 	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) -t brench:$(VERSION) .

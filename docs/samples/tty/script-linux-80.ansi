@@ -1,0 +1,857 @@
+[?25l  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m-[0m[2m / [0m500.0 req/s        [2min flight[0m  [1m0[0m[2m / 10[0m        [2mbacklog[0m  [1m[33m1[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m0[0m                      [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m          -[0m[1m          -[0m[1m          -[0m   [2mfrom each scheduled send[0m[K
+  service              -          -          -   [2mfrom the actual send[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[13A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m[33m429.9[0m[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m9[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m59[0m                           [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.35 ms[0m[1m    25.3 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.494 ms    25.0 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▅[0m[36m▃[0m[36m [0m[36m [0m[36m [0m[36m▅[0m[36m [0m[36m▅[0m[36m▃[0m[36m [0m[36m [0m[36m▅[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▃[0m[36m█[0m[34m▃[0m[34m▅[0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m [0m[34m▄[0m[34m [0m[34m▃[0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m [0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[K
+          [2m0.535 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m498.1[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m1[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m125[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.38 ms[0m[1m    24.7 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.488 ms    16.9 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▄[0m[36m▃[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m [0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▆[0m[34m▆[0m[34m▆[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▄[0m[34m [0m[34m▃[0m[34m▄[0m[34m [0m[34m [0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m [0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▅[0m[34m [0m[34m▄[0m[34m▅[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m [0m[34m [0m[34m▃[0m[34m [0m[34m▄[0m[K
+          [2m0.449 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    1%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m500.5[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m188[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.27 ms[0m[1m    24.7 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.462 ms    16.9 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▃[0m[36m▃[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▃[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m█[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m█[0m[36m▆[0m[34m▆[0m[34m▇[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▃[0m[34m [0m[34m [0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▄[0m[34m▃[0m[34m [0m[34m▄[0m[34m▄[0m[34m [0m[34m [0m[34m▄[0m[34m▄[0m[34m▄[0m[34m [0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m [0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▃[0m[34m [0m[34m▄[0m[K
+          [2m0.412 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    1%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m501.2[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m251[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.21 ms[0m[1m    22.8 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.465 ms    14.1 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▃[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▄[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▇[0m[36m█[0m[34m▆[0m[34m▇[0m[34m▇[0m[34m█[0m[34m▇[0m[34m▇[0m[34m▃[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▂[0m[34m [0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▄[0m[34m▃[0m[34m▃[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m [0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[35m [0m[35m▃[0m[K
+          [2m0.412 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    2%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m500.2[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m313[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.19 ms[0m[1m    19.7 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.465 ms    11.7 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▃[0m[36m▃[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▇[0m[36m█[0m[34m▆[0m[34m▆[0m[34m▇[0m[34m█[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▂[0m[34m [0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m [0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▃[0m[K
+          [2m0.412 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    2%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m500.8[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m376[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.15 ms[0m[1m    19.7 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.463 ms    11.7 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▃[0m[36m▃[0m[36m▃[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▄[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▄[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▇[0m[36m█[0m[34m▆[0m[34m▇[0m[34m▆[0m[34m█[0m[34m▇[0m[34m▇[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▂[0m[34m [0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m [0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▃[0m[K
+          [2m0.412 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    2%  0s / 30s · 30s left[K
+[K
+  [2mrate[0m      [1m493.0[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m7[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m432[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.13 ms[0m[1m    18.6 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.464 ms    10.5 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▇[0m[36m▅[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m█[0m[36m▅[0m[34m▅[0m[34m▅[0m[34m▆[0m[34m▆[0m[34m█[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[35m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▂[0m[K
+          [2m0.356 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    3%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m[33m431.3[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m59[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m432[0m                     [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.13 ms[0m[1m    18.6 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.464 ms    10.5 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [33m▲ 59 requests are waiting to be sent: the target is falling behind[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▇[0m[36m▅[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m█[0m[36m▅[0m[34m▅[0m[34m▅[0m[34m▆[0m[34m▆[0m[34m█[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[35m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▂[0m[K
+          [2m0.356 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[18A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    3%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m[33m383.7[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m121[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m432[0m                     [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.13 ms[0m[1m    18.6 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.464 ms    10.5 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [33m▲ 121 requests are waiting to be sent: the target is falling behind[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▇[0m[36m▅[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m█[0m[36m▅[0m[34m▅[0m[34m▅[0m[34m▆[0m[34m▆[0m[34m█[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[35m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▂[0m[K
+          [2m0.356 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[18A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    4%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m[33m306.9[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m184[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m432[0m                     [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.13 ms[0m[1m    18.6 ms[0m[1m    25.3 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.464 ms    10.5 ms    25.0 ms   [2mfrom the actual send[0m[K
+  [33m▲ 184 requests are waiting to be sent: the target is falling behind[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▇[0m[36m▅[0m[36m▄[0m[36m▄[0m[36m▅[0m[36m▄[0m[36m█[0m[36m▅[0m[34m▅[0m[34m▅[0m[34m▆[0m[34m▆[0m[34m█[0m[34m▄[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m▂[0m[35m▂[0m[35m [0m[35m▂[0m[35m [0m[35m▂[0m[K
+          [2m0.356 ms                      log scale                       25.3 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[18A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    4%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m[33m453.0[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m35[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m641[0m                     [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.47 ms[0m[1m     491 ms[0m[1m     503 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.451 ms     491 ms     502 ms   [2mfrom the actual send[0m[K
+  [33m▲ 35 requests are waiting to be sent: the target is falling behind[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▇[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▇[0m[36m█[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m [0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▆[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[K
+          [2m0.356 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[18A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    5%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m499.9[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m751[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.48 ms[0m[1m     488 ms[0m[1m     503 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.443 ms     488 ms     502 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▄[0m[36m▄[0m[36m▇[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m█[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m [0m[34m▂[0m[34m [0m[34m [0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▅[0m[34m▅[0m[34m▅[0m[K
+          [2m0.356 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    5%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m498.5[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m840[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.44 ms[0m[1m     487 ms[0m[1m     503 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.451 ms     487 ms     502 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▄[0m[36m▇[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m█[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m [0m[34m▂[0m[34m [0m[34m [0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▅[0m[K
+          [2m0.356 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    5%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m499.1[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m876[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.42 ms[0m[1m     487 ms[0m[1m     503 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.451 ms     487 ms     502 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▂[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▄[0m[36m▇[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m█[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m [0m[34m▂[0m[34m [0m[34m [0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▅[0m[K
+          [2m0.356 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    6%  1s / 30s · 29s left[K
+[K
+  [2mrate[0m      [1m505.8[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m1[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m938[0m                          [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99     p99.9*[0m[K
+  corrected  [1m    1.41 ms[0m[1m     485 ms[0m[1m     503 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.451 ms     484 ms     502 ms   [2mfrom the actual send[0m[K
+  [2m* p99.9 needs 1,000+ requests to differ from the max[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m█[0m[36m▆[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m [0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[17A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    6%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m568.0[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,000[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.40 ms[0m[1m     483 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.451 ms    34.0 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 449 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m█[0m[36m▆[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    7%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m630.7[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,063[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.35 ms[0m[1m     483 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.446 ms    34.0 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 449 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    7%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m617.0[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,126[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.33 ms[0m[1m     482 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    29.9 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 452 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    7%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m546.5[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,188[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.31 ms[0m[1m     482 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.442 ms    29.9 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 452 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    8%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m541.4[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m1[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,250[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.30 ms[0m[1m     480 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.440 ms    29.0 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 451 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    8%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m499.5[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,313[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.28 ms[0m[1m     479 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.440 ms    25.0 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 454 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    9%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m501.9[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,376[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.26 ms[0m[1m     479 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.440 ms    25.0 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 454 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    9%  2s / 30s · 28s left[K
+[K
+  [2mrate[0m      [1m495.7[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m6[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,433[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.25 ms[0m[1m     477 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    21.1 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 456 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█                                                         [0m     493 ms[K
+  req /s  [36m█                                                         [0m      500.0[K
+  [2m        last 1 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   10%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m[33m440.2[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m58[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m1,433[0m                   [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.25 ms[0m[1m     477 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    21.1 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 456 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   10%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m[33m385.0[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m121[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m1,433[0m                   [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.25 ms[0m[1m     477 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    21.1 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 456 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   10%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m[33m307.0[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m183[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m1,433[0m                   [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.25 ms[0m[1m     477 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    21.1 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 456 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[34m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   11%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m[33m425.8[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m65[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m1,623[0m                   [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.35 ms[0m[1m     486 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.436 ms     485 ms     500 ms   [2mfrom the actual send[0m[K
+  [33m▲ 65 requests are waiting to be sent: the target is falling behind[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   11%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m499.9[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,750[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.39 ms[0m[1m     486 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.435 ms     484 ms     500 ms   [2mfrom the actual send[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[36m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[20A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   12%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m500.0[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,813[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.37 ms[0m[1m     485 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.435 ms     483 ms     500 ms   [2mfrom the actual send[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[20A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   12%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m499.9[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,876[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.35 ms[0m[1m     485 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.436 ms     483 ms     500 ms   [2mfrom the actual send[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m [0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▅[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[20A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   12%  3s / 30s · 27s left[K
+[K
+  [2mrate[0m      [1m499.6[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m1,938[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.35 ms[0m[1m     484 ms[0m[1m     501 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.436 ms     482 ms     500 ms   [2mfrom the actual send[0m[K
+[K
+  p99 /s  [35m█▆                                                        [0m     361 ms[K
+  req /s  [36m██                                                        [0m      500.0[K
+  [2m        last 2 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[20A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   13%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m505.1[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,001[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.35 ms[0m[1m     483 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.437 ms    70.5 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 413 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▃[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   13%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m629.8[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,063[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.34 ms[0m[1m     483 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.438 ms    70.5 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 413 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▃[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   14%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m691.8[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m1[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,125[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.34 ms[0m[1m     482 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.439 ms    65.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 417 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   14%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m671.0[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,188[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.33 ms[0m[1m     482 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.440 ms    65.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 417 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   15%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m569.6[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,251[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.32 ms[0m[1m     482 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    65.2 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 417 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▁[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   15%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m500.6[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,313[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.31 ms[0m[1m     481 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    35.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 445 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   15%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m498.8[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m0[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,375[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.31 ms[0m[1m     481 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    35.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 445 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▆[0m[36m▆[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500               [36m● live[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   16%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m494.6[0m[2m / [0m500.0 req/s          [2min flight[0m  [1m6[0m[2m / 10[0m          [2mbacklog[0m  [1m0[0m[K
+  [2mrequests[0m  [1m2,433[0m                        [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.30 ms[0m[1m     480 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    35.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 445 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mCtrl-C stops early and still prints the report[0m[K[J^C[21A  [1;36mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500           [33m● stopping[0m[K
+  [2mfixed rate 500 req/s (open model) · max 10 in flight · 30 s measured[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   16%  4s / 30s · 26s left[K
+[K
+  [2mrate[0m      [1m[33m448.4[0m[0m[2m / [0m500.0 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m47[0m[0m[33m waiting[0m[K
+  [2mrequests[0m  [1m2,433[0m                   [2merrors[0m     [1m0[0m[K
+[K
+  [2mlatency            p50        p99      p99.9[0m[K
+  corrected  [1m    1.30 ms[0m[1m     480 ms[0m[1m     500 ms[0m   [2mfrom each scheduled send[0m[K
+  service       0.441 ms    35.3 ms     499 ms   [2mfrom the actual send[0m[K
+  [33m▲ queueing adds 445 ms to p99: requests waited for a free sender[0m[K
+[K
+  p99 /s  [35m█▆█                                                       [0m     490 ms[K
+  req /s  [36m███                                                       [0m      500.0[K
+  [2m        last 3 s · peak p99 493 ms · peak 500.0 req/s[0m[K
+[K
+  spread  [36m▁[0m[36m▂[0m[36m▂[0m[36m▃[0m[36m▃[0m[36m▆[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m▅[0m[36m█[0m[36m▆[0m[36m▇[0m[34m▇[0m[34m▆[0m[34m▃[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▃[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▄[0m[34m▂[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▃[0m[34m▃[0m[34m▃[0m[34m▄[0m[34m▄[0m[K
+          [2m0.318 ms                       log scale                       503 ms[0m[K
+[K
+  errors  [2mnone[0m[K
+  [2mstopping: finishing in-flight requests (Ctrl-C again to quit now)[0m[K[J[21A[J[?25h
+  [1mbrench[0m  GET http://127.0.0.1:18351/stall?every=2&for=500
+          [2mfixed rate 500 req/s (open model) · max 10 in flight[0m
+          [2m4.98 s measured[0m
+
+  Result    [33mcancelled (Ctrl-C): numbers cover the part that ran[0m
+  Requests  [1m2,433[0m in 4.98 s  [2m·[0m  [1m488.5[0m req/s
+  Success   100.00%  [2m·[0m  no failures
+  Dropped   [33m48[0m  [2mscheduled requests not sent: max in flight was full[0m
+  Verdict   [1mp99 is 480 ms because requests queued; service time p99 is 35.3 ms;[0m
+            [1m48 scheduled requests never went out (raise --max-in-flight)[0m
+
+  [1;36mLatency[0m                            [2mfrom each request's scheduled send time[0m
+    p50        1.30 ms   [2mhalf of requests were faster than this[0m
+    p90         264 ms   [2m9 in 10 were faster[0m
+    p95         384 ms   [2m19 in 20 were faster[0m
+    p99     [1m    480 ms[0m   [2m99 in 100 were faster: the slow end people notice[0m
+    p99.9       500 ms   [2m999 in 1,000 were faster[0m
+    max         503 ms   [2mthe single slowest request[0m
+    mean       56.1 ms   [2m± 122 ms · averages hide the slow tail[0m
+    service    35.3 ms   [2mp99 from actual send; the gap above is queueing[0m
+
+  [1;36mDistribution[0m                            [2mrequests that took up to each time[0m
+     ≤ 0.605 ms  [36m█████                       [0m   7.8%  [2m190[0m
+      ≤ 1.26 ms  [36m████████████████████████████[0m  40.3%  [2m981[0m
+      ≤ 2.64 ms  [36m████████████████            [0m  23.2%  [2m564[0m
+      ≤ 5.52 ms  [36m█                           [0m   1.8%  [2m43[0m
+      ≤ 11.5 ms  [36m█                           [0m   2.6%  [2m64[0m
+      ≤ 24.1 ms  [36m█                           [0m   2.3%  [2m55[0m
+      ≤ 50.3 ms  [36m█                           [0m   1.6%  [2m40[0m
+       ≤ 105 ms  [36m██                          [0m   3.0%  [2m73[0m
+       ≤ 220 ms  [36m███                         [0m   5.5%  [2m134[0m
+       ≤ 503 ms  [36m████████                    [0m  11.9%  [2m289[0m
+
+  [1;36mPer second[0m                                           [2mone column per second[0m
+    req/s   [36m████▇[0m  [2mmin 441.7 · max 500.0[0m
+    p99     [36m█▆█▆▂[0m  [2mmin 12.6 ms · max 493 ms[0m
+
+  [1;36mWhere the time went[0m        [2mp50 / p99, for requests that paid for the phase[0m
+    Connect    0.236 ms / 0.250 ms          ×5  [2mTCP connection setup[0m
+    TTFB       0.304 ms / 30.4 ms       ×2,433  [2mserver work + network[0m
+    Transfer   0.063 ms / 0.533 ms      ×2,433  [2mreading the response body[0m
+    [2m5 new connections; 99.8% of requests reused one[0m
+
+  [1;36mResponses[0m                                          [2mstatus codes and errors[0m
+    200            2,433  100.00%  [2msuccess[0m
+
+  [1;36mCoordinated omission[0m                            [2mqueueing the server caused[0m
+    Service time p99 (send to response) = 35.3 ms. Measured from when each
+    request was due, people waited p99 = 480 ms.
+    [33m445 ms of that p99 was waiting in line behind slow requests.[0m
+    [2m35.8% of requests started late · longest wait to start 482 ms · 48[0m
+    [2mdropped[0m
+    [1mUsers waited 480.0 ms at p99 from the intended send time, 14x the[0m
+    [1mservice-time p99 (send to response) of 35.3 ms: requests queued before[0m
+    [1mthey could be sent while the target was slow. A closed-loop tool sends[0m
+    [1mfewer requests while the target is slow, so it samples the slow stretch[0m
+    [1mless often and would typically report a lower p99 than either number. 48[0m
+    [1mscheduled requests were never sent because every sender was busy; raise[0m
+    [1mmaxInFlight or lower the rate.[0m
+
+  [2mbrench dev · go1.27.5 · linux/amd64 · 8 CPUs, GOMAXPROCS 8 · run cli-1798098865680973355[0m
+
+

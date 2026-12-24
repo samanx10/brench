@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/server"
@@ -74,7 +75,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 			if errors.Is(err, flag.ErrHelp) {
 				return o, errHelp
 			}
-			return o, usageError{err}
+			return o, usageError{flagx.Explain(err, fs)}
 		}
 		rest := fs.Args()
 		if len(rest) == 0 {
@@ -85,7 +86,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	}
 	switch len(positional) {
 	case 0:
-		return o, usagef("missing input file: brench report <result.json>")
+		return o, usagef("missing input file: brench report result.json (write one with brench run URL --json result.json, or - to read stdin)")
 	case 1:
 		o.input = positional[0]
 	default:
@@ -127,12 +128,12 @@ func (a *App) report(args []string) int {
 		data, err = os.ReadFile(o.input)
 	}
 	if err != nil {
-		fmt.Fprintf(a.stderr, "brench: read %s: %v\n", o.input, err)
+		fmt.Fprintf(a.stderr, "brench: %v\n", readErr(o.input, "input", err))
 		return ExitUsage
 	}
 	doc, err := share.Decode(data)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "brench: %s: %v\n", o.input, err)
+		fmt.Fprintf(a.stderr, "brench: %s: %v\nbrench report reads what 'brench run --json', 'brench vs --json' or 'brench llm --json' wrote.\n", o.input, err)
 		return ExitUsage
 	}
 	doc = redactDoc(doc)
@@ -156,7 +157,7 @@ func (a *App) report(args []string) int {
 		}
 		wrote = true
 		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
 			code = ExitRunFailed
 		}
 	}

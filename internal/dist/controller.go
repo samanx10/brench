@@ -26,6 +26,10 @@ type Options struct {
 	Token string // sent to agents that ask for one
 	// OnProgress is called with the sum over agents about once a second.
 	OnProgress func(total Progress, agents int)
+	// OnLive is called with the merged live view every LiveEvery (default
+	// 500 ms), from the handshake until every agent has reported.
+	OnLive    func(Live)
+	LiveEvery time.Duration
 	// StartDelay is how long after the handshake all agents start (default 1 s,
 	// raised to 4x the slowest round trip).
 	StartDelay time.Duration
@@ -57,7 +61,7 @@ type Result struct {
 	Partial  bool // at least one agent did not report
 }
 
-// SplitConfig divides rate, workers and maxInFlight across n agents as evenly
+// SplitConfig divides rate, workers, maxInFlight and maxDialsPerSec across n agents as evenly
 // as possible (the first agents get the remainder).
 func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 	if n <= 0 {
@@ -72,6 +76,12 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 	if cfg.MaxInFlight > 0 && cfg.MaxInFlight < n {
 		// Each agent needs at least 1, so the total cap would be exceeded.
 		return nil, fmt.Errorf("--max-in-flight %d cannot be split across %d agents (each needs at least 1): raise it to %d or more, or use fewer agents", cfg.MaxInFlight, n, n)
+	}
+	// Connection pacing protects the target's accept queue, which every agent
+	// shares, so the total (the default when unset) is split like the rate.
+	dials := cfg.MaxDialsPerSec
+	if dials == 0 {
+		dials = loadtest.DefaultDialRate
 	}
 	part := func(total, i int) int {
 		if total <= 0 {
@@ -90,6 +100,7 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		c.RequestsPerSecond = part(cfg.RequestsPerSecond, i)
 		c.Workers = part(cfg.Workers, i)
 		c.MaxInFlight = part(cfg.MaxInFlight, i)
+		c.MaxDialsPerSec = part(dials, i)
 		out[i] = c
 	}
 	return out, nil
@@ -104,6 +115,7 @@ type agentState struct {
 	offset time.Duration
 	rtt    time.Duration
 	prog   Progress
+	live   liveState // guarded by the Run mutex
 }
 
 // Run handshakes with every endpoint, splits cfg across the agents that
@@ -128,24 +140,90 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			ep.RW.Close()
 		}
 	}()
+	if opts.LiveEvery <= 0 {
+		opts.LiveEvery = 500 * time.Millisecond
+	}
 	res := &Result{}
 	agents := make([]*agentState, len(eps))
-	var wg sync.WaitGroup
+	var mu sync.Mutex // guards agentState.prog and agentState.live
+	var startAt time.Time
+	scheduled, finished := false, false
+	liveDone := make(chan struct{})
+	liveStopped := make(chan struct{})
 	for i, ep := range eps {
-		a := &agentState{ep: ep, c: newConn(ep.RW), rep: AgentReport{Label: fmt.Sprintf("agent %d", i+1), Name: ep.Name}}
-		agents[i] = a
+		agents[i] = &agentState{ep: ep, c: newConn(ep.RW), rep: AgentReport{Label: fmt.Sprintf("agent %d", i+1), Name: ep.Name}, live: liveState{status: AgentConnecting}}
+	}
+	emitLive := func() {
+		mu.Lock()
+		states := make([]*liveState, len(agents))
+		labels := make([]string, len(agents))
+		names := make([]string, len(agents))
+		for i, a := range agents {
+			st := a.live
+			states[i], labels[i], names[i] = &st, a.rep.Label, a.ep.Name
+		}
+		l := mergeLive(states, labels, names)
+		switch {
+		case finished:
+			l.Phase = "done"
+		case !scheduled:
+			l.Phase = "connecting"
+		case time.Now().Before(startAt):
+			l.Phase = "starting"
+		default:
+			l.Phase = "warmup"
+			for _, st := range states {
+				if st.prog.Phase == "measure" || st.status == AgentDone {
+					l.Phase = "measure"
+				}
+			}
+		}
+		if scheduled {
+			l.StartAt = startAt
+		}
+		mu.Unlock()
+		opts.OnLive(l)
+	}
+	if opts.OnLive != nil {
+		go func() {
+			defer close(liveStopped)
+			t := time.NewTicker(opts.LiveEvery)
+			defer t.Stop()
+			emitLive()
+			for {
+				select {
+				case <-liveDone:
+					return
+				case <-t.C:
+					emitLive()
+				}
+			}
+		}()
+	} else {
+		close(liveStopped)
+	}
+	stopLive := sync.OnceFunc(func() { close(liveDone); <-liveStopped })
+	defer stopLive()
+
+	var wg sync.WaitGroup
+	for _, a := range agents {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			err := withContext(hctx, ep.RW, func() error { return a.handshake(opts) })
+			err := withContext(hctx, a.ep.RW, func() error { return a.handshake(opts) })
+			mu.Lock()
+			defer mu.Unlock()
 			if err != nil {
 				a.rep.Status = models.StatusFailed
 				a.rep.Error = err.Error()
+				a.live.status, a.live.err = AgentFailed, err.Error()
 				return
 			}
 			a.alive = true
+			a.live.status = AgentReady
+			a.live.offsetMs, a.live.rttMs = a.rep.OffsetMs, a.rep.RTTMs
 		}()
 	}
 	wg.Wait()
@@ -177,7 +255,10 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 	}
 
 	delay := max(opts.StartDelay, 4*maxRTT)
-	startAt := time.Now().Add(delay)
+	mu.Lock()
+	startAt = time.Now().Add(delay)
+	scheduled = true
+	mu.Unlock()
 	expected := delay + time.Duration(cfg.WarmupSeconds+cfg.DurationSeconds+cfg.TimeoutSeconds)*time.Second + opts.Grace
 	rctx, cancel := context.WithTimeout(context.Background(), expected)
 	defer cancel()
@@ -191,7 +272,6 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		}
 	}()
 
-	var mu sync.Mutex
 	progTick := time.NewTicker(time.Second)
 	defer progTick.Stop()
 	stopProg := make(chan struct{})
@@ -245,13 +325,17 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 						if m.Snapshot != nil {
 							mu.Lock()
 							a.prog = *m.Snapshot
+							a.live.apply(m.Snapshot)
 							mu.Unlock()
 						}
 					case MsgResult:
 						if m.Partial == nil {
 							return errors.New("empty result")
 						}
+						mu.Lock()
 						a.part = m.Partial
+						a.live.status = AgentDone
+						mu.Unlock()
 						return nil
 					case MsgError:
 						return errors.New(m.Error)
@@ -260,8 +344,11 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 				}
 			})
 			if err != nil {
+				mu.Lock()
 				a.rep.Status = models.StatusFailed
 				a.rep.Error = err.Error()
+				a.live.status, a.live.err = AgentFailed, err.Error()
+				mu.Unlock()
 				return
 			}
 			a.rep.Status = a.part.Status
@@ -270,6 +357,13 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 	}
 	wg.Wait()
 	close(stopProg)
+	if opts.OnLive != nil {
+		mu.Lock()
+		finished = true
+		mu.Unlock()
+		stopLive()
+		emitLive() // the final frame: every agent done or failed
+	}
 
 	var parts []*loadtest.Partial
 	status := models.StatusCompleted

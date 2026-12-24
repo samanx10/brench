@@ -30,6 +30,16 @@ type vsOptions struct {
 	roundRounded bool
 }
 
+// vsFlagNames are the flags only vs has (see splitVsArgs).
+var vsFlagNames = []string{"rounds", "round", "label-a", "label-b", "alpha", "min-change"}
+
+// vsFlagKinds says what each vs flag takes, for error messages.
+var vsFlagKinds = map[string]string{
+	"rounds": "a whole number of rounds per side, for example 6", "round": "a duration per round, for example 10s",
+	"label-a": "a name for the first target", "label-b": "a name for the second target",
+	"alpha": "a significance level between 0 and 1, for example 0.05", "min-change": "a fraction or percentage, for example 0.05 or 5%",
+}
+
 // runBoolFlags are run flags that take no value, so the argument after them is
 // not their value.
 var runBoolFlags = map[string]bool{"allow-private": true, "quiet": true, "q": true, "no-color": true, "live": true, "no-live": true, "h": true, "help": true}
@@ -71,13 +81,13 @@ func splitVsArgs(args []string) (vsOptions, []string, error) {
 		if set, ok := vsFlags[name]; ok {
 			if !hasValue {
 				if i+1 >= len(args) {
-					return o, nil, usagef("flag needs an argument: --%s", name)
+					return o, nil, usagef("flag --%s needs a value: %s", name, vsFlagKinds[name])
 				}
 				i++
 				value = args[i]
 			}
 			if err := set(value); err != nil {
-				return o, nil, usagef("invalid value %q for --%s", value, name)
+				return o, nil, usagef("invalid value %q for --%s: want %s", value, name, vsFlagKinds[name])
 			}
 			continue
 		}
@@ -114,7 +124,7 @@ func (a *App) vs(args []string) int {
 	}
 	var opts runOptions
 	if err == nil {
-		opts, err = parseRunArgs(rest)
+		opts, err = parseRunArgs(rest, vsFlagNames...)
 		if errors.Is(err, errHelp) {
 			fmt.Fprint(a.stdout, vsHelp)
 			return ExitOK
@@ -242,7 +252,7 @@ loop:
 			continue
 		}
 		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
 			code = ExitRunFailed
 		}
 	}

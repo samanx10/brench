@@ -48,6 +48,7 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `requestsPerSecond` | 0 | Target rate. Above 0 selects constant-rate unless `executor` says otherwise. |
 | `executor` | auto | `closed` or `constant-rate`. Auto: constant-rate when `requestsPerSecond` is above 0. |
 | `maxInFlight` | `workers`, else 1000 | Constant rate: most requests open at once. Overflow is counted as dropped. |
+| `maxDialsPerSec` | 0 (a burst of 50, then 500/s) | New connections per second; `-1` = no limit. Same as `--max-dials-per-sec` (where `0` means no limit). |
 | `durationSeconds` | 10 | Measured window, 1 to `MAX_DURATION_SECONDS` (3600). |
 | `warmupSeconds` | 0 | Runs first and is excluded from every number. |
 | `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most `durationSeconds`. |

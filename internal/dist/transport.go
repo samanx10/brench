@@ -1,7 +1,9 @@
 package dist
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -16,15 +18,64 @@ import (
 // DefaultRemoteCommand starts an agent on the far side of ssh.
 const DefaultRemoteCommand = "brench agent --stdio"
 
-// DialTCP connects to `brench agent --listen` at addr.
-func DialTCP(ctx context.Context, addr string) (Endpoint, error) {
-	d := net.Dialer{Timeout: 10 * time.Second}
+// DialOptions say how to reach TCP agents.
+type DialOptions struct {
+	// Pins are the accepted agent certificate fingerprints (sha256:HEX). An
+	// agent spec's own #sha256:... pin replaces them for that agent.
+	Pins []string
+	// Insecure dials plaintext TCP (agents started with --insecure). The token
+	// then travels in clear text.
+	Insecure bool
+	// Timeout bounds the TCP connect plus the TLS handshake (default 10 s).
+	Timeout time.Duration
+}
+
+// DialTCP connects to `brench agent --listen` at addr. Unless o.Insecure, it
+// runs a TLS 1.3 handshake and fails unless the agent's certificate matches
+// a pin, before any protocol message (and so the token) is sent. With no pin
+// it still connects, to name the fingerprint the agent presented in the error.
+func DialTCP(ctx context.Context, addr string, o DialOptions) (Endpoint, error) {
+	if o.Timeout <= 0 {
+		o.Timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	var d net.Dialer
 	nc, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return Endpoint{}, err
 	}
-	return Endpoint{Name: addr, RW: nc}, nil
+	if o.Insecure {
+		// A plaintext agent speaks first (hello); a TLS agent waits for a
+		// ClientHello. Peek so the mismatch is named instead of timing out.
+		br := bufio.NewReader(nc)
+		_ = nc.SetReadDeadline(time.Now().Add(min(o.Timeout, 5*time.Second)))
+		if _, err := br.Peek(1); err != nil {
+			nc.Close()
+			return Endpoint{}, fmt.Errorf("the agent sent nothing in plaintext (%v): it probably uses TLS; drop --agent-insecure and pin the fingerprint it printed with --agent-fingerprint", err)
+		}
+		_ = nc.SetReadDeadline(time.Time{})
+		return Endpoint{Name: addr, RW: peekedConn{Conn: nc, r: br}}, nil
+	}
+	tc := tls.Client(nc, clientTLS(o.Pins))
+	if err := tc.HandshakeContext(ctx); err != nil {
+		nc.Close()
+		var pe *PinError
+		if errors.As(err, &pe) {
+			return Endpoint{}, pe
+		}
+		return Endpoint{}, fmt.Errorf("TLS handshake with the agent failed: %v (an agent started with --insecure needs --agent-insecure on the controller; prefer TLS)", err)
+	}
+	return Endpoint{Name: addr, RW: tc}, nil
 }
+
+// peekedConn is a connection whose first bytes were read into r.
+type peekedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c peekedConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 
 // procRW talks to a child process over its stdin and stdout.
 type procRW struct {
@@ -80,6 +131,8 @@ type AgentSpec struct {
 	Host string
 	Port string
 	Addr string // TCP host:port
+	// Fingerprint pins this TCP agent's certificate (host:port#sha256:HEX).
+	Fingerprint string
 }
 
 func (s AgentSpec) String() string {
@@ -103,6 +156,9 @@ func ParseAgents(v string) ([]AgentSpec, error) {
 			continue
 		}
 		if strings.HasPrefix(raw, "ssh://") {
+			if strings.Contains(raw, "#") {
+				return nil, fmt.Errorf("bad agent %q: a fingerprint pin is for TCP agents only (ssh checks the host key)", raw)
+			}
 			u, err := url.Parse(raw)
 			if err != nil || u.Hostname() == "" {
 				return nil, fmt.Errorf("bad agent %q: want ssh://[user@]host[:port]", raw)
@@ -114,10 +170,19 @@ func ParseAgents(v string) ([]AgentSpec, error) {
 			out = append(out, s)
 			continue
 		}
-		if _, _, err := net.SplitHostPort(raw); err != nil {
-			return nil, fmt.Errorf("bad agent %q: want host:port or ssh://[user@]host", raw)
+		addr, pin, hasPin := strings.Cut(raw, "#")
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return nil, fmt.Errorf("bad agent %q: want host:port[#sha256:FINGERPRINT] or ssh://[user@]host", raw)
 		}
-		out = append(out, AgentSpec{Addr: raw})
+		spec := AgentSpec{Addr: addr}
+		if hasPin {
+			fp, err := NormalizeFingerprint(pin)
+			if err != nil {
+				return nil, fmt.Errorf("agent %s: %w", addr, err)
+			}
+			spec.Fingerprint = fp
+		}
+		out = append(out, spec)
 	}
 	if len(out) == 0 {
 		return nil, errors.New("--agents is empty")
@@ -125,10 +190,14 @@ func ParseAgents(v string) ([]AgentSpec, error) {
 	return out, nil
 }
 
-// Connect opens an endpoint for spec. remoteCmd is the command run over ssh.
-func Connect(ctx context.Context, spec AgentSpec, remoteCmd string, stderr io.Writer) (Endpoint, error) {
+// Connect opens an endpoint for spec. remoteCmd is the command run over ssh;
+// o applies to TCP agents.
+func Connect(ctx context.Context, spec AgentSpec, remoteCmd string, stderr io.Writer, o DialOptions) (Endpoint, error) {
 	if !spec.SSH {
-		return DialTCP(ctx, spec.Addr)
+		if spec.Fingerprint != "" {
+			o.Pins = []string{spec.Fingerprint}
+		}
+		return DialTCP(ctx, spec.Addr, o)
 	}
 	if remoteCmd == "" {
 		remoteCmd = DefaultRemoteCommand

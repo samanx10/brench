@@ -66,17 +66,17 @@ func Validate(cfg models.VsConfig, limits models.Limits) error {
 	case cfg.TargetA == "" || cfg.TargetB == "":
 		return errors.New("vs needs two targets: brench vs URL_A URL_B")
 	case cfg.Rounds < 1 || cfg.Rounds > MaxRounds:
-		return fmt.Errorf("rounds must be between 1 and %d", MaxRounds)
+		return fmt.Errorf("--rounds %d is out of range: use 1-%d (4 or more can reach significance, 6 is the default)", cfg.Rounds, MaxRounds)
 	case cfg.RoundSeconds < 1:
-		return errors.New("round duration must be at least 1 second")
+		return errors.New("--round must be at least 1s, for example --round 10s")
 	case cfg.Alpha <= 0 || cfg.Alpha >= 1:
-		return errors.New("alpha must be between 0 and 1 (for example 0.05)")
+		return fmt.Errorf("--alpha %g is out of range: use a significance level between 0 and 1, for example --alpha 0.05", cfg.Alpha)
 	case cfg.MinChange < 0 || cfg.MinChange >= 1:
-		return errors.New("min-change must be between 0 and 1 (for example 0.05 for 5%)")
+		return fmt.Errorf("--min-change %g is out of range: use a fraction between 0 and 1, for example 0.05 or 5%%", cfg.MinChange)
 	case cfg.Base.Scenario != nil:
-		return errors.New("vs compares two URLs with the same request; scenarios are not supported")
+		return errors.New("vs compares two URLs with the same request; scenarios are not supported (-f with steps): compare one step at a time, or run the scenario against each target with brench run --json and compare those")
 	case cfg.LabelA == cfg.LabelB:
-		return fmt.Errorf("the two labels must differ (both are %q)", cfg.LabelA)
+		return fmt.Errorf("the two labels must differ (both are %q): set --label-a and --label-b", cfg.LabelA)
 	}
 	for _, side := range []struct{ name, url string }{{"A", cfg.TargetA}, {"B", cfg.TargetB}} {
 		if err := loadtest.ValidateConfig(sideConfig(cfg, side.url, side.name, true), limits); err != nil {
@@ -86,7 +86,7 @@ func Validate(cfg models.VsConfig, limits models.Limits) error {
 	if limits.MaxDurationSeconds > 0 {
 		total := TotalSeconds(cfg)
 		if total > limits.MaxDurationSeconds {
-			return fmt.Errorf("comparison would run %ds (2 sides x %d rounds x %ds + warmup), over the %ds limit", total, cfg.Rounds, cfg.RoundSeconds, limits.MaxDurationSeconds)
+			return fmt.Errorf("comparison would run %ds (2 sides x %d rounds x %ds + warmup), over the %ds limit: use fewer --rounds or a shorter --round", total, cfg.Rounds, cfg.RoundSeconds, limits.MaxDurationSeconds)
 		}
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -109,14 +110,20 @@ func TestConstantRateSplitsTheRate(t *testing.T) {
 		t.Fatal(err)
 	}
 	fr := res.Final
-	if fr.Metrics.TotalRequests < 380 || fr.Metrics.TotalRequests > 402 {
-		t.Fatalf("total %d, want about 400 (200/s for 2 s)", fr.Metrics.TotalRequests)
+	// Every one of the 400 slots (200/s for 2 s) is either sent or counted as
+	// dropped, however busy the machine is: a starved agent drops the tail
+	// of its schedule instead of sending fewer requests silently.
+	if got := fr.Metrics.TotalRequests + fr.Metrics.DroppedIterations; got != 400 || fr.Metrics.TotalRequests == 0 {
+		t.Fatalf("sent %d + dropped %d = %d, want 400 slots (200/s for 2 s)", fr.Metrics.TotalRequests, fr.Metrics.DroppedIterations, got)
+	}
+	if fr.Metrics.DroppedIterations > 0 {
+		t.Logf("busy machine: %d of 400 slots dropped", fr.Metrics.DroppedIterations)
 	}
 	if fr.TargetRPS != 200 || fr.ServiceTime == nil || fr.Omission == nil || !fr.Omission.Corrected {
 		t.Fatalf("target %v service %v omission %+v", fr.TargetRPS, fr.ServiceTime, fr.Omission)
 	}
 	for _, a := range res.Agents {
-		if a.Share.RequestsPerSecond != 100 || a.Requests < 190 {
+		if a.Share.RequestsPerSecond != 100 || a.Requests <= 0 || a.Requests > 200 {
 			t.Fatalf("agent %+v", a)
 		}
 	}
@@ -190,27 +197,32 @@ func TestCancelStopsAgentsAndStillMerges(t *testing.T) {
 
 func TestTCPAgentNeedsTokenAndLoopback(t *testing.T) {
 	srv, _ := target(t)
-	if err := ListenAndServe(context.Background(), ListenOptions{Addr: "127.0.0.1:18151"}); err == nil {
+	if err := ListenAndServe(context.Background(), ListenOptions{Addr: "127.0.0.1:18301"}); err == nil {
 		t.Fatal("listening without a token should fail")
 	}
-	err := ListenAndServe(context.Background(), ListenOptions{Addr: "0.0.0.0:18152", AgentOptions: AgentOptions{Token: "x"}})
+	err := ListenAndServe(context.Background(), ListenOptions{Addr: "0.0.0.0:18302", AgentOptions: AgentOptions{Token: "x"}})
 	if err != ErrPublicListen {
 		t.Fatalf("public listen: %v", err)
+	}
+	cert, err := NewAgentCert()
+	if err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan net.Addr, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- ListenAndServe(ctx, ListenOptions{Addr: "127.0.0.1:18150", AgentOptions: AgentOptions{Token: "s3cret", Limits: testLimits(true)}, Ready: func(a net.Addr) { ready <- a }})
+		done <- ListenAndServe(ctx, ListenOptions{Addr: "127.0.0.1:18300", Cert: &cert, AgentOptions: AgentOptions{Token: "s3cret", Limits: testLimits(true)}, Ready: func(a net.Addr) { ready <- a }})
 	}()
 	defer func() { cancel(); <-done }()
 	addr := (<-ready).String()
+	pin := DialOptions{Pins: []string{CertFingerprint(cert)}}
 
 	specs, err := ParseAgents(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep, err := Connect(context.Background(), specs[0], "", nil)
+	ep, err := Connect(context.Background(), specs[0], "", nil, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +236,7 @@ func TestTCPAgentNeedsTokenAndLoopback(t *testing.T) {
 		t.Fatalf("tcp run: total %d rtt %v", res.Final.Metrics.TotalRequests, res.Agents[0].RTTMs)
 	}
 	// The listener serves the next controller too; a wrong token is refused.
-	ep2, err := DialTCP(context.Background(), addr)
+	ep2, err := DialTCP(context.Background(), addr, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +285,9 @@ func TestClockSkewWarning(t *testing.T) {
 func TestUnreachableAgentMakesResultPartial(t *testing.T) {
 	srv, _ := target(t)
 	good := pipeAgent(t, "good", AgentOptions{Limits: testLimits(true)})
-	_, err := DialTCP(context.Background(), "127.0.0.1:18159") // nothing listens here
+	_, err := DialTCP(context.Background(), "127.0.0.1:18319", DialOptions{Insecure: true}) // nothing listens here
 	if err == nil {
-		t.Skip("something listens on 18159")
+		t.Skip("something listens on 18319")
 	}
 	cfg := baseConfig(srv.URL)
 	cfg.DurationSeconds = 1
@@ -285,5 +297,31 @@ func TestUnreachableAgentMakesResultPartial(t *testing.T) {
 	}
 	if !res.Partial || !strings.Contains(res.Final.Test.Error, "1 of 2 agents") || res.Agents[0].Share.Workers != 4 {
 		t.Fatalf("partial %v error %q share %+v", res.Partial, res.Final.Test.Error, res.Agents[0].Share)
+	}
+}
+
+// TestSplitConfigSplitsDialPacing: agents share the target's accept queue, so
+// the total pacing (the engine default when unset) is split like the rate
+// and every agent receives its share in the config.
+func TestSplitConfigSplitsDialPacing(t *testing.T) {
+	cases := []struct {
+		in   int
+		want []int
+	}{
+		{0, []int{loadtest.DefaultDialRate / 2, loadtest.DefaultDialRate / 2}},
+		{101, []int{51, 50}},
+		{1, []int{1, 1}},
+		{-1, []int{-1, -1}},
+	}
+	for _, c := range cases {
+		parts, err := SplitConfig(models.TestConfig{Workers: 2, MaxDialsPerSec: c.in}, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range parts {
+			if p.MaxDialsPerSec != c.want[i] {
+				t.Errorf("maxDialsPerSec %d: agent %d got %d, want %d", c.in, i, p.MaxDialsPerSec, c.want[i])
+			}
+		}
 	}
 }

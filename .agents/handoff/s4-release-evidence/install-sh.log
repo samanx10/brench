@@ -1,0 +1,113 @@
+--- PRETTY_NAME="Alpine Linux v3.21"
+--- 1. as root, default dir
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /usr/local/bin/brench
+exit=0
+-rwxr-xr-x    1 root     root      13349024 Dec 24 07:37 /usr/local/bin/brench
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 2. as a user, default dir (~/.local/bin)
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /home/u/.local/bin/brench
+brench-install: note: /home/u/.local/bin is not on your PATH; add: export PATH="/home/u/.local/bin:$PATH"
+exit=0
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 3. --dir with env version
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /tmp/bin/brench
+brench-install: note: /tmp/bin is not on your PATH; add: export PATH="/tmp/bin:$PATH"
+exit=0
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 4. tampered checksum must fail
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: error: checksum mismatch for brench_0.0.1-next_linux_amd64.tar.gz: want 0000549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e, got 480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e
+exit=1
+ls: /tmp/bin2: No such file or directory
+--- 5. missing version must fail
+brench-install: downloading brench_9.9.9_linux_amd64.tar.gz (v9.9.9)
+wget: server returned error: HTTP/1.1 404 Not Found
+brench-install: error: download failed: http://brench-s4-http:18353/good/brench_9.9.9_linux_amd64.tar.gz
+exit=1
+--- PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+--- 1. as root, default dir
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /usr/local/bin/brench
+exit=0
+-rwxr-xr-x 1 root root 13349024 Dec 24 07:37 /usr/local/bin/brench
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 2. as a user, default dir (~/.local/bin)
+adduser [--uid id] [--firstuid id] [--lastuid id]
+        [--gid id] [--firstgid id] [--lastgid id] [--ingroup group]
+        [--add-extra-groups] [--shell shell]
+        [--comment comment] [--home dir] [--no-create-home]
+        [--allow-all-names] [--allow-bad-names]
+        [--disabled-password] [--disabled-login]
+        [--conf file] [--quiet] [--verbose] [--debug]
+        user
+    Add a regular user
+
+adduser --system
+        [--uid id] [--group] [--ingroup group] [--gid id]
+        [--shell shell] [--comment comment] [--home dir] [--no-create-home]
+        [--conf file] [--quiet] [--verbose] [--debug]
+        user
+   Add a system user
+
+adduser --group
+        [--gid ID] [--firstgid id] [--lastgid id]
+        [--conf file] [--quiet] [--verbose] [--debug]
+        group
+addgroup
+        [--gid ID] [--firstgid id] [--lastgid id]
+        [--conf file] [--quiet] [--verbose] [--debug]
+        group
+   Add a user group
+
+addgroup --system
+        [--gid id]
+        [--conf file] [--quiet] [--verbose] [--debug]
+        group
+   Add a system group
+
+adduser USER GROUP
+   Add an existing user to an existing group
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /home/u/.local/bin/brench
+brench-install: note: /home/u/.local/bin is not on your PATH; add: export PATH="/home/u/.local/bin:$PATH"
+exit=0
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 3. --dir with env version
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64) to /tmp/bin/brench
+brench-install: note: /tmp/bin is not on your PATH; add: export PATH="/tmp/bin:$PATH"
+exit=0
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/amd64)
+--- 4. tampered checksum must fail
+brench-install: downloading brench_0.0.1-next_linux_amd64.tar.gz (v0.0.1-next)
+brench-install: error: checksum mismatch for brench_0.0.1-next_linux_amd64.tar.gz: want 0000549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e, got 480f549ebe05da2918febccfd4e6856f8352e0f4703c6da952455d2f58758b7e
+exit=1
+ls: cannot access '/tmp/bin2': No such file or directory
+--- 5. missing version must fail
+brench-install: downloading brench_9.9.9_linux_amd64.tar.gz (v9.9.9)
+curl: (22) The requested URL returned error: 404
+brench-install: error: download failed: http://brench-s4-http:18353/good/brench_9.9.9_linux_amd64.tar.gz
+exit=1
+Unable to find image 'alpine:3.21' locally
+3.21: Pulling from library/alpine
+26089ff12bb1: Pulling fs layer
+26089ff12bb1: Download complete
+5c0fef94180a: Download complete
+40a5ef3f0b2d: Download complete
+26089ff12bb1: Pull complete
+Digest: sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+Status: Image is up to date for alpine:3.21
+aarch64
+brench-install: downloading brench_0.0.1-next_linux_arm64.tar.gz (v0.0.1-next)
+brench-install: checksum ok (9467ab930f4069d10e92d2296ec3f8e0d32bab5f26282ff4126fab330ddc2e45)
+brench-install: installed brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/arm64) to /usr/local/bin/brench
+brench v0.0.1-next (commit e2d2e09, built 2026-12-24T06:51:13Z, go1.27.5, linux/arm64)

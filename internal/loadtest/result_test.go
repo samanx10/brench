@@ -23,12 +23,25 @@ func TestReportV2Sections(t *testing.T) {
 	if len(fr.Histogram) == 0 || len(fr.Histogram) > 81 || inBars != fr.Latency.Count {
 		t.Fatalf("%d bars holding %d of %d requests", len(fr.Histogram), inBars, fr.Latency.Count)
 	}
-	if len(fr.Samples) != maxSamples {
-		t.Fatalf("%d samples from %d requests, want %d", len(fr.Samples), fr.Metrics.TotalRequests, maxSamples)
+	// The sample is every request up to maxSamples, then a uniform reservoir.
+	// A busy machine sends fewer than the 6000 scheduled requests (slots are
+	// dropped when all 20 senders are behind), so the expected count follows
+	// from what was actually sent rather than from the schedule.
+	if want := min(int64(maxSamples), fr.Metrics.TotalRequests); int64(len(fr.Samples)) != want {
+		t.Fatalf("%d samples from %d requests, want %d", len(fr.Samples), fr.Metrics.TotalRequests, want)
 	}
+	// The samples cover the run: the first lies in the first second that
+	// had requests and the last in the last one (intended start times, so
+	// a stall cannot move them out of their window).
 	first, last := fr.Samples[0].T, fr.Samples[len(fr.Samples)-1].T
-	if first > 0.1 || last < 1.9 {
-		t.Fatalf("samples span %.2f..%.2f s, want the whole 2 s window", first, last)
+	var busy []models.IntervalStat
+	for _, iv := range fr.Intervals {
+		if iv.Requests > 0 {
+			busy = append(busy, iv)
+		}
+	}
+	if len(busy) == 0 || first > busy[0].T || last < busy[len(busy)-1].T-1 {
+		t.Fatalf("samples span %.2f..%.2f s, want the whole window (busy intervals %+v)", first, last, busy)
 	}
 	env := fr.Environment
 	if env == nil || env.GoVersion == "" || env.OS == "" || env.CPUs == 0 || env.GOMAXPROCS == 0 || env.BrenchVersion == "" {

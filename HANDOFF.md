@@ -26,14 +26,15 @@ The bet: most quick load tools hide queueing (coordinated omission), compute per
 | Sprint 2: site | `site/`: landing, 12 docs pages (generated from `docs/guide/*.md`), gallery, Pages workflow with link check. |
 | Sprint 2: web app v2 | Compare view, LLM view, unified history (tests, comparisons, LLM runs), share bar, keyboard shortcuts and command palette, collapsible edit panel, HTML report matching the web report. Merged 2026-12-24; Sprint 2 is done. |
 | Sprint 3 (branch `sprint3`, local) | `brench doctor`; live terminal dashboards (`--live`); interleaved `brench gate` (paired rounds, Wilcoxon, noise guard); honest coordinated-omission wording; QueryPerformanceCounter measurement clock on Windows (`docs/timing.md`); version stamping, goreleaser, install scripts, distroless image, CI on three OSes; fuzzing and error-message work; examples cookbook, case studies, launch drafts. Go 1.27.5 minimum. Not pushed or tagged. Status and remaining work: `.agents/board.md`. |
+| Sprint 4 (branch `sprint4`, local) | Holm-corrected gate with gated metrics (`--metrics`, default p50/throughput/errorRate; 8 interleaved rounds); connection pacing (`--max-dials-per-sec`, `TestConfig.maxDialsPerSec` through serve, vs, gate, mcp and agents); "did you mean" for flags and commands; drain cut-off counted (`cut off at end of run`); distributed live dashboard, `--share-dir` and TLS-pinned TCP agents (protocol v2); `scripts/sitegen` (site generated from `docs/`, checked in CI); `-race` in a Linux container (one race fixed), goreleaser snapshot, ConPTY tty harness (`scripts/ttycheck`), benchmark reruns; load-proof tests. Not pushed or tagged. |
 
-Known gaps at this commit: distributed runs (`run --agents`) do not write `--share-dir` (use `--json` + `brench report`) and show no live dashboard. `-race` has not run since Sprint 2 (Windows box without gcc). The site pages in `site/docs/` lag `docs/guide/`. `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
+Known gaps at this commit: distributed runs' per-second percentiles are still the worst agent's value (agents stream histogram increments for the live view, not per-window histograms). `-race` last ran on `s4/release` in a `golang:1.27.5` container (0 races after the fix in a9e3b83), not on the final `sprint4` tree (the C: drive was full). Nothing has run on GitHub yet (no push). `site/docs/` is generated: edit `docs/` and run `go run ./scripts/sitegen` (`TestSiteUpToDate` fails otherwise). `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
 
 ## 3. Roadmap
 
-1. First release v0.2.0: finish the goreleaser snapshot, create the tap and bucket, run the workflows on GitHub, run `-race`.
+1. First release v0.2.0: push, run ci.yml and release.yml on GitHub, create the Homebrew tap and Scoop bucket (the goreleaser snapshot and install scripts are verified locally), `brew install`/`scoop install` from the generated manifests.
 2. PNG export of posters and cards without an external converter.
-3. TLS for TCP agents; per-window histograms from agents (exact per-second percentiles); `--share-dir` for distributed runs.
+3. Per-window histograms from agents (exact per-second percentiles). (TLS for TCP agents, the distributed live dashboard and `--share-dir` landed in Sprint 4 `s4/dist`.)
 4. `brench cloud` (ephemeral spot agents in the user's own AWS account) and a public reproducible leaderboard.
 
 Details: [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -62,3 +63,5 @@ Stop the target afterwards (`kill %1`, or `Stop-Process` by PID on Windows). Use
 - Loopback and LAN targets are blocked unless `--allow-private` / `ALLOW_PRIVATE=true`.
 - Do not expose `brench serve` on `0.0.0.0` with private targets allowed: it is then an open load generator for anyone on the network.
 - Go is in `/opt/homebrew/bin`, not on the non-interactive SSH PATH.
+- Controller and agents must run the same brench version (agent protocol v2). TCP agents are TLS by default: pin the fingerprint the agent prints (`host:port#sha256:...`).
+- Timing tests are written to hold on a starved machine (they assert sent + dropped = scheduled, brackets, and skip verdict checks when rounds were starved). Keep new tests that way: `go test ./... -count=3` with a CPU burner running is the bar.

@@ -52,8 +52,10 @@ try {
     Say "downloading $archive ($Version)"
     $zip = Join-Path $tmp $archive
     $sums = Join-Path $tmp 'checksums.txt'
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $zip
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt" -OutFile $sums
+    foreach ($f in @(@("$base/$archive", $zip), @("$base/checksums.txt", $sums))) {
+        try { Invoke-WebRequest -UseBasicParsing -Uri $f[0] -OutFile $f[1] }
+        catch { throw "download failed: $($f[0]) ($($_.Exception.Message))" }
+    }
 
     $want = $null
     foreach ($line in Get-Content $sums) {

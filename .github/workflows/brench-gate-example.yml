@@ -63,5 +63,5 @@ jobs:
         with:
           baseline-target: http://127.0.0.1:18090/sleep?ms=5
           command: http://127.0.0.1:18091/sleep?ms=5 -c 10 -d 10s --warmup 2s --allow-private
-          rounds: "6"
+          rounds: "8"
           setup-go: "false"

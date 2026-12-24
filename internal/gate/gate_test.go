@@ -53,9 +53,25 @@ func TestTwentyPercentSlowerFails(t *testing.T) {
 	if !r.Regressed {
 		t.Fatalf("20%% slower passed: %s", r.Verdict)
 	}
+	if s := status(r, "p50"); s != StatusRegression {
+		t.Errorf("p50 = %s, want regression", s)
+	}
+	// Tail percentiles are reported but not gated by default; the report
+	// says they would have failed and how to gate on them.
+	for _, n := range []string{"p95", "p99"} {
+		if s := status(r, n); s != StatusNotGated {
+			t.Errorf("%s = %s, want not-gated", n, s)
+		}
+	}
+	if w := strings.Join(r.Warnings, " "); !strings.Contains(w, "p99 would fail on its own") || !strings.Contains(w, "--metrics p50,throughput,errorRate,p99") {
+		t.Errorf("warnings: %s", w)
+	}
+	all := DefaultOptions()
+	all.GatedMetrics = MetricNames
+	ra := Evaluate(base, cur, all)
 	for _, n := range []string{"p50", "p95", "p99"} {
-		if s := status(r, n); s != StatusRegression {
-			t.Errorf("%s = %s, want regression", n, s)
+		if s := status(ra, n); s != StatusRegression {
+			t.Errorf("all gated: %s = %s, want regression", n, s)
 		}
 	}
 	if s := status(r, "throughput"); s != StatusUnchanged {
@@ -162,7 +178,10 @@ func TestRenderers(t *testing.T) {
 			t.Errorf("line over 80 columns: %q", line)
 		}
 	}
-	if err := WriteJSON(&js, r); err != nil || !strings.Contains(js.String(), `"regressed": true`) {
+	if !strings.Contains(md.String(), "| Adjusted p |") || !strings.Contains(txt.String(), "Holm-adjusted") || !strings.Contains(txt.String(), "not gated") {
+		t.Fatalf("adjusted p missing:\n%s\n%s", md.String(), txt.String())
+	}
+	if err := WriteJSON(&js, r); err != nil || !strings.Contains(js.String(), `"regressed": true`) || !strings.Contains(js.String(), `"adjustedP"`) || !strings.Contains(js.String(), `"gatedMetrics"`) {
 		t.Fatalf("json: %v %s", err, js.String())
 	}
 }

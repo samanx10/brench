@@ -100,3 +100,29 @@ func warmupFrame() RunFrame {
 	f.StatusCodes = map[int]int64{}
 	return f
 }
+
+// distFrame is a distributed constant-rate run over three agents: two
+// measuring (one with a skewed clock), one that refused the config. The rest
+// of the frame is the merged view.
+func distFrame() RunFrame {
+	f := stallFrame()
+	f.Title = "GET http://127.0.0.1:18310/sleep?ms=2"
+	f.Load = "fixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s warmup · 3 agents"
+	f.Agents = []AgentRow{
+		{Label: "agent 1", Name: "127.0.0.1:18311", Status: "measure", RPS: 500, Target: 500, Requests: 3092, P99Ms: 482, OffsetMs: 0.4, RTTMs: 0.3},
+		{Label: "agent 2", Name: "ssh://load2", Status: "measure", RPS: 498, Target: 500, Requests: 3092, Failed: 7, P99Ms: 471, OffsetMs: -312.6, RTTMs: 1.9},
+		{Label: "agent 3", Name: "127.0.0.1:18313", Status: "failed", Error: "agent refused the config: private address (start the agent with --allow-private to allow it)"},
+	}
+	return f
+}
+
+// connectingFrame is the first frame of a distributed run, before the start.
+func connectingFrame() RunFrame {
+	f := warmupFrame()
+	f.Phase, f.Elapsed, f.InFlight = "connecting", 0, 0
+	f.Agents = []AgentRow{
+		{Label: "agent 1", Name: "127.0.0.1:18311", Status: "ready", OffsetMs: 0.4},
+		{Label: "agent 2", Name: "ssh://load2", Status: "connecting"},
+	}
+	return f
+}

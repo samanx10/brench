@@ -21,6 +21,8 @@ import (
 
 	"github.com/samanx10/brench/internal/buildinfo"
 	"github.com/samanx10/brench/internal/clock"
+	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/loadtest"
 )
 
 const doctorHelp = `Usage:
@@ -155,8 +157,8 @@ func measureClockStep() time.Duration {
 
 func (a *App) doctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fs.SetOutput(a.stderr)
-	fs.Usage = func() { fmt.Fprint(a.stderr, doctorHelp) }
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
 	asJSON := fs.Bool("json", false, "")
 	fs.Bool("no-color", false, "") // accepted like every command; doctor prints no colour
 	// Accept the URL before or after the flags.
@@ -166,8 +168,10 @@ func (a *App) doctor(args []string) int {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(a.stdout, doctorHelp)
 			return ExitOK
 		}
+		fmt.Fprintf(a.stderr, "brench doctor: %v\nRun 'brench help doctor' for usage.\n", flagx.Explain(err, fs))
 		return ExitUsage
 	}
 	if fs.NArg() > 0 {
@@ -213,7 +217,11 @@ func runDoctor(env doctorEnv, target string) DoctorReport {
 		checkOpenFiles(env),
 	}
 	ports := checkPorts(env)
-	checks = append(checks, ports.check, checkTimeWait(env.goos, ports.count), checkClock(env), checkPower(env))
+	checks = append(checks, ports.check, checkTimeWait(env.goos, ports.count))
+	if env.goos == "windows" {
+		checks = append(checks, checkAcceptQueue())
+	}
+	checks = append(checks, checkClock(env), checkPower(env))
 	if target != "" {
 		checks = append(checks, checkTarget(env, target))
 	}
@@ -394,6 +402,15 @@ func timeWaitSeconds(goos string) int {
 	default:
 		return 60
 	}
+}
+
+// checkAcceptQueue explains the Windows listen backlog: a local target
+// refuses connections beyond it while it is slow to accept (measured: 200
+// for a Go listener; 300 simultaneous dials give 100 "connection refused").
+func checkAcceptQueue() DoctorCheck {
+	return DoctorCheck{Name: "accept-queue", Status: docInfo,
+		Finding: fmt.Sprintf("a server on Windows queues about 200 connections it has not accepted yet and refuses the rest (Linux and macOS drop and retry instead); brench opens at most %d new connections at once, then %d per second", loadtest.DefaultDialBurst, loadtest.DefaultDialRate),
+		Advice:  "\"connection refused\" from a local target at the start of a run or right after a stall is this queue overflowing: add --warmup, lower --max-dials-per-sec, or run the target on another machine"}
 }
 
 func checkTimeWait(goos string, ports int) DoctorCheck {

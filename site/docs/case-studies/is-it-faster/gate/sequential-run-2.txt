@@ -1,0 +1,41 @@
+== main: save a baseline (5 runs)
+2026/12/24 03:49:07 target listening on http://127.0.0.1:18237
+brench gate: saved 5 runs to $OUT/gate-out/base.json
+== PR 1: no change
+brench gate  PASS
+  http://127.0.0.1:18237/sleep?ms=5
+  5 baseline runs vs 5 current runs · max regression 10% · alpha 0.05
+
+  metric         baseline      current    ratio       95% CI      p  result
+  p50             14.7 ms      16.6 ms    1.13x  0.57x-2.35x  0.690  unchanged
+  p95             50.9 ms        34 ms    0.67x  0.31x-2.73x  0.841  unchanged
+  p99             71.1 ms      41.6 ms    0.58x  0.31x-3.21x  0.841  unchanged
+  throughput  100.0 req/s  100.0 req/s    1.00x  1.00x-1.00x  1.000  unchanged
+  errorRate         0.00%        0.00% +0.00 pp            -  0.424  unchanged
+
+  No regression: no metric changed by more than 10% with p < 0.05.
+
+  baseline/current are medians of per-run values; ratio = current/baseline.
+  A metric regresses only if Mann-Whitney p < alpha and the change exceeds
+  the threshold (error rate: percentage points).
+exit code 0 (0 = no regression)
+== PR 2: the route got slower (5 ms -> 20 ms)
+brench gate  FAIL
+  http://127.0.0.1:18237/sleep?ms=20
+  5 baseline runs vs 5 current runs · max regression 10% · alpha 0.05
+
+  metric         baseline      current    ratio       95% CI      p  result
+  p50             14.7 ms      29.6 ms    2.01x  1.29x-9.51x  0.008  REGRESSION
+  p95             50.9 ms      62.9 ms    1.24x  0.57x-3.37x  0.421  unchanged
+  p99             71.1 ms      88.1 ms    1.24x  0.63x-3.00x  0.690  unchanged
+  throughput  100.0 req/s  100.0 req/s    1.00x  1.00x-1.00x  1.000  unchanged
+  errorRate         0.00%        0.00% +0.00 pp            -  0.424  unchanged
+
+  Regression: p50 +100.9% (2.01x, 95% CI 1.29x-9.51x, p=0.008).
+  warning: baseline and current runs use different load: baseline "GET http://127.0.0.1:18237/sleep?ms=5 executor=constant-rate workers=10 rate=100 duration=4s", current "GET http://127.0.0.1:18237/sleep?ms=20 executor=constant-rate workers=10 rate=100 duration=4s"
+
+  baseline/current are medians of per-run values; ratio = current/baseline.
+  A metric regresses only if Mann-Whitney p < alpha and the change exceeds
+  the threshold (error rate: percentage points).
+exit code 1 (1 = regression)
+PR comments: $OUT/gate-out/pr1.md $OUT/gate-out/pr2.md

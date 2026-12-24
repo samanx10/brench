@@ -71,6 +71,7 @@ func (s *Server) registerAll() {
 			"workers":           integer("Closed load: concurrent workers (default 10). Constant-rate: default maxInFlight.", 1, l.MaxWorkers),
 			"requestsPerSecond": integer("Fixed arrival rate. Set it to measure latency including queueing (constant-rate executor).", 0, l.MaxRPS),
 			"maxInFlight":       integer("Constant-rate only: cap on concurrent requests; arrivals beyond it are counted as dropped (default 1000).", 0, 0),
+			"maxDialsPerSec":    integer("New connections per second (default 0: a burst of 50, then 500/s; -1: no limit). Lower it if a local target refuses connections at the start of a run.", -1, 0),
 			"rampUpSeconds":     integer("Closed: start workers gradually. Constant-rate: ramp the rate from 0.", 0, l.MaxDurationSeconds),
 			"timeoutSeconds":    integer(fmt.Sprintf("Per-request timeout (default %d).", max(1, l.DefaultTimeoutSeconds)), 1, 300),
 			"executor":          map[string]any{"type": "string", "enum": []string{"closed", "constant-rate"}, "description": "Override the load model. Empty picks constant-rate when requestsPerSecond > 0."},

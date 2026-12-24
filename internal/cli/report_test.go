@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 func render(r models.FinalResult, o ReportOptions) string {
@@ -197,5 +199,25 @@ func TestReportConstantRateWithoutOmissionMakesNoClaim(t *testing.T) {
 	out := render(r, ReportOptions{})
 	if strings.Contains(out, "scheduled send time") || strings.Contains(out, "Coordinated omission") {
 		t.Errorf("must not claim corrected latency without an omission report:\n%s", out)
+	}
+}
+
+// TestProgressLineFitsNarrowTerminals: the in-place line never runs past the
+// terminal's last usable column, so "\r" redraws cannot wrap and stack.
+func TestProgressLineFitsNarrowTerminals(t *testing.T) {
+	snap := models.MetricsSnapshot{TotalRequests: 1234, FailedRequests: 2, InFlight: 7, DroppedIterations: 3, Interval: &models.IntervalStat{RPS: 2500, P99Ms: 4.2}}
+	for _, cols := range []int{20, 30, 40, 50, 80, 200} {
+		a, _, errb, _ := ttyApp(t, true, true, map[string]string{"COLUMNS": strconv.Itoa(cols)})
+		cfg := models.TestConfig{URL: "https://example.com", Method: "GET", Workers: 5, DurationSeconds: 10, RequestsPerSecond: 2500}
+		p := a.newProgress(cfg, false, timeNowForTest())
+		p.update(snap)
+		out := errb.String()
+		line := out[strings.LastIndex(out, "\x1b[2K")+len("\x1b[2K"):]
+		if w := tui.VisibleWidth(line); w > cols-1 {
+			t.Errorf("%d columns: line is %d wide: %q", cols, w, tui.StripANSI(line))
+		}
+		if cols >= 200 && !strings.Contains(tui.StripANSI(line), "dropped") {
+			t.Errorf("%d columns: wide line lost its stats: %q", cols, tui.StripANSI(line))
+		}
 	}
 }

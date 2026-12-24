@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="t d">
+<title id="t">fakellm, 4 slots · brench llm</title>
+<desc id="d">At concurrency 1: TTFT p50 207ms, 50.9 tokens/s per stream. Throughput stops scaling after concurrency 4 (173 tok/s; 175 tok/s at 8) while TTFT p50 goes to 1670ms. Peak: 175 output tokens/s at concurrency 16. concurrency 1: TTFT p50 207 ms, p99 238 ms, ITL p50 20.0 ms, 43.6 tok/s. concurrency 2: TTFT p50 205 ms, p99 222 ms, ITL p50 20.0 ms, 87.0 tok/s. concurrency 4: TTFT p50 214 ms, p99 308 ms, ITL p50 19.8 ms, 173 tok/s. concurrency 8: TTFT p50 1.67 s, p99 1.74 s, ITL p50 19.9 ms, 175 tok/s. concurrency 16: TTFT p50 4.59 s, p99 4.60 s, ITL p50 20.0 ms, 175 tok/s. concurrency 1, 2, 4, 8, 16 · 15 s per level · max_tokens 256 · medium prompts · tokens from server usage.</desc>
+<rect width="1200" height="630" fill="#16181d"/>
+<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#93a8f0"/>
+<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#93a8f0"/>
+<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#93a8f0"/>
+<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<rect x="990.4" y="61.0" width="145.6" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
+<text x="1063.2" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">LLM STREAMING</text>
+<text x="64.0" y="152.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="40.0" font-weight="700" letter-spacing="-0.6" fill="#eceae5">fakellm, 4 slots</text>
+<text x="64.0" y="188.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-variant-numeric="tabular-nums" fill="#b4b8c2">fake-4-slots  ·  127.0.0.1:18233/v1</text>
+<text x="64.0" y="250.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.8" font-weight="600" letter-spacing="1.6" fill="#93a8f0">PEAK OUTPUT</text>
+<text x="60.0" y="342.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="92.0" font-weight="700" letter-spacing="-3.1" fill="#eceae5">175</tspan><tspan font-size="29.4" dx="10.0" fill="#b4b8c2">tok/s</tspan></text>
+<text x="64.0" y="375.1" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.6" fill="#b4b8c2">all streams together at concurrency 16</text>
+<text x="64.0" y="421.1" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.8" font-weight="600" letter-spacing="1.6" fill="#e77fb7">TIME TO FIRST TOKEN · CONCURRENCY 1</text>
+<text x="62.0" y="478.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="50.6" font-weight="700" letter-spacing="-1.5" fill="#eceae5">207</tspan><tspan font-size="18.4" dx="8.0" fill="#b4b8c2">ms p50</tspan><tspan font-size="18.4" dx="14.0" fill="#b4b8c2">·  p99 238 ms</tspan></text>
+<text x="600.0" y="256.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.2" font-weight="600" letter-spacing="1.0" fill="#b4b8c2">CONC.</text>
+<text x="744.7" y="256.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.2" font-weight="600" text-anchor="end" letter-spacing="1.0" fill="#b4b8c2">TTFT P50</text>
+<text x="835.8" y="256.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.2" font-weight="600" text-anchor="end" letter-spacing="1.0" fill="#b4b8c2">TTFT P99</text>
+<text x="927.0" y="256.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.2" font-weight="600" text-anchor="end" letter-spacing="1.0" fill="#b4b8c2">ITL P50</text>
+<text x="1136.0" y="256.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="12.2" font-weight="600" text-anchor="end" letter-spacing="1.0" fill="#b4b8c2">TOK/S</text>
+<line x1="600.0" y1="266.0" x2="1136.0" y2="266.0" stroke="#454a54" stroke-width="1.0"/>
+<text x="600.0" y="292.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">1</text>
+<text x="744.7" y="292.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">207 ms</text>
+<text x="835.8" y="292.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">238 ms</text>
+<text x="927.0" y="292.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">20.0 ms</text>
+<rect x="953.8" y="279.4" width="26.0" height="14.4" rx="3.0" fill="#454a54"/>
+<text x="1136.0" y="292.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">43.6</text>
+<line x1="600.0" y1="306.0" x2="1136.0" y2="306.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="600.0" y="332.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">2</text>
+<text x="744.7" y="332.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">205 ms</text>
+<text x="835.8" y="332.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">222 ms</text>
+<text x="927.0" y="332.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">20.0 ms</text>
+<rect x="953.8" y="319.4" width="51.9" height="14.4" rx="3.0" fill="#454a54"/>
+<text x="1136.0" y="332.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">87.0</text>
+<line x1="600.0" y1="346.0" x2="1136.0" y2="346.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="600.0" y="372.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">4</text>
+<text x="744.7" y="372.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">214 ms</text>
+<text x="835.8" y="372.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">308 ms</text>
+<text x="927.0" y="372.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">19.8 ms</text>
+<rect x="953.8" y="359.4" width="103.2" height="14.4" rx="3.0" fill="#454a54"/>
+<text x="1136.0" y="372.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">173</text>
+<line x1="600.0" y1="386.0" x2="1136.0" y2="386.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="600.0" y="412.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">8</text>
+<text x="744.7" y="412.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">1.67 s</text>
+<text x="835.8" y="412.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">1.74 s</text>
+<text x="927.0" y="412.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">19.9 ms</text>
+<rect x="953.8" y="399.4" width="104.3" height="14.4" rx="3.0" fill="#454a54"/>
+<text x="1136.0" y="412.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">175</text>
+<line x1="600.0" y1="426.0" x2="1136.0" y2="426.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="600.0" y="452.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">16</text>
+<text x="744.7" y="452.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">4.59 s</text>
+<text x="835.8" y="452.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">4.60 s</text>
+<text x="927.0" y="452.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">20.0 ms</text>
+<rect x="953.8" y="439.4" width="104.4" height="14.4" rx="3.0" fill="#93a8f0"/>
+<text x="1136.0" y="452.4" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" text-anchor="end" font-variant-numeric="tabular-nums" fill="#eceae5">175</text>
+<line x1="600.0" y1="466.0" x2="1136.0" y2="466.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="64.0" y="556.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="16.0" fill="#eceae5">At concurrency 1: TTFT p50 207ms, 50.9 tokens/s per stream. Throughput stops scaling after concurrency 4 (173 tok/s; 175 tok/s at 8) whil…</text>
+<line x1="64.0" y1="578.0" x2="1136.0" y2="578.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="1136.0" y="604.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" text-anchor="end" fill="#8b909b">brench v0.0.0-20261223141854-8f… · windows/amd64 · 8 CPU · go1.27.3 · 2026-12-23</text>
+<text x="64.0" y="604.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#b4b8c2">concurrency 1, 2, 4, 8, 16 · 15 s per level · max_tokens 256 · medium prompts ·…</text>
+</svg>

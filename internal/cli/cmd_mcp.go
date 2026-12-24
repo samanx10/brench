@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/mcp"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -51,8 +53,8 @@ More: docs/agents.md
 
 func (a *App) mcp(args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	fs.SetOutput(a.stderr)
-	fs.Usage = func() { fmt.Fprint(a.stderr, mcpHelp) }
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
 
 	cfg := config.LoadFromEnvFunc(a.getenv)
 	allowPrivate := fs.Bool("allow-private", cfg.Limits.AllowPrivate, "")
@@ -62,8 +64,10 @@ func (a *App) mcp(args []string) int {
 	logLevel := fs.String("log-level", "warn", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(a.stderr, mcpHelp) // stdout is the MCP channel
 			return ExitOK
 		}
+		fmt.Fprintf(a.stderr, "brench mcp: %v\nRun 'brench help mcp' for usage.\n", flagx.Explain(err, fs))
 		return ExitUsage
 	}
 	if fs.NArg() > 0 {

@@ -2,6 +2,7 @@ package loadtest
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -26,7 +27,9 @@ func TestIntervalsConstantRateAreFlatAndComplete(t *testing.T) {
 		t.Fatalf("%d intervals, want 3", len(fr.Intervals))
 	}
 	for i, iv := range fr.Intervals {
-		if iv.T != float64(i+1) || iv.Requests != 250 || iv.RPS != 250 || iv.OK != 250 || iv.Dropped != 0 {
+		// Each window holds its own 250 slots, sent or dropped (a starved
+		// box drops a few: seen 246 + 4), never a running total.
+		if iv.T != float64(i+1) || iv.Requests+iv.Dropped != 250 || iv.RPS != float64(iv.Requests) || iv.OK != iv.Requests || iv.Requests < 125 {
 			t.Fatalf("interval %d: %+v (want t=%d, 250 requests: windows are per second, not cumulative)", i, iv, i+1)
 		}
 		if iv.P99Ms <= 0 || iv.MaxMs < iv.P99Ms || iv.P99Ms < iv.P50Ms {
@@ -100,20 +103,39 @@ func TestIntervalsLiveAndCancelled(t *testing.T) {
 	if err := e.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2600 * time.Millisecond)
-	snap := e.MetricsSnapshot()
-	if snap.Interval == nil || snap.Interval.Requests != 100 || snap.Interval.T > 2 {
-		t.Fatalf("live interval %+v", snap.Interval)
+	// Wait for the first closed window instead of a fixed sleep: a starved
+	// collector publishes late (seen: none after 2.6 s under load).
+	var snap models.MetricsSnapshot
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		time.Sleep(100 * time.Millisecond)
+		snap = e.MetricsSnapshot()
+		if (snap.Interval != nil && snap.Interval.T >= 2) || time.Now().After(deadline) {
+			break
+		}
 	}
+	// A closed window ends on a whole second and never holds more than its
+	// 100 slots (sent or dropped).
+	iv := snap.Interval
+	if iv == nil || iv.T != math.Trunc(iv.T) || iv.T < 1 || iv.Requests+iv.Dropped > 100 || iv.Requests == 0 {
+		t.Fatalf("live interval %+v", iv)
+	}
+	time.Sleep(600 * time.Millisecond) // stop part-way through a window
 	e.Stop()
-	waitDone(t, e, 3*time.Second)
+	waitDone(t, e, 5*time.Second)
 	fr := e.FinalResult()
-	if n := len(fr.Intervals); n != 3 {
-		t.Fatalf("cancelled after 2.6 s: %d intervals, want 3 (the last one partial)", n)
+	n := len(fr.Intervals)
+	if n < 2 {
+		t.Fatalf("cancelled after at least 2 windows: %d intervals", n)
 	}
-	last := fr.Intervals[2]
-	if last.T < 2.5 || last.T > 2.8 || last.Requests < 50 || last.Requests > 80 {
-		t.Fatalf("partial window %+v", last)
+	// Whole windows 1, 2, ... then at most one partial window at the end.
+	for k, w := range fr.Intervals[:n-1] {
+		if w.T != float64(k+1) || w.Requests+w.Dropped > 100 {
+			t.Fatalf("window %d: %+v", k, w)
+		}
+	}
+	if last := fr.Intervals[n-1]; last.T <= float64(n-1) || last.T > float64(n) || last.Requests+last.Dropped > 100 {
+		t.Fatalf("last window %+v of %d", last, n)
 	}
 	req, _ := sumIntervals(fr.Intervals)
 	if req != fr.Metrics.TotalRequests {

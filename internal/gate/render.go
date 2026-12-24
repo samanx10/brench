@@ -27,6 +27,8 @@ func statusWord(s string) string {
 		return "improved"
 	case StatusTooFewRuns:
 		return "few runs"
+	case StatusNotGated:
+		return "not gated"
 	}
 	return "unchanged"
 }
@@ -80,11 +82,13 @@ func WriteText(w io.Writer, r Report) error {
 		fmt.Fprintf(&b, "  sequential · %d baseline vs %d current runs · max regression %s\n  alpha %.2g\n\n",
 			r.BaselineRuns, r.CurrentRuns, pct(r.Options.MaxRegression), r.Options.Alpha)
 	}
-	fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n", "metric", "baseline", "current", "ratio", "95% CI", "p", "result")
+	fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n", "metric", "baseline", "current", "ratio", "95% CI", "p*", "result")
 	for _, m := range r.Metrics {
 		fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n",
-			m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(m.P), statusWord(m.Status))
+			m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(decisionP(m)), statusWord(m.Status))
 	}
+	fmt.Fprintf(&b, "  * p is Holm-adjusted across the %d gated metrics\n    (%s); not-gated rows show their own p\n    and cannot fail the gate (gate on them with --metrics).\n",
+		len(r.Options.GatedMetrics), strings.Join(r.Options.GatedMetrics, ", "))
 	fmt.Fprintf(&b, "\n  %s\n", r.Verdict)
 	for _, wn := range r.Warnings {
 		fmt.Fprintf(&b, "  warning: %s\n", wn)
@@ -92,11 +96,11 @@ func WriteText(w io.Writer, r Report) error {
 	fmt.Fprintf(&b, "  noise: p50 varies %s (limit %s)\n", pct(r.Noise), pct(r.Options.MaxNoise))
 	if r.Mode == ModeInterleaved {
 		b.WriteString("\n  baseline/current are medians of per-round values; ratio = median of the\n")
-		b.WriteString("  per-round ratios current/baseline. A metric regresses only if the paired\n")
-		b.WriteString("  Wilcoxon signed-rank p < alpha and the change exceeds the threshold\n  (error rate: percentage points).\n")
+		b.WriteString("  per-round ratios current/baseline. A gated metric regresses only if its\n")
+		b.WriteString("  adjusted paired Wilcoxon signed-rank p < alpha and the change exceeds the\n  threshold (error rate: percentage points).\n")
 	} else {
 		b.WriteString("\n  baseline/current are medians of per-run values; ratio = current/baseline.\n")
-		b.WriteString("  A metric regresses only if Mann-Whitney p < alpha and the change exceeds\n  the threshold (error rate: percentage points).\n")
+		b.WriteString("  A gated metric regresses only if its adjusted Mann-Whitney p < alpha and\n  the change exceeds the threshold (error rate: percentage points).\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -128,17 +132,22 @@ func WriteMarkdown(w io.Writer, r Report) error {
 		fmt.Fprintf(&b, "Sequential: target `%s` · %d baseline runs vs %d current runs · %s.\n\n",
 			tick(r.Target), r.BaselineRuns, r.CurrentRuns, rule)
 	}
-	b.WriteString("| Metric | Baseline | Current | Ratio | 95% CI | p | Result |\n")
-	b.WriteString("|---|---:|---:|---:|---:|---:|---|\n")
+	b.WriteString("| Metric | Baseline | Current | Ratio | 95% CI | p | Adjusted p | Result |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, m := range r.Metrics {
 		res := statusWord(m.Status)
 		if m.Status == StatusRegression {
 			res = "**REGRESSION**"
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
-			m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(m.P), res)
+		adj := "-"
+		if m.Gated {
+			adj = FormatP(m.AdjustedP)
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(m.P), adj, res)
 	}
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "\nGated metrics: %s. Their p-values are Holm-adjusted together, so an unchanged build fails at most %.2g of the time; the other metrics are reported only (gate on them with `--metrics`).\n\n",
+		strings.Join(r.Options.GatedMetrics, ", "), r.Options.Alpha)
 	for _, wn := range r.Warnings {
 		fmt.Fprintf(&b, "> [!WARNING]\n> %s\n\n", mdCell(wn))
 	}
@@ -146,11 +155,11 @@ func WriteMarkdown(w io.Writer, r Report) error {
 	b.WriteString("<details><summary>How to read this</summary>\n\n")
 	if r.Mode == ModeInterleaved {
 		b.WriteString("Both builds ran in the same job, in alternating rounds (baseline, current, then current, baseline), so drift on the runner slows both sides of a round. Baseline and current are medians of per-round values. Ratio is the median of the per-round ratios current / baseline with a bootstrap 95% confidence interval. ")
-		b.WriteString("p is a two-sided exact Wilcoxon signed-rank test on the paired rounds. A metric fails the gate only when the difference is significant and bigger than the threshold. If nothing regressed but the per-round ratios scatter more than the noise limit, the result is \"too noisy to judge\" instead of a pass.\n\n")
+		b.WriteString("p is a two-sided exact Wilcoxon signed-rank test on the paired rounds; adjusted p applies the Holm–Bonferroni correction across the gated metrics. A metric fails the gate only when the difference is significant and bigger than the threshold. If nothing regressed but the per-round ratios scatter more than the noise limit, the result is \"too noisy to judge\" instead of a pass.\n\n")
 		b.WriteString("Per-round values:\n\n")
 	} else {
 		b.WriteString("Baseline and current are medians of per-run values. Ratio is current / baseline with a bootstrap 95% confidence interval. ")
-		b.WriteString("p is a two-sided Mann-Whitney U test on the per-run values. A metric fails the gate only when the difference is significant and bigger than the threshold, so a single noisy run does not fail a pull request. ")
+		b.WriteString("p is a two-sided Mann-Whitney U test on the per-run values; adjusted p applies the Holm–Bonferroni correction across the gated metrics. A metric fails the gate only when the difference is significant and bigger than the threshold, so a single noisy run does not fail a pull request. ")
 		b.WriteString("The two sides were measured at different times, so machine drift between them is indistinguishable from a code change; an interleaved gate cancels it.\n\n")
 		b.WriteString("Per-run values:\n\n")
 	}
@@ -160,6 +169,15 @@ func WriteMarkdown(w io.Writer, r Report) error {
 	b.WriteString("\n</details>\n")
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// decisionP is the p the gate decided on: Holm-adjusted for a gated metric,
+// the metric's own p otherwise.
+func decisionP(m Metric) float64 {
+	if m.Gated {
+		return m.AdjustedP
+	}
+	return m.P
 }
 
 func list(v []float64) string {

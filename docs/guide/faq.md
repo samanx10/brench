@@ -37,7 +37,7 @@ Config files are strict: an unknown field is an error, so typos do not pass sile
 Shared CI runners are noisy: other jobs share the CPU, and runner hardware varies. One run against a tight threshold will fail some days for no reason.
 
 - Leave headroom in assertions, or assert on things that fail loudly (error rate, `requireStatus`).
-- Use [`brench gate`](ci.md): several short runs against a baseline, judged with a Mann–Whitney U test and a minimum change. Noise that is the same on both sides does not fail the build.
+- Use [`brench gate`](ci.md) in interleaved mode: the base build and the pull request are measured in alternating rounds in the same job and judged with a paired test and a minimum change, so drift that hits both sides does not fail the build. A result that is too noisy is reported as such instead of passing silently.
 - Benchmark on loopback inside the job, and keep the baseline from the same runner type.
 
 ## Why do my numbers differ from wrk, hey or oha?
@@ -57,6 +57,14 @@ On the same machine, brench in closed mode should be within roughly 25% of `oha`
 ## I see "dropped" requests
 
 In a fixed-rate run, a request is dropped when it falls due while `--max-in-flight` requests are already open. The server could not keep up with the rate. Lower the rate, raise `--max-in-flight`, or treat it as the finding: at this rate, the service falls behind. See [Concepts](concepts.md#dropped-requests).
+
+## "connection refused" at the start of a fast run, or after a stall
+
+A server can only queue so many connections it has not accepted yet. A Go server on Windows queues 200 and refuses the rest with a reset; Linux and macOS queues are larger and drop the extra connection attempts instead, which the client retries about a second later (a latency spike rather than an error). When the target stalls in a fixed-rate run, every queued request needs its own connection and the pool can grow by hundreds at once; a closed run with `-c 500` opens 500 at its start.
+
+brench paces new connections: a burst of 50, then 500 per second (`--max-dials-per-sec N`, `0` for no limit). Keep-alive reuse means a steady run hardly dials, so this only shapes ramp-up and recovery, and the time a request waits for its connection is counted in its latency. In a test where the server accepted nothing for 300 ms at 1,000 req/s on a loaded Windows box, unpaced runs had 92–411 refused connections per run (6 runs) and paced runs 0 in four of six (39 and 1 in the other two, when the whole machine was starved for seconds).
+
+If you still see it: add `--warmup 5s` so the pool grows before the measured window, keep `--max-in-flight` near the concurrency you need, lower `--max-dials-per-sec`, and keep the load generator off the machine that runs the server. A refusal that is not at the start or right after a stall is the server's real answer. A request still in flight when the run's drain grace ends is counted as `cut off at end of run`, never dropped silently.
 
 ## p99.9 says "not enough requests"
 
