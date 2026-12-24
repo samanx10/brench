@@ -33,6 +33,8 @@ While the run is going, an interactive terminal shows a live dashboard on stderr
 
 `brench <URL>` is a shortcut for `brench run <URL>`. Flags and the URL can come in any order.
 
+Already have a curl command? Put brench flags before `--` and paste it after: `brench curl -c 20 -d 10s -- curl https://api.example.com/items -H 'Accept: application/json'`. A browser HAR recording or an OpenAPI spec becomes a config file with `brench import har` or `brench import openapi`. See [Import from curl, HAR and OpenAPI](import.md).
+
 ## Try it on your own machine
 
 brench blocks loopback and private addresses unless you say they are yours. This stops a typo or a copied command from sending load into a network you did not mean to hit. For a service on your own machine, add `--allow-private`:
@@ -141,6 +143,7 @@ Use `-` as the path to write to stdout. The human report then moves to stderr, s
 - [Concepts](concepts.md): percentiles, coordinated omission and open versus closed load, explained from zero.
 - [CLI reference](cli.md): every command and flag.
 - [Config files](config.md): put a run in YAML, add assertions and multi-step scenarios.
+- [Import from curl, HAR and OpenAPI](import.md): start from a curl command, a browser recording or an API spec.
 - [Web UI](web-ui.md): `brench serve` for a local dashboard.
 - [Compare two targets](compare.md): `brench vs A B` with a statistical verdict.
 - [CI gate](ci.md): fail a pull request on a real regression, not on noise.

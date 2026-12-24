@@ -16,6 +16,8 @@ brench https://your-service.example/health --rate 200 -d 30s --share-dir out/
 
 That sends 200 requests per second for 30 seconds, measures each one from when it was due, prints the report, and writes an HTML report, posters, a badge, a Markdown summary and the JSON into `out/`. Use a service you own or may test. Testing on your own machine? Add `--allow-private`; loopback and private addresses are blocked by default.
 
+Already have a curl? `brench curl -c 50 -d 30s -- curl https://your-service.example/items -H 'Accept: application/json'`. A browser HAR file or an OpenAPI spec works too: see the [import guide](docs/guide/import.md).
+
 ## Why it is different
 
 - **Latency from the intended send time.** With `--rate`, request *k* is due at `start + k/rate` and is measured from then, so queueing behind a slow server counts. Service time is shown beside it, and requests the tool could not send are counted as dropped, never silently skipped. A run without a rate says that its numbers are service time only.
@@ -78,6 +80,8 @@ From the first tagged release (v0.2.0) there are also prebuilt binaries: an inst
 brench https://example.com -c 50 -d 10s        # 50 connections for 10 seconds
 brench https://example.com --rate 200 -d 30s   # 200 requests per second, on a schedule
 brench serve                                   # web UI on http://127.0.0.1:8080
+brench curl -c 20 -- curl https://example.com/api -H 'Accept: application/json'  # already have a curl?
+brench import har session.har -o session.yaml  # replay a browser recording (also: import openapi)
 ```
 
 Testing something on your own machine? Loopback is blocked by default, so say so:
@@ -162,6 +166,8 @@ The JSON report is documented field by field in [docs/report-schema.md](docs/rep
 ```text
 brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
+brench curl [flags] -- curl … benchmark the request a curl command makes
+brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
 brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
 brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
 brench gate [flags]           fail CI on a significant performance regression
@@ -352,8 +358,8 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
@@ -361,7 +367,7 @@ jobs:
         run: |
           brench run -f bench.yaml --allow-private \
             --junit brench.xml --json brench.json --md - >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: brench, path: "brench.*" }
 ```

@@ -61,7 +61,7 @@ func acceptStallRun(t *testing.T, stall time.Duration, dialRate int) (models.Fin
 // refused" (Linux and macOS retry the SYN instead).
 func TestDialPacingBoundsTheStorm(t *testing.T) {
 	const stall = 300 * time.Millisecond
-	fr, accepted, took := acceptStallRun(t, stall, 0)
+	fr, accepted, took := acceptStallRun(t, stall, DefaultDialRate) // the Windows default, on every OS
 	// A token bucket never hands out more than burst + rate x elapsed.
 	if limit := int64(DefaultDialBurst) + int64(float64(DefaultDialRate)*took.Seconds()) + 1; accepted > limit {
 		t.Fatalf("paced run opened %d connections, more than burst %d + %d/s", accepted, DefaultDialBurst, DefaultDialRate)
@@ -121,6 +121,16 @@ func TestValidateMaxDialsPerSec(t *testing.T) {
 		err := ValidateConfig(models.TestConfig{URL: "http://127.0.0.1:1/", Method: "GET", DurationSeconds: 1, Workers: 1, TimeoutSeconds: 1, MaxDialsPerSec: v}, testLimits())
 		if (err == nil) != ok {
 			t.Errorf("maxDialsPerSec %d: err %v", v, err)
+		}
+	}
+}
+
+// The default pacing is for Windows listeners (200 queued, the rest
+// refused); Linux and macOS run unpaced unless asked (docs/performance.md).
+func TestDefaultDialPacingIsWindowsOnly(t *testing.T) {
+	for goos, want := range map[string]bool{"windows": true, "linux": false, "darwin": false, "freebsd": false} {
+		if got := defaultDialPacing(goos); got != want {
+			t.Errorf("defaultDialPacing(%q) = %v, want %v", goos, got, want)
 		}
 	}
 }

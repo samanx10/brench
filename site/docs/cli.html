@@ -38,6 +38,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html" aria-current="page">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html" aria-current="page">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -107,6 +109,8 @@
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#commands">Commands</a></li>
 <li><a href="#brench-run">brench run</a></li>
+<li><a href="#brench-curl">brench curl</a></li>
+<li><a href="#brench-import">brench import</a></li>
 <li><a href="#brench-serve">brench serve</a></li>
 <li><a href="#brench-vs">brench vs</a></li>
 <li><a href="#brench-report">brench report</a></li>
@@ -122,6 +126,8 @@
 <h2 id="commands">Commands</h2>
 <pre><code class="language-text">brench &lt;URL&gt; [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
+brench curl [flags] -- curl … benchmark the request a curl command makes
+brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
 brench serve [flags]          start the local web UI and HTTP API
 brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
 brench report &lt;file&gt; [flags]  turn a saved JSON report into HTML, posters, a badge or Markdown
@@ -149,7 +155,7 @@ brench &lt;URL&gt; [flags]</code></pre>
 <tr><td><code>-r, --rate N</code></td><td>0 (off)</td><td>Requests per second on a fixed schedule. Selects the constant-rate executor.</td></tr>
 <tr><td><code>--executor E</code></td><td>auto</td><td><code>closed</code> or <code>constant-rate</code>. Auto means constant-rate when a rate is set, otherwise closed. <code>--executor closed --rate N</code> throttles the connections instead.</td></tr>
 <tr><td><code>--max-in-flight N</code></td><td>see note</td><td>Constant rate: most requests open at once. More arrivals are counted as dropped.</td></tr>
-<tr><td><code>--max-dials-per-sec N</code></td><td>500</td><td>New connections per second after a burst of 50; <code>0</code> = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to <code>vs</code>, <code>gate</code> and <code>run --agents</code> (split across agents like the rate); in a config file or the API it is <code>maxDialsPerSec</code> (<code>-1</code> = no limit). See <a href="faq.html">FAQ</a>.</td></tr>
+<tr><td><code>--max-dials-per-sec N</code></td><td>500 on Windows, no limit elsewhere</td><td>New connections per second after a burst of 50; <code>0</code> = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to <code>vs</code>, <code>gate</code> and <code>run --agents</code> (split across agents like the rate); in a config file or the API it is <code>maxDialsPerSec</code> (<code>-1</code> = no limit). See <a href="faq.html">FAQ</a>.</td></tr>
 <tr><td><code>--warmup D</code></td><td>0</td><td>Send load for D first and leave it out of every number.</td></tr>
 <tr><td><code>--ramp D</code></td><td>0</td><td>Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration.</td></tr>
 <tr><td><code>--timeout D</code></td><td>10s</td><td>Per-request timeout, 1 to 60 seconds.</td></tr>
@@ -236,6 +242,60 @@ brench run -f bench.yaml --md - &gt;&gt; "$GITHUB_STEP_SUMMARY"</code></pre>
 <p><code>brench vs</code> shows the same kind of view: overall progress, the side-round running now with its live req/s and p99, and the running medians of p50, p99 and req/s for each side over the rounds finished so far with the B/A ratio, plus each round's p99 on a shared scale. The verdict (Mann–Whitney U and a bootstrap CI) is computed only at the end. <code>brench llm</code> shows one row per concurrency level with its progress, requests, errors, TTFT p50/p99 and output tokens per second (marked ≈ while the level runs; the final report recomputes it exactly).</p>
 <h3 id="ctrl-c">Ctrl-C</h3>
 <p>Press Ctrl-C once to stop early. brench waits for the requests already in flight, then prints and writes the partial report, and exits with 130. Press it twice to quit immediately.</p>
+<h2 id="brench-curl">brench curl</h2>
+<pre><code class="language-text">brench curl [run flags] -- curl &lt;curl args...&gt;
+brench curl &lt;curl args...&gt;
+brench curl [run flags] -- '&lt;pasted command&gt;' | -</code></pre>
+<p>Benchmarks the request a curl command describes. Run flags go before <code>--</code> (or before the word <code>curl</code>); everything after it is curl's, with or without the leading <code>curl</code>. One argument with spaces is read as a pasted command (POSIX shell or Windows <code>cmd</code> quoting, as browsers' "Copy as cURL" writes it); <code>-</code> reads the command from stdin. Every <a href="#brench-run">run flag</a> works, including <code>--json</code>, <code>--share-dir</code> and <code>--agents</code>; a URL or <code>-f</code> among them is an error, because the request comes from curl.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--print-config</code></td><td>Print the config as YAML instead of running. Secrets become <code>${env:NAME}</code> placeholders.</td></tr>
+<tr><td><code>--show-secrets</code></td><td>Keep Authorization, Cookie, API-key and token values in the printed config.</td></tr>
+</tbody></table></div>
+<p>Read from curl: the URL, <code>-X</code>, <code>-H</code>, <code>-d</code>/<code>--data</code>, <code>--data-raw</code>, <code>--data-binary</code>, <code>--data-urlencode</code> (and <code>@file</code>), <code>--json</code>, <code>-u</code>, <code>-A</code>, <code>-b name=value</code>, <code>-e</code>, <code>-G</code>, <code>-I</code>, <code>-m</code>, <code>--oauth2-bearer</code>. Output and transport options are ignored with a note; <code>-F</code>, <code>-T</code>, <code>-K</code> and <code>--next</code> are refused. Guide: <a href="import.html#brench-curl">Import</a>.</p>
+<h2 id="brench-import">brench import</h2>
+<pre><code class="language-text">brench import har &lt;file.har&gt; [flags]
+brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
+<p>Writes a brench config (YAML) to stdout or <code>-o PATH</code>; notes and skipped entries go to stderr. Generated configs set <code>workers: 10</code> and <code>durationSeconds: 30</code>; flags on <code>brench run -f</code> override them. Guide: <a href="import.html">Import</a>.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>-o, --output PATH</code></td><td>stdout</td><td>Where to write the config.</td></tr>
+<tr><td><code>--name S</code></td><td>file name (HAR), <code>info.title</code> (OpenAPI)</td><td>Name of the run.</td></tr>
+<tr><td><code>--max-steps N</code></td><td>20</td><td>Most steps to keep, 1 to 20.</td></tr>
+</tbody></table></div>
+<p><code>har</code> (sequence scenario in recorded order, think time from timestamps):</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--weighted</code></td><td>off</td><td>Weighted scenario: each distinct request once, weighted by how often it was recorded.</td></tr>
+<tr><td><code>--include-host H</code></td><td>all</td><td>Keep only this host and its subdomains. Repeat, or <code>a,b</code>.</td></tr>
+<tr><td><code>--exclude-static</code></td><td>true</td><td>Leave out images, CSS, scripts, fonts and media. <code>--exclude-static=false</code> keeps them.</td></tr>
+<tr><td><code>--keep-browser-headers</code></td><td>off</td><td>Keep <code>sec-ch-*</code>, <code>sec-fetch-*</code> and similar headers.</td></tr>
+<tr><td><code>--no-dedupe</code></td><td>off</td><td>Keep repeated identical requests.</td></tr>
+<tr><td><code>--no-think-time</code></td><td>off</td><td>No pauses between steps.</td></tr>
+<tr><td><code>--show-secrets</code></td><td>off</td><td>Keep secret values instead of <code>${env:NAME}</code> placeholders.</td></tr>
+</tbody></table></div>
+<p><code>openapi</code> (3.0 and 3.1, weighted scenario, one step per operation):</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--methods LIST</code></td><td>GET</td><td>Operations to import, such as <code>GET,POST</code>.</td></tr>
+<tr><td><code>--base-url URL</code></td><td><code>servers[0]</code></td><td>Target base URL. Needed when the spec's server is relative.</td></tr>
+<tr><td><code>--param NAME=VALUE</code></td><td></td><td>Value for a path, query or header parameter; repeat. Beats examples in the spec and adds optional parameters.</td></tr>
+</tbody></table></div>
 <h2 id="brench-serve">brench serve</h2>
 <p>Starts the local web UI and HTTP API. See <a href="web-ui.html">Web UI</a>.</p>
 <div class="table-wrap"><table>

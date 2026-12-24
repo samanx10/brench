@@ -1,0 +1,74 @@
+brench vs
+  A A http://127.0.0.1:18406/
+  B B http://127.0.0.1:18406/sleep?ms=2
+  fixed rate 200 req/s · 6 rounds x 2s
+  per side, interleaved A,B,B,A · about
+  24s · Ctrl-C to stop
+  round 1/6 A  200.0 req/s
+    p50 7.623 ms  p99 52.895 ms
+    0 errors
+  round 1/6 B  200.0 req/s
+    p50 10.359 ms  p99 33.759 ms
+    0 errors
+Stopping… the running round is discarded
+ (Ctrl-C again to quit now)
+
+  brench vs  A vs B
+  fixed rate 200 req/s · 6 rounds x 2s p
+er side, interleaved A,B,B,A
+    A  A             http://127.0.0.1:18
+406/
+    B  B             http://127.0.0.1:18
+406/sleep?ms=2
+
+  Result   cancelled (interrupted: finis
+hed rounds only)
+  Verdict  Not enough rounds to compare:
+ 1 per side, at least 3 are needed (6
+           is the default).
+
+  metric               A           B
+ B/A          95% CI         p  better
+  p50            7.62 ms     10.4 ms   1
+.36x     1.36x–1.36x     1.000  -
+  p95            36.2 ms     28.7 ms   0
+.79x     0.79x–0.79x     1.000  -
+  p99            52.9 ms     33.8 ms   0
+.64x     0.64x–0.64x     1.000  -
+  p99.9          58.9 ms     46.0 ms   0
+.78x     0.78x–0.78x     1.000  -
+  throughput     200.0/s     200.0/s   1
+.00x     1.00x–1.00x     1.000  -
+  errorRate        0.00%       0.00%   1
+.00x     1.00x–1.00x     1.000  -
+  B/A is the median of per-round values;
+ better needs p < alpha and a change
+  above 5%. Values are all rounds merged
+.
+
+  Side by side
+         longer bar = larger value
+    p50        A ██████████████████████░
+░░░░░░░ 7.62 ms
+               B ███████████████████████
+███████ 10.4 ms
+    p99        A ███████████████████████
+███████ 52.9 ms
+               B ███████████████████░░░░
+░░░░░░░ 33.8 ms
+    throughput A ███████████████████████
+███████ 200.0/s
+               B ███████████████████████
+███████ 200.0/s
+
+  Rounds   order      p99 A      p99 B
+   req/s A     req/s B
+      1    A,B      52.9 ms    33.8 ms
+   200.0/s     200.0/s
+
+  Requests  A 400 · B 400
+  brench v0.0.0-20261224102654-4fbb2bbd1
+a5c+dirty · go1.27.5 · windows/amd64 ·
+  8 CPUs · both sides measured from this
+ machine
+  vs vs-1798108738995027800

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -218,4 +219,35 @@ func runFrame(cfg models.TestConfig, v loadtest.LiveView, elapsed float64) tui.R
 // loadDescription says how load was generated, in words, on one line.
 func loadDescription(r models.FinalResult) string {
 	return strings.Join(loadParts(r), " · ")
+}
+
+// lineWidth is the usable width of a terminal for plain progress lines, or 0
+// when w is not a terminal or its size is unknown (then nothing is cut).
+func (a *App) lineWidth(w io.Writer) int {
+	caps := a.termCaps(w)
+	if !caps.TTY {
+		return 0
+	}
+	if _, ok := w.(*os.File); !ok && caps.Width <= 0 {
+		return 0
+	}
+	n, _ := liveSize(w, caps)
+	return n
+}
+
+// printWrapped prints s, broken on spaces to the terminal width when w is a
+// terminal of known size (continuation lines indented by two spaces), as is
+// otherwise.
+func (a *App) printWrapped(w io.Writer, s string) {
+	width := a.lineWidth(w)
+	if width <= 0 || tui.VisibleWidth(s) <= width {
+		fmt.Fprintln(w, s)
+		return
+	}
+	for i, l := range wrapText(s, max(width-2, 20)) {
+		if i > 0 {
+			l = "  " + l
+		}
+		fmt.Fprintln(w, l)
+	}
 }

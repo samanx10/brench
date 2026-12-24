@@ -1,0 +1,21 @@
+  brench  GET http://127.0.0.1:18406/                                                                            ● live
+  fixed rate 500 req/s (open model) · max 1,000 in flight · 30 s measured
+
+  ███████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   12%  3s / 30s · 27s left
+
+  rate      500.9 / 500.0 req/s                in flight  4 / 1,000                backlog  0
+  requests  1,888                              errors     0
+
+  latency            p50        p99      p99.9
+  corrected      7.05 ms     180 ms     226 ms   from each scheduled send
+  service        1.26 ms     154 ms     210 ms   from the actual send
+
+  p99 /s  █▃                                                                                                    74.4 ms
+  req /s  ██                                                                                                      500.0
+          last 2 s · peak p99 218 ms · peak 500.0 req/s
+
+  spread  ▁▂▂▂▂▂▄▃▄▃▄▄▄▄▄▅▄▅▅▄▄▄▄▄▄▅▅▅▄▅▆▆███▇▇▇██▇████████▇▇▆▅▅▅▅▅▆▅▅▄▄▃▃▃▃▄▃▃▃▃▂▃▄▃▃▄▄▃▃▃
+          0.206 ms                             log scale                             230 ms
+
+  errors  none
+  Ctrl-C stops early and still prints the report

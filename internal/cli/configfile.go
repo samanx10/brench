@@ -25,6 +25,98 @@ import (
 // file, the line where the format gives one, and the field the user probably
 // meant.
 func LoadConfigFile(path string) (models.TestConfig, error) {
+	return LoadConfigFileEnv(path, os.Getenv)
+}
+
+// LoadConfigFileEnv is LoadConfigFile with ${env:NAME} placeholders in url,
+// headers and body (top level and every scenario step) filled in from
+// getenv. A placeholder whose variable is unset or empty is an error, so a
+// missing secret fails before any load is sent. $${env:NAME} is written out
+// as the literal text ${env:NAME}.
+func LoadConfigFileEnv(path string, getenv func(string) string) (models.TestConfig, error) {
+	cfg, err := decodeConfigFile(path)
+	if err != nil {
+		return cfg, err
+	}
+	if err := expandConfigEnv(&cfg, getenv); err != nil {
+		return cfg, fmt.Errorf("config file %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// expandConfigEnv fills ${env:NAME} placeholders in every url, header value
+// and body of cfg.
+func expandConfigEnv(cfg *models.TestConfig, getenv func(string) string) error {
+	do := func(at string, u, body *string, h map[string]string) error {
+		var err error
+		if *u, err = expandEnv(*u, getenv); err != nil {
+			return fmt.Errorf("%surl: %w", at, err)
+		}
+		if *body, err = expandEnv(*body, getenv); err != nil {
+			return fmt.Errorf("%sbody: %w", at, err)
+		}
+		for k, v := range h {
+			if h[k], err = expandEnv(v, getenv); err != nil {
+				return fmt.Errorf("%sheaders.%s: %w", at, k, err)
+			}
+		}
+		return nil
+	}
+	if err := do("", &cfg.URL, &cfg.Body, cfg.Headers); err != nil {
+		return err
+	}
+	if cfg.Scenario != nil {
+		for i := range cfg.Scenario.Steps {
+			st := &cfg.Scenario.Steps[i]
+			if err := do(fmt.Sprintf("scenario.steps[%d].", i), &st.URL, &st.Body, st.Headers); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// expandEnv replaces ${env:NAME} in s with getenv(NAME); $${env: stays as
+// the literal ${env:.
+func expandEnv(s string, getenv func(string) string) (string, error) {
+	const open = "${env:"
+	if !strings.Contains(s, open) {
+		return s, nil
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, open)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String(), nil
+		}
+		if i > 0 && s[i-1] == '$' {
+			b.WriteString(s[:i-1] + open)
+			s = s[i+len(open):]
+			continue
+		}
+		b.WriteString(s[:i])
+		rest := s[i+len(open):]
+		end := strings.IndexByte(rest, '}')
+		if end < 0 {
+			return "", fmt.Errorf("unterminated ${env: placeholder: write ${env:NAME}")
+		}
+		name := rest[:end]
+		if !envVarName.MatchString(name) {
+			return "", fmt.Errorf("${env:%s}: %q is not a valid environment variable name", name, name)
+		}
+		v := getenv(name)
+		if v == "" {
+			return "", fmt.Errorf("${env:%s} is used but the environment variable %s is not set (or is empty): set it before running", name, name)
+		}
+		b.WriteString(v)
+		s = rest[end+1:]
+	}
+}
+
+func decodeConfigFile(path string) (models.TestConfig, error) {
 	var cfg models.TestConfig
 	data, err := os.ReadFile(path)
 	if err != nil {

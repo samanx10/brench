@@ -1,0 +1,23 @@
+name: Petstore (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: listPets
+      method: GET
+      url: https://staging.example.com/api/v1/pets?status=available
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+      weight: 1
+    - name: showPetById
+      method: GET
+      url: https://staging.example.com/api/v1/pets/42
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+      weight: 1
+    - name: health
+      method: GET
+      url: https://staging.example.com/api/v1/health
+      weight: 1
+# env: TOKEN
+# skipped GET /owners/{ownerId}/pets: path parameter {ownerId} has no example or default: pass --param ownerId=VALUE
+# skipped GET /search: required query parameter "q" has no example or default: pass --param q=VALUE

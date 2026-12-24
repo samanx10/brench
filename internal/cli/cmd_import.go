@@ -1,0 +1,420 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/importer"
+	"github.com/samanx10/brench/internal/models"
+)
+
+const curlHelp = `Usage:
+  brench curl [run flags] -- curl <curl args...>
+  brench curl <curl args...>
+  brench curl [run flags] -- '<pasted curl command>'
+  brench curl -                        read the curl command from stdin
+
+Benchmarks the request a curl command describes, with every brench run flag.
+Paste a command from your terminal or from the browser's "Copy as cURL" (bash
+or cmd), with or without the leading curl. brench flags go before -- (or
+before the word curl); without -- every argument is read as curl's.
+
+Read from curl: the URL, -X/--request, -H/--header, -d/--data, --data-raw,
+--data-binary, --data-urlencode (and @file), --json, -u/--user, -A/--user-agent,
+-b/--cookie (name=value), -e/--referer, -G/--get, -I/--head, -m/--max-time,
+--oauth2-bearer. Output and transport options (-s, -o, -v, -L, --compressed,
+-k ...) do not change the request and are ignored with a note. -F/--form and
+-T are refused: they cannot be replayed as a fixed body.
+
+Flags:
+      --print-config   print the config as YAML instead of running (save it and
+                       use brench run -f); secrets become ${env:NAME} placeholders
+      --show-secrets   keep Authorization, Cookie, API-key and token values in
+                       the printed config
+
+Examples:
+  brench curl -c 50 -d 30s -- curl -X POST https://api.example.com/items \
+    -H 'Content-Type: application/json' -d '{"name":"x"}'
+  brench curl https://api.example.com/health
+  brench curl --print-config -- curl https://api.example.com/me -H "Authorization: Bearer $TOKEN" > me.yaml
+`
+
+const importHelp = `Usage:
+  brench import har <file.har> [flags]
+  brench import openapi <spec.yaml|spec.json> [flags]
+
+Turns a browser recording or an API description into a brench config file
+(YAML on stdout, or -o PATH). Run the result with brench run -f PATH.
+Secrets (Authorization, Cookie, API-key and token headers, token-like query
+and body fields) become ${env:NAME} placeholders that brench fills in from
+the environment when it loads the file.
+
+Common flags:
+  -o, --output PATH       write the config here instead of stdout
+      --name S            name for the run (default: the file name, or info.title)
+      --max-steps N       most steps to keep (default and maximum 20)
+
+har: one scenario step per request, in order (sequence mode), with the pause
+the browser made before the next request as thinkTimeMs.
+      --show-secrets          keep secret values instead of placeholders
+      --weighted              weighted mode instead: each distinct request once,
+                              weighted by how often it was recorded
+      --include-host H        keep only this host and its subdomains (repeat, or a,b)
+      --exclude-static        leave out images, CSS, scripts, fonts and media
+                              (default true; --exclude-static=false keeps them)
+      --keep-browser-headers  keep sec-ch-*, sec-fetch-* and similar headers
+      --no-dedupe             keep repeated identical requests (sequence mode)
+      --no-think-time         no pauses between steps
+
+openapi (3.0 and 3.1): one weighted step per operation.
+      --methods LIST          operations to import (default GET; e.g. GET,POST)
+      --base-url URL          target instead of servers[0]
+      --param NAME=VALUE      value for a path, query or header parameter (repeat);
+                              beats examples and defaults in the spec
+  Path and required query parameters are filled from --param, example(s),
+  schema example, default or the first enum value; bodies from examples.
+  Operations that cannot be filled are skipped and listed.
+
+Examples:
+  brench import har checkout.har --include-host api.example.com -o checkout.yaml
+  brench import openapi openapi.yaml --base-url https://staging.example.com -o api.yaml
+  brench run -f api.yaml -c 20 -d 30s
+`
+
+// curl is `brench curl`.
+func (a *App) curl(args []string) int {
+	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
+		fmt.Fprint(a.stdout, curlHelp)
+		return ExitOK
+	}
+	var runArgs, curlArgs []string
+	switch i := indexOf(args, "--"); {
+	case i >= 0:
+		runArgs, curlArgs = args[:i], args[i+1:]
+	default:
+		if j := indexFunc(args, importer.IsCurlWord); j >= 0 {
+			runArgs, curlArgs = args[:j], args[j:]
+		} else {
+			curlArgs = args
+		}
+	}
+	printCfg, showSecrets := false, false
+	takeOwn := func(list []string) []string {
+		var out []string
+		for _, x := range list {
+			switch x {
+			case "--print-config", "-print-config":
+				printCfg = true
+			case "--show-secrets", "-show-secrets":
+				showSecrets = true
+			default:
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	runArgs, curlArgs = takeOwn(runArgs), takeOwn(curlArgs)
+	for _, x := range runArgs {
+		if isHelpArg(x) {
+			fmt.Fprint(a.stdout, curlHelp)
+			return ExitOK
+		}
+	}
+
+	if len(curlArgs) == 1 && (curlArgs[0] == "-" || strings.ContainsAny(curlArgs[0], " \t\n")) {
+		text := curlArgs[0]
+		if text == "-" {
+			b, err := io.ReadAll(io.LimitReader(a.stdin, 4<<20))
+			if err != nil {
+				fmt.Fprintf(a.stderr, "brench curl: read stdin: %v\n", err)
+				return ExitUsage
+			}
+			text = string(b)
+		}
+		split, err := importer.SplitCommand(text)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "brench curl: %v\n", err)
+			return ExitUsage
+		}
+		curlArgs = takeOwn(split)
+	}
+	if len(curlArgs) > 0 && importer.IsCurlWord(curlArgs[0]) {
+		curlArgs = curlArgs[1:]
+	}
+	req, notes, err := importer.ParseCurl(curlArgs, importer.CurlOptions{})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench curl: %v\nRun 'brench help curl' for usage.\n", err)
+		return ExitUsage
+	}
+	for _, n := range notes {
+		fmt.Fprintf(a.stderr, "note: %s\n", n)
+	}
+	cfg := importer.FromRequest(req)
+
+	// The request comes from curl; a URL or config file among the run flags
+	// would silently replace it.
+	if _, rest, err := splitDistFlags(runArgs); err == nil {
+		if o, err := parseRunArgs(rest, "print-config", "show-secrets"); err == nil {
+			switch {
+			case o.url != "":
+				fmt.Fprintf(a.stderr, "brench curl: the URL comes from the curl command; %q is extra (put brench flags before --)\n", o.url)
+				return ExitUsage
+			case o.configPath != "":
+				fmt.Fprintln(a.stderr, "brench curl: the config comes from the curl command: drop -f/--config")
+				return ExitUsage
+			}
+			if printCfg {
+				o.base = &cfg
+				full, _, n2, err := o.testConfig(a.getenv)
+				if err != nil {
+					fmt.Fprintf(a.stderr, "brench curl: %v\n", err)
+					return ExitUsage
+				}
+				for _, n := range n2 {
+					fmt.Fprintf(a.stderr, "note: %s\n", n)
+				}
+				return a.printImported(full, "Generated by brench curl.", showSecrets, "")
+			}
+		} else if printCfg {
+			fmt.Fprintf(a.stderr, "brench curl: %v\n", err)
+			return ExitUsage
+		}
+	}
+	a.baseConfig = &cfg
+	defer func() { a.baseConfig = nil }()
+	return a.runOrDist(runArgs)
+}
+
+// printImported replaces secrets in cfg (unless show) and writes it.
+func (a *App) printImported(cfg models.TestConfig, header string, show bool, out string) int {
+	names := importer.Secrets(&cfg, !show)
+	return a.writeImported(cfg, header, out, names, importer.EnvNote(names))
+}
+
+// writeImported writes cfg as YAML to out ("" or "-" = stdout) under a
+// comment header and tells the user how to run it and which environment
+// variables (names) it needs. note goes to stderr when not empty.
+func (a *App) writeImported(cfg models.TestConfig, header, out string, names []string, note string) int {
+	run := "brench run -f FILE"
+	if out != "" && out != "-" {
+		run = "brench run -f " + filepath.ToSlash(out)
+	}
+	h := header + "\nRun it: " + run + " (flags such as -c, -d and --rate override the file)."
+	if len(names) > 0 {
+		h += "\nSet these environment variables first: " + strings.Join(names, ", ") + "."
+	}
+	data, err := importer.YAML(cfg, h)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitRunFailed
+	}
+	if out == "" || out == "-" {
+		if _, err := a.stdout.Write(data); err != nil {
+			return ExitRunFailed
+		}
+	} else {
+		if err := os.WriteFile(out, data, 0o600); err != nil {
+			fmt.Fprintf(a.stderr, "brench: write %s: %v\n", out, err)
+			return ExitRunFailed
+		}
+		steps := 1
+		if cfg.Scenario != nil {
+			steps = len(cfg.Scenario.Steps)
+		}
+		fmt.Fprintf(a.stderr, "wrote %s (%d %s); run it with: %s\n", out, steps, plural(steps, "step", "steps"), run)
+	}
+	if note != "" {
+		fmt.Fprintf(a.stderr, "note: %s\n", note)
+	}
+	return ExitOK
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func isHelpArg(s string) bool { return s == "-h" || s == "--help" || s == "-help" || s == "help" }
+
+func indexOf(list []string, s string) int {
+	for i, x := range list {
+		if x == s {
+			return i
+		}
+	}
+	return -1
+}
+
+func indexFunc(list []string, f func(string) bool) int {
+	for i, x := range list {
+		if f(x) {
+			return i
+		}
+	}
+	return -1
+}
+
+// listFlag collects repeated or comma-separated values.
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+func (l *listFlag) Kind() string   { return "a list, for example a,b (or repeat the flag)" }
+func (l *listFlag) Set(v string) error {
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			*l = append(*l, p)
+		}
+	}
+	return nil
+}
+
+// paramFlag collects --param name=value.
+type paramFlag map[string]string
+
+func (p paramFlag) String() string { return "" }
+func (p paramFlag) Kind() string   { return "name=value, for example --param id=42" }
+func (p paramFlag) Set(v string) error {
+	name, val, ok := strings.Cut(v, "=")
+	if !ok || strings.TrimSpace(name) == "" {
+		return fmt.Errorf("want name=value, got %q", v)
+	}
+	p[strings.TrimSpace(name)] = val
+	return nil
+}
+
+// importCmd is `brench import har|openapi`.
+func (a *App) importCmd(args []string) int {
+	if len(args) == 0 || isHelpArg(args[0]) {
+		fmt.Fprint(a.stdout, importHelp)
+		return ExitOK
+	}
+	kind := args[0]
+	if kind != "har" && kind != "openapi" {
+		fmt.Fprintf(a.stderr, "brench import: unknown format %q", kind)
+		if s := flagx.Suggest(kind, []string{"har", "openapi"}); len(s) > 0 {
+			fmt.Fprintf(a.stderr, " (did you mean 'brench import %s'?)", s[0])
+		} else if kind == "swagger" || kind == "oas" {
+			fmt.Fprint(a.stderr, " (did you mean 'brench import openapi'?)")
+		}
+		fmt.Fprintln(a.stderr, "\nRun 'brench help import' for usage.")
+		return ExitUsage
+	}
+
+	fs := flag.NewFlagSet("import "+kind, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	var (
+		out, name                       string
+		showSecrets                     bool
+		maxSteps                        int
+		weighted, keepBrowser, noDedupe bool
+		noThink                         bool
+		excludeStatic                   = true
+		hosts, methods                  listFlag
+		baseURL                         string
+		params                          = paramFlag{}
+	)
+	fs.StringVar(&out, "output", "", "")
+	fs.StringVar(&out, "o", "", "")
+	fs.StringVar(&name, "name", "", "")
+	fs.IntVar(&maxSteps, "max-steps", importer.MaxSteps, "")
+	if kind == "har" {
+		fs.BoolVar(&showSecrets, "show-secrets", false, "")
+		fs.BoolVar(&weighted, "weighted", false, "")
+		fs.Var(&hosts, "include-host", "")
+		fs.BoolVar(&excludeStatic, "exclude-static", true, "")
+		fs.BoolVar(&keepBrowser, "keep-browser-headers", false, "")
+		fs.BoolVar(&noDedupe, "no-dedupe", false, "")
+		fs.BoolVar(&noThink, "no-think-time", false, "")
+	} else {
+		fs.Var(&methods, "methods", "")
+		fs.StringVar(&baseURL, "base-url", "", "")
+		fs.Var(params, "param", "")
+	}
+	var positional []string
+	rest := args[1:]
+	for {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(a.stdout, importHelp)
+				return ExitOK
+			}
+			fmt.Fprintf(a.stderr, "brench import %s: %v\nRun 'brench help import' for usage.\n", kind, flagx.Explain(err, fs))
+			return ExitUsage
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if len(positional) != 1 {
+		fmt.Fprintf(a.stderr, "brench import %s: want one file, got %d arguments\nRun 'brench help import' for usage.\n", kind, len(positional))
+		return ExitUsage
+	}
+	if maxSteps < 1 || maxSteps > importer.MaxSteps {
+		fmt.Fprintf(a.stderr, "brench import %s: --max-steps must be between 1 and %d (a scenario holds at most %d steps)\n", kind, importer.MaxSteps, importer.MaxSteps)
+		return ExitUsage
+	}
+	file := positional[0]
+	data, err := os.ReadFile(file)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench import %s: %v\n", kind, err)
+		return ExitUsage
+	}
+
+	var (
+		cfg     models.TestConfig
+		skipped []importer.Skipped
+		env     []string
+	)
+	base := filepath.Base(file)
+	if kind == "har" {
+		cfg, skipped, err = importer.ImportHAR(data, importer.HAROptions{
+			Weighted: weighted, IncludeHosts: hosts, KeepStatic: !excludeStatic, NoDedupe: noDedupe,
+			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser,
+		})
+		if cfg.Name == "" {
+			cfg.Name = strings.TrimSuffix(base, filepath.Ext(base))
+		}
+	} else {
+		cfg, env, skipped, err = importer.ImportOpenAPI(data, importer.OpenAPIOptions{
+			Methods: methods, BaseURL: baseURL, Params: params, MaxSteps: maxSteps,
+		})
+	}
+	for _, s := range skipped {
+		fmt.Fprintf(a.stderr, "skipped %s: %s\n", s.What, s.Why)
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench import %s: %s: %v\n", kind, base, err)
+		return ExitUsage
+	}
+	if name != "" {
+		cfg.Name = name
+	}
+	cfg.Workers = defaultConcurrency
+	cfg.DurationSeconds = 30
+	header := fmt.Sprintf("Imported by brench import %s from %s: %d %s, %s mode.", kind, base,
+		len(cfg.Scenario.Steps), plural(len(cfg.Scenario.Steps), "step", "steps"), cfg.Scenario.Mode)
+	if len(skipped) > 0 {
+		header += fmt.Sprintf("\n%d skipped (listed on stderr when imported).", len(skipped))
+	}
+	if kind == "openapi" {
+		// Example values in a spec are not secrets, and the placeholders for
+		// its security schemes are final, so no redaction pass here.
+		note := ""
+		if len(env) > 0 {
+			note = "the spec's security schemes became ${env:NAME} placeholders; set " + strings.Join(env, ", ") + " before running the config"
+		}
+		return a.writeImported(cfg, header, out, env, note)
+	}
+	return a.printImported(cfg, header, showSecrets, out)
+}

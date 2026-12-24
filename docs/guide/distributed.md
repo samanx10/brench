@@ -8,7 +8,7 @@ When one machine cannot generate enough load, or you want load from several plac
 - The **controller** is a normal `brench run` with `--agents`. It splits the rate, concurrency, `--max-in-flight` and connection pacing (`--max-dials-per-sec`) across the agents, starts them all at the same moment (a shared start-at timestamp), and collects each agent's serialized HDR histograms, counters and per-second windows.
 - The controller **merges the histograms** and counters into one report. Percentiles come from the merged histogram, never from averaging each agent's p99. The report's `environment` describes the controller and lists each agent as `agent 1`, `agent 2`, ... with its version, OS, CPUs, share of the load, clock offset and status; agent host names, addresses and fingerprints are shown in the terminal only, never written into the report.
 
-The result is the same report format as a single-machine run, so everything that reads a report (terminal, JSON, web UI, gate) works unchanged. Per-second percentiles are the worst agent's value for that second (an upper bound); the run's overall percentiles are exact. `--json`, `--junit`, `--md` and `--share-dir` work as for a single run, and at a terminal the live dashboard shows the merged numbers plus one row per agent (status, rate, errors, p99, clock offset).
+The result is the same report format as a single-machine run, so everything that reads a report (terminal, JSON, web UI, gate) works unchanged. Per-second and overall percentiles are both exact: agents send each second's histogram and the controller merges them. `--json`, `--junit`, `--md` and `--share-dir` work as for a single run, and at a terminal the live dashboard shows the merged numbers plus one row per agent (status, rate, errors, p99, clock offset).
 
 ## Over SSH (preferred)
 
@@ -50,6 +50,5 @@ The usual rules apply on every agent: private targets need `--allow-private` on 
 
 ## Limits
 
-- **Per-second percentiles** in the report and the live dashboard are the worst agent's value for that second (an upper bound), because agents send whole-run histograms only. Run-level percentiles are exact.
 - **Same version everywhere.** The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.
 - The live dashboard follows the same rules as `run --live`: it is on at a terminal and off when output is piped or in CI.

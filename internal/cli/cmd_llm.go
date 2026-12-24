@@ -16,6 +16,7 @@ import (
 	"github.com/samanx10/brench/internal/llm"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 const llmHelp = `Usage: brench llm --base-url URL --model NAME [flags]
@@ -180,8 +181,14 @@ func (a *App) llm(args []string) int {
 	if dash != nil {
 		opt.Observe = dash.observe
 	} else if a.isTTY(human) {
+		width := a.lineWidth(human)
 		opt.Progress = func(level, done, c int) {
-			fmt.Fprintf(human, "\r  level %d/%d (concurrency %d): %d requests done", level+1, len(cfg.Concurrency), c, done)
+			line := fmt.Sprintf("  level %d/%d (concurrency %d): %d requests done", level+1, len(cfg.Concurrency), c, done)
+			if width > 0 && len(line) > width {
+				// Cut to the terminal: a wrapped line stacks on every "\r".
+				line = tui.TruncatePlain(fmt.Sprintf("  level %d/%d c=%d: %d done", level+1, len(cfg.Concurrency), c, done), width)
+			}
+			fmt.Fprintf(human, "\r%s", line)
 		}
 	}
 	run := llm.Run(ctx, cfg, opt)
@@ -198,9 +205,10 @@ func (a *App) llm(args []string) int {
 	llm.WriteText(human, run)
 
 	code := ExitOK
-	if run.Status == "failed" {
+	switch run.Status {
+	case "failed":
 		code = ExitRunFailed
-	} else if run.Status == "cancelled" {
+	case "cancelled":
 		code = ExitInterrupted
 	}
 	if jsonOut != "" {

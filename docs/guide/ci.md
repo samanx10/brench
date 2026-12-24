@@ -17,8 +17,8 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
@@ -26,7 +26,7 @@ jobs:
         run: |
           brench run -f bench.yaml --allow-private \
             --junit brench.xml --json brench.json --md - >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: brench, path: "brench.*" }
 ```
@@ -126,9 +126,9 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { path: pr }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ github.event.pull_request.base.sha }}", path: base }
       - run: |
           (cd base && ./start-my-service.sh --port 8080) &
@@ -183,15 +183,15 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
 
       - name: restore baseline
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: base.json
           key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.event.pull_request.base.sha }}
@@ -201,7 +201,7 @@ jobs:
         if: github.event_name == 'push'
         run: ALLOW_PRIVATE=true brench gate -f bench.yaml --runs 5 --save-baseline base.json
       - if: github.event_name == 'push'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: base.json
           key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.sha }}

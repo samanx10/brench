@@ -1,0 +1,52 @@
+name: Petstore (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: listPets
+      method: GET
+      url: https://api.example.com/pets?limit=5&status=available
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+      weight: 1
+    - name: createPet
+      method: POST
+      url: https://api.example.com/pets
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+        Content-Type: application/json
+      body: '{"name":"Rex","tag":"dog"}'
+      weight: 1
+    - name: showPetById
+      method: GET
+      url: https://api.example.com/pets/42
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+      weight: 1
+    - name: deletePet
+      method: DELETE
+      url: https://api.example.com/pets/42
+      headers:
+        X-API-Key: ${env:X_API_KEY}
+      weight: 1
+    - name: search
+      method: GET
+      url: https://api.example.com/search?q=cat+food
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+        X-Request-Source: load-test
+      weight: 1
+    - name: putOrder
+      method: PUT
+      url: https://api.example.com/orders
+      headers:
+        Authorization: Bearer ${env:TOKEN}
+        Content-Type: application/json
+      body: '{"petId":42,"quantity":1,"note":"price is $${env:NOT_A_PLACEHOLDER}"}'
+      weight: 1
+    - name: health
+      method: GET
+      url: https://api.example.com/health
+      weight: 1
+# env: TOKEN, X_API_KEY
+# skipped GET /owners/{ownerId}/pets: path parameter {ownerId} has no example or default: pass --param ownerId=VALUE
+# skipped POST /orders: the request body has no example: add one to the spec (requestBody content example)

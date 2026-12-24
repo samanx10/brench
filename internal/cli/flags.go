@@ -61,6 +61,10 @@ type runOptions struct {
 	live         bool // --live: draw the live dashboard (live.go)
 	noLive       bool // --no-live: never draw it
 
+	// base, when set, is the request config built by brench curl; it takes
+	// the place of a config file and flags still override it.
+	base *models.TestConfig
+
 	// set holds the canonical names of flags given explicitly (aliases resolved).
 	set map[string]bool
 }
@@ -249,9 +253,19 @@ func (o runOptions) dialRate() (int, error) {
 func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, models.Limits, []string, error) {
 	var notes []string
 	var cfg models.TestConfig
-	if o.configPath != "" {
+	switch {
+	case o.configPath != "" && o.base != nil:
+		return cfg, models.Limits{}, nil, usagef("brench curl builds the config from the curl command: drop -f/--config")
+	case o.base != nil:
+		cfg = *o.base
+		h := make(map[string]string, len(o.base.Headers))
+		for k, v := range o.base.Headers {
+			h[k] = v
+		}
+		cfg.Headers = h
+	case o.configPath != "":
 		var err error
-		cfg, err = LoadConfigFile(o.configPath)
+		cfg, err = LoadConfigFileEnv(o.configPath, getenv)
 		if err != nil {
 			return cfg, models.Limits{}, nil, usageError{err}
 		}

@@ -38,6 +38,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -116,7 +118,7 @@
 <article class="doc">
 <h2 id="how-it-works">How it works</h2>
 <ul><li><strong>Agents</strong> are brench processes in worker mode (<code>brench agent</code>). They wait for work.</li><li>The <strong>controller</strong> is a normal <code>brench run</code> with <code>--agents</code>. It splits the rate, concurrency, <code>--max-in-flight</code> and connection pacing (<code>--max-dials-per-sec</code>) across the agents, starts them all at the same moment (a shared start-at timestamp), and collects each agent's serialized HDR histograms, counters and per-second windows.</li><li>The controller <strong>merges the histograms</strong> and counters into one report. Percentiles come from the merged histogram, never from averaging each agent's p99. The report's <code>environment</code> describes the controller and lists each agent as <code>agent 1</code>, <code>agent 2</code>, ... with its version, OS, CPUs, share of the load, clock offset and status; agent host names, addresses and fingerprints are shown in the terminal only, never written into the report.</li></ul>
-<p>The result is the same report format as a single-machine run, so everything that reads a report (terminal, JSON, web UI, gate) works unchanged. Per-second percentiles are the worst agent's value for that second (an upper bound); the run's overall percentiles are exact. <code>--json</code>, <code>--junit</code>, <code>--md</code> and <code>--share-dir</code> work as for a single run, and at a terminal the live dashboard shows the merged numbers plus one row per agent (status, rate, errors, p99, clock offset).</p>
+<p>The result is the same report format as a single-machine run, so everything that reads a report (terminal, JSON, web UI, gate) works unchanged. Per-second and overall percentiles are both exact: agents send each second's histogram and the controller merges them. <code>--json</code>, <code>--junit</code>, <code>--md</code> and <code>--share-dir</code> work as for a single run, and at a terminal the live dashboard shows the merged numbers plus one row per agent (status, rate, errors, p99, clock offset).</p>
 <h2 id="over-ssh-preferred">Over SSH (preferred)</h2>
 <pre><code class="language-bash">brench run https://staging.example.com/ --rate 20000 -d 60s \
   --agents ssh://load@10.0.0.11,ssh://load@10.0.0.12</code></pre>
@@ -138,7 +140,7 @@ brench run https://staging.example.com/ --rate 20000 -d 60s \
 <h2 id="safety">Safety</h2>
 <p>The usual rules apply on every agent: private targets need <code>--allow-private</code> on the controller <strong>and</strong> on each agent, and each agent checks its share against its own limits on workers, rate and duration; a controller cannot raise them. Full details, including the protocol: <a href="reference/distributed.html">docs/distributed.md</a>. Only test systems you own or have written permission to test, from machines you control.</p>
 <h2 id="limits">Limits</h2>
-<ul><li><strong>Per-second percentiles</strong> in the report and the live dashboard are the worst agent's value for that second (an upper bound), because agents send whole-run histograms only. Run-level percentiles are exact.</li><li><strong>Same version everywhere.</strong> The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.</li><li>The live dashboard follows the same rules as <code>run --live</code>: it is on at a terminal and off when output is piped or in CI.</li></ul>
+<ul><li><strong>Same version everywhere.</strong> The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.</li><li>The live dashboard follows the same rules as <code>run --live</code>: it is on at a terminal and off when output is piped or in CI.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/distributed.md">docs/guide/distributed.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="mcp.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">MCP and agents</span></a><a class="pager-next" href="share.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Share and badges</span></a></nav>

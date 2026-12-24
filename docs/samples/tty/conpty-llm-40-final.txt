@@ -1,0 +1,26 @@
+
+
+brench llm  http://127.0.0.1:18407/v1  m
+odel fake
+prompt set medium, max_tokens 256, 30s p
+er level, status cancelled
+
+ conc   reqs   fail   TTFT p50  TTFT p99
+   ITL p50  ITL p99    E2E p50   tok/s a
+ll  tok/s 1x
+    1     11      0     99.3ms     297ms
+     0.0ms   79.7ms      404ms       62.
+3     109.2
+
+  TTFT: request sent to the first conten
+t token (what a user waits before text a
+ppears).
+  ITL: gap between consecutive streamed
+tokens (how smooth the text flows).
+  tok/s all: output tokens of all stream
+s per second of the level; tok/s 1x: med
+ian speed of one stream after its first
+token.
+
+At concurrency 1: TTFT p50 99.3ms, 109.2
+ tokens/s per stream.

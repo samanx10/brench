@@ -38,6 +38,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -153,7 +155,9 @@
 <p>In a fixed-rate run, a request is dropped when it falls due while <code>--max-in-flight</code> requests are already open. The server could not keep up with the rate. Lower the rate, raise <code>--max-in-flight</code>, or treat it as the finding: at this rate, the service falls behind. See <a href="concepts.html#dropped-requests">Concepts</a>.</p>
 <h2 id="connection-refused-at-the-start-of-a-fast-run-or-after-a-stall">"connection refused" at the start of a fast run, or after a stall</h2>
 <p>A server can only queue so many connections it has not accepted yet. A Go server on Windows queues 200 and refuses the rest with a reset; Linux and macOS queues are larger and drop the extra connection attempts instead, which the client retries about a second later (a latency spike rather than an error). When the target stalls in a fixed-rate run, every queued request needs its own connection and the pool can grow by hundreds at once; a closed run with <code>-c 500</code> opens 500 at its start.</p>
-<p>brench paces new connections: a burst of 50, then 500 per second (<code>--max-dials-per-sec N</code>, <code>0</code> for no limit). Keep-alive reuse means a steady run hardly dials, so this only shapes ramp-up and recovery, and the time a request waits for its connection is counted in its latency. In a test where the server accepted nothing for 300 ms at 1,000 req/s on a loaded Windows box, unpaced runs had 92–411 refused connections per run (6 runs) and paced runs 0 in four of six (39 and 1 in the other two, when the whole machine was starved for seconds).</p>
+<p>On Windows brench paces new connections by default: a burst of 50, then 500 per second. Keep-alive reuse means a steady run hardly dials, so this only shapes ramp-up and recovery, and the time a request waits for its connection is counted in its latency. In a test where the server accepted nothing for 300 ms at 1,000 req/s on a loaded Windows box, unpaced runs had 92–411 refused connections per run (6 runs) and paced runs 0 in four of six (39 and 1 in the other two, when the whole machine was starved for seconds).</p>
+<p>On Linux and macOS there is no pacing unless you ask for it. Re-measured on Linux (a <code>golang:1.27.5</code> container, listen queue 4096 and 128, a fresh <code>scripts/target</code> per run, 7 interleaved pairs): <code>-c 1000</code>, 1,000 req/s and 1,000 req/s through 500 ms stalls had <strong>no</strong> refused or failed request with or without pacing, and no connection waited for a SYN retry. Pacing only cost something there: a closed <code>-c 1000</code> run shared 50–120 connections instead of 450–760, so the server saw far less concurrency than the run asked for, and the first second of a 1,000 req/s run had a higher p99 (40 ms against 16 ms). macOS was not measured; its default queue (128) matches the smaller Linux case. Numbers: <a href="reference/performance.html#connection-pacing-on-linux-sprint-5">performance</a>.</p>
+<p><code>--max-dials-per-sec N</code> sets the pacing on any OS (<code>0</code> = no limit); in a config file or the API it is <code>maxDialsPerSec</code> (<code>0</code> = the platform default, <code>-1</code> = no limit).</p>
 <p>If you still see it: add <code>--warmup 5s</code> so the pool grows before the measured window, keep <code>--max-in-flight</code> near the concurrency you need, lower <code>--max-dials-per-sec</code>, and keep the load generator off the machine that runs the server. A refusal that is not at the start or right after a stall is the server's real answer. A request still in flight when the run's drain grace ends is counted as <code>cut off at end of run</code>, never dropped silently.</p>
 <h2 id="p999-says-not-enough-requests">p99.9 says "not enough requests"</h2>
 <p>A percentile needs enough requests behind it. Below 1,000 requests the p99.9 is just the slowest request, so brench flags it. Run longer or at a higher rate.</p>

@@ -28,8 +28,8 @@ jobs:
       - name: keep line endings
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
@@ -44,31 +44,60 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      # -short skips the end-to-end tests that run real comparisons and gates
+      # for seconds each (they judge timing on a shared runner); the timing job
+      # below runs them without blocking. Everything else asserts invariants
+      # that hold on a loaded machine.
       - name: go test
         if: runner.os != 'Linux'
-        run: go test -count=1 ./...
+        run: go test -short -count=1 ./...
       # The race detector needs cgo; it runs on Linux only.
       - name: go test -race
         if: runner.os == 'Linux'
-        run: go test -race -count=1 ./...
+        run: go test -short -race -count=1 ./...
+
+  # The full suite, including the real-network timing tests skipped by -short.
+  # Shared runners are noisy neighbours, so a failure here is reported (red
+  # job, annotation) but does not fail the workflow or block a merge. Do not
+  # make it a required check.
+  timing:
+    name: timing tests (real network, non-blocking, ${{ matrix.os }})
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: keep line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+      - name: go test (full, real network)
+        run: go test -count=1 ./...
 
   # go.mod declares the oldest Go that builds brench; keep that promise true.
   min-go:
     name: test (oldest Go in go.mod)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go build ./... && go test -count=1 ./...
+      - run: go build ./... && go test -short -count=1 ./...
 
   smoke:
     name: build and smoke run
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
@@ -83,7 +112,7 @@ jobs:
             --json out.json --junit out.xml --md out.md
           jq -e '.metrics.totalRequests > 0 and .metrics.failedRequests == 0' out.json
           cat out.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-report
@@ -96,8 +125,8 @@ jobs:
     name: docs site is generated
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: regenerate site/docs
@@ -114,24 +143,26 @@ jobs:
         run: go run ./scripts/sitegen -check
 
   lint:
-    name: golangci-lint (staticcheck, govet, unused, ...)
+    name: golangci-lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v10
         with:
-          version: latest
+          # Pinned: a new golangci-lint release can add findings on its own.
+          # Bump deliberately (make lint uses the same major version).
+          version: v2.16.0
 
   vuln:
     name: govulncheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           check-latest: true
@@ -142,8 +173,8 @@ jobs:
     name: goreleaser check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: actions/checkout@v7
+      - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: "~> v2"

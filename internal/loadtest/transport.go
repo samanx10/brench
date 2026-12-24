@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -32,17 +33,34 @@ import (
 // 2 s. Keep-alive reuse means a steady run dials rarely, so this only shapes
 // ramp-up and recovery. The wait happens inside the request, so it counts in
 // latency and service time, never hidden; --max-dials-per-sec changes it.
+//
+// The default applies only where the load generator runs on Windows (see
+// DefaultDialPacing): the refusals come from a Windows listener, which in
+// practice means a target on the same machine. Re-measured on Linux
+// (golang:1.27.5 container, somaxconn 4096 and 128, cold scripts/target,
+// 7 interleaved pairs each of -c 1000, 1000 req/s and 1000 req/s through
+// 500 ms stalls): no refused or failed request with or without pacing, no
+// SYN-retry second in the connect times, and pacing made a closed -c 1000
+// run share 50-120 connections instead of 450-760, so the server saw far
+// less concurrency than asked for. docs/performance.md has the numbers.
 const (
 	DefaultDialRate  = 500
 	DefaultDialBurst = 50
 )
+
+// DefaultDialPacing reports whether new connections are paced when neither
+// --max-dials-per-sec nor maxDialsPerSec sets a rate: on Windows only.
+func DefaultDialPacing() bool { return defaultDialPacing(runtime.GOOS) }
+
+func defaultDialPacing(goos string) bool { return goos == "windows" }
 
 // newHTTPClient builds the client every sender shares.
 //
 // conns is the expected peak concurrency; the idle pool is sized to it so
 // keep-alive connections are reused instead of re-dialled. Compression is off:
 // a load tool should measure the bytes the server sends, not Go's gzip.
-// dialRate paces new connections (see DefaultDialRate; < 0 = unlimited).
+// dialRate paces new connections (0 = the platform default, see
+// DefaultDialPacing; < 0 = unlimited).
 func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCfg *tls.Config, dialRate int) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if !limits.AllowPrivate {
@@ -69,7 +87,10 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	dial := dialer.DialContext
 	if dialRate == 0 {
-		dialRate = DefaultDialRate
+		dialRate = -1
+		if DefaultDialPacing() {
+			dialRate = DefaultDialRate
+		}
 	}
 	if dialRate > 0 {
 		lim := rate.NewLimiter(rate.Limit(dialRate), min(DefaultDialBurst, dialRate))

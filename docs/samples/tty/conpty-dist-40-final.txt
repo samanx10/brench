@@ -1,0 +1,122 @@
+warning: --agent-insecure: TCP agents
+  are reached in plaintext; the token
+  and the run config travel in clear
+  text. Use it only on loopback or
+  inside an ssh tunnel.
+brench: GET
+  http://127.0.0.1:18406/sleep?ms=2
+  from 2 agents
+brench: measure 2s  400 req/s  597 req…S
+topping agents… (Ctrl-C again to quit no
+w)
+  agent 1  127.0.0.1:18401
+ share 5 workers, 200 req/s  clock +0.0
+ms  rtt 0.0 ms  782 requests  cancelled
+  agent 2  127.0.0.1:18402
+ share 5 workers, 200 req/s  clock +0.0
+ms  rtt 0.0 ms  780 requests  cancelled
+
+  brench  GET http://127.0.0.1:18406/sle
+ep?ms=2
+          fixed rate 400 req/s (open mod
+el) · max 1,000 in flight
+          3.92 s measured
+
+  Result    cancelled (Ctrl-C): numbers
+cover the part that ran
+  Requests  1,562 in 3.92 s  ·  398.5 re
+q/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 44.9 ms and service t
+ime p99 is 39.7 ms: the target kept up,
+            little queueing
+
+  Latency                            fro
+m each request's scheduled send time
+    p50        7.28 ms   half of request
+s were faster than this
+    p90        14.1 ms   9 in 10 were fa
+ster
+    p95        18.1 ms   19 in 20 were f
+aster
+    p99        44.9 ms   99 in 100 were
+faster: the slow end people notice
+    p99.9      72.3 ms   999 in 1,000 we
+re faster
+    max        73.9 ms   the single slow
+est request
+    mean       8.82 ms   ± 7.29 ms · ave
+rages hide the slow tail
+    service    39.7 ms   p99 from actual
+ send; the gap above is queueing
+
+  Distribution
+  requests that took up to each time
+      ≤ 2.39 ms  █
+        0.7%  11
+      ≤ 3.48 ms  ███████████████
+       12.6%  197
+      ≤ 5.06 ms  ██████████████████
+       15.5%  242
+      ≤ 7.38 ms  ███████████████████████
+███    22.0%  344
+      ≤ 10.7 ms  ███████████████████████
+█████  23.2%  362
+      ≤ 15.7 ms  ███████████████████████
+       19.1%  298
+      ≤ 22.8 ms  ████
+        3.9%  61
+      ≤ 33.2 ms  █
+        1.5%  23
+      ≤ 48.4 ms  █
+        0.8%  12
+      ≤ 73.9 ms  █
+        0.8%  12
+
+  Per second
+               one column per second
+    req/s   ████  min 395.7 · max 400.0
+    p99     ▇█▅▃  min 21.8 ms · max 62.7
+ ms
+
+  Where the time went        p50 / p99,
+for requests that paid for the phase
+    Connect     1.24 ms / 4.57 ms
+   ×16  TCP connection setup
+    TTFB        4.29 ms / 16.1 ms
+×1,562  server work + network
+    Transfer   0.065 ms / 0.815 ms
+×1,562  reading the response body
+    16 new connections; 99.0% of request
+s reused one
+
+  Responses
+             status codes and errors
+    200            1,562  100.00%  succe
+ss
+
+  Coordinated omission
+          queueing the server caused
+    Service time p99 (send to response)
+= 39.7 ms. Measured from when each
+    request was due, people waited p99 =
+ 44.9 ms.
+    5.18 ms of that p99 was waiting in l
+ine behind slow requests.
+    53.5% of requests started late · lon
+gest wait to start 68.2 ms
+    Users waited 44.9 ms at p99 from the
+ intended send time, 1.1x the
+    service-time p99 (send to response)
+of 39.7 ms: requests queued before
+    they could be sent while the target
+was slow. A closed-loop tool sends
+    fewer requests while the target is s
+low, so it samples the slow stretch
+    less often and would typically repor
+t a lower p99 than either number.
+
+  brench v0.0.0-20261224102654-4fbb2bbd1
+a5c+dirty · go1.27.5 · windows/amd64 · 8
+ CPUs, GOMAXPROCS 8 · run dist-179810875
+8981753600

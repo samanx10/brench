@@ -112,6 +112,12 @@ func metricByName(ms []models.VsMetric, name string) (models.VsMetric, bool) {
 func Verdict(a, b models.VsSide, ms []models.VsMetric, alpha float64) (winner, sentence string) {
 	n := min(len(a.Rounds), len(b.Rounds))
 	if n == 0 {
+		switch {
+		case len(a.Rounds) > 0:
+			return "", fmt.Sprintf("No round finished on both sides yet: %s finished %d, %s none, so nothing is compared.", sideName(a.Label, "A"), len(a.Rounds), sideName(b.Label, "B"))
+		case len(b.Rounds) > 0:
+			return "", fmt.Sprintf("No round finished on both sides yet: %s finished %d, %s none, so nothing is compared.", sideName(b.Label, "B"), len(b.Rounds), sideName(a.Label, "A"))
+		}
 		return "", "No finished rounds yet."
 	}
 	if s := failureVerdict(a, b, ms); s != "" {
@@ -178,10 +184,10 @@ func phrase(m models.VsMetric, label map[string]string) string {
 	if m.Ratio == 0 { // undefined ratio (zero on A)
 		ci = fmtP(m.P)
 	}
-	switch {
-	case m.Name == "throughput":
+	switch m.Name {
+	case "throughput":
 		return fmt.Sprintf("%s handles %s the throughput of %s (%s)", win, fmtX(factor), lose, ci)
-	case m.Name == "errorRate":
+	case "errorRate":
 		return fmt.Sprintf("%s fails fewer requests than %s (%s)", win, lose, ci)
 	default:
 		return fmt.Sprintf("%s is %s faster than %s at %s (%s)", win, fmtX(factor), lose, displayName(m.Name), ci)
@@ -214,6 +220,14 @@ func inv(x float64) float64 {
 		return 0
 	}
 	return 1 / x
+}
+
+// sideName is "fast (A)", or just "A" when the label is the letter.
+func sideName(label, letter string) string {
+	if label == "" || label == letter {
+		return letter
+	}
+	return label + " (" + letter + ")"
 }
 
 func displayName(name string) string {

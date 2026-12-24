@@ -117,4 +117,15 @@ svg.chart .target { stroke: var(--d-target); stroke-width: 1.25; stroke-dasharra
   .pair-col, .g-report { padding: var(--s-4); }
   .readout .val { font-size: var(--t-20); }
   .co-bars { grid-template-columns: minmax(0, 1fr); }
+  /* Percentile table: the explanation moves under its numbers instead of
+     forcing a 220 px column that clips inside the frame. */
+  table.pct thead th:last-child { display: none; }
+  table.pct, table.pct thead, table.pct tbody { display: block; }
+  table.pct tr { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--s-3); border-bottom: var(--hair); }
+  table.pct.svc tr { grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr); }
+  table.pct tbody tr:last-child { border-bottom: 0; }
+  table.pct tr.hl { background: var(--accent-subtle); }
+  table.pct thead tr { background: var(--surface-sunk); }
+  table.pct th, table.pct td { border-bottom: 0; }
+  table.pct td.hint { min-width: 0; grid-column: 1 / -1; padding-top: 0; }
 }

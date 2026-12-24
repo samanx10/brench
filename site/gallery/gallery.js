@@ -275,7 +275,7 @@
     }).join('');
     return '<section class="r-sec"><h3>Latency percentiles</h3>' +
       '<p class="hint">' + (v.corrected ? 'Measured from when each request was due on the schedule, so waiting in line counts. Service time is from actually sending to the full response.' : 'Measured from when each request was actually sent (service time).') + ' From every request, via an HDR histogram. Milliseconds.</p>' +
-      '<div class="table-wrap"><table class="pct"><thead><tr><th scope="col">Percentile</th><th scope="col" class="r">' + (v.corrected ? 'From schedule' : 'Latency') + '</th>' + (S ? '<th scope="col" class="r">Service time</th>' : '') + '<th scope="col">Meaning</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+      '<div class="table-wrap"><table class="pct' + (S ? ' svc' : '') + '"><thead><tr><th scope="col">Percentile</th><th scope="col" class="r">' + (v.corrected ? 'From schedule' : 'Latency') + '</th>' + (S ? '<th scope="col" class="r">Service time</th>' : '') + '<th scope="col">Meaning</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
       '<p class="hint">avg <span class="num">' + esc(fmtMs(L.avg)) + ' ms</span>' + (isNum(L.stdDev) ? ' · std dev <span class="num">' + esc(fmtMs(L.stdDev)) + ' ms</span>' : '') + ' · min <span class="num">' + esc(fmtMs(L.min)) + ' ms</span>. The mean hides slow requests, so read the percentiles.</p></section>';
   }
 

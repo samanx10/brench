@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/models"
 )
 
 // Exit codes. Documented in README "Exit codes"; CI scripts depend on them.
@@ -33,6 +34,10 @@ type App struct {
 	// notify subscribes c to interrupt signals; stop undoes it.
 	notify func(c chan<- os.Signal)
 	stop   func(c chan<- os.Signal)
+
+	// baseConfig is the request brench curl built; run and run --agents use it
+	// in place of a config file.
+	baseConfig *models.TestConfig
 }
 
 // New returns an App writing to stdout and stderr.
@@ -74,6 +79,10 @@ func (a *App) Main(args []string) int {
 		return a.vs(args[1:])
 	case "doctor":
 		return a.doctor(args[1:])
+	case "curl":
+		return a.curl(args[1:])
+	case "import":
+		return a.importCmd(args[1:])
 	case "version", "--version", "-version", "-v":
 		fmt.Fprintln(a.stdout, a.build.Line())
 		return ExitOK
@@ -100,7 +109,7 @@ func (a *App) Main(args []string) int {
 }
 
 // commandNames are the subcommands, for "did you mean".
-var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "report", "vs", "doctor", "version", "help"}
+var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "report", "vs", "doctor", "curl", "import", "version", "help"}
 
 func (a *App) helpTopic(topic string) int {
 	switch topic {
@@ -122,10 +131,14 @@ func (a *App) helpTopic(topic string) int {
 		fmt.Fprint(a.stdout, vsHelp)
 	case "doctor":
 		fmt.Fprint(a.stdout, doctorHelp)
+	case "curl":
+		fmt.Fprint(a.stdout, curlHelp)
+	case "import":
+		fmt.Fprint(a.stdout, importHelp)
 	case "version":
 		fmt.Fprintln(a.stdout, "Usage: brench version\n\nPrints the brench version, commit, build date, Go version and platform.")
 	default:
-		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, vs, report, gate, llm, mcp, agent, serve, doctor, version)\n", topic)
+		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, curl, import, vs, report, gate, llm, mcp, agent, serve, doctor, version)\n", topic)
 		return ExitUsage
 	}
 	return ExitOK
@@ -140,6 +153,8 @@ const mainHelp = `brench: honest HTTP benchmarks from your terminal, your CI and
 Usage:
   brench <URL> [flags]          benchmark a URL (same as brench run)
   brench run [URL] [flags]      benchmark a URL or a config file
+  brench curl -- curl ...        benchmark the request a curl command makes
+  brench import har|openapi F   make a config from a browser HAR or an OpenAPI spec
   brench gate [flags]           fail CI on a significant performance regression
   brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
   brench serve [flags]          start the local web UI on http://127.0.0.1:8080
@@ -173,9 +188,10 @@ Load:
   -r, --rate N            requests per second on a fixed schedule; implies --executor constant-rate
       --executor E        closed | constant-rate (default: constant-rate if --rate is set, else closed)
       --max-in-flight N   constant-rate: most requests open at once; over it, arrivals are counted as dropped
-      --max-dials-per-sec N  pace new connections (default 500/s after a burst of
-                          50; 0 = no limit). Stops a slow target's accept queue
-                          overflowing ("connection refused") when the pool grows
+      --max-dials-per-sec N  pace new connections (default on Windows 500/s after a
+                          burst of 50, elsewhere no limit; 0 = no limit). Stops a
+                          slow target's accept queue overflowing ("connection
+                          refused") when the pool grows
       --warmup D          run load first for D, leave it out of every number (default 0)
       --ramp D            closed: start workers gradually; constant-rate: ramp the rate from 0
       --timeout D         per-request timeout (default 10s)

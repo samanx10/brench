@@ -20,7 +20,9 @@ import (
 
 // ProtocolVersion is bumped on any incompatible message change. Version 2
 // added live histograms to progress messages and TLS for TCP agents; a peer
-// speaking another version is refused with a VersionError.
+// speaking another version is refused with a VersionError. Per-window
+// histograms (Progress.WindowLatency, Partial.WindowLatency) were added
+// later as optional fields, so they did not need a new version.
 const ProtocolVersion = 2
 
 // Message types.
@@ -82,6 +84,14 @@ type Progress struct {
 	Reset   bool                       `json:"reset,omitempty"`
 	// Intervals are the per-second windows published since the previous message.
 	Intervals []models.IntervalStat `json:"intervals,omitempty"`
+	// WindowLatency holds those windows' latency histograms, aligned with
+	// Intervals, so the controller merges each second exactly. WindowOffset
+	// is the common window index of the agent's first window (0 unless it
+	// started a second or more after the synchronized start). Both were added
+	// within protocol v2: a controller treats a progress without them as
+	// "percentiles of these seconds are the worst agent's".
+	WindowLatency []loadtest.EncodedHistogram `json:"windowLatency,omitempty"`
+	WindowOffset  int                         `json:"windowOffset,omitempty"`
 }
 
 // Line caps. Before authentication an agent reads at most maxLinePreAuth

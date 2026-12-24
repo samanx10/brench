@@ -52,7 +52,13 @@ contains no hostnames, IPs or auth headers).
 
 Tag `vX.Y.Z` on `main` and push the tag; `.github/workflows/release.yml` runs
 goreleaser and creates a **draft** release. Check the notes and artifacts, then
-publish. Try it locally first with `make release-snapshot`.
+publish. Try it locally first with `make release-snapshot`. One-time setup
+(Pages, Homebrew tap, Scoop bucket, tokens, branch protection) and the full
+checklist are in [docs/maintainers.md](docs/maintainers.md).
+
+CI runs `go test -short` as the blocking check; the real-comparison timing
+tests run in separate non-blocking jobs. Run `go test ./...` without `-short`
+locally before a change to the engine, gate or compare code.
 
 By contributing you agree that your work is released under the [MIT license](LICENSE)
 and that you follow the [code of conduct](CODE_OF_CONDUCT.md).

@@ -185,6 +185,14 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	}
 
 	eng := loadtest.NewEngine(m.RunID, cfg, opts.Limits)
+	eng.KeepWindowHistograms()
+	// Windows are numbered from this engine's start. If it starts a second or
+	// more after the synchronized start (the run message arrived late), say
+	// so, and the controller lines its windows up with the other agents'.
+	winOffset := 0
+	if late := time.Since(startAt); late >= time.Second {
+		winOffset = int(late / time.Second)
+	}
 	if err := eng.Start(ctx); err != nil {
 		return fail("engine failed to start: " + err.Error())
 	}
@@ -192,7 +200,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	go func() { eng.Wait(); close(done) }()
 	tick := time.NewTicker(opts.Progress)
 	defer tick.Stop()
-	var pt progressTracker
+	pt := progressTracker{offset: winOffset}
 	for running := true; running; {
 		select {
 		case <-done:
@@ -226,7 +234,9 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	if err := c.send(Message{Type: MsgProgress, RunID: m.RunID, Snapshot: pt.next(eng)}); err != nil {
 		return err
 	}
-	if err := c.send(Message{Type: MsgResult, RunID: m.RunID, Partial: eng.Partial()}); err != nil {
+	part := eng.Partial()
+	part.WindowOffset = winOffset
+	if err := c.send(Message{Type: MsgResult, RunID: m.RunID, Partial: part}); err != nil {
 		opts.logger().Warn("agent: could not send result", "err", err)
 		return err
 	}
@@ -238,6 +248,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 type progressTracker struct {
 	lat, svc  *loadtest.Histogram
 	intervals int
+	offset    int // common window index of the first window
 }
 
 func (t *progressTracker) next(eng *loadtest.Engine) *Progress {
@@ -264,7 +275,16 @@ func (t *progressTracker) next(eng *loadtest.Engine) *Progress {
 	}
 	if len(v.Intervals) > t.intervals {
 		p.Intervals = v.Intervals[t.intervals:]
-		t.intervals = len(v.Intervals)
+		// Histograms of exactly these windows: the engine appends both under
+		// one lock, but Live and WindowHistograms take it separately, so cut
+		// to the shorter (the rest goes out with the next message).
+		hs := eng.WindowHistograms(t.intervals)
+		if len(hs) < len(p.Intervals) {
+			p.Intervals = p.Intervals[:len(hs)]
+		}
+		p.WindowLatency = hs[:len(p.Intervals)]
+		p.WindowOffset = t.offset
+		t.intervals += len(p.Intervals)
 	}
 	return p
 }

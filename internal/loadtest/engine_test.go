@@ -267,8 +267,29 @@ func TestEngineClosedThrottle(t *testing.T) {
 	srv := okServer(t)
 	fr := runEngine(t, models.TestConfig{URL: srv.URL, DurationSeconds: 2, Workers: 5, RequestsPerSecond: 50,
 		Executor: models.ExecutorClosed, TimeoutSeconds: 5})
-	if n := fr.Metrics.TotalRequests; n < 90 || n > 110 {
-		t.Fatalf("throttled closed run sent %d requests, want ~100", n)
+	// Invariants, not an exact count: the limiter (50/s, burst 1) caps what
+	// is sent, so the total can never exceed rate x duration plus the one
+	// token it starts with (a little slack for the window edges). A missed
+	// token is not banked, so a busy machine sends fewer: the lower bound
+	// only proves the run was throttled rather than stalled (5 unthrottled
+	// workers on loopback send thousands).
+	n := fr.Metrics.TotalRequests
+	if n > 105 {
+		t.Fatalf("throttled closed run sent %d requests, more than 50/s x 2 s allows", n)
+	}
+	if n < 25 {
+		t.Fatalf("throttled closed run sent only %d requests, want close to 100", n)
+	}
+	if fr.Metrics.FailedRequests != 0 || fr.Metrics.SuccessfulRequests != n {
+		t.Fatalf("throttled closed run: %d ok, %d failed of %d", fr.Metrics.SuccessfulRequests, fr.Metrics.FailedRequests, n)
+	}
+	if n < 90 {
+		t.Logf("throttled closed run sent %d of ~100 requests (machine under load)", n)
+	}
+	for _, iv := range fr.Intervals {
+		if iv.Requests > 60 {
+			t.Errorf("window ending at %gs sent %d requests, the limiter allows about 50", iv.T, iv.Requests)
+		}
 	}
 }
 

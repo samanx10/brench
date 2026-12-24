@@ -13,6 +13,36 @@ the first release of brench under this name.
 
 ### Added
 
+- **Connection pacing in the web UI.** The run form and the compare form have
+  an Advanced section with "New connections per second" (`maxDialsPerSec`:
+  empty or 0 = default pacing, -1 = no limit, N = limit), checked with the
+  same rule as the API; the run form's CLI line maps -1 to
+  `--max-dials-per-sec 0`.
+- **Exact per-second percentiles for distributed runs.** Agents send each
+  published window's latency histogram (`windowLatency` in progress and
+  result, an optional field within agent protocol v2), and the controller
+  merges the same second from every agent, in the live view and the report.
+  Before, a second's percentile was the worst agent's value.
+- **`brench curl`.** Benchmarks the request a curl command describes, with
+  every run flag: `brench curl -c 50 -d 30s -- curl -X POST https://… -H …`.
+  Reads the URL, method, headers, the `-d`/`--data*`/`--json` family (and
+  `@file`), `-u`, `-A`, `-b`, `-e`, `-G`, `-I`, `-m`; pasted commands from
+  Chrome, Edge and Firefox "Copy as cURL" work in both the bash and the cmd
+  format, as one argument or on stdin (`-`). `--print-config` prints the
+  YAML config instead, with secrets as `${env:NAME}` placeholders unless
+  `--show-secrets`.
+- **`brench import har` and `brench import openapi`.** A browser HAR becomes a
+  sequence scenario in recorded order with think time from the timestamps
+  (`--weighted` for a traffic mix), static files, CORS preflights, other hosts
+  (`--include-host`) and duplicates left out. An OpenAPI 3.0/3.1 spec (YAML or
+  JSON) becomes a weighted scenario with one step per GET operation
+  (`--methods`), filled from examples, defaults and `--param`; operations that
+  cannot be filled are listed. Secrets and the spec's security schemes become
+  `${env:NAME}` placeholders. Guide: docs/guide/import.md.
+- **`${env:NAME}` in config files.** `url`, `headers` and `body` (top level
+  and every step) are filled in from the environment when the CLI loads a
+  file; an unset variable is a usage error before any load is sent;
+  `$${env:NAME}` is the literal text.
 - **Distributed runs, Sprint 4.** `brench run --agents` draws the live
   dashboard (merged exact percentiles plus a row per agent with status, rate,
   errors, p99 and clock offset) and writes `--share-dir`. TCP agents speak TLS
@@ -22,8 +52,10 @@ the first release of brench under this name.
   Plaintext needs `--insecure` and `--agent-insecure`. Agent protocol v2:
   progress messages carry histogram increments; a version mismatch is refused
   with a clear error; handshake timeout and message size caps.
-- **Connection pacing.** New connections are paced (a burst of 50, then
-  500/s; `--max-dials-per-sec N`, `0` for no limit, `maxDialsPerSec` in a config
+- **Connection pacing.** On Windows, new connections are paced by default (a
+  burst of 50, then 500/s; Linux and macOS are unpaced unless asked, after a
+  Linux re-measurement found no refusals there and a cost in concurrency;
+  `--max-dials-per-sec N`, `0` for no limit, `maxDialsPerSec` in a config
   file or the API, where `-1` is no limit) so a pool that grows after a stall
   cannot overflow the target's accept queue ("connection refused" on Windows,
   which queues about 200). The wait counts in latency. `vs`, both gate modes,
@@ -134,6 +166,13 @@ the first release of brench under this name.
   HTTP/2, mime/multipart and encoding/json that govulncheck reported for 1.27.3.
 - The container image is now distroless (`static-debian12:nonroot`) and has no
   shell; it no longer declares a Docker `HEALTHCHECK` (probe `GET /readyz`).
+- CI: every GitHub Action is on its Node 24 major (checkout v7, setup-go v7,
+  golangci-lint-action v10 with golangci-lint v2.16.0, goreleaser-action v7,
+  docker actions v4, Pages actions v5/v6). The test matrix runs `go test
+  -short` (with `-race` on Linux) and blocks; the full suite with real-network
+  timing tests runs in a non-blocking `timing` job. The Pages workflow skips the
+  deploy with a warning while Pages is disabled. Owner setup and the release
+  checklist: `docs/maintainers.md`.
 
 - Error messages name the value, the flag, the config field, any server cap
   and the fix. Config file errors give the line, the expected kind of value and
@@ -158,6 +197,18 @@ the first release of brench under this name.
   which is cut to the terminal width.
 - `brench llm` stored a level's `wallSeconds` rounded to milliseconds, so a
   very fast level could report 0 and an infinite tokens/s.
+- Narrow terminals (down to 40 columns): the `vs` header and round lines, the
+  llm progress line and the distributed header, warning and progress line no
+  longer wrap; `scripts/ttycheck` knows the vs and llm report markers.
+- A `vs` interrupted before both sides finished a round said "No finished
+  rounds yet" next to a round row, and showed a 100% error rate for the side
+  that sent nothing. The round is now marked "partial", the verdict says which
+  side finished how many rounds, and a side with no requests shows n/a in the
+  terminal, Markdown and web reports.
+- A live view (the `vs` dashboard, agent progress) could read the engine's
+  recorder while `Start` was still creating it; found by `-race` and fixed.
+- The gallery's percentile table no longer clips its explanations at 375 px;
+  case-study tables fit narrow screens.
 
 - The coordinated-omission section no longer claims what a closed-loop tool
   "would report": service time is labelled "send to response", and a closed-loop
@@ -195,8 +246,9 @@ the first release of brench under this name.
   is timed with `QueryPerformanceCounter` (see `docs/timing.md`).
 - Sequential `brench gate` (baseline files measured earlier) is still exposed to
   drift between the two measurements; prefer the interleaved mode in CI.
-- Per-second percentiles of a distributed run are the worst agent's value (an
-  upper bound); run-level percentiles are exact.
+- Per-second percentiles of a distributed run were the worst agent's value (an
+  upper bound) until the per-window histograms above; run-level percentiles
+  were always exact.
 - Controller and agents must run the same brench version (agent protocol v2).
 
 [Unreleased]: https://github.com/samanx10/brench/commits/main

@@ -55,7 +55,8 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	}
 	fmt.Fprintln(w)
 
-	// Side-by-side table.
+	// Side-by-side table. A side that sent no requests has no metrics: n/a.
+	emptyA, emptyB := noRequests(c.A), noRequests(c.B)
 	fmt.Fprintf(w, "  %-10s %11s %11s %7s %15s %9s  %s\n", "metric", la, lb, "B/A", "95% CI", "p", "better")
 	for _, m := range c.Metrics {
 		better := "-"
@@ -63,8 +64,8 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 			better = paint(ansiGreen, clip(map[string]string{"a": c.A.Label, "b": c.B.Label}[m.Better], 12))
 		}
 		fmt.Fprintf(w, "  %-10s %11s %11s %7s %15s %9s  %s\n",
-			displayName(m.Name), fmtValue(m.A, m.Unit), fmtValue(m.B, m.Unit), fmtX(m.Ratio),
-			ciText(m), pText(m.P), better)
+			displayName(m.Name), sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB),
+			ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
 	fmt.Fprintln(w, paint(ansiDim, "  B/A is the median of per-round values; better needs p < alpha and a change"))
 	fmt.Fprintln(w, paint(ansiDim, fmt.Sprintf("  above %s. Values are all rounds merged.", pct(c.Config.MinChange))))
@@ -77,13 +78,21 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		if !ok {
 			continue
 		}
-		top := math.Max(m.A, m.B)
-		fmt.Fprintf(w, "    %-10s A %s %s\n", displayName(m.Name), paint(ansiCyan, bar(m.A, top, 30)), fmtValue(m.A, m.Unit))
-		fmt.Fprintf(w, "    %-10s B %s %s\n", "", paint(ansiCyan, bar(m.B, top, 30)), fmtValue(m.B, m.Unit))
+		va, vb := m.A, m.B
+		if emptyA {
+			va = 0
+		}
+		if emptyB {
+			vb = 0
+		}
+		top := math.Max(va, vb)
+		fmt.Fprintf(w, "    %-10s A %s %s\n", displayName(m.Name), paint(ansiCyan, bar(va, top, 30)), sideValue(m.A, m.Unit, emptyA))
+		fmt.Fprintf(w, "    %-10s B %s %s\n", "", paint(ansiCyan, bar(vb, top, 30)), sideValue(m.B, m.Unit, emptyB))
 	}
 	fmt.Fprintln(w)
 
-	// Per-round summaries, in run order.
+	// Per-round summaries, in run order. A round only one side finished
+	// (an interrupted run) is marked partial and is not compared.
 	if len(c.A.Rounds) > 0 || len(c.B.Rounds) > 0 {
 		fmt.Fprintf(w, "  Rounds   %-5s %10s %10s %11s %11s\n", "order", "p99 A", "p99 B", "req/s A", "req/s B")
 		n := max(len(c.A.Rounds), len(c.B.Rounds))
@@ -92,11 +101,12 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 			if i%2 == 1 {
 				order = "B,A"
 			}
-			fmt.Fprintf(w, "  %5d    %-5s %10s %10s %11s %11s\n", i+1, order,
+			fmt.Fprintf(w, "  %5d    %-5s %10s %10s %11s %11s%s\n", i+1, order,
 				roundVal(c.A.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Latency.P99, "ms") }),
 				roundVal(c.B.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Latency.P99, "ms") }),
 				roundVal(c.A.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Throughput, "req/s") }),
-				roundVal(c.B.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Throughput, "req/s") }))
+				roundVal(c.B.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Throughput, "req/s") }),
+				partialNote(c, i))
 		}
 		fmt.Fprintln(w)
 	}
@@ -149,13 +159,14 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 	fmt.Fprintf(&b, "| Metric | %s | %s | B/A | 95%% CI | p | Better |\n", mdEscape(c.A.Label), mdEscape(c.B.Label))
 	b.WriteString("|---|---:|---:|---:|---:|---:|---|\n")
 	labels := map[string]string{"a": c.A.Label, "b": c.B.Label}
+	emptyA, emptyB := noRequests(c.A), noRequests(c.B)
 	for _, m := range c.Metrics {
 		better := "no significant difference"
 		if m.Significant {
 			better = "**" + mdEscape(labels[m.Better]) + "**"
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", displayName(m.Name),
-			fmtValue(m.A, m.Unit), fmtValue(m.B, m.Unit), fmtX(m.Ratio), ciText(m), pText(m.P), better)
+			sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB), ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
 	b.WriteString("\nB/A is the median of per-round values with a bootstrap 95% CI; p is a two-sided Mann–Whitney U test over rounds. ")
 	fmt.Fprintf(&b, "A difference counts when p < %g and the change is above %s.\n\n", c.Config.Alpha, pct(c.Config.MinChange))
@@ -166,6 +177,9 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 		order := "A, B"
 		if i%2 == 1 {
 			order = "B, A"
+		}
+		if p := partialNote(c, i); p != "" {
+			order += " (" + strings.TrimSpace(p) + ")"
 		}
 		fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s |\n", i+1, order,
 			roundVal(c.A.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Latency.P99, "ms") }),
@@ -181,6 +195,45 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 	fmt.Fprintf(&b, "<sub>%s</sub>\n", mdEscape(sub))
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// noRequests reports whether a side sent no requests at all (for example a
+// vs interrupted before that side's first round finished). Its merged
+// metrics are not measurements, so they are shown as n/a.
+func noRequests(s models.VsSide) bool { return s.Result.Metrics.TotalRequests == 0 }
+
+// sideValue is fmtValue, or n/a for a side without requests.
+func sideValue(v float64, unit string, empty bool) string {
+	if empty {
+		return "n/a"
+	}
+	return fmtValue(v, unit)
+}
+
+func ratioText(m models.VsMetric, empty bool) string {
+	if empty {
+		return "n/a"
+	}
+	return fmtX(m.Ratio)
+}
+
+// partialNote marks round i (0-based) when only one side finished it.
+func partialNote(c models.Comparison, i int) string {
+	a, b := i < len(c.A.Rounds), i < len(c.B.Rounds)
+	switch {
+	case a && !b:
+		return "  partial: A only"
+	case b && !a:
+		return "  partial: B only"
+	}
+	return ""
+}
+
+func pTextFor(p float64, empty bool) string {
+	if empty {
+		return "n/a"
+	}
+	return pText(p)
 }
 
 func ciText(m models.VsMetric) string {

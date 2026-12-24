@@ -25,6 +25,7 @@ type vt struct {
 	cursorPos    int // CSI H/f/d sequences
 	eraseLines   int // CSI K
 	eraseDisplay int // CSI J
+	lineRewinds  int // CR after text, not followed by LF: a line redrawn in place
 
 	back []string // lines scrolled off the top (scrollback)
 
@@ -72,6 +73,12 @@ func (t *vt) step(b []byte) int {
 	case c == 0x1b:
 		return t.escape(b)
 	case c == '\r':
+		if len(b) == 1 {
+			return 0 // see whether a LF follows
+		}
+		if b[1] != '\n' && (t.x > 0 || t.wrapNext) {
+			t.lineRewinds++
+		}
 		t.x, t.wrapNext = 0, false
 	case c == '\n':
 		t.lineFeed()

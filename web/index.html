@@ -113,6 +113,16 @@
             </div>
           </details>
 
+          <details class="sect" id="advancedSect">
+            <summary><span class="label">Advanced</span><span class="sum-val" id="sumAdvanced">defaults</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="sect-body">
+              <label class="field"><span>New connections per second</span>
+                <input id="maxDialsPerSec" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="maxDialsHint">
+                <span class="hint" id="maxDialsHint">Paces how fast the run opens connections, so a cold pool or a stall does not overflow the server's accept queue. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency.</span>
+              </label>
+            </div>
+          </details>
+
           <details class="sect" id="scenarioSect">
             <summary><span class="label">Scenario</span><span class="sum-val" id="sumScenario">off</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="sect-body">

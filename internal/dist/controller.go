@@ -78,11 +78,9 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		return nil, fmt.Errorf("--max-in-flight %d cannot be split across %d agents (each needs at least 1): raise it to %d or more, or use fewer agents", cfg.MaxInFlight, n, n)
 	}
 	// Connection pacing protects the target's accept queue, which every agent
-	// shares, so the total (the default when unset) is split like the rate.
+	// shares, so a set total is split like the rate. Unset (0) stays 0: each
+	// agent then uses its own platform's default (paced only on Windows).
 	dials := cfg.MaxDialsPerSec
-	if dials == 0 {
-		dials = loadtest.DefaultDialRate
-	}
 	part := func(total, i int) int {
 		if total <= 0 {
 			return total

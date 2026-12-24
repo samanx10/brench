@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -301,14 +300,14 @@ func TestUnreachableAgentMakesResultPartial(t *testing.T) {
 }
 
 // TestSplitConfigSplitsDialPacing: agents share the target's accept queue, so
-// the total pacing (the engine default when unset) is split like the rate
-// and every agent receives its share in the config.
+// a set total is split like the rate and every agent receives its share in
+// the config; unset stays unset (each agent's platform default).
 func TestSplitConfigSplitsDialPacing(t *testing.T) {
 	cases := []struct {
 		in   int
 		want []int
 	}{
-		{0, []int{loadtest.DefaultDialRate / 2, loadtest.DefaultDialRate / 2}},
+		{0, []int{0, 0}},
 		{101, []int{51, 50}},
 		{1, []int{1, 1}},
 		{-1, []int{-1, -1}},
