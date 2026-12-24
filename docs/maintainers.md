@@ -106,7 +106,7 @@ fix on `main`, delete the tag (`git push origin :refs/tags/v0.2.0` and
   `actions/checkout@v7`, `actions/setup-go@v7`, `actions/upload-artifact@v7`,
   `actions/cache@v6`, `actions/configure-pages@v6`,
   `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`,
-  `golangci/golangci-lint-action@v10` (golangci-lint pinned to a fixed v2
+  `golangci/golangci-lint-action@v10.0.0` (golangci-lint pinned to a fixed v2
   release), `goreleaser/goreleaser-action@v7`, `docker/*@v4`. Bump them
   together and run `actionlint` afterwards.
 - The blocking test jobs run `go test -short` (with `-race` on Linux). The
