@@ -8,6 +8,7 @@
 import { html, render, icon, toast, trusted, fmtMs, fmtLat, fmtRate, fmtPct, fmtInt, whenTag, urlTag, isNum, download, safeFileName } from './util.js';
 import { HINT } from './hints.js';
 import { getJson, mountShare, fmtP, times } from './share.js';
+import { dialsVal, dialsError, clearDialsIfValid } from './config.js';
 
 const TERMINAL = ['completed', 'failed', 'cancelled'];
 const NAMES = { p50: 'p50', p90: 'p90', p95: 'p95', p99: 'p99', p999: 'p99.9', throughput: 'Throughput', errorRate: 'Error rate', ttft: 'TTFT', itl: 'ITL' };
@@ -131,6 +132,15 @@ function formMarkup() {
         <label class="field"><span>Round (s)</span><input id="cfRoundS" type="number" min="1" max="600" value="10"><span class="hint">Load per side per round.</span></label>
         <label class="field"><span>Warmup (s)</span><input id="cfWarm" type="number" min="0" max="600" value="5"><span class="hint">Once per side, never counted.</span></label>
       </div>
+      <details class="sect cmp-adv" id="cfAdvanced">
+        <summary><span class="label">Advanced</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+        <div class="sect-body">
+          <label class="field"><span>New connections per second</span>
+            <input id="cfDials" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="cfDialsHint">
+            <span class="hint" id="cfDialsHint">Paces how fast each side opens connections. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency, the same way on both sides.</span>
+          </label>
+        </div>
+      </details>
       <div class="row row-wrap">
         <button class="btn btn-primary" type="submit" id="cfStart">${icon('play')}Start comparison</button>
         <span class="hint" id="cfTotal"></span>
@@ -150,6 +160,7 @@ function wireForm() {
     $f('cfTotal').textContent = total ? `Takes about ${total >= 120 ? `${Math.round(total / 60)} min` : `${total}\u202Fs`} (${rounds} rounds × ${rs}\u202Fs × 2 sides${w ? ` + ${w}\u202Fs warmup each` : ''}).` : '';
   };
   f.addEventListener('input', sync); sync();
+  $f('cfDials').addEventListener('input', () => clearDialsIfValid($f('cfDials')));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const closed = f.querySelector('input[name="cfExec"]:checked').value === 'closed';
@@ -158,8 +169,11 @@ function wireForm() {
     const bad = [['cfTargetA', tA], ['cfTargetB', tB]].find(([, u]) => !/^https?:\/\/[^\s]+$/i.test(u));
     f.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
     if (bad) { $f(bad[0]).setAttribute('aria-invalid', 'true'); $f(bad[0]).focus(); toast('Both sides need an http:// or https:// URL', true); return; }
+    const dialsMsg = dialsError($f('cfDials'));
+    if (dialsMsg) { $f('cfAdvanced').open = true; $f('cfDials').focus(); toast(dialsMsg, true); return; }
     if (num('cfRounds') < 3) { toast('Use at least 3 rounds, or the significance test cannot say anything', true); return; }
     const roundSeconds = num('cfRoundS') || 10;
+    const dials = dialsVal($f('cfDials'));
     const cfg = {
       base: {
         url: tA, method: 'GET', headers: {}, body: '', durationSeconds: roundSeconds,
@@ -168,6 +182,7 @@ function wireForm() {
         requestsPerSecond: closed ? 0 : num('cfRate') || 200,
         maxInFlight: closed ? 0 : 256,
         rampUpSeconds: 0, timeoutSeconds: 10, warmupSeconds: num('cfWarm') || 0,
+        ...(dials ? { maxDialsPerSec: dials } : {}),
       },
       targetA: tA, targetB: tB,
       labelA: $f('cfLabelA').value.trim() || 'A', labelB: $f('cfLabelB').value.trim() || 'B',
@@ -281,6 +296,8 @@ export function showComparison(c, ctx = {}) {
   const la = sideLabel(c, 'a'), lb = sideLabel(c, 'b');
   const cfg = c.config || {}, base = cfg.base || {};
   const metrics = (c.metrics || []).filter((m) => m && m.name);
+  // A side that sent no requests (an interrupted comparison) has no metrics.
+  const emptyA = !(c.a?.result?.metrics?.totalRequests), emptyB = !(c.b?.result?.metrics?.totalRequests);
   const winner = c.winner === 'a' ? la : c.winner === 'b' ? lb : '';
   const env = c.environment;
   const load = base.executor === 'closed'
@@ -326,9 +343,9 @@ export function showComparison(c, ctx = {}) {
         <thead><tr><th scope="col">Metric</th><th scope="col" class="r">A · ${la}</th><th scope="col" class="r">B · ${lb}</th><th scope="col" class="r">B/A</th><th scope="col" class="r">95% CI</th><th scope="col" class="r">p</th><th scope="col">Significant</th><th scope="col">Result</th></tr></thead>
         <tbody>${metrics.map((m) => html`<tr>
           <td><b>${NAMES[m.name] || m.name}</b> <span class="muted">${unitTxt(m)}</span><span class="hint">${MHINT[m.name] || ''}</span></td>
-          <td class="num r" data-label="${`A · ${la}`}">${fmtVal(m, m.a)}</td>
-          <td class="num r" data-label="${`B · ${lb}`}">${fmtVal(m, m.b)}</td>
-          <td class="num r" data-label="B/A"><b>${fmtX(m.ratio)}</b></td>
+          <td class="num r" data-label="${`A · ${la}`}">${emptyA ? 'n/a' : fmtVal(m, m.a)}</td>
+          <td class="num r" data-label="${`B · ${lb}`}">${emptyB ? 'n/a' : fmtVal(m, m.b)}</td>
+          <td class="num r" data-label="B/A"><b>${emptyA || emptyB ? 'n/a' : fmtX(m.ratio)}</b></td>
           <td class="num r" data-label="95% CI">${fmtX(m.ciLow)}–${fmtX(m.ciHigh)}</td>
           <td class="num r" data-label="p">${fmtP(m.p)}</td>
           <td data-label="Significant">${m.significant ? html`<span class="sig-yes">yes</span>` : html`<span class="sig-no">no</span>`}</td>

@@ -24,10 +24,10 @@ func TestUnknownFlagSuggestions(t *testing.T) {
 		{[]string{"vs", "http://a/", "http://b/", "--roudns", "4"}, "did you mean --rounds?", "brench help vs"},
 		{[]string{"vs", "http://a/", "http://b/", "--labl-a", "x"}, "did you mean --label-a?", "brench help vs"},
 		{[]string{"gate", "--baseline", base, "--max-regresion", "10%", "http://127.0.0.1:1/"}, "did you mean --max-regression?", "brench help gate"},
-		{[]string{"gate", "--baseline", base, "--curent", base}, "did you mean --current?", "brench help gate"},
+		{[]string{"gate", "--baseline", base, "--curent", base}, "did you mean --current?", "brench help gate"}, //nolint:misspell // the typo is the test input
 		{[]string{"gate", "--baseline-target", "http://a/", "--metircs", "p50", "http://b/"}, "did you mean --metrics?", "brench help gate"},
 		{[]string{"report", base, "--shre-dir", dir}, "did you mean --share-dir?", "brench help report"},
-		{[]string{"llm", "--base-url", "http://127.0.0.1:1/v1", "--modle", "m"}, "did you mean --model?", "brench help llm"},
+		{[]string{"llm", "--base-url", "http://127.0.0.1:1/v1", "--modle", "m"}, "did you mean --model?", "brench help llm"}, //nolint:misspell // the typo is the test input
 		{[]string{"doctor", "--jsn"}, "did you mean --json?", "brench help doctor"},
 		{[]string{"agent", "--listn", "127.0.0.1:1"}, "did you mean --listen?", "brench help agent"},
 		{[]string{"run", "http://127.0.0.1:1/", "--agent-fingerprnt", "sha256:x"}, "did you mean --agent-fingerprint?", "brench help run"},

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/samanx10/brench/internal/models"
@@ -24,9 +25,13 @@ func llmApp(env map[string]string) (*App, *bytes.Buffer, *bytes.Buffer) {
 }
 
 func TestLLMCommand(t *testing.T) {
+	// The sweep runs at concurrency 2, so the handler runs on two goroutines.
+	var mu sync.Mutex
 	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		auth = r.Header.Get("Authorization")
+		mu.Unlock()
 		for _, s := range []string{"a", "b", "c"} {
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", s)
 		}
@@ -40,8 +45,11 @@ func TestLLMCommand(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
-	if auth != "Bearer sk-hidden" {
-		t.Fatalf("auth %q", auth)
+	mu.Lock()
+	gotAuth := auth
+	mu.Unlock()
+	if gotAuth != "Bearer sk-hidden" {
+		t.Fatalf("auth %q", gotAuth)
 	}
 	if strings.Contains(out.String()+errb.String(), "sk-hidden") {
 		t.Fatal("API key printed")

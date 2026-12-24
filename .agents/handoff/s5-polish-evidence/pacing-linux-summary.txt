@@ -1,0 +1,20 @@
+# batch 1: somaxconn 4096 (default), medians of 7 interleaved pairs
+('closed1000', 'off') n=7 first-second req med 12530 p99 med 556.0 ms max med 625.7 | run p99 med 364.0 | failed [0, 0, 0, 0, 0, 0, 0] | conns [314, 654, 602, 457, 374, 649, 762] []
+('closed1000', 'on') n=7 first-second req med 11438 p99 med 352.3 ms max med 402.1 | run p99 med 300.8 | failed [0, 0, 0, 0, 0, 0, 0] | conns [67, 52, 114, 54, 121, 64, 47] []
+('open1000', 'off') n=7 first-second req med 1000 p99 med 16.2 ms max med 25.7 | run p99 med 9.4 | failed [0, 0, 0, 0, 0, 0, 0] | conns [37, 127, 25, 213, 15, 20, 22] []
+('open1000', 'on') n=7 first-second req med 1000 p99 med 39.8 ms max med 53.0 | run p99 med 25.5 | failed [0, 0, 0, 0, 0, 0, 0] | conns [40, 303, 95, 27, 140, 14, 42] []
+('open1000stall', 'off') n=7 first-second req med 1000 p99 med 27.5 ms max med 33.0 | run p99 med 479.5 | failed [0, 0, 0, 0, 0, 0, 0] | conns [500, 488, 501, 911, 438, 500, 498] []
+('open1000stall', 'on') n=7 first-second req med 1000 p99 med 152.1 ms max med 203.7 | run p99 med 522.8 | failed [0, 0, 0, 0, 0, 0, 0] | conns [317, 238, 293, 254, 306, 315, 314] []
+
+# batch 2: --sysctl net.core.somaxconn=128
+('closed1000', 'off') n=7 first-second req med 37032 p99 med 155.6 ms max med 307.4 | run p99 med 120.1 | failed [0, 0, 0, 0, 0, 0, 0] | conns [687, 441, 683, 630, 443, 679, 585] []
+('closed1000', 'on') n=7 first-second req med 26648 p99 med 108.5 ms max med 146.5 | run p99 med 144.6 | failed [0, 0, 0, 0, 0, 0, 0] | conns [73, 64, 54, 48, 46, 57, 53] []
+('open1000', 'off') n=7 first-second req med 1000 p99 med 9.4 ms max med 20.6 | run p99 med 4.8 | failed [0, 0, 0, 0, 0, 0, 0] | conns [22, 19, 25, 14, 18, 15, 14] []
+('open1000', 'on') n=7 first-second req med 1000 p99 med 9.3 ms max med 18.3 | run p99 med 6.2 | failed [0, 0, 0, 0, 0, 0, 0] | conns [16, 18, 15, 24, 15, 24, 28] []
+('open1000stall', 'off') n=7 first-second req med 1000 p99 med 9.2 ms max med 17.0 | run p99 med 474.9 | failed [0, 0, 0, 0, 0, 0, 0] | conns [500, 501, 499, 502, 500, 498, 502] []
+('open1000stall', 'on') n=7 first-second req med 1000 p99 med 10.3 ms max med 21.3 | run p99 med 475.6 | failed [0, 0, 0, 0, 0, 0, 0] | conns [309, 308, 262, 308, 309, 309, 313] []
+
+somaxconn=4096 nproc=8 6.18.58.1-microsoft-standard-WSL2
+somaxconn=128 nproc=8 6.18.58.1-microsoft-standard-WSL2
+
+An earlier 5-pair batch ran while other work loaded the host; it was discarded (same conclusion: 0 failures).

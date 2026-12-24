@@ -12,12 +12,14 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/samanx10/brench/internal/dist"
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 const agentHelp = `Usage:
@@ -321,13 +323,14 @@ func (a *App) runDist(args []string, d distFlags) int {
 				return ExitUsage
 			}
 		}
-		fmt.Fprintln(a.stderr, "warning: --agent-insecure: TCP agents are reached in plaintext; the token and the run config travel in clear text. Use it only on loopback or inside an ssh tunnel.")
+		a.printWrapped(a.stderr, "warning: --agent-insecure: TCP agents are reached in plaintext; the token and the run config travel in clear text. Use it only on loopback or inside an ssh tunnel.")
 	}
 	opts, err := parseRunArgs(args)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help run' for usage.\n", err)
 		return ExitUsage
 	}
+	opts.base = a.baseConfig
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
@@ -401,13 +404,17 @@ func (a *App) runDist(args []string, d distFlags) int {
 	}()
 
 	id := fmt.Sprintf("dist-%d", time.Now().UnixNano())
+	var progressDrawn atomic.Bool // a progress line is on screen
 	runOpts := dist.Options{Token: d.token}
 	if dash != nil {
 		runOpts.OnLive = dash.update
 		dash.start()
 	} else {
-		fmt.Fprintf(a.stderr, "brench: %s %s from %d agents\n", cfg.Method, cfg.URL, len(eps))
+		a.printWrapped(a.stderr, fmt.Sprintf("brench: %s %s from %d agents", cfg.Method, cfg.URL, len(eps)))
 		every := 5 * time.Second
+		// On a terminal too narrow for the dashboard, one line redrawn in
+		// place and cut to the width (a wrapped line stacks on every redraw).
+		width := a.lineWidth(a.stderr)
 		if a.isTTY(a.stderr) {
 			every = time.Second
 		}
@@ -417,12 +424,21 @@ func (a *App) runDist(args []string, d distFlags) int {
 				return
 			}
 			last = time.Now()
-			fmt.Fprintf(a.stderr, "brench: %s %.0fs  %.0f req/s  %d requests  %d errors  (%d agents)\n", p.Phase, p.Elapsed, p.RPS, p.Requests, p.Failed, n)
+			line := fmt.Sprintf("brench: %s %.0fs  %.0f req/s  %d requests  %d errors  (%d agents)", p.Phase, p.Elapsed, p.RPS, p.Requests, p.Failed, n)
+			if width > 0 {
+				fmt.Fprintf(a.stderr, "\r\x1b[2K%s", tui.TruncatePlain(line, width))
+				progressDrawn.Store(true)
+				return
+			}
+			fmt.Fprintln(a.stderr, line)
 		}
 	}
 	res, err := dist.Run(ctx, id, cfg, eps, runOpts)
 	if dash != nil {
 		dash.close()
+	}
+	if progressDrawn.Load() {
+		fmt.Fprint(a.stderr, "\r\x1b[2K")
 	}
 	if res != nil {
 		for _, ag := range res.Agents {

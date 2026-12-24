@@ -7,7 +7,7 @@
 <title>Example reports · brench</title>
 <meta name="description" content="Six real brench reports, produced against a local test server and rendered from their JSON: closed loop, fixed rate, a stalling server, an error mix, a login scenario and a warmed-up run.">
 <meta property="og:title" content="Example reports · brench">
-<meta property="og:description" content="Real brench runs, rendered from their JSON. Same server, same stall: closed loop says p99 16.5 ms, fixed rate says 488 ms.">
+<meta property="og:description" content="Real brench runs, rendered from their JSON. Same server, same stall: closed loop says p99 3.60 ms, fixed rate says 483 ms.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://samanx10.github.io/brench/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -35,8 +35,8 @@
   <p class="eyebrow">Gallery</p>
   <h1 id="g-title">Example reports</h1>
   <p class="lede">Six real runs of brench, each a few seconds long, against the small test server that ships in the repository. Every number on this page is read straight from the JSON report the run wrote. Nothing is recomputed or rounded beyond display.</p>
-  <p class="hint">All runs used one laptop over loopback, so the absolute numbers say little about any real service. What they show is how to read a report. To reproduce them, start the test server and run the commands below:</p>
-  <pre><code><span class="p">$ </span>go run ./scripts/target -addr 127.0.0.1:18162</code></pre>
+  <p class="hint">All runs used one laptop over loopback (brench 9e25ccf, a clean build with the release ldflags, and the test server together in a Linux container on that laptop), so the absolute numbers say little about any real service. What they show is how to read a report. To reproduce them, start the test server and run the commands below:</p>
+  <pre><code><span class="p">$ </span>go run ./scripts/target -addr 127.0.0.1:18410</code></pre>
   <p class="hint" id="g-env">Environment is recorded in each report.</p>
 </section>
 
@@ -48,18 +48,18 @@
   <div class="pair-grid" data-pair="closed-stall open-stall">
     <article class="pair-col" data-id="closed-stall">
       <p class="label">Closed loop, 10 connections</p>
-      <h3>p99 <span class="num">16.5 ms</span></h3>
+      <h3>p99 <span class="num">3.60 ms</span></h3>
       <p class="hint">Each connection waits for its reply before sending again. During a stall, 10 requests wait and nothing else is sent, so the slow requests are a tiny share of the total.</p>
       <div class="pair-body" aria-live="polite"></div>
     </article>
     <article class="pair-col" data-id="open-stall">
       <p class="label">Fixed rate, 200 req/s</p>
-      <h3>p99 <span class="num">488 ms</span></h3>
+      <h3>p99 <span class="num">483 ms</span></h3>
       <p class="hint">Requests leave on a schedule whether or not earlier ones came back, the way real users arrive. Every request that lands in a stall is counted.</p>
       <div class="pair-body" aria-live="polite"></div>
     </article>
   </div>
-  <p class="pair-note">Both runs are honest about what they measured. The closed loop reports the service time of the requests it chose to send, and it sent almost none while the server was stuck. Its p99.9 (503 ms) is the only hint of the stall. A closed-loop number is fine for "how fast can 10 clients go", not for "what do users wait". <a href="../docs/concepts.html">Read about coordinated omission</a>.</p>
+  <p class="pair-note">Both runs are honest about what they measured. The closed loop reports the service time of the requests it chose to send, and it sent almost none while the server was stuck. Even its p99.9 (26.1 ms) misses the stall; only the slowest request (511 ms) hints at it. A closed-loop number is fine for "how fast can 10 clients go", not for "what do users wait". <a href="../docs/concepts.html">Read about coordinated omission</a>.</p>
 </section>
 
 <section class="g-list" aria-labelledby="list-title">
@@ -69,8 +69,8 @@
 
     <li class="card" id="ex-closed-fast" data-id="closed-fast">
       <div class="card-head"><h3>Closed loop, fast endpoint</h3><span class="tag">closed</span></div>
-      <p class="notice"><strong>What to notice:</strong> 20 connections averaged about 17,500 req/s, but single seconds ranged from 11,032 to 29,330, so one average number would hide a lot.</p>
-      <pre><code>brench run http://127.0.0.1:18162/ -c 20 -d 6s --allow-private --name closed-fast --json closed-fast.json --md closed-fast.md -q</code></pre>
+      <p class="notice"><strong>What to notice:</strong> 20 connections averaged about 29,000 req/s, but single seconds ranged from 15,252 to 44,823, so one average number would hide a lot.</p>
+      <pre><code>brench run http://127.0.0.1:18410/ -c 20 -d 6s --allow-private --name closed-fast --json closed-fast.json --md closed-fast.md -q</code></pre>
       <div class="card-actions">
         <button class="btn btn-sm btn-primary" type="button" data-open="closed-fast" aria-controls="report">Open report</button>
         <a class="btn btn-sm" href="data/closed-fast.json" download>Download JSON</a>
@@ -80,8 +80,8 @@
 
     <li class="card" id="ex-open-stall" data-id="open-stall">
       <div class="card-head"><h3>Fixed rate, stalling endpoint</h3><span class="tag">constant-rate</span></div>
-      <p class="notice"><strong>What to notice:</strong> at a steady 200 req/s, about a quarter of the requests arrive during a stall, so p90 is already 307 ms and p99 is 488 ms.</p>
-      <pre><code>brench run "http://127.0.0.1:18162/stall?every=2&amp;for=500" --rate 200 -d 8s --allow-private --name open-stall --json open-stall.json --md open-stall.md -q</code></pre>
+      <p class="notice"><strong>What to notice:</strong> at a steady 200 req/s, about a quarter of the requests arrive during a stall, so p90 is already 303 ms and p99 is 483 ms.</p>
+      <pre><code>brench run "http://127.0.0.1:18410/stall?every=2&amp;for=500" --rate 200 -d 8s --allow-private --name open-stall --json open-stall.json --md open-stall.md -q</code></pre>
       <div class="card-actions">
         <button class="btn btn-sm btn-primary" type="button" data-open="open-stall" aria-controls="report">Open report</button>
         <a class="btn btn-sm" href="data/open-stall.json" download>Download JSON</a>
@@ -91,8 +91,8 @@
 
     <li class="card" id="ex-closed-stall" data-id="closed-stall">
       <div class="card-head"><h3>Closed loop, same stalling endpoint</h3><span class="tag">closed</span></div>
-      <p class="notice"><strong>What to notice:</strong> the same stall barely moves p99 (16.5 ms), because the workers simply waited it out and sent nothing; only p99.9 and max show it.</p>
-      <pre><code>brench run "http://127.0.0.1:18162/stall?every=2&amp;for=500" -c 10 -d 8s --allow-private --name closed-stall --json closed-stall.json --md closed-stall.md -q</code></pre>
+      <p class="notice"><strong>What to notice:</strong> the same stall barely moves p99 (3.60 ms) or even p99.9 (26.1 ms), because the workers simply waited it out and sent nothing; only the max (511 ms) shows it.</p>
+      <pre><code>brench run "http://127.0.0.1:18410/stall?every=2&amp;for=500" -c 10 -d 8s --allow-private --name closed-stall --json closed-stall.json --md closed-stall.md -q</code></pre>
       <div class="card-actions">
         <button class="btn btn-sm btn-primary" type="button" data-open="closed-stall" aria-controls="report">Open report</button>
         <a class="btn btn-sm" href="data/closed-stall.json" download>Download JSON</a>
@@ -102,7 +102,7 @@
 
     <li class="card" id="ex-error-mix" data-id="error-mix">
       <div class="card-head"><h3>Errors and non-2xx responses</h3><span class="tag">scenario</span></div>
-      <p class="notice"><strong>What to notice:</strong> 26% of requests failed in three different ways (404, 503 and a port with nothing listening), and the error-rate gate failed the run with exit code 1.</p>
+      <p class="notice"><strong>What to notice:</strong> 27% of requests failed in three different ways (404, 503 and a port with nothing listening), and the error-rate gate failed the run with exit code 1.</p>
       <pre><code>brench run -f error-mix.yaml --allow-private --json error-mix.json --md error-mix.md -q</code></pre>
       <details class="cfg"><summary>error-mix.yaml</summary>
 <pre><code>name: error-mix
@@ -116,19 +116,19 @@ scenario:
   steps:
     - name: ok
       method: GET
-      url: http://127.0.0.1:18162/
+      url: http://127.0.0.1:18410/
       weight: 14
     - name: not found
       method: GET
-      url: http://127.0.0.1:18162/status?code=404
+      url: http://127.0.0.1:18410/status?code=404
       weight: 2
     - name: server error
       method: GET
-      url: http://127.0.0.1:18162/status?code=503
+      url: http://127.0.0.1:18410/status?code=503
       weight: 2
     - name: nothing listening
       method: GET
-      url: http://127.0.0.1:18166/
+      url: http://127.0.0.1:18411/
       weight: 1
 assertions:
   maxErrorRate: 1</code></pre>
@@ -155,13 +155,13 @@ scenario:
   steps:
     - name: login
       method: GET
-      url: http://127.0.0.1:18162/json      # returns {"id": n, "token": "t-n"}
+      url: http://127.0.0.1:18410/json      # returns {"id": n, "token": "t-n"}
       extract:
         id: id
         token: token
     - name: fetch item
       method: GET
-      url: http://127.0.0.1:18162/sleep?ms=5&amp;id={{.Vars.id}}
+      url: http://127.0.0.1:18410/sleep?ms=5&amp;id={{.Vars.id}}
       headers:
         Authorization: "Bearer {{.Vars.token}}"
       thinkTimeMs: 100                       # pause like a person would
@@ -179,7 +179,7 @@ assertions:
     <li class="card" id="ex-warmup-ramp" data-id="warmup-ramp">
       <div class="card-head"><h3>Warmup and ramp, fixed rate</h3><span class="tag">constant-rate</span></div>
       <p class="notice"><strong>What to notice:</strong> the rate ramps up during a 3 s warmup that is left out of every number, so all 8 measured seconds hold exactly 400 req/s.</p>
-      <pre><code>brench run "http://127.0.0.1:18162/sleep?ms=5" --rate 400 --warmup 3s --ramp 3s -d 8s --allow-private --name warmup-ramp --json warmup-ramp.json --md warmup-ramp.md -q</code></pre>
+      <pre><code>brench run "http://127.0.0.1:18410/sleep?ms=5" --rate 400 --warmup 3s --ramp 3s -d 8s --allow-private --name warmup-ramp --json warmup-ramp.json --md warmup-ramp.md -q</code></pre>
       <div class="card-actions">
         <button class="btn btn-sm btn-primary" type="button" data-open="warmup-ramp" aria-controls="report">Open report</button>
         <a class="btn btn-sm" href="data/warmup-ramp.json" download>Download JSON</a>

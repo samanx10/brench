@@ -1,10 +1,10 @@
 ### brench: closed-stall
 
-`GET http://127.0.0.1:18162/stall?every=2&for=500` · 10 connections (closed loop) · 8 s measured
+`GET http://127.0.0.1:18410/stall?every=2&for=500` · 10 connections (closed loop) · 8 s measured
 
 | Requests | Throughput | Success | p50 | p90 | p95 | p99 | p99.9 | max |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 25,641 | 3,205.1 req/s | 100.00% | 1.30 ms | 5.30 ms | 7.62 ms | **16.5 ms** | 503 ms | 513 ms |
+| 108,482 | 13,560.3 req/s | 100.00% | 0.376 ms | 0.817 ms | 1.11 ms | **3.60 ms** | 26.1 ms | 511 ms |
 
 > [!NOTE]
 > Closed-loop run (fixed concurrency): latency is service time and hides queueing. Run with `--rate N` to measure what users would wait at a fixed request rate.
@@ -12,16 +12,16 @@
 <details><summary>Latency distribution</summary>
 
 ```text
- ≤ 0.003 ms  ███                            6.2%  1,596
- ≤ 0.012 ms                                 0.0%  0
- ≤ 0.044 ms                                 0.0%  0
- ≤ 0.163 ms                                 0.0%  0
- ≤ 0.608 ms  ███████                       13.5%  3,462
-  ≤ 2.26 ms  ████████████████████████████  50.7%  12,997
-  ≤ 8.43 ms  ██████████████                25.5%  6,550
-  ≤ 31.4 ms  ██                             3.8%  962
-   ≤ 117 ms  █                              0.1%  34
-   ≤ 513 ms  █                              0.2%  40
+ ≤ 0.107 ms  ██                             4.6%  4,969
+ ≤ 0.272 ms  ██████████████                27.3%  29,662
+ ≤ 0.688 ms  ████████████████████████████  52.5%  56,911
+  ≤ 1.74 ms  ███████                       13.3%  14,399
+  ≤ 4.40 ms  █                              1.5%  1,648
+  ≤ 11.1 ms  █                              0.5%  567
+  ≤ 28.1 ms  █                              0.2%  239
+  ≤ 71.1 ms  █                              0.0%  37
+   ≤ 180 ms  █                              0.0%  10
+   ≤ 511 ms  █                              0.0%  40
 ```
 
 </details>
@@ -30,7 +30,7 @@
 
 | Status | Count | Share |
 |---|---:|---:|
-| 200 | 25,641 | 100.00% |
+| 200 | 108,482 | 100.00% |
 
 </details>
 
@@ -38,12 +38,12 @@
 
 | Phase | p50 | p99 | Requests |
 |---|---:|---:|---:|
-| Connect | 5.41 ms | 5.96 ms | 9 |
-| Time to first byte | 1.19 ms | 13.9 ms | 25,641 |
-| Transfer | 0 ms | 2.04 ms | 25,641 |
+| Connect | 1.20 ms | 1.42 ms | 10 |
+| Time to first byte | 0.313 ms | 2.68 ms | 108,482 |
+| Transfer | 0.021 ms | 0.513 ms | 108,482 |
 
-9 new connections, 100.0% of requests reused one.
+10 new connections, 100.0% of requests reused one.
 
 </details>
 
-<sub>status completed · brench v0.0.0-20261223132444-18c5c93b86d2+dirty · go1.27.3 · windows/amd64 · 8 CPUs</sub>
+<sub>status completed · brench 9e25ccf · go1.27.5 · linux/amd64 · 8 CPUs</sub>

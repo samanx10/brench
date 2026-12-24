@@ -1,0 +1,10 @@
+  brench llm  fake  http://127.0.0.1:18407/v1                       ● level 1/3
+
+    conc  progress              reqs   err   TTFT p50   TTFT p99     tok/s
+       1  █░░░░░░░░░░░  11%        8     0    69.1 ms     101 ms     ≈72.8
+       2  ░░░░░░░░░░░░ -           -     -          -          -         -
+       4  ░░░░░░░░░░░░ -           -     -          -          -         -
+
+  tok/s by level  █     does throughput keep scaling with concurrency?
+
+  TTFT: sent to first content token · ≈ live estimate, exact numbers at the end

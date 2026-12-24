@@ -1,0 +1,11 @@
+[?9001h[?1004h[?25l[2J[m[H  level 1/3 c=1: 1 done]0;brench[?25h[?25l[H  level 1/3 c=1: 2 done[?25h[?25l[H  level 1/3 c=1: 3 done[?25h[?25l[H  level 1/3 c=1: 4 done[?25h[?25l[H  level 1/3 c=1: 5 done[?25h[?25l[H  level 1/3 c=1: 6 done[?25h[?25l[H  level 1/3 c=1: 7 done[?25h[?25l[H  level 1/3 c=1: 8 done[?25h[?25l[H  level 1/3 c=1: 9 done[?25h[?25l[H  level 1/3 c=1: 10 done[?25h[?25l[H  level 1/3 c=1: 11 done[?25h[?25l[H[K[?25h
+brench llm  http://127.0.0.1:18407/v1  model fake
+[?25lprompt set medium, max_tokens 256, 30s per level, status cancelled[7;1H[?25h conc   reqs   fail   TTFT p50  TTFT p99   ITL p50  ITL p99    E2E p50   tok/s all  tok/s 1x
+    1     11      0     99.3ms     297ms     0.0ms   79.7ms      404ms       62.3     109.2
+
+  TTFT: request sent to the first content token (what a user waits before text appears).
+  ITL: gap between consecutive streamed tokens (how smooth the text flows).
+  tok/s all: output tokens of all streams per second of the level; tok/s 1x: median speed of one stream after its first token.
+
+At concurrency 1: TTFT p50 99.3ms, 109.2 tokens/s per stream.
+[?9001l[?1004l

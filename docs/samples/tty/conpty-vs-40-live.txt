@@ -1,0 +1,12 @@
+brench vs
+  A A http://127.0.0.1:18406/
+  B B http://127.0.0.1:18406/sleep?ms=2
+  fixed rate 200 req/s · 6 rounds x 2s
+  per side, interleaved A,B,B,A · about
+  24s · Ctrl-C to stop
+  round 1/6 A  200.0 req/s
+    p50 7.623 ms  p99 52.895 ms
+    0 errors
+  round 1/6 B  200.0 req/s
+    p50 10.359 ms  p99 33.759 ms
+    0 errors

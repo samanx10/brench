@@ -284,20 +284,17 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 func corsMiddleware(allowOrigins string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		allowed := "*"
 		if allowOrigins != "*" && allowOrigins != "" {
-			allowedOrigins := strings.Split(allowOrigins, ",")
-			allowed = ""
-			for _, ao := range allowedOrigins {
+			allowed := ""
+			for _, ao := range strings.Split(allowOrigins, ",") {
 				ao = strings.TrimSpace(ao)
 				if ao == origin || ao == "*" {
 					allowed = origin
 					break
 				}
 			}
-			if allowed == "" {
-				// not allowed
-			} else {
+			// An origin that is not listed gets no CORS header at all.
+			if allowed != "" {
 				w.Header().Set("Access-Control-Allow-Origin", allowed)
 				w.Header().Set("Vary", "Origin")
 			}

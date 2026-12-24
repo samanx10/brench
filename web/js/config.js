@@ -107,6 +107,9 @@ function summarize() {
   $('sumScenario').textContent = sc ? `${scenarioMode()} · ${n} step${n === 1 ? '' : 's'}` : 'off';
   const gates = ['aP95', 'aP99', 'aP999', 'aAvg', 'aErr', 'aRps'].filter((id) => $(id).value.trim() !== '').length;
   $('sumAssert').textContent = gates ? `${gates} set` : 'none';
+  const dials = dialsVal($('maxDialsPerSec'));
+  clearDialsIfValid($('maxDialsPerSec'));
+  $('sumAdvanced').textContent = dials === 0 ? 'defaults' : dials === -1 ? 'no connection pacing' : Number.isInteger(dials) && dials > 0 ? `${fmtInt(dials)} new conns/s` : 'check';
   syncBar();
   refreshEmpty();
 }
@@ -132,6 +135,9 @@ export function cliCommand(cfg = collectConfig()) {
     p.push('-c', cfg.workers);
     if (cfg.requestsPerSecond > 0) p.push('--executor', 'closed', '--rate', cfg.requestsPerSecond);
   }
+  // The flag has no "default" value: 0 there means no limit (the API's -1).
+  if (cfg.maxDialsPerSec === -1) p.push('--max-dials-per-sec', 0);
+  else if (cfg.maxDialsPerSec > 0) p.push('--max-dials-per-sec', cfg.maxDialsPerSec);
   p.push('-d', `${cfg.durationSeconds}s`);
   if (cfg.warmupSeconds) p.push('--warmup', `${cfg.warmupSeconds}s`);
   if (cfg.rampUpSeconds) p.push('--ramp', `${cfg.rampUpSeconds}s`);
@@ -281,6 +287,8 @@ export function collectConfig() {
     cfg.workers = numVal('workers', 10);
     cfg.requestsPerSecond = numVal('throttle', 0);
   }
+  const dials = dialsVal($('maxDialsPerSec'));
+  if (Number.isInteger(dials) && dials !== 0) cfg.maxDialsPerSec = dials;
   const a = {};
   const map = { aP95: 'maxP95Ms', aP99: 'maxP99Ms', aP999: 'maxP999Ms', aAvg: 'maxAvgMs', aErr: 'maxErrorRate', aRps: 'minRps' };
   for (const [id, key] of Object.entries(map)) { const v = fltVal(id); if (v !== undefined) a[key] = v; }
@@ -316,6 +324,8 @@ export function applyConfig(cfg) {
   $('warmup').value = cfg.warmupSeconds || 0;
   $('rampUp').value = cfg.rampUpSeconds || 0;
   if (cfg.timeoutSeconds) $('timeout').value = cfg.timeoutSeconds;
+  $('maxDialsPerSec').value = cfg.maxDialsPerSec ? cfg.maxDialsPerSec : '';
+  if (cfg.maxDialsPerSec) $('advancedSect').open = true;
   const a = cfg.assertions || {};
   $('aP95').value = a.maxP95Ms ?? ''; $('aP99').value = a.maxP99Ms ?? ''; $('aP999').value = a.maxP999Ms ?? '';
   $('aAvg').value = a.maxAvgMs ?? ''; $('aErr').value = a.maxErrorRate ?? ''; $('aRps').value = a.minRps ?? '';
@@ -338,7 +348,30 @@ export function validate(cfg) {
   for (const u of urls) if (!/^https?:\/\//i.test(u)) return `URLs must start with http:// or https:// (got "${u.slice(0, 60)}").`;
   $('url').removeAttribute('aria-invalid');
   if (cfg.executor === 'constant-rate' && !(cfg.requestsPerSecond > 0)) return 'Fixed rate needs a rate above 0.';
+  const dialsMsg = dialsError($('maxDialsPerSec'));
+  if (dialsMsg) { $('advancedSect').open = true; $('maxDialsPerSec').focus(); return dialsMsg; }
   return '';
+}
+
+// ---------- connection pacing (maxDialsPerSec) ----------
+// Same rule as the API (loadtest.ValidateConfig): 0 = default pacing,
+// -1 = no limit, > 0 = new connections per second. Empty means 0.
+export function dialsVal(input) {
+  const s = input.value.trim();
+  return s === '' ? 0 : Number(s);
+}
+// clearDialsIfValid drops the error mark as soon as the value is fixed; a
+// bad value is only marked on submit, not while it is being typed.
+export function clearDialsIfValid(input) {
+  const v = dialsVal(input);
+  if (!(input.validity && input.validity.badInput) && Number.isInteger(v) && v >= -1) input.removeAttribute('aria-invalid');
+}
+export function dialsError(input) {
+  const v = dialsVal(input);
+  const ok = !(input.validity && input.validity.badInput) && Number.isInteger(v) && v >= -1;
+  if (ok) { input.removeAttribute('aria-invalid'); return ''; }
+  input.setAttribute('aria-invalid', 'true');
+  return 'New connections per second must be a whole number: 0 for the default pacing, -1 for no limit, or a positive limit.';
 }
 
 export function setRunning(running) {

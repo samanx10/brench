@@ -77,6 +77,7 @@
 .cmp-side legend { padding: 0 var(--s-1); }
 .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
 .cmp-form .seg { max-width: 520px; }
+.cmp-form .cmp-adv .field { max-width: 520px; }
 
 /* ---------- LLM ---------- */
 .llm-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); }

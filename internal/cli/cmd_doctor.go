@@ -409,7 +409,7 @@ func timeWaitSeconds(goos string) int {
 // for a Go listener; 300 simultaneous dials give 100 "connection refused").
 func checkAcceptQueue() DoctorCheck {
 	return DoctorCheck{Name: "accept-queue", Status: docInfo,
-		Finding: fmt.Sprintf("a server on Windows queues about 200 connections it has not accepted yet and refuses the rest (Linux and macOS drop and retry instead); brench opens at most %d new connections at once, then %d per second", loadtest.DefaultDialBurst, loadtest.DefaultDialRate),
+		Finding: fmt.Sprintf("a server on Windows queues about 200 connections it has not accepted yet and refuses the rest (Linux and macOS drop and retry instead); on Windows brench opens at most %d new connections at once, then %d per second, unless --max-dials-per-sec says otherwise", loadtest.DefaultDialBurst, loadtest.DefaultDialRate),
 		Advice:  "\"connection refused\" from a local target at the start of a run or right after a stall is this queue overflowing: add --warmup, lower --max-dials-per-sec, or run the target on another machine"}
 }
 

@@ -14,4 +14,4 @@ formatters:
     - gofmt
 
 run:
-  timeout: 3m
+  timeout: 10m

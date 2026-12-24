@@ -50,7 +50,7 @@ The run's configuration. The same object is a brench JSON/YAML config file, the 
 | `executor` | rate > 0 ? `constant-rate` : `closed` | load model |
 | `maxInFlight` | `workers` when given, else 1000 | constant-rate concurrency cap; arrivals beyond it are dropped iterations |
 | `warmupSeconds` | 0 | load applied first and excluded from every number |
-| `maxDialsPerSec` | 0 | new connections per second: 0 = the default pacing (a burst of 50, then 500/s), -1 = no limit, N = N/s. The wait counts in latency. A distributed run splits it (the default too) across agents like the rate. CLI: `--max-dials-per-sec`, where 0 means no limit |
+| `maxDialsPerSec` | 0 | new connections per second: 0 = the platform default (on Windows a burst of 50, then 500/s; elsewhere no limit), -1 = no limit, N = N/s. The wait counts in latency. A distributed run splits a set value across agents like the rate; unset, each agent uses its own platform default. CLI: `--max-dials-per-sec`, where 0 means no limit |
 | `assertions` | — | SLO checks, below |
 | `scenario` | — | several steps, below |
 
@@ -91,7 +91,7 @@ A request that got a response is never in `errors`, whatever its status code: 4x
 
 **LatencyStats** `{count?, min, avg, stdDev?, p50, p90, p95, p99, p999?, max}` — from an HDR histogram over every request (3 significant digits). `max` is exact. `count`, `stdDev` and `p999` are omitted when 0.
 
-**IntervalStat** `{t, requests, rps, ok, failed, p50Ms, p95Ms, p99Ms, maxMs, inFlight, dropped}` — `t` is the window end in seconds since the measured window began. In a distributed run counts add up across agents and each percentile is the worst agent's.
+**IntervalStat** `{t, requests, rps, ok, failed, p50Ms, p95Ms, p99Ms, maxMs, inFlight, dropped}` — `t` is the window end in seconds since the measured window began. In a distributed run counts add up across agents and the percentiles come from the agents' window histograms of that second merged (exact); only when an agent sent no window histograms is a second's percentile the worst agent's.
 
 **HistogramBucket** `{leMs, count}` — upper bound inclusive.
 
@@ -139,7 +139,7 @@ Written by `brench vs --json` and the MCP tool `compare_targets`, served at `GET
 
 **Verdict and winner rules**, in order:
 
-1. No finished rounds: no winner, "No finished rounds yet."
+1. No round finished on both sides: no winner, "No finished rounds yet.", or, when one side finished a round before an interruption, "No round finished on both sides yet: fast (A) finished 1, slow (B) none, so nothing is compared." A side with no requests keeps its numeric fields in the JSON (its `errorRate` is 100, as for any round with no requests), but the terminal, Markdown and web reports show its metrics as n/a, and a round only one side finished is marked "partial".
 2. Either side's merged error rate is above 5 %, or `errorRate` differs significantly: no winner, e.g. "No winner: slow failed 100% of requests (fast 0%); latency of failed requests is not comparable."
 3. Fewer than 3 rounds per side: no winner, "Not enough rounds to compare: …".
 4. The headline metric is `p99`; if it is not significant, `throughput`, then `p50`. If none is significant: no winner, "No significant difference between A and B at p99 (…)", plus a note when the round count cannot reach `p < alpha` (with 3 rounds the smallest possible p is 0.1).

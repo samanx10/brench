@@ -15,6 +15,7 @@ import (
 	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 // vsOptions are the flags only `brench vs` has; every other flag is a run flag
@@ -196,15 +197,46 @@ func (a *App) vs(args []string) int {
 
 	dash := a.startVsLive(opts, toStdout == 1, runner) // nil unless the live view is on (live_vs.go)
 	if dash == nil && !opts.quiet {
-		fmt.Fprintf(a.stderr, "brench vs: %s (%s) vs %s (%s)\n  %s · about %s · Ctrl-C to stop\n",
-			cfg.LabelA, cfg.TargetA, cfg.LabelB, cfg.TargetB, compare.Method(cfg), humanSeconds(compare.TotalSeconds(cfg)))
+		// In a narrow terminal the lines are wrapped by hand: a line the
+		// terminal wraps itself is harder to read and breaks the layout.
+		width := a.lineWidth(a.stderr)
+		head := fmt.Sprintf("brench vs: %s (%s) vs %s (%s)", cfg.LabelA, cfg.TargetA, cfg.LabelB, cfg.TargetB)
+		sub := []string{compare.Method(cfg), "about " + humanSeconds(compare.TotalSeconds(cfg)), "Ctrl-C to stop"}
+		if width > 0 && width < 100 {
+			fmt.Fprintf(a.stderr, "brench vs\n")
+			for _, side := range []string{"A " + cfg.LabelA + " " + cfg.TargetA, "B " + cfg.LabelB + " " + cfg.TargetB} {
+				fmt.Fprintf(a.stderr, "  %s\n", tui.TruncatePlain(side, max(width-2, 20)))
+			}
+			for _, l := range wrapText(strings.Join(sub, " · "), max(width-2, 20)) {
+				fmt.Fprintf(a.stderr, "  %s\n", l)
+			}
+		} else {
+			fmt.Fprintf(a.stderr, "%s\n  %s\n", head, strings.Join(sub, " · "))
+		}
 		runner.OnRunEnd(func(side string, round int, fr models.FinalResult) {
 			label := cfg.LabelA
 			if side == "b" {
 				label = cfg.LabelB
 			}
-			fmt.Fprintf(a.stderr, "  round %d/%d  %-12s %10.1f req/s  p50 %8.3f ms  p99 %8.3f ms  %d errors\n",
+			line := fmt.Sprintf("  round %d/%d  %-12s %10.1f req/s  p50 %8.3f ms  p99 %8.3f ms  %d errors",
 				round, cfg.Rounds, label, fr.Throughput, fr.Latency.P50, fr.Latency.P99, fr.Metrics.FailedRequests)
+			if width > 0 && tui.VisibleWidth(line) > width {
+				parts := []string{fmt.Sprintf("round %d/%d %s", round, cfg.Rounds, label), fmt.Sprintf("%.1f req/s", fr.Throughput),
+					fmt.Sprintf("p50 %.3f ms", fr.Latency.P50), fmt.Sprintf("p99 %.3f ms", fr.Latency.P99), fmt.Sprintf("%d errors", fr.Metrics.FailedRequests)}
+				ls := joinWrapped(parts, "  ", max(width-4, 20))
+				line = ""
+				for i, l := range ls {
+					indent := "  "
+					if i > 0 {
+						indent = "    "
+					}
+					line += indent + tui.TruncatePlain(l, max(width-len(indent), 16))
+					if i < len(ls)-1 {
+						line += "\n"
+					}
+				}
+			}
+			fmt.Fprintln(a.stderr, line)
 		})
 	}
 	runner.Start(context.Background())

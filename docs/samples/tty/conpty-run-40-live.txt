@@ -1,0 +1,5 @@
+brench: GET http://127.0.0.1:18406/
+  fixed rate 500 req/s (open model)
+  max 1,000 in flight · measuring 30 s
+  Ctrl-C to stop
+  ██░░░░░░░░░░░░░░░░░░ 4/30s

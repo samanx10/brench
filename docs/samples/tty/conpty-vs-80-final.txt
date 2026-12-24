@@ -1,0 +1,35 @@
+
+  brench vs  A vs B
+  fixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A
+    A  A             http://127.0.0.1:18406/
+    B  B             http://127.0.0.1:18406/sleep?ms=2
+
+  Result   cancelled (interrupted: finished rounds only)
+  Verdict  Not enough rounds to compare: 1 per side, at least 3 are needed (6
+           is the default).
+
+  metric               A           B     B/A          95% CI         p  better
+  p50            8.02 ms     11.0 ms   1.37x     1.37x–1.37x     1.000  -
+  p95            38.6 ms     62.4 ms   1.62x     1.62x–1.62x     1.000  -
+  p99            51.6 ms      122 ms    2.4x       2.4x–2.4x     1.000  -
+  p99.9          62.4 ms      153 ms    2.5x       2.5x–2.5x     1.000  -
+  throughput     200.0/s     200.0/s   1.00x     1.00x–1.00x     1.000  -
+  errorRate        0.00%       0.00%   1.00x     1.00x–1.00x     1.000  -
+  B/A is the median of per-round values; better needs p < alpha and a change
+  above 5%. Values are all rounds merged.
+
+  Side by side                                   longer bar = larger value
+    p50        A ██████████████████████░░░░░░░░ 8.02 ms
+               B ██████████████████████████████ 11.0 ms
+    p99        A █████████████░░░░░░░░░░░░░░░░░ 51.6 ms
+               B ██████████████████████████████ 122 ms
+    throughput A ██████████████████████████████ 200.0/s
+               B ██████████████████████████████ 200.0/s
+
+  Rounds   order      p99 A      p99 B     req/s A     req/s B
+      1    A,B      51.6 ms     122 ms     200.0/s     200.0/s
+
+  Requests  A 400 · B 400
+  brench v0.0.0-20261224102654-4fbb2bbd1a5c+dirty · go1.27.5 · windows/amd64 ·
+  8 CPUs · both sides measured from this machine
+  vs vs-1798108745940092300

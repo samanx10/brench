@@ -38,6 +38,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html" aria-current="page">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html" aria-current="page">CI gate</a></li>
@@ -121,8 +123,8 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &amp;        # your service on 127.0.0.1:8080
@@ -130,7 +132,7 @@ jobs:
         run: |
           brench run -f bench.yaml --allow-private \
             --junit brench.xml --json brench.json --md - &gt;&gt; "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: brench, path: "brench.*" }</code></pre>
 <ul><li>The step fails with exit code 1 when an assertion fails, 2 on a config mistake and 3 when the run itself failed.</li><li><code>--md -</code> writes a Markdown summary (headline table, coordinated-omission note, assertions, folded details) to stdout for the job summary or a PR comment. The full terminal report still appears in the log, on stderr.</li><li><code>--junit</code> gives test-report tools one test case per run.</li><li><code>--json</code> keeps the full schema v2 report for later.</li></ul>
@@ -206,9 +208,9 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { path: pr }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: "${{ github.event.pull_request.base.sha }}", path: base }
       - run: |
           (cd base &amp;&amp; ./start-my-service.sh --port 8080) &amp;
@@ -260,15 +262,15 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &amp;        # your service on 127.0.0.1:8080
 
       - name: restore baseline
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: base.json
           key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.event.pull_request.base.sha }}
@@ -278,7 +280,7 @@ jobs:
         if: github.event_name == 'push'
         run: ALLOW_PRIVATE=true brench gate -f bench.yaml --runs 5 --save-baseline base.json
       - if: github.event_name == 'push'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: base.json
           key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.sha }}

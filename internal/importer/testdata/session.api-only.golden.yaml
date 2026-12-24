@@ -1,0 +1,38 @@
+scenario:
+  mode: sequence
+  steps:
+    - name: GET /v1/session
+      method: GET
+      url: https://api.example.com/v1/session
+      headers:
+        accept: application/json
+        authorization: Bearer ${env:TOKEN}
+        cookie: ${env:COOKIE}
+    - name: POST /v1/cart
+      method: POST
+      url: https://api.example.com/v1/cart
+      headers:
+        authorization: Bearer ${env:TOKEN}
+        content-type: application/json
+        origin: https://shop.example.com
+      body: '{"sku":"A-1","qty":2}'
+    - name: GET /v1/cart
+      method: GET
+      url: https://api.example.com/v1/cart?token=${env:TOKEN_2}&view=full
+      headers:
+        accept: application/json
+    - name: POST /v1/login
+      method: POST
+      url: https://api.example.com/v1/login
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: username=demo&password=${env:PASSWORD}
+    - name: GET /v1/items
+      method: GET
+      url: https://api.example.com/v1/items?page=1
+      headers:
+        accept: application/json
+        x-api-key: ${env:X_API_KEY}
+# env: COOKIE, PASSWORD, TOKEN, TOKEN_2, X_API_KEY
+# skipped GET data:image/png;base64,iVBORw0KGgo=: not an http(s) URL
+# skipped OPTIONS https://api.example.com/v1/cart: CORS preflight (the browser sends it, a load generator does not need to)

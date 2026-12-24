@@ -1,0 +1,112 @@
+[?9001h[?1004h[?25l[2J[m[Hwarning: --agent-insecure: TCP agents
+]0;brench[?25h  are reached in plaintext; the token
+  and the run config travel in clear
+  text. Use it only on loopback or
+  inside an ssh tunnel.
+brench: GET
+  http://127.0.0.1:18406/sleep?ms=2
+  from 2 agents
+brench:  0s  0 req/s  0 requests  0 er… [9;40Hbrench: measure 2s  400 req/s  597 req… [9;40HStopping agents… (Ctrl-C again to quit now)
+[?25l  agent 1  127.0.0.1:18401               share 5 workers, 200 req/s  clock +0.0 ms  rtt 0.0 ms  782 requests  cancelled
+  agent 2  127.0.0.1:18402               share 5 workers, 200 req/s  clock +0.0 ms  rtt 0.0 ms  780 requests  cancelled[19;1H  [1mbrench[22m  GET http://127.0.0.1:18406/sleep?ms=2
+          [10X[2mfixed rate 400 req/s (open model) · max 1,000 in flight[22m
+[10X[2m[10C3.92 s measured[22m[25;1H  Result    [33mcancelled (Ctrl-C): numbers cover the part that ran[m
+  Requests  [1m1,562[22m in 3.92 s  [2m·[22m  [1m398.5[22m req/s
+  Success   100.00%  [2m·[22m  no failures
+  Verdict   [1mp99 is 44.9 ms and service time p99 is 39.7 ms: the target kept up,[22m
+[12X[1m[12Clittle queueing[?25h[22m
+
+  [36m[1mLatency[m                            [K[2mfro[22m
+[2m[31;40Hom each request's scheduled send time[22m    [32;37H
+    p50        7.28 ms   [2mhalf of request[22m
+[2m[31;40Hts were faster than this[22m[K
+    p90        14.1 ms   [2m9 in 10 were fa[22m
+[2m[31;40Haster[22m[K
+    p95        18.1 ms   [2m19 in 20 were f[22m
+[2m[31;40Hfaster[22m[K
+    p99     [1m   44.9 ms[22m   [2m99 in 100 were [22m
+[2m[31;40H faster: the slow end people notice[22m      [32;35H
+    p99.9      72.3 ms   [2m999 in 1,000 we[22m
+[2m[31;40Here faster[22m[K
+    max        73.9 ms   [2mthe single slow[22m
+[2m[31;40Hwest request[22m[K
+    mean       8.82 ms   [2m± 7.29 ms · ave[22m
+[2m[31;40Herages hide the slow tail[22m[K
+    service    39.7 ms   [2mp99 from actual[22m
+[2m[31;40Hl send; the gap above is queueing[22m        [32;33H
+
+  [36m[1mDistribution[m                          [32;67H
+  [2mrequests that took up to each time[22m    [32;37H
+      ≤ 2.39 ms  [36m█                      [32;63H[m
+[36m        [m0.7%  [2m11[36m[22m[K[m
+      ≤ 3.48 ms  [36m███████████████        [m
+[36m[31;40H 
+       [m12.6%  [2m197[36m[22m[K[m
+      ≤ 5.06 ms  [36m██████████████████     [m
+[36m[31;40H 
+       [m15.5%  [2m242[36m[22m[K[m
+      ≤ 7.38 ms  [36m███████████████████████[m
+[36m[31;40H████    [m22.0%  [2m344[36m[22m[K[m
+      ≤ 10.7 ms  [36m███████████████████████[m
+[36m[31;40H██████  [m23.2%  [2m362[36m[22m[K[m
+      ≤ 15.7 ms  [36m███████████████████████[m
+[36m[31;40H█
+       [m19.1%  [2m298[36m[22m[K[m
+      ≤ 22.8 ms  [36m████                   [32;60H[m
+[36m        [m3.9%  [2m61[36m[22m[K[m
+      ≤ 33.2 ms  [36m█                      [32;63H[m
+[36m        [m1.5%  [2m23[36m[22m[K[m
+      ≤ 48.4 ms  [36m█                      [32;63H[m
+[36m        [m0.8%  [2m12[36m[22m[K[m
+      ≤ 73.9 ms  [36m█                      [32;63H[m
+[36m        [m0.8%  [2m12[36m[22m[K[m
+
+  [36m[1mPer second[m                            [32;69H
+[2m[15Cone column per second[22m    [32;37H
+    req/s   [36m████  [m[2mmin 395.7 · max 400.0[22m [32;40H
+    p99     [36m▇█▅▃  [m[2mmin 21.8 ms · max 62.7[22m
+[2m[31;40H7 ms[22m[K
+
+  [36m[1mWhere the time went[m        [2mp50 / p99, [22m
+[2m[31;40H for requests that paid for the phase[22m    [32;37H
+    Connect     1.24 ms / 4.57 ms       
+[31;40H    ×16  [2mTCP connection setup[22m[K
+    TTFB        4.29 ms / 16.1 ms       
+[31;40H ×1,562  [2mserver work + network[22m[K
+    Transfer   0.065 ms / 0.815 ms      
+[31;40H ×1,562  [2mreading the response body[22m       [32;34H
+    [2m16 new connections; 99.0% of request[22m
+[2m[31;40Hts reused one[22m[K
+
+  [36m[1mResponses[m                             [32;70H
+[2m[13Cstatus codes and errors[22m    [32;37H
+    200            1,562  100.00%  [2msucce[22m
+[2m[31;40Hess[22m[K
+
+  [36m[1mCoordinated omission[m                  [32;59H
+[2m[10Cqueueing the server caused[22m    [32;37H[?25l
+    Service time p99 (send to response) 
+[31;40H = 39.7 ms. Measured from when each      [32;35H[?25h
+    request was due, people waited p99 =
+[31;40H= 44.9 ms.
+    [33m5.18 ms of that p99 was waiting in l[m
+[33m[31;40Hline behind slow requests.[m
+    [2m53.5% of requests started late · lon[22m
+[2m[31;40Hngest wait to start 68.2 ms[22m[K
+    [1mUsers waited 44.9 ms at p99 from the[22m
+[1m[31;40He intended send time, 1.1x the[22m[K
+    [1mservice-time p99 (send to response) [22m
+[1m[31;40H of 39.7 ms: requests queued before[22m      [32;35H
+    [1mthey could be sent while the target [22m
+[1m[31;40H was slow. A closed-loop tool sends[22m      [32;35H
+    [1mfewer requests while the target is s[22m
+[1m[31;40Hslow, so it samples the slow stretch[22m     [32;36H
+    [1mless often and would typically repor[22m
+[1m[31;40Hrt a lower p99 than either number.[22m       [32;34H
+
+  [2mbrench v0.0.0-20261224102654-4fbb2bbd1[22m
+[2m[31;40H1a5c+dirty · go1.27.5 · windows/amd64 · 8[22m
+[2m[31;40H8 CPUs, GOMAXPROCS 8 · run dist-179810875[22m
+[2m[31;40H58981753600[22m[K
+
+[?9001l[?1004l

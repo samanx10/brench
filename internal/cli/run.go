@@ -23,6 +23,7 @@ func (a *App) run(args []string) int {
 		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help run' for usage.\n", err)
 		return ExitUsage
 	}
+	opts.base = a.baseConfig
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)

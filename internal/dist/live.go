@@ -11,8 +11,8 @@ import (
 // the terminal dashboard. Counters are sums over agents. Latency, Service and
 // Histogram come from the agents' histograms added bucket by bucket, so they
 // are exact over every request recorded so far. Per-second Intervals add up
-// counts; their percentiles are the worst agent's value (an upper bound),
-// like the final report.
+// counts and merge the agents' window histograms of the same second, so
+// their percentiles are exact too, like the final report's.
 type Live struct {
 	// StartAt is the common start time in the controller's clock; zero until
 	// every agent has been handshaken and the start is scheduled.
@@ -67,6 +67,12 @@ type liveState struct {
 	prog      Progress
 	lat, svc  *loadtest.Histogram
 	intervals []models.IntervalStat
+	winLat    []loadtest.EncodedHistogram // aligned with intervals while complete
+	winOffset int
+	// winLatGap is set once a progress arrived without window histograms
+	// (an agent that does not send them): from then on winLat is short and
+	// those seconds use the worst agent's percentiles.
+	winLatGap bool
 }
 
 // apply folds one progress message into the agent's live state. A bad
@@ -74,7 +80,7 @@ type liveState struct {
 // final result).
 func (s *liveState) apply(p *Progress) {
 	s.prog = *p
-	s.prog.Latency, s.prog.Service, s.prog.Intervals = nil, nil, nil
+	s.prog.Latency, s.prog.Service, s.prog.Intervals, s.prog.WindowLatency = nil, nil, nil, nil
 	if p.Phase != "" && s.status != AgentFailed && s.status != AgentDone {
 		s.status = p.Phase
 	}
@@ -97,7 +103,17 @@ func (s *liveState) apply(p *Progress) {
 	}
 	add(&s.lat, p.Latency)
 	add(&s.svc, p.Service)
-	s.intervals = append(s.intervals, p.Intervals...)
+	if len(p.Intervals) > 0 {
+		if len(s.intervals) == 0 {
+			s.winOffset = p.WindowOffset
+		}
+		if !s.winLatGap && len(p.WindowLatency) == len(p.Intervals) && len(s.winLat) == len(s.intervals) {
+			s.winLat = append(s.winLat, p.WindowLatency...)
+		} else {
+			s.winLatGap = true
+		}
+		s.intervals = append(s.intervals, p.Intervals...)
+	}
 }
 
 // mergeLive sums the agents' live states into one Live.
@@ -107,14 +123,20 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 	// Windows: only those every still-running agent has published, so the
 	// newest second is never a partial sum.
 	nWin := -1
+	var wins []loadtest.AgentWindows
 	for _, s := range states {
-		if s.status == AgentFailed || len(s.intervals) == 0 && s.status != AgentDone && s.prog.Phase != "measure" {
+		if s.status == AgentFailed {
 			continue
 		}
-		if nWin < 0 || len(s.intervals) < nWin {
-			nWin = len(s.intervals)
+		wins = append(wins, loadtest.AgentWindows{Offset: s.winOffset, Intervals: s.intervals, Latency: s.winLat})
+		if len(s.intervals) == 0 && s.status != AgentDone && s.prog.Phase != "measure" {
+			continue
+		}
+		if n := s.winOffset + len(s.intervals); nWin < 0 || n < nWin {
+			nWin = n
 		}
 	}
+	l.Intervals = loadtest.MergeWindows(wins, max(nWin, 0))
 	for i, s := range states {
 		p := s.prog
 		l.Requests += p.Requests
@@ -136,26 +158,6 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 		}
 		if s.svc != nil {
 			svc.Merge(s.svc)
-		}
-		for j, iv := range s.intervals {
-			if j >= nWin {
-				break
-			}
-			if j >= len(l.Intervals) {
-				l.Intervals = append(l.Intervals, models.IntervalStat{T: iv.T})
-			}
-			o := &l.Intervals[j]
-			o.Requests += iv.Requests
-			o.RPS += iv.RPS
-			o.OK += iv.OK
-			o.Failed += iv.Failed
-			o.InFlight += iv.InFlight
-			o.Dropped += iv.Dropped
-			o.P50Ms = max(o.P50Ms, iv.P50Ms)
-			o.P95Ms = max(o.P95Ms, iv.P95Ms)
-			o.P99Ms = max(o.P99Ms, iv.P99Ms)
-			o.MaxMs = max(o.MaxMs, iv.MaxMs)
-			o.T = max(o.T, iv.T)
 		}
 		l.Agents = append(l.Agents, AgentLive{
 			Label: labels[i], Name: names[i], Status: s.status, Error: s.err,

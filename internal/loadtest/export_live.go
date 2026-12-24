@@ -43,7 +43,7 @@ const LiveHistogramBars = 80
 // has finished it is built from the final result.
 func (e *Engine) Live() LiveView {
 	e.mu.Lock()
-	final, cfg := e.final, e.config
+	final, cfg, started := e.final, e.config, e.startedAt != nil
 	e.mu.Unlock()
 	if final != nil {
 		v := LiveView{Snapshot: final.Metrics, Histogram: final.Histogram, Intervals: final.Intervals, TargetRPS: final.TargetRPS, Done: true}
@@ -54,7 +54,7 @@ func (e *Engine) Live() LiveView {
 		}
 		return v
 	}
-	if e.rec == nil {
+	if !started {
 		return LiveView{Snapshot: e.MetricsSnapshot()}
 	}
 

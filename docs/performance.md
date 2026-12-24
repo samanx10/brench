@@ -73,6 +73,32 @@ On Linux `clock.Now` is `time.Now` itself. `BenchmarkNow` (39.5 ns ± 7%) and `B
 
 Raw output for both machines: `.agents/handoff/s4-release-evidence/bench-*.txt`.
 
+## Connection pacing on Linux (Sprint 5)
+
+Question: do the connection pacing defaults (a burst of 50, then 500 new connections per second), chosen for Windows, help or hurt on Linux? Setup: a `golang:1.27.5` container on the Windows dev box (WSL2 kernel 6.18, 8 CPUs), brench and `scripts/target` as Linux binaries in the same container, a fresh target per run (cold, no pooled connections), each run 3 s, 7 interleaved pairs (paced = default, unpaced = `--max-dials-per-sec 0`) per scenario. Two batches: the container's default listen queue (`somaxconn` 4096) and `--sysctl net.core.somaxconn=128` (the macOS default size). Medians of 7; "first second" is the first per-second window of the report.
+
+| Scenario | Queue | Pacing | Failed | Connections opened | First second: requests | First second: p99 | Run p99 |
+|---|---|---|---|---|---|---|---|
+| closed `-c 1000` on `/` | 4096 | on | 0 | 47–121 | 11,438 | 352 ms | 301 ms |
+| | 4096 | off | 0 | 314–762 | 12,530 | 556 ms | 364 ms |
+| | 128 | on | 0 | 46–73 | 26,648 | 109 ms | 145 ms |
+| | 128 | off | 0 | 441–687 | 37,032 | 156 ms | 120 ms |
+| `--rate 1000` on `/` | 4096 | on | 0 | 14–303 | 1,000 | 39.8 ms | 25.5 ms |
+| | 4096 | off | 0 | 15–213 | 1,000 | 16.2 ms | 9.4 ms |
+| | 128 | on | 0 | 15–28 | 1,000 | 9.3 ms | 6.2 ms |
+| | 128 | off | 0 | 14–25 | 1,000 | 9.4 ms | 4.8 ms |
+| `--rate 1000` on `/stall?every=2&for=500` | 4096 | on | 0 | 238–317 | 1,000 | 152 ms | 523 ms |
+| | 4096 | off | 0 | 438–911 | 1,000 | 27.5 ms | 480 ms |
+| | 128 | on | 0 | 262–313 | 1,000 | 10.3 ms | 476 ms |
+| | 128 | off | 0 | 498–502 | 1,000 | 9.2 ms | 475 ms |
+
+- **No refusals on Linux, paced or not**: 0 failed requests in all 84 runs, even with a 128-entry queue, and no connect time near the 1 s SYN retry in the 128 batch (connect max 137 ms). Linux drops a SYN it cannot queue and the client retries; with these queue sizes it never came to that.
+- **Pacing changes what a closed run measures.** With 1000 workers and a fast local server, a freed connection is handed to a waiting request before the paced dial is due, so the run settles on 50–120 connections instead of 450–760: the server sees far less concurrency than `-c 1000` asks for. That is a different experiment, not a fix.
+- **Open runs**: pacing makes no difference to failures and, if anything, adds to the first second's tail.
+- Batches are not comparable with each other (the machine's other load differed between them, which shows in the closed-loop throughput); compare paced and unpaced inside one batch, where the runs were interleaved.
+
+Decision: the default pacing now applies only when brench runs on Windows (`loadtest.DefaultDialPacing`), where a listener's queue of about 200 refuses the rest (see the FAQ). Linux and macOS run unpaced unless `--max-dials-per-sec`/`maxDialsPerSec` asks for pacing. macOS was not measured; its default queue is the 128 of the second batch. Summaries and the script: `.agents/handoff/s5-polish-evidence/`.
+
 ## What it means
 
 - **Recording is not on the critical path.** Everything brench does per request (two HDR histograms, phase timings, status counters, the per-second window) costs about 0.05 to 0.15 µs and allocates nothing. At 33,587 req/s over 8 workers, one loopback request takes about 240 µs per worker, so bookkeeping is under 0.1% of each request. Against a real network target the share is smaller still.

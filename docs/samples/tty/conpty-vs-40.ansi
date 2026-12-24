@@ -1,0 +1,66 @@
+[?9001h[?1004h[?25l[2J[m[Hbrench vs
+]0;brench[?25h  A A http://127.0.0.1:18406/
+  B B http://127.0.0.1:18406/sleep?ms=2
+  fixed rate 200 req/s · 6 rounds x 2s
+  per side, interleaved A,B,B,A · about
+  24s · Ctrl-C to stop
+  round 1/6 A  200.0 req/s
+    p50 7.623 ms  p99 52.895 ms
+    0 errors
+  round 1/6 B  200.0 req/s
+    p50 10.359 ms  p99 33.759 ms
+    0 errors
+Stopping… the running round is discarded (Ctrl-C again to quit now)
+
+  [1mbrench vs[22m  A vs B
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A
+[22m    A  A             http://127.0.0.1:18406/
+    B  B             http://127.0.0.1:18406/sleep?ms=2
+
+  Result   cancelled (interrupted: finished rounds only)
+  Verdict  [1mNot enough rounds to compare: 1 per side, at least 3 are needed (6
+[?25l[22m[11X[1m[11Cis the default).[30;1H[?25h[?25l[22m  metric               A           B     B/A          95% CI         p  better
+  p50            7.62 ms     10.4 ms   1
+[31;40H1.36x     1.36x–1.36x     1.000  -       [32;34H[?25h[?25l
+  p95            36.2 ms     28.7 ms   0
+[31;40H0.79x     0.79x–0.79x     1.000  -       [32;34H[?25h[?25l
+  p99            52.9 ms     33.8 ms   0
+[31;40H0.64x     0.64x–0.64x     1.000  -       [32;34H[?25h[?25l
+  p99.9          58.9 ms     46.0 ms   0
+[31;40H0.78x     0.78x–0.78x     1.000  -       [32;34H[?25h[?25l
+  throughput     200.0/s     200.0/s   1
+[31;40H1.00x     1.00x–1.00x     1.000  -       [32;34H[?25h[?25l
+  errorRate        0.00%       0.00%   1
+[31;40H1.00x     1.00x–1.00x     1.000  -       [32;34H[?25h
+[2m  B/A is the median of per-round values;[22m
+[2m[31;40H; better needs p < alpha and a change[22m    [32;37H
+[2m  above 5%. Values are all rounds merged[22m
+[2m[31;40Hd.[22m[K
+[?25l
+  Side by side                          [32;67H
+         longer bar = larger value      [32;35H[?25h
+    p50        A [36m██████████████████████░[m
+[36m[31;40H░░░░░░░░ [m7.62 ms[K
+               B [36m███████████████████████[m
+[36m[31;40H████████ [m10.4 ms[K
+    p99        A [36m███████████████████████[m
+[36m[31;40H████████ [m52.9 ms[K
+               B [36m███████████████████░░░░[m
+[36m[31;40H░░░░░░░░ [m33.8 ms[K
+    throughput A [36m███████████████████████[m
+[36m[31;40H████████ [m200.0/s[K
+               B [36m███████████████████████[m
+[36m[31;40H████████ [m200.0/s[K
+
+  Rounds   order      p99 A      p99 B  
+[31;40H    req/s A     req/s B
+      1    A,B      52.9 ms    33.8 ms  
+[31;40H    200.0/s     200.0/s
+
+  Requests  A 400 · B 400
+  [2mbrench v0.0.0-20261224102654-4fbb2bbd1[22m
+[2m[31;40H1a5c+dirty · go1.27.5 · windows/amd64 ·[22m  [32;39H
+  [2m8 CPUs · both sides measured from this[22m
+[2m[31;40Hs machine[22m[K
+  vs vs-1798108738995027800
+[?9001l[?1004l

@@ -38,6 +38,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html" aria-current="page">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="concepts.html">Concepts</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html" aria-current="page">Config files</a></li>
+<li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
@@ -154,7 +156,7 @@ brench run -f bench.yaml -d 10s     # a flag overrides the file</code></pre>
 <tr><td><code>requestsPerSecond</code></td><td>0</td><td>Target rate. Above 0 selects constant-rate unless <code>executor</code> says otherwise.</td></tr>
 <tr><td><code>executor</code></td><td>auto</td><td><code>closed</code> or <code>constant-rate</code>. Auto: constant-rate when <code>requestsPerSecond</code> is above 0.</td></tr>
 <tr><td><code>maxInFlight</code></td><td><code>workers</code>, else 1000</td><td>Constant rate: most requests open at once. Overflow is counted as dropped.</td></tr>
-<tr><td><code>maxDialsPerSec</code></td><td>0 (a burst of 50, then 500/s)</td><td>New connections per second; <code>-1</code> = no limit. Same as <code>--max-dials-per-sec</code> (where <code>0</code> means no limit).</td></tr>
+<tr><td><code>maxDialsPerSec</code></td><td>0 (Windows: a burst of 50, then 500/s; elsewhere no limit)</td><td>New connections per second; <code>-1</code> = no limit. Same as <code>--max-dials-per-sec</code> (where <code>0</code> means no limit).</td></tr>
 <tr><td><code>durationSeconds</code></td><td>10</td><td>Measured window, 1 to <code>MAX_DURATION_SECONDS</code> (3600).</td></tr>
 <tr><td><code>warmupSeconds</code></td><td>0</td><td>Runs first and is excluded from every number.</td></tr>
 <tr><td><code>rampUpSeconds</code></td><td>0</td><td>Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most <code>durationSeconds</code>.</td></tr>
@@ -285,11 +287,15 @@ scenario:
 }</code></pre>
 <p>The JSON form is also the body of <code>POST /api/tests</code> in the <a href="web-ui.html#http-api">web API</a>, and the <code>config</code> object stored in every report.</p>
 <h2 id="secrets-in-configs">Secrets in configs</h2>
-<p>Written reports never hold secret-looking header values or request bodies; they are replaced with <code>[redacted]</code>. That also means a config copied out of a report cannot be replayed exactly. Keep tokens out of the file and pass them as flags:</p>
+<p>Written reports never hold secret-looking header values or request bodies; they are replaced with <code>[redacted]</code>. That also means a config copied out of a report cannot be replayed exactly. Keep tokens out of the file: pass them as flags, or put an <code>${env:NAME}</code> placeholder in the file.</p>
 <pre><code class="language-bash">brench run -f examples/auth.yaml -H "Authorization: Bearer $TOKEN"</code></pre>
+<pre><code class="language-yaml">url: https://staging.example.com/me?api_key=${env:API_KEY}
+headers:
+  Authorization: Bearer ${env:TOKEN}</code></pre>
+<p>When brench loads a file it replaces <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code>, at the top level and in every scenario step, with the environment variable <code>NAME</code>. An unset or empty variable is an error (exit code 2) before any request is sent. Write <code>$${env:NAME}</code> for the literal text <code>${env:NAME}</code>. Shell-style <code>$NAME</code> and <code>${NAME}</code> are left alone. Only the CLI fills placeholders in; configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are. <a href="import.html"><code>brench curl --print-config</code> and <code>brench import</code></a> write these placeholders for you.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/config.md">docs/guide/config.md</a></p>
 </article>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="cli.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CLI reference</span></a><a class="pager-next" href="web-ui.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Web UI and API</span></a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="cli.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CLI reference</span></a><a class="pager-next" href="import.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Import curl, HAR, OpenAPI</span></a></nav>
 </main>
 </div>
 <footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../docs/case-studies/index.html">Case studies</a> · <a href="../gallery/index.html">Gallery</a></div></footer>

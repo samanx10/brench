@@ -1,0 +1,9 @@
+warning: --agent-insecure: TCP agents
+  are reached in plaintext; the token
+  and the run config travel in clear
+  text. Use it only on loopback or
+  inside an ssh tunnel.
+brench: GET
+  http://127.0.0.1:18406/sleep?ms=2
+  from 2 agents
+brench: measure 2s  400 req/s  597 req…

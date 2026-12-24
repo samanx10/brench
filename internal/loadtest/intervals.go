@@ -60,6 +60,10 @@ func (e *Engine) publishWindows(bound int64) {
 	accs := e.rec.takeWindows(bound)
 	measured := e.measured()
 	stats := make([]models.IntervalStat, 0, bound-e.nextWindow)
+	var hists []EncodedHistogram
+	if e.keepWinHist {
+		hists = make([]EncodedHistogram, 0, bound-e.nextWindow)
+	}
 	for w := e.nextWindow; w < bound; w++ {
 		length := min(time.Second, measured-time.Duration(w)*time.Second)
 		st := models.IntervalStat{T: roundTo((time.Duration(w)*time.Second + length).Seconds(), 3), InFlight: e.inflightAt[w]}
@@ -73,11 +77,19 @@ func (e *Engine) publishWindows(bound int64) {
 			st.P50Ms, st.P95Ms, st.P99Ms = durMs(q[0]), durMs(q[1]), durMs(q[2])
 			st.MaxMs = durMs(acc.latency.Max())
 		}
+		if e.keepWinHist {
+			var enc EncodedHistogram
+			if acc := accs[w]; acc != nil {
+				enc = acc.latency.Encode()
+			}
+			hists = append(hists, enc)
+		}
 		stats = append(stats, st)
 	}
 	e.nextWindow = bound
 	e.mu.Lock()
 	e.intervals = append(e.intervals, stats...)
+	e.winHists = append(e.winHists, hists...)
 	e.mu.Unlock()
 }
 

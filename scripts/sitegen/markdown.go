@@ -704,7 +704,7 @@ func emphasis(ps []*piece) {
 				if op.delim != cl.delim || !op.canOpen || op.n == 0 {
 					continue
 				}
-				if (op.canClose || cl.canOpen) && (op.orig+cl.orig)%3 == 0 && !(op.orig%3 == 0 && cl.orig%3 == 0) {
+				if (op.canClose || cl.canOpen) && (op.orig+cl.orig)%3 == 0 && (op.orig%3 != 0 || cl.orig%3 != 0) {
 					continue
 				}
 				oi = k

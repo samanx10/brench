@@ -1,3 +1,49 @@
+# Sprint board — Sprint 5: CI after the first push, polish, import
+
+Status 2026-12-24: **integrated on local branch `sprint5`** (Windows, Go 1.27.5; Linux parts in a `golang:1.27.5` container). Not pushed, not tagged. Merged in this order: `s5/ci`, `s5/polish`, `s5/import`. Handoffs: `.agents/handoff/s5-*.md`.
+
+| Workstream | State | What landed |
+|---|---|---|
+| ci | done | golangci-lint findings fixed, two load-sensitive engine tests on invariants, every action on its Node 24 major, `-short` test matrix (Linux `-race`) blocking + non-blocking full `timing` job, Pages workflow skips deploy while Pages is off, `docs/maintainers.md` |
+| polish | done | exact per-second percentiles for distributed runs (protocol v2, optional fields), ttycheck vs/llm markers and narrow-terminal fixes, web UI `maxDialsPerSec`, default dial pacing Windows-only after a Linux re-measurement, gallery from a clean build, 375 px case-study tables |
+| import | done | `brench curl` (pasted bash/cmd "Copy as cURL"), `brench import har` and `brench import openapi` (3.0/3.1), `${env:NAME}` placeholders in config files, secrets as placeholders, docs/guide/import.md |
+
+Integration (sprint5 commits after the merges):
+- Merges: only CHANGELOG.md conflicted (polish vs import Unreleased entries; both kept). `site/docs/` regenerated with `go run ./scripts/sitegen` after the merges (33 pages, no diff against the merged tree).
+- Cross-branch: import's code had two golangci-lint v2.16.0 findings (misspell on a typo test input, S1016 struct conversion), fixed. `${env:NAME}` is filled by `runOptions.testConfig` → `LoadConfigFileEnv`, the single path used by run, `run --agents`, vs, both gate modes and curl (curl builds its base config in place of a file); no other CLI path reads a config file. Pacing: importer and curl never set `maxDialsPerSec`, so generated configs get the platform default (Windows-only pacing), and `--max-dials-per-sec` still overrides.
+- `vs` interrupted during round 1: the round row is marked "partial: A only", the verdict says "No round finished on both sides yet: fast (A) finished 1, slow (B) none, so nothing is compared.", and a side with no requests shows n/a (values, B/A, p) in the terminal, Markdown and web reports; JSON unchanged (`docs/report-schema.md` says so). Test `TestInterruptedFirstRoundShowsPartialAndNA`; seen in a real ConPTY run stopped at 3 s.
+- `TestEngineClosedThrottle` asserts the limiter's bounds (≤ 105 of 50/s × 2 s, ≥ 25, no failures, no window over 60) instead of 90–110.
+- Gallery percentile table at 375 px: the explanation moves under its numbers (was 193 px clipped inside the frame, now 0; no document overflow at 375/1440, light/dark, 0 console errors).
+- `-race` (container) found a real engine race: `MetricsSnapshot`/`Live`/`LiveHistograms` read `e.rec` while `Start` was creating it (vs live dashboard). Live readers now wait for `startedAt`, set under the lock after setup. Also a test-only race in `TestLLMCommand`'s handler.
+
+Evidence: see "Sprint 5 verification" below.
+
+## Sprint 5 verification
+
+2026-12-24, code at `9969e95` (the docs commit after it changes only Markdown outside `docs/`):
+- `gofmt -l` clean; `go vet ./...` clean for windows, linux and darwin; golangci-lint v2.16.0 (the CI pin): 0 issues for GOOS=windows/linux/darwin; actionlint clean; `govulncheck ./...`: no vulnerabilities; `go run ./scripts/sitegen -check`: 33 pages up to date, links ok.
+- Windows `go test ./... -count=1`: four full runs over the integration, the last two on the final code, every package ok each time (the container ran in parallel, so under load).
+- Linux `golang:1.27.5` container (host module cache read-only, no network): `gofmt`, `go vet`, `go test -short -race -count=1 ./...` and `go test -count=1 ./...` all 20 packages ok on the final code. Before the fixes, `-short -race` failed `TestLLMCommand` (test race) and, 3 of 3 times, `TestVsLiveDashboard` (engine race); after: 3/3 clean on `internal/cli`, `-count=2` clean on loadtest/dist/compare/server.
+- Cross-builds (CGO_ENABLED=0) linux/darwin/windows × amd64/arm64 OK.
+- ttycheck (ConPTY, 80 columns): run, vs and llm PASS (in place, widest live column 79, 0 wraps, report markers found, exit 130). The vs capture was stopped at 3 s, inside round 1 B, and shows the new partial row and n/a column.
+- Smoke with real binaries on 127.0.0.1:18441–18445 (all stopped by PID): `serve` `/health` (service brench, build info); `run` -c 10 3 s: 99,683 requests, 0 failed; `vs` / vs /sleep?ms=2 3 rounds: exit 0, B/A 2.3x (p 0.100, too few rounds by design); `brench curl` with a pasted bash "Copy as cURL" (Bearer header, `--compressed`): 59,968 requests, 0 failed, note about `--compressed`, the token absent from `--json`; `--print-config` writes `Bearer ${env:TOKEN}`; `import har` (3 entries, Authorization) → sequence config with `${env:TOKEN}`; run without TOKEN exit 2 naming `scenario.steps[1].headers.Authorization`; with TOKEN 99 requests (33 per step), 0 failed, secret absent; `import openapi` (3.0, apiKey scheme, one op without a path example) → 2 weighted steps + "skipped GET /items/{id}: pass --param id=VALUE", run 4,826 requests, 0 failed; interleaved gate same route exit 0, /sleep?ms=20 exit 1; distributed run with two TLS agents pinned by fingerprint, `--rate 400 -d 3s --share-dir`: 1,200 requests (600 per agent), 0 failed, per-second windows 400/400/400, no agent address or fingerprint in the JSON or share files.
+- Gallery at 375/1440 px, light and dark (chromium via playwright-core): percentile table clipped 193 px before, 0 after; no document overflow; 0 console errors.
+
+## Sprint 5 remaining
+
+- [ ] Owner actions (docs/maintainers.md): enable GitHub Pages (Source: GitHub Actions); create `samanx10/homebrew-tap` and `samanx10/scoop-bucket` and add `HOMEBREW_TAP_GITHUB_TOKEN` / `SCOOP_BUCKET_GITHUB_TOKEN`; after the first release make the GHCR package public; add the `main` ruleset with the listed required checks (not the timing jobs); then push and tag v0.2.0.
+- [ ] Confirm on GitHub after the push: ci.yml green on three OSes with the new action majors and no Node 20 warning; how the non-blocking `timing` jobs behave on shared runners; the pages 404 skip; release.yml with goreleaser-action v7 / docker v4 on the tag.
+- [ ] macOS: measure connection pacing (the 128 accept queue) and check the dashboards in a macOS terminal.
+- [ ] Quiet-machine benchmark rerun (bare-metal Linux) for docs/performance.md.
+- [ ] HAR import: automatic `extract` chaining (find a token in a response and reuse it in later steps); today users add `extract` by hand.
+- [ ] OpenAPI import: external `$ref`s, Swagger 2.0, schema-based example values, multipart bodies.
+- [ ] curl: `-F` multipart, URL globbing, `--variable`, `-K`.
+- [ ] `${env:NAME}` in `brench serve`/`brench mcp` configs (they take configs verbatim today; documented).
+- [ ] A "fell back to worst agent" marker per interval for mixed-version distributed runs (contract request, only if mixed versions matter).
+- [ ] Partial `vs` rounds beyond round 1: a side's extra finished round still counts in its merged values and the test (unpaired); consider comparing paired rounds only.
+
+---
+
 # Sprint board — Sprint 4: quality, distributed, site, release
 
 Status 2026-12-24: **integrated on local branch `sprint4`** (Windows, Go 1.27.5). Not pushed, not tagged. Merged in this order: `s4/quality`, `s4/dist`, `s4/site`, `s4/release`. Handoffs: `.agents/handoff/s4-*.md`.
@@ -21,14 +67,15 @@ Evidence: `go test ./... -count=3` with an 8-goroutine burner (PID started and s
 
 ## Sprint 4 remaining
 
-- [ ] Push, then the first GitHub run of ci.yml, pages.yml and release.yml; tag v0.2.0.
-- [ ] Homebrew tap and Scoop bucket repos and tokens; `brew install` of the generated cask on a Mac, `scoop install` from the manifest.
-- [ ] `-race` on the final sprint4 tree (ran on `s4/release` only; skipped here, C: had < 500 MB free). CI runs it once pushed.
-- [ ] Quiet-machine benchmark rerun (bare-metal Linux), and re-check the dial pacing defaults (burst 50, 500/s) on Linux/macOS where backlogs are larger.
-- [ ] Exact per-second percentiles for distributed runs (per-window histograms from agents); today the worst agent's value.
-- [ ] macOS terminal check of the dashboards; `scripts/ttycheck` report check should learn the vs/llm report markers.
-- [ ] Gallery JSON in `site/` still comes from a `-dirty` build; case-study table scrolls sideways at 375 px.
-- [ ] The web UI's run form has no field for `maxDialsPerSec` (API only).
+- [ ] Push, then the first GitHub run of ci.yml, pages.yml and release.yml; tag v0.2.0. (main d2457da was pushed and its first CI run failed; the fixes are in Sprint 5 `s5/ci`. Still needs a push of sprint5 and the owner actions below.)
+- [ ] Homebrew tap and Scoop bucket repos and tokens; `brew install` of the generated cask on a Mac, `scoop install` from the manifest. (Steps now in docs/maintainers.md.)
+- [x] `-race` on the final tree: Sprint 5 ran `go test -short -race ./...` in `golang:1.27.5` on the integrated sprint5 tree; it found two races (engine recorder read during Start, llm test handler), both fixed, then clean.
+- [~] Quiet-machine benchmark rerun (bare-metal Linux) still open. Dial pacing re-checked on Linux (s5-polish: 84 runs, 0 refusals, pacing cost concurrency) → default pacing is now Windows-only; macOS unmeasured.
+- [x] Exact per-second percentiles for distributed runs (s5-polish 4fbb2bb: per-window agent histograms, merged per second; old v2 agents fall back to the worst agent).
+- [~] `scripts/ttycheck` knows the vs/llm report markers (s5-polish 93d24ac, 12/12 PASS at 40/80/120). macOS terminal check still open.
+- [x] Gallery JSON from a clean release-ldflags build; case-study tables and (sprint5) the gallery percentile table fit at 375 px.
+- [x] Web UI field for `maxDialsPerSec` in the run and compare forms (s5-polish d705c7f).
+- [x] CI fixes from the first GitHub run and Node 24 action bumps (s5-ci: lint findings, two load-sensitive tests, `-short` blocking + non-blocking `timing` job, Pages 404 skip, golangci-lint v2.16.0).
 
 ---
 

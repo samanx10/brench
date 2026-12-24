@@ -2,6 +2,7 @@ package loadtest
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -121,8 +122,20 @@ func TestSequenceAtConstantRate(t *testing.T) {
 		}},
 	}
 	fr := runEngine(t, cfg)
-	if fr.Steps[0].Requests != 200 || fr.Steps[1].Requests != 200 || srv.bad.Load() != 0 {
-		t.Fatalf("200 iterations of 2 steps: %+v (bad %d)", fr.Steps, srv.bad.Load())
+	// 2 s at 100/s schedules 200 iterations. On a busy machine (a shared CI
+	// runner under -race) a few may find all 10 workers busy and be counted
+	// as dropped, never silently skipped; an iteration started near the end
+	// can be cut off between its steps. The engine invariants are exact.
+	login, item := fr.Steps[0].Requests, fr.Steps[1].Requests
+	dropped := fr.Metrics.DroppedIterations
+	if login+dropped != 200 || login < 100 {
+		t.Fatalf("200 scheduled iterations: %d started + %d dropped (steps %+v)", login, dropped, fr.Steps)
+	}
+	if item > login || login-item > int64(cfg.Workers) {
+		t.Fatalf("every started iteration runs step 2 unless cut off at the end: login %d, item %d", login, item)
+	}
+	if srv.bad.Load() != 0 {
+		t.Fatalf("%d requests carried a wrong id or token", srv.bad.Load())
 	}
 }
 
@@ -139,9 +152,17 @@ func TestWeightedScenarioAndLegacyExtractor(t *testing.T) {
 	if fr.Test.Config.Scenario.Mode != models.ScenarioWeighted {
 		t.Fatalf("mode %q", fr.Test.Config.Scenario.Mode)
 	}
+	// Each pick is an independent draw with P(login) = 3/4, so a/(a+b) is
+	// binomial: allow 4.5 standard deviations (a false failure about once in
+	// 150,000 runs) instead of a fixed ratio band, which failed on CI at
+	// 209:88 (2.4:1, under 2 sd) once a slow runner sent only 297 requests.
 	a, b := fr.Steps[0].Requests, fr.Steps[1].Requests
-	if ratio := float64(a) / float64(b); ratio < 2.5 || ratio > 3.5 {
-		t.Fatalf("weights 3:1 gave %d:%d", a, b)
+	n := float64(a + b)
+	if n < 50 {
+		t.Fatalf("only %d weighted picks in 1 s", a+b)
+	}
+	if share, sd := float64(a)/n, math.Sqrt(0.75*0.25/n); math.Abs(share-0.75) > 4.5*sd {
+		t.Fatalf("weights 3:1 gave %d:%d (login share %.3f, want 0.75 ± %.3f)", a, b, share, 4.5*sd)
 	}
 	// {{.Prev.value}} is the last extracted id: once a worker has logged in, its
 	// item requests reach the server with a valid id (no token is sent, so it

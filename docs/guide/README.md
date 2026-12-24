@@ -7,6 +7,7 @@ Markdown versions of the guides on the brench website. `go run ./scripts/sitegen
 | [Getting started](getting-started.md) | Install, first run, reading the report, testing on your own machine. |
 | [Concepts](concepts.md) | Latency and throughput, percentiles, coordinated omission, open and closed load, warmup, statistical comparison. Written for freshers. |
 | [CLI reference](cli.md) | Every command and flag, exit codes, environment variables. |
+| [Import](import.md) | `brench curl`, `brench import har` and `brench import openapi`: start from what you already have; `${env:NAME}` secrets. |
 | [Config files](config.md) | YAML and JSON configs, assertions, weighted and sequence scenarios, extract, templates. |
 | [Web UI and API](web-ui.md) | `brench serve`, what each view shows, the HTTP API and WebSocket, safe binding. |
 | [Compare two targets](compare.md) | `brench vs A B`: interleaved rounds, reading the verdict, JSON. |

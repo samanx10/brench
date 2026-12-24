@@ -124,10 +124,10 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: pr
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
@@ -175,7 +175,7 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start the app
         run: |
@@ -233,7 +233,7 @@ jobs:
 
 ```yaml
       - run: go install github.com/samanx10/brench@main
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with: { path: perf, key: perf-${{ github.sha }}, restore-keys: perf- }
       - run: brench gate --baseline perf/baseline.json --runs 5 --md gate.md http://127.0.0.1:8080/ -d 10s --allow-private
 ```

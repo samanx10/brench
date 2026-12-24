@@ -1,0 +1,22 @@
+name: Inventory (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: getItem
+      method: GET
+      url: https://inv.example.com/items/A-1?fields=name&fields=price&api_key=${env:API_KEY}
+      headers:
+        X-Tenant: demo
+      weight: 1
+    - name: listItems
+      method: GET
+      url: https://inv.example.com/items?api_key=${env:API_KEY}
+      weight: 1
+    - name: patchItems
+      method: PATCH
+      url: https://inv.example.com/items?api_key=${env:API_KEY}
+      headers:
+        Content-Type: application/merge-patch+json
+      body: '{"price":9.5}'
+      weight: 1
+# env: API_KEY

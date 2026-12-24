@@ -48,7 +48,7 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `requestsPerSecond` | 0 | Target rate. Above 0 selects constant-rate unless `executor` says otherwise. |
 | `executor` | auto | `closed` or `constant-rate`. Auto: constant-rate when `requestsPerSecond` is above 0. |
 | `maxInFlight` | `workers`, else 1000 | Constant rate: most requests open at once. Overflow is counted as dropped. |
-| `maxDialsPerSec` | 0 (a burst of 50, then 500/s) | New connections per second; `-1` = no limit. Same as `--max-dials-per-sec` (where `0` means no limit). |
+| `maxDialsPerSec` | 0 (Windows: a burst of 50, then 500/s; elsewhere no limit) | New connections per second; `-1` = no limit. Same as `--max-dials-per-sec` (where `0` means no limit). |
 | `durationSeconds` | 10 | Measured window, 1 to `MAX_DURATION_SECONDS` (3600). |
 | `warmupSeconds` | 0 | Runs first and is excluded from every number. |
 | `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most `durationSeconds`. |
@@ -210,8 +210,16 @@ The JSON form is also the body of `POST /api/tests` in the [web API](web-ui.md#h
 
 ## Secrets in configs
 
-Written reports never hold secret-looking header values or request bodies; they are replaced with `[redacted]`. That also means a config copied out of a report cannot be replayed exactly. Keep tokens out of the file and pass them as flags:
+Written reports never hold secret-looking header values or request bodies; they are replaced with `[redacted]`. That also means a config copied out of a report cannot be replayed exactly. Keep tokens out of the file: pass them as flags, or put an `${env:NAME}` placeholder in the file.
 
 ```bash
 brench run -f examples/auth.yaml -H "Authorization: Bearer $TOKEN"
 ```
+
+```yaml
+url: https://staging.example.com/me?api_key=${env:API_KEY}
+headers:
+  Authorization: Bearer ${env:TOKEN}
+```
+
+When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, with the environment variable `NAME`. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Only the CLI fills placeholders in; configs sent to `brench serve` or `brench mcp` are used as they are. [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.

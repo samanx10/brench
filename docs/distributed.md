@@ -86,13 +86,13 @@ Every other `run` flag works as usual (`--rate`, `-c`, `-d`, `--warmup`, `-f con
 
 At a terminal, a distributed run draws the same live dashboard as `brench run --live`, with the same rules for when it is on (`--live`, `--no-live`, `NO_COLOR`, machine output on stdout). The top half is the merged view: summed rate against the target, in flight, backlog, requests and errors, and corrected and service-time p50/p99/p99.9. A table then shows one row per agent: status (connecting, ready, warmup, measure, done, or failed with the reason), its rate against its share, errors, its own p99 and its clock offset (yellow above 50 ms). Addresses appear only when the terminal is wide enough to show them whole. Without a dashboard the one-line progress is printed as before.
 
-Agents send a progress message about once a second with their counters, what their latency and service-time histograms gained since the last message, and newly published per-second windows. The controller adds the increments per agent and merges agents bucket by bucket, so the live percentiles are exact over every request recorded so far, not an average of agent percentiles. Each agent sends one last progress message before its result, so the final frame agrees with the report. The live per-second sparklines follow the report's rule: counts add up, the percentile is the worst agent's.
+Agents send a progress message about once a second with their counters, what their latency and service-time histograms gained since the last message, and newly published per-second windows. The controller adds the increments per agent and merges agents bucket by bucket, so the live percentiles are exact over every request recorded so far, not an average of agent percentiles. Each agent sends one last progress message before its result, so the final frame agrees with the report. Each newly published window also carries that second's latency histogram, so the live per-second sparklines follow the report's rule: counts add up and the percentiles come from the agents' histograms of that second merged bucket by bucket.
 
 ## How the load is split
 
 - `--rate R` is split as evenly as possible: 1001 req/s on 3 agents is 334 + 334 + 333. The rate must be at least the number of agents.
 - `-c N` (workers) and `--max-in-flight` are split the same way; `N` must be at least the number of agents.
-- Connection pacing (`--max-dials-per-sec`, `maxDialsPerSec`) protects the target's accept queue, which all agents share, so the total is split too, the default included: two agents each open at most 250 new connections per second after their burst. Every agent gets at least 1/s; `0` (no limit) stays unlimited on every agent.
+- Connection pacing (`--max-dials-per-sec`, `maxDialsPerSec`) protects the target's accept queue, which all agents share, so a total you set is split too: `--max-dials-per-sec 500` with two agents gives each at most 250 new connections per second after its burst. Every agent gets at least 1/s; `0` (no limit) stays unlimited on every agent. Unset, each agent uses its own platform's default (500/s on a Windows agent, no limit on Linux and macOS).
 - Duration, warmup, timeout, headers, body and scenarios are the same on every agent.
 - Agents that cannot be reached are left out of the split; the run continues with the others and is labelled partial (below).
 
@@ -108,7 +108,7 @@ Each agent runs the normal engine and, at the end, sends its totals with every H
 
 - **Exact:** request counts, successes, failures, status codes, errors, the latency histogram and every percentile, min, max, mean and standard deviation, service time and coordinated-omission numbers for constant-rate runs, httptrace phases, connection reuse, per-step stats, dropped iterations. Percentiles are never averaged across agents.
 - **Throughput** is total requests divided by the longest agent's measured window (agents run at the same time).
-- **Per-second intervals** add up requests, ok, failed, in-flight and dropped. Their p50/p95/p99/max are the **worst agent's value** for that second, an upper bound, because agents do not ship per-second histograms. The run's overall percentiles are exact.
+- **Per-second intervals** add up requests, ok, failed, in-flight and dropped. Their p50/p95/p99/max are **exact**: every agent ships each window's latency histogram, and the controller merges the same second (counted from the synchronized start; an agent that started a second or more late says so with `windowOffset` and its windows are shifted to match) bucket by bucket. Only a second for which some agent sent no histogram falls back to the worst agent's value, an upper bound. The run's overall percentiles are exact too.
 - **Samples** for the scatter plot keep each agent's share of the 5000-sample cap, in proportion to the requests it measured.
 - **Environment** in the report is the controller's. Agent host names and addresses are never written into the report; the terminal shows them for you only. Agents appear as `agent 1`, `agent 2`, … in any message stored with the run.
 
@@ -142,8 +142,8 @@ Line-delimited JSON, one message per line, every message carries `"v": 2` (versi
 | `ready` / `error` | agent → controller | handshake accepted or refused |
 | `ping` / `pong` | both | clock probe; pong carries the agent clock in Unix ns |
 | `run` | controller → agent | run id, this agent's config share, start time in agent clock |
-| `progress` | agent → controller | about once a second: phase, elapsed, requests, failed, req/s, in flight, backlog, target rate, errors, status codes; latency and service histogram increments (`reset` = full histograms); newly published per-second windows. One last one before `result` |
-| `result` | agent → controller | `loadtest.Partial`: counters and encoded histograms |
+| `progress` | agent → controller | about once a second: phase, elapsed, requests, failed, req/s, in flight, backlog, target rate, errors, status codes; latency and service histogram increments (`reset` = full histograms); newly published per-second windows with their latency histograms (`windowLatency`, `windowOffset`; optional, added within v2). One last one before `result` |
+| `result` | agent → controller | `loadtest.Partial`: counters and encoded histograms, plus `windowLatency` (one histogram per second) and `windowOffset` |
 | `stop` | controller → agent | stop early, still send the result |
 
 A version mismatch is refused on both sides with `protocol mismatch: peer speaks agent protocol vN (brench X), this brench speaks v2: install the same brench version on the controller and every agent`. Lines are capped at 64 KB before authentication, 16 MB for controller messages and 64 MB for agent messages (results).

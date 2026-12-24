@@ -147,7 +147,7 @@ runs:
 
     - name: Set up Go
       if: inputs.setup-go == 'true'
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v7
       with:
         go-version: ${{ inputs.go-version }}
         go-version-file: ${{ github.action_path }}/go.mod
@@ -171,7 +171,7 @@ runs:
 
     - name: Restore baseline
       if: steps.mode.outputs.mode == 'gate'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/brench-baseline
         key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}
@@ -198,7 +198,7 @@ runs:
 
     - name: Save baseline
       if: steps.mode.outputs.mode == 'save' && steps.run.outputs.saved == 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/brench-baseline
         key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}

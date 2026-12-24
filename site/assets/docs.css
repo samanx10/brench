@@ -116,6 +116,13 @@
 @media (max-width: 480px) {
   .pager { grid-template-columns: 1fr; }
   .pager-next { grid-column: 1; }
+  /* Narrow screens: let headers and code in cells wrap and tighten the
+     padding, so two- and three-column tables (the case-study comparisons)
+     fit without scrolling sideways. Wide data tables still scroll in their
+     frame. */
+  .doc thead th { white-space: normal; }
+  .doc td:first-child code { white-space: normal; overflow-wrap: anywhere; }
+  .doc th, .doc td { padding: var(--s-2) var(--s-2); }
 }
 
 /* ---------- wide layouts ---------- */

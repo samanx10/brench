@@ -45,6 +45,7 @@ var pages = []page{
 	{"docs/guide/concepts.md", "docs/concepts.html", "Concepts", "Guides"},
 	{"docs/guide/cli.md", "docs/cli.html", "CLI reference", "Guides"},
 	{"docs/guide/config.md", "docs/config.html", "Config files", "Guides"},
+	{"docs/guide/import.md", "docs/import.html", "Import curl, HAR, OpenAPI", "Guides"},
 	{"docs/guide/web-ui.md", "docs/web-ui.html", "Web UI and API", "Guides"},
 	{"docs/guide/compare.md", "docs/compare.html", "Compare two targets", "Guides"},
 	{"docs/guide/ci.md", "docs/ci.html", "CI gate", "Guides"},

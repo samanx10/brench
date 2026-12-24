@@ -11,12 +11,16 @@
 //
 // The checks, on an emulated screen of the given size:
 //
-//   - in place: the live phase moves the cursor back (CSI A or CSI H) and
-//     scrolls fewer lines than the screen is tall, so frames overwrite each
-//     other instead of piling up in scrollback;
-//   - width: no dashboard cell lands in the last column and nothing wraps;
-//   - report: the final report (its "Verdict" line and the Responses section) is in
-//     the transcript after Ctrl-C, and the exit code is 130 when known.
+//   - in place: the live phase scrolls fewer lines than the screen is tall,
+//     so frames overwrite each other instead of piling up in scrollback. The
+//     redraw mode is reported: a dashboard (CSI A or CSI H), a progress line
+//     redrawn with "\r" (what brench uses when the terminal is too narrow for
+//     the dashboard), or a log of finished lines (vs rounds at narrow widths);
+//   - width: no live cell lands in the last column and nothing wraps;
+//   - report: the command's final report is in the transcript after Ctrl-C
+//     (run: "Verdict" and "Responses"; vs: "Verdict" and "Side by side"; llm:
+//     the "At concurrency" summary and the "ITL:" legend; -kind picks the set,
+//     auto reads it from the command), and the exit code is 130 when known.
 //
 // It writes <name>.ansi (the raw stream), <name>-live.txt (the screen at
 // the moment Ctrl-C was sent) and <name>-final.txt (the whole transcript).
@@ -63,6 +67,7 @@ type common struct {
 	rows int
 	out  string
 	name string
+	kind string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
@@ -70,6 +75,35 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.IntVar(&c.rows, "rows", 32, "terminal height")
 	fs.StringVar(&c.out, "out", "", "directory for captured frames (none when empty)")
 	fs.StringVar(&c.name, "name", "ttycheck", "file name prefix; the width is appended")
+	fs.StringVar(&c.kind, "kind", "auto", "which final report to look for: run, vs, llm, or auto (from the command)")
+}
+
+// reportMarkers are the lines each command's final report always prints.
+var reportMarkers = map[string][]string{
+	"run": {"Verdict", "Responses"},
+	"vs":  {"Verdict", "Side by side"},
+	"llm": {"At concurrency", "ITL: gap"},
+}
+
+// kindOf picks the report kind for a command line: the first argument that
+// is a brench subcommand with its own report.
+func kindOf(kind string, cmd []string) (string, error) {
+	if kind != "auto" {
+		if _, ok := reportMarkers[kind]; !ok {
+			return "", fmt.Errorf("bad -kind %q: want run, vs, llm or auto", kind)
+		}
+		return kind, nil
+	}
+	for _, a := range cmd[min(1, len(cmd)):] {
+		switch a {
+		case "vs", "llm":
+			return a, nil
+		}
+		if !strings.HasPrefix(a, "-") {
+			break
+		}
+	}
+	return "run", nil
 }
 
 func (c *common) widths() ([]int, error) {
@@ -99,13 +133,17 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	kind, err := kindOf(c.kind, cmd)
+	if err != nil {
+		return err
+	}
 	failed := 0
 	for _, w := range ws {
 		capt, err := runPTY(cmd, w, c.rows, *stopAfter, *timeout)
 		if err != nil {
 			return fmt.Errorf("%d cols: %w", w, err)
 		}
-		res := analyze(capt.out, w, c.rows, capt.ctrlAt, capt.exitCode)
+		res := analyze(capt.out, w, c.rows, capt.ctrlAt, capt.exitCode, kind)
 		if !report(res, &c, w) {
 			failed++
 		}
@@ -146,7 +184,14 @@ func cmdAnalyze(args []string) error {
 			end = i + len("\x1b[K\x1b[J")
 		}
 	}
-	if !report(analyze(data, ws[0], c.rows, end, *exit), &c, ws[0]) {
+	kind := c.kind
+	if kind == "auto" {
+		kind = "run"
+	}
+	if _, ok := reportMarkers[kind]; !ok {
+		return fmt.Errorf("bad -kind %q: want run, vs or llm", c.kind)
+	}
+	if !report(analyze(data, ws[0], c.rows, end, *exit, kind), &c, ws[0]) {
 		return fmt.Errorf("checks failed")
 	}
 	return nil
@@ -172,33 +217,50 @@ type result struct {
 	liveScreen string
 	transcript string
 	exitCode   int
+	kind       string
+	mode       string // dashboard, progress line or log
 
-	liveBytes, cursorUps, cursorPos, erases int
-	liveScrolls, liveLastCol, liveWraps     int
-	liveMaxWidth                            int
+	liveBytes, cursorUps, cursorPos, erases, rewinds int
+	liveScrolls, liveLastCol, liveWraps              int
+	liveMaxWidth                                     int
 
 	inPlace, widthOK, reportOK, exitOK bool
 }
 
 // analyze replays out on a cols×rows screen. liveEnd is the byte offset where
 // the live phase ends (-1: the whole stream).
-func analyze(out []byte, cols, rows, liveEnd, exitCode int) result {
+func analyze(out []byte, cols, rows, liveEnd, exitCode int, kind string) result {
 	if liveEnd < 0 || liveEnd > len(out) {
 		liveEnd = len(out)
 	}
 	t := newVT(cols, rows)
 	t.Write(out[:liveEnd])
-	r := result{cols: cols, rows: rows, raw: out, exitCode: exitCode, liveBytes: liveEnd,
-		cursorUps: t.cursorUps, cursorPos: t.cursorPos, erases: t.eraseLines + t.eraseDisplay,
+	r := result{cols: cols, rows: rows, raw: out, exitCode: exitCode, kind: kind, liveBytes: liveEnd,
+		cursorUps: t.cursorUps, cursorPos: t.cursorPos, erases: t.eraseLines + t.eraseDisplay, rewinds: t.lineRewinds,
 		liveScrolls: t.scrolls, liveLastCol: t.lastColHits, liveWraps: t.wraps,
 		liveScreen: t.Text(), liveMaxWidth: t.widest}
 	t.Write(out[liveEnd:])
 	r.transcript = strings.Join(t.back, "\n") + "\n" + t.Text()
 
-	r.inPlace = r.cursorUps+r.cursorPos >= 3 && r.liveScrolls < rows
+	// What matters is that frames do not pile up in scrollback. How the
+	// command redraws depends on the width: below about 60 columns brench
+	// has no dashboard and redraws one progress line with "\r" (run, llm)
+	// or prints one finished line per round (vs). Requiring cursor moves
+	// there flagged those correct outputs as failures.
+	switch {
+	case r.cursorUps+r.cursorPos >= 3:
+		r.mode = "dashboard"
+	case r.rewinds >= 3:
+		r.mode = "progress line"
+	default:
+		r.mode = "log"
+	}
+	r.inPlace = r.liveScrolls < rows
 	r.widthOK = r.liveLastCol == 0 && r.liveWraps == 0 && r.liveMaxWidth < cols
-	after := r.transcript
-	r.reportOK = strings.Contains(after, "Verdict") && strings.Contains(after, "Responses")
+	r.reportOK = true
+	for _, m := range reportMarkers[kind] {
+		r.reportOK = r.reportOK && strings.Contains(r.transcript, m)
+	}
 	r.exitOK = exitCode == -1 || exitCode == 130
 	return r
 }
@@ -212,11 +274,11 @@ func report(r result, c *common, w int) bool {
 		return "FAIL"
 	}
 	fmt.Printf("== %d x %d: %s\n", r.cols, r.rows, map[bool]string{true: "PASS", false: "FAIL"}[ok])
-	fmt.Printf("  %s in place: %d cursor-up, %d cursor-position, %d erase sequences; %d lines scrolled during the live phase (%d bytes)\n",
-		mark(r.inPlace), r.cursorUps, r.cursorPos, r.erases, r.liveScrolls, r.liveBytes)
+	fmt.Printf("  %s in place: %s; %d cursor-up, %d cursor-position, %d line rewinds, %d erase sequences; %d lines scrolled during the live phase (%d bytes)\n",
+		mark(r.inPlace), r.mode, r.cursorUps, r.cursorPos, r.rewinds, r.erases, r.liveScrolls, r.liveBytes)
 	fmt.Printf("  %s width:    widest live cell column %d of %d; %d cells in the last column; %d wraps\n",
 		mark(r.widthOK), r.liveMaxWidth, r.cols, r.liveLastCol, r.liveWraps)
-	fmt.Printf("  %s report:   final report after Ctrl-C (Verdict + Responses)\n", mark(r.reportOK))
+	fmt.Printf("  %s report:   %s final report after Ctrl-C (%s)\n", mark(r.reportOK), r.kind, strings.Join(reportMarkers[r.kind], " + "))
 	fmt.Printf("  %s exit:     %d (want 130)\n", mark(r.exitOK), r.exitCode)
 	if c.out != "" {
 		base := filepath.Join(c.out, fmt.Sprintf("%s-%d", c.name, w))

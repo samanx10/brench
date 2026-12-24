@@ -1,0 +1,26 @@
+{
+	"openapi": "3.1.0",
+	"info": {"title": "Inventory (fixture)", "version": "2"},
+	"servers": [{"url": "/v2"}],
+	"components": {"securitySchemes": {"key": {"type": "apiKey", "in": "query", "name": "api_key"}}},
+	"security": [{"key": []}],
+	"paths": {
+		"/items/{sku}": {
+			"get": {
+				"operationId": "getItem",
+				"parameters": [
+					{"name": "sku", "in": "path", "required": true, "schema": {"type": "string", "examples": ["A-1"]}},
+					{"name": "fields", "in": "query", "required": true, "schema": {"type": "array", "items": {"type": "string"}}, "example": ["name", "price"]},
+					{"name": "X-Tenant", "in": "header", "required": true, "schema": {"type": "string", "default": "demo"}}
+				]
+			}
+		},
+		"/items": {
+			"get": {"operationId": "listItems"},
+			"patch": {
+				"operationId": "patchItems",
+				"requestBody": {"content": {"application/merge-patch+json": {"schema": {"type": "object", "examples": [{"price": 9.5}]}}}}
+			}
+		}
+	}
+}

@@ -38,6 +38,7 @@
 <li><a href="../concepts.html">Concepts</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
+<li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
@@ -72,6 +73,7 @@
 <li><a href="../concepts.html">Concepts</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
+<li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
@@ -108,6 +110,7 @@
 <li><a href="#machine">Machine</a></li>
 <li><a href="#results">Results</a></li>
 <li><a href="#linux--count10-sprint-4">Linux, -count=10 (Sprint 4)</a></li>
+<li><a href="#connection-pacing-on-linux-sprint-5">Connection pacing on Linux (Sprint 5)</a></li>
 <li><a href="#what-it-means">What it means</a></li>
 <li><a href="#caveat-the-clock-on-windows">Caveat: the clock on Windows</a></li>
 <li><a href="#reproduce">Reproduce</a></li>
@@ -186,6 +189,34 @@
 <p><strong>Clock A/B on Windows.</strong> The cost the measurement clock adds where it is actually used: the same current binary with <code>BRENCH_CLOCK=runtime</code> (Go's coarse clock) and with the default QueryPerformanceCounter. These runs came after the other process on the host had finished, but the box still had other agents' work going (total CPU 30 to 40% before the runs), and throughput moved by 2x during the batch.</p>
 <ul><li>One clock read: <code>clock.BenchmarkNow</code> 6.7 ns ± 13% (runtime) vs 69 ns ± 14% (QPC), 10 runs each. <code>time.Now</code> itself was 5.5 to 6.4 ns in both.</li><li>The clock work of one keep-alive request (<code>BenchmarkRequestTiming</code>, five reads plus the tracer): 154 ns ± 46% vs 437 ns ± 15%. So QPC adds about 0.3 µs per request.</li><li>End to end, closed loop <code>-c 50 -d 10s</code> against <code>scripts/target</code> on 127.0.0.1, 10 interleaved pairs: median 28,817 req/s (runtime) vs 32,244 req/s (QPC). The median paired change was +0.7%, and an exact paired permutation test gave p = 0.88. p50 was 1.24 ms vs 1.12 ms (p = 0.61). The 0.3 µs per request is below what this box can resolve: at about 30k req/s over 50 connections, each request takes about 1.6 ms of wall time per connection. An earlier batch ran while the 100% CPU load ended partway through, so it went from 1.4k to 50k req/s. It showed no QPC slowdown either: the QPC median was +23% (p = 0.07), which is load drift, not a speed-up.</li></ul>
 <p>Raw output for both machines: <code>.agents/handoff/s4-release-evidence/bench-*.txt</code>.</p>
+<h2 id="connection-pacing-on-linux-sprint-5">Connection pacing on Linux (Sprint 5)</h2>
+<p>Question: do the connection pacing defaults (a burst of 50, then 500 new connections per second), chosen for Windows, help or hurt on Linux? Setup: a <code>golang:1.27.5</code> container on the Windows dev box (WSL2 kernel 6.18, 8 CPUs), brench and <code>scripts/target</code> as Linux binaries in the same container, a fresh target per run (cold, no pooled connections), each run 3 s, 7 interleaved pairs (paced = default, unpaced = <code>--max-dials-per-sec 0</code>) per scenario. Two batches: the container's default listen queue (<code>somaxconn</code> 4096) and <code>--sysctl net.core.somaxconn=128</code> (the macOS default size). Medians of 7; "first second" is the first per-second window of the report.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Scenario</th>
+<th>Queue</th>
+<th>Pacing</th>
+<th>Failed</th>
+<th>Connections opened</th>
+<th>First second: requests</th>
+<th>First second: p99</th>
+<th>Run p99</th>
+</tr></thead><tbody>
+<tr><td>closed <code>-c 1000</code> on <code>/</code></td><td>4096</td><td>on</td><td>0</td><td>47–121</td><td>11,438</td><td>352 ms</td><td>301 ms</td></tr>
+<tr><td></td><td>4096</td><td>off</td><td>0</td><td>314–762</td><td>12,530</td><td>556 ms</td><td>364 ms</td></tr>
+<tr><td></td><td>128</td><td>on</td><td>0</td><td>46–73</td><td>26,648</td><td>109 ms</td><td>145 ms</td></tr>
+<tr><td></td><td>128</td><td>off</td><td>0</td><td>441–687</td><td>37,032</td><td>156 ms</td><td>120 ms</td></tr>
+<tr><td><code>--rate 1000</code> on <code>/</code></td><td>4096</td><td>on</td><td>0</td><td>14–303</td><td>1,000</td><td>39.8 ms</td><td>25.5 ms</td></tr>
+<tr><td></td><td>4096</td><td>off</td><td>0</td><td>15–213</td><td>1,000</td><td>16.2 ms</td><td>9.4 ms</td></tr>
+<tr><td></td><td>128</td><td>on</td><td>0</td><td>15–28</td><td>1,000</td><td>9.3 ms</td><td>6.2 ms</td></tr>
+<tr><td></td><td>128</td><td>off</td><td>0</td><td>14–25</td><td>1,000</td><td>9.4 ms</td><td>4.8 ms</td></tr>
+<tr><td><code>--rate 1000</code> on <code>/stall?every=2&amp;for=500</code></td><td>4096</td><td>on</td><td>0</td><td>238–317</td><td>1,000</td><td>152 ms</td><td>523 ms</td></tr>
+<tr><td></td><td>4096</td><td>off</td><td>0</td><td>438–911</td><td>1,000</td><td>27.5 ms</td><td>480 ms</td></tr>
+<tr><td></td><td>128</td><td>on</td><td>0</td><td>262–313</td><td>1,000</td><td>10.3 ms</td><td>476 ms</td></tr>
+<tr><td></td><td>128</td><td>off</td><td>0</td><td>498–502</td><td>1,000</td><td>9.2 ms</td><td>475 ms</td></tr>
+</tbody></table></div>
+<ul><li><strong>No refusals on Linux, paced or not</strong>: 0 failed requests in all 84 runs, even with a 128-entry queue, and no connect time near the 1 s SYN retry in the 128 batch (connect max 137 ms). Linux drops a SYN it cannot queue and the client retries; with these queue sizes it never came to that.</li><li><strong>Pacing changes what a closed run measures.</strong> With 1000 workers and a fast local server, a freed connection is handed to a waiting request before the paced dial is due, so the run settles on 50–120 connections instead of 450–760: the server sees far less concurrency than <code>-c 1000</code> asks for. That is a different experiment, not a fix.</li><li><strong>Open runs</strong>: pacing makes no difference to failures and, if anything, adds to the first second's tail.</li><li>Batches are not comparable with each other (the machine's other load differed between them, which shows in the closed-loop throughput); compare paced and unpaced inside one batch, where the runs were interleaved.</li></ul>
+<p>Decision: the default pacing now applies only when brench runs on Windows (<code>loadtest.DefaultDialPacing</code>), where a listener's queue of about 200 refuses the rest (see the FAQ). Linux and macOS run unpaced unless <code>--max-dials-per-sec</code>/<code>maxDialsPerSec</code> asks for pacing. macOS was not measured; its default queue is the 128 of the second batch. Summaries and the script: <code>.agents/handoff/s5-polish-evidence/</code>.</p>
 <h2 id="what-it-means">What it means</h2>
 <ul><li><strong>Recording is not on the critical path.</strong> Everything brench does per request (two HDR histograms, phase timings, status counters, the per-second window) costs about 0.05 to 0.15 µs and allocates nothing. At 33,587 req/s over 8 workers, one loopback request takes about 240 µs per worker, so bookkeeping is under 0.1% of each request. Against a real network target the share is smaller still.</li><li><strong>The schedule cannot drift.</strong> A constant-rate slot's due time is computed from the run start in 3 to 10 ns, so even 100k req/s spends well under 0.1% of one core on scheduling.</li><li><strong>Allocations come from <code>net/http</code>, not from the engine.</strong> The about 74 allocations per request in the end-to-end benchmark are the HTTP client and the in-process server; the recording path has zero.</li><li><strong>Snapshots and merges are cheap.</strong> Merging and reading percentiles costs tens of microseconds per histogram, once per live update or per agent, not per request.</li></ul>
 <h2 id="caveat-the-clock-on-windows">Caveat: the clock on Windows</h2>

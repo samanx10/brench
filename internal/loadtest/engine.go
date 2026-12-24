@@ -46,6 +46,8 @@ type Engine struct {
 	windowEnd   time.Time // set by finish: end of the measured time actually covered
 	final       *models.FinalResult
 	intervals   []models.IntervalStat // published 1 s windows, in order
+	winHists    []EncodedHistogram    // per-window latency, aligned with intervals (KeepWindowHistograms only)
+	keepWinHist bool                  // set before Start
 
 	// Set by Start before any goroutine runs, read-only afterwards.
 	plan         *plan
@@ -59,7 +61,7 @@ type Engine struct {
 	workers      []*sender      // one per worker goroutine, created in Start
 	senders      []*senderState // their published state, read by the collector
 	tlsConfig    *tls.Config    // tests only: trust a local TLS server
-	dialRate     int            // new connections per second; 0 = DefaultDialRate, < 0 = unlimited
+	dialRate     int            // new connections per second; 0 = platform default (DefaultDialPacing), < 0 = unlimited
 	sched        rateSchedule   // constant-rate only
 
 	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
@@ -75,7 +77,8 @@ type Engine struct {
 }
 
 // SetDialRate limits how many new connections per second the run may open
-// (0: TestConfig.MaxDialsPerSec, else DefaultDialRate; negative: no limit).
+// (0: TestConfig.MaxDialsPerSec, else the platform default, see
+// DefaultDialPacing; negative: no limit).
 // It overrides the config. Call it before Start.
 func (e *Engine) SetDialRate(perSec int) { e.dialRate = perSec }
 
@@ -186,6 +189,16 @@ func (e *Engine) Start(parent context.Context) error {
 		"rate", cfg.RequestsPerSecond, "duration", cfg.DurationSeconds, "warmup", cfg.WarmupSeconds)
 	go e.run()
 	return nil
+}
+
+// started reports whether Start has finished setting up the run. Start
+// writes the recorder, window bounds and senders without the lock and then
+// sets startedAt under it, so a live reader that sees true (through the
+// lock) also sees those writes.
+func (e *Engine) started() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.startedAt != nil
 }
 
 // fail ends a run that could not start.
@@ -401,7 +414,7 @@ func (e *Engine) inFlight() int64 {
 // MetricsSnapshot is the live cumulative view of the measured window.
 func (e *Engine) MetricsSnapshot() models.MetricsSnapshot {
 	e.mu.Lock()
-	status, final := e.status, e.final
+	status, final, started := e.status, e.final, e.startedAt != nil
 	e.mu.Unlock()
 	if final != nil {
 		return final.Metrics
@@ -413,7 +426,7 @@ func (e *Engine) MetricsSnapshot() models.MetricsSnapshot {
 		Errors:      map[string]int64{},
 		Timestamp:   time.Now(),
 	}
-	if e.rec == nil { // not started yet
+	if !started { // not started yet: the recorder and window bounds may still be being set up
 		return snap
 	}
 	now := clock.Now()

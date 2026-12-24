@@ -7,6 +7,8 @@ Every brench command, every flag with its default, exit codes and environment va
 ```text
 brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
+brench curl [flags] -- curl … benchmark the request a curl command makes
+brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
 brench serve [flags]          start the local web UI and HTTP API
 brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
 brench report <file> [flags]  turn a saved JSON report into HTML, posters, a badge or Markdown
@@ -39,7 +41,7 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 | `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
 | `--executor E` | auto | `closed` or `constant-rate`. Auto means constant-rate when a rate is set, otherwise closed. `--executor closed --rate N` throttles the connections instead. |
 | `--max-in-flight N` | see note | Constant rate: most requests open at once. More arrivals are counted as dropped. |
-| `--max-dials-per-sec N` | 500 | New connections per second after a burst of 50; `0` = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to `vs`, `gate` and `run --agents` (split across agents like the rate); in a config file or the API it is `maxDialsPerSec` (`-1` = no limit). See [FAQ](faq.md). |
+| `--max-dials-per-sec N` | 500 on Windows, no limit elsewhere | New connections per second after a burst of 50; `0` = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to `vs`, `gate` and `run --agents` (split across agents like the rate); in a config file or the API it is `maxDialsPerSec` (`-1` = no limit). See [FAQ](faq.md). |
 | `--warmup D` | 0 | Send load for D first and leave it out of every number. |
 | `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration. |
 | `--timeout D` | 10s | Per-request timeout, 1 to 60 seconds. |
@@ -143,6 +145,58 @@ The dashboard is on by default only when nothing machine-readable goes to stdout
 ### Ctrl-C
 
 Press Ctrl-C once to stop early. brench waits for the requests already in flight, then prints and writes the partial report, and exits with 130. Press it twice to quit immediately.
+
+## brench curl
+
+```text
+brench curl [run flags] -- curl <curl args...>
+brench curl <curl args...>
+brench curl [run flags] -- '<pasted command>' | -
+```
+
+Benchmarks the request a curl command describes. Run flags go before `--` (or before the word `curl`); everything after it is curl's, with or without the leading `curl`. One argument with spaces is read as a pasted command (POSIX shell or Windows `cmd` quoting, as browsers' "Copy as cURL" writes it); `-` reads the command from stdin. Every [run flag](#brench-run) works, including `--json`, `--share-dir` and `--agents`; a URL or `-f` among them is an error, because the request comes from curl.
+
+| Flag | Meaning |
+|---|---|
+| `--print-config` | Print the config as YAML instead of running. Secrets become `${env:NAME}` placeholders. |
+| `--show-secrets` | Keep Authorization, Cookie, API-key and token values in the printed config. |
+
+Read from curl: the URL, `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode` (and `@file`), `--json`, `-u`, `-A`, `-b name=value`, `-e`, `-G`, `-I`, `-m`, `--oauth2-bearer`. Output and transport options are ignored with a note; `-F`, `-T`, `-K` and `--next` are refused. Guide: [Import](import.md#brench-curl).
+
+## brench import
+
+```text
+brench import har <file.har> [flags]
+brench import openapi <spec.yaml|spec.json> [flags]
+```
+
+Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries go to stderr. Generated configs set `workers: 10` and `durationSeconds: 30`; flags on `brench run -f` override them. Guide: [Import](import.md).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-o, --output PATH` | stdout | Where to write the config. |
+| `--name S` | file name (HAR), `info.title` (OpenAPI) | Name of the run. |
+| `--max-steps N` | 20 | Most steps to keep, 1 to 20. |
+
+`har` (sequence scenario in recorded order, think time from timestamps):
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--weighted` | off | Weighted scenario: each distinct request once, weighted by how often it was recorded. |
+| `--include-host H` | all | Keep only this host and its subdomains. Repeat, or `a,b`. |
+| `--exclude-static` | true | Leave out images, CSS, scripts, fonts and media. `--exclude-static=false` keeps them. |
+| `--keep-browser-headers` | off | Keep `sec-ch-*`, `sec-fetch-*` and similar headers. |
+| `--no-dedupe` | off | Keep repeated identical requests. |
+| `--no-think-time` | off | No pauses between steps. |
+| `--show-secrets` | off | Keep secret values instead of `${env:NAME}` placeholders. |
+
+`openapi` (3.0 and 3.1, weighted scenario, one step per operation):
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--methods LIST` | GET | Operations to import, such as `GET,POST`. |
+| `--base-url URL` | `servers[0]` | Target base URL. Needed when the spec's server is relative. |
+| `--param NAME=VALUE` | | Value for a path, query or header parameter; repeat. Beats examples in the spec and adds optional parameters. |
 
 ## brench serve
 

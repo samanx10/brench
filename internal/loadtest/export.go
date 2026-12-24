@@ -109,7 +109,12 @@ type Partial struct {
 	Steps           []PartialStep         `json:"steps,omitempty"`
 	Samples         []models.Sample       `json:"samples,omitempty"`
 	Intervals       []models.IntervalStat `json:"intervals,omitempty"`
-	Environment     *models.Environment   `json:"environment,omitempty"`
+	// WindowLatency holds each window's latency histogram, aligned with
+	// Intervals (engines with KeepWindowHistograms only); WindowOffset is the
+	// common window index of Intervals[0] (see AgentWindows).
+	WindowLatency []EncodedHistogram  `json:"windowLatency,omitempty"`
+	WindowOffset  int                 `json:"windowOffset,omitempty"`
+	Environment   *models.Environment `json:"environment,omitempty"`
 }
 
 // Partial returns the engine's mergeable totals. Call it after Wait.
@@ -120,6 +125,9 @@ func (e *Engine) Partial() *Partial {
 		DurationSec: fr.DurationSec, WarmupSec: fr.WarmupSec,
 		Dropped: fr.Metrics.DroppedIterations, Samples: fr.Samples,
 		Intervals: fr.Intervals, Environment: fr.Environment,
+	}
+	if e.keepWinHist {
+		p.WindowLatency = e.WindowHistograms(0)
 	}
 	if e.rec == nil {
 		return p
@@ -150,9 +158,10 @@ func (e *Engine) Partial() *Partial {
 // Exact: every count, the latency and service-time histograms (so every
 // percentile, min, max, mean), phases, steps and status codes. The measured
 // duration is the longest agent window (agents run at the same time).
-// Per-second intervals add counts; their percentiles are the worst agent's
-// value for that second (an upper bound), because agents do not ship
-// per-window histograms. Samples keep each agent's share of a 5000 cap.
+// Per-second intervals add counts and merge the agents' per-window
+// histograms for the same common second, so their percentiles are exact too
+// (an agent that sent no window histograms makes that second fall back to
+// the worst agent's value, an upper bound). Samples keep each agent's share of a 5000 cap.
 func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, error) {
 	if len(parts) == 0 {
 		return models.FinalResult{}, errors.New("merge: no agent results")
@@ -277,27 +286,11 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 }
 
 func mergeIntervals(parts []*Partial) []models.IntervalStat {
-	var out []models.IntervalStat
-	for _, p := range parts {
-		for i, iv := range p.Intervals {
-			if i >= len(out) {
-				out = append(out, models.IntervalStat{T: iv.T})
-			}
-			o := &out[i]
-			o.Requests += iv.Requests
-			o.RPS = roundTo(o.RPS+iv.RPS, 2)
-			o.OK += iv.OK
-			o.Failed += iv.Failed
-			o.InFlight += iv.InFlight
-			o.Dropped += iv.Dropped
-			o.P50Ms = max(o.P50Ms, iv.P50Ms)
-			o.P95Ms = max(o.P95Ms, iv.P95Ms)
-			o.P99Ms = max(o.P99Ms, iv.P99Ms)
-			o.MaxMs = max(o.MaxMs, iv.MaxMs)
-			o.T = max(o.T, iv.T)
-		}
+	agents := make([]AgentWindows, len(parts))
+	for i, p := range parts {
+		agents[i] = AgentWindows{Offset: p.WindowOffset, Intervals: p.Intervals, Latency: p.WindowLatency}
 	}
-	return out
+	return MergeWindows(agents, -1)
 }
 
 // mergePartialSamples keeps each agent's samples in proportion to the
