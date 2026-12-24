@@ -151,7 +151,7 @@ jobs:
         with:
           go-version: stable
           check-latest: true
-      - uses: golangci/golangci-lint-action@v10
+      - uses: golangci/golangci-lint-action@v10.0.0
         with:
           # Pinned: a new golangci-lint release can add findings on its own.
           # Bump deliberately (make lint uses the same major version).
