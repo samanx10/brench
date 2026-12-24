@@ -1,0 +1,17 @@
+  brench vs  A node  http://127.0.0.1:18221/                                                                 ● round 3/4
+             B rust  http://127.0.0.1:18222/sleep?ms=2
+  fixed rate 200 req/s · 4 rounds x 5s per side, interleaved A,B,B,A
+
+  ██████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   55%  22s / 40s · 18s left
+  now B rust  █████░░░░░░░  2s/5s       200.0 req/s   p99 2.60 ms   0 errors
+
+  median of            A node       B rust      B/A
+  rounds                    2            2
+  p50                0.300 ms      2.23 ms    7.42×
+  p99                0.860 ms      2.80 ms    3.26×
+  req/s                 200.0        199.9    1.00×
+  errors (sum)              0            3
+
+  p99 by round  A ▃▃   B ██
+
+  running medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last

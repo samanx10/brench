@@ -1,0 +1,26 @@
+goos: windows
+goarch: amd64
+pkg: github.com/samanx10/brench/internal/clock
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkNow-8       	 7486209	       142.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 9253179	       129.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 7427545	       404.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 6256820	       208.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 6272908	       165.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 8638195	       132.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 7073161	       152.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 9348590	       190.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 7366351	       166.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8       	 7204653	       152.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	100000000	        16.88 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	100000000	        18.37 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	73424133	        18.72 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	97123524	        18.23 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	68066182	        24.24 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	100000000	        28.66 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	86663874	        18.40 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	91402107	        18.55 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	99303222	        15.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8   	100000000	        13.08 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/samanx10/brench/internal/clock	49.264s

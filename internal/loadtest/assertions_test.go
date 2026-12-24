@@ -3,7 +3,7 @@ package loadtest
 import (
 	"testing"
 
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/models"
 )
 
 func TestEvaluateAssertionsPass(t *testing.T) {

@@ -1,0 +1,610 @@
+{
+  "schemaVersion": 2,
+  "id": "fxcmp7d1e0a9b4c22",
+  "name": "resolver: node vs rust",
+  "createdAt": "2026-12-23T09:12:00.000Z",
+  "status": "completed",
+  "config": {
+    "base": {
+      "name": "",
+      "url": "https://node.resolver.example.com/api/resolve",
+      "method": "GET",
+      "headers": {},
+      "body": "",
+      "durationSeconds": 10,
+      "workers": 64,
+      "requestsPerSecond": 2000,
+      "rampUpSeconds": 0,
+      "timeoutSeconds": 5,
+      "executor": "constant-rate",
+      "maxInFlight": 256,
+      "warmupSeconds": 5
+    },
+    "targetA": "https://node.resolver.example.com/api/resolve",
+    "targetB": "https://rust.resolver.example.com/api/resolve",
+    "labelA": "node",
+    "labelB": "rust",
+    "rounds": 6,
+    "roundSeconds": 10,
+    "alpha": 0.05,
+    "minChange": 0.05
+  },
+  "a": {
+    "label": "node",
+    "target": "https://node.resolver.example.com/api/resolve",
+    "result": {
+      "schemaVersion": 2,
+      "test": {
+        "id": "vsnode",
+        "config": {
+          "name": "node",
+          "url": "https://node.resolver.example.com/api/resolve",
+          "method": "GET",
+          "headers": {},
+          "body": "",
+          "durationSeconds": 10,
+          "workers": 64,
+          "requestsPerSecond": 2000,
+          "rampUpSeconds": 0,
+          "timeoutSeconds": 5,
+          "executor": "constant-rate",
+          "maxInFlight": 256,
+          "warmupSeconds": 5
+        },
+        "status": "completed",
+        "createdAt": "2026-12-23T09:12:00.000Z",
+        "startedAt": "2026-12-23T09:12:00.000Z",
+        "endedAt": "2026-12-23T09:14:06.000Z"
+      },
+      "metrics": {
+        "testId": "vsnode",
+        "status": "completed",
+        "phase": "measure",
+        "elapsedSeconds": 60,
+        "totalRequests": 119784,
+        "successfulRequests": 119736,
+        "failedRequests": 48,
+        "requestsPerSecond": 1996.4,
+        "avgLatencyMs": 9.8,
+        "p50LatencyMs": 6.42,
+        "p90LatencyMs": 17.9,
+        "p95LatencyMs": 24.6,
+        "p99LatencyMs": 41.3,
+        "p999LatencyMs": 88.2,
+        "minLatencyMs": 0.81,
+        "maxLatencyMs": 244.042,
+        "activeWorkers": 0,
+        "inFlight": 0,
+        "droppedIterations": 0,
+        "statusCodes": {
+          "200": 119736,
+          "502": 48
+        },
+        "errors": {},
+        "timestamp": "2026-12-23T09:14:06.000Z"
+      },
+      "durationSec": 60,
+      "warmupSec": 5,
+      "successRate": 99.96,
+      "throughput": 1996.4,
+      "targetRps": 2000,
+      "latency": {
+        "count": 119784,
+        "min": 0.81,
+        "avg": 9.8,
+        "stdDev": 8.1,
+        "p50": 6.42,
+        "p90": 17.9,
+        "p95": 24.6,
+        "p99": 41.3,
+        "p999": 88.2,
+        "max": 244.042
+      },
+      "statusCodes": {
+        "200": 119736,
+        "502": 48
+      },
+      "errors": {},
+      "environment": {
+        "brenchVersion": "v0.3.0-dev",
+        "goVersion": "go1.27.2",
+        "os": "linux",
+        "arch": "amd64",
+        "cpus": 2,
+        "gomaxprocs": 2
+      }
+    },
+    "rounds": [
+      {
+        "index": 0,
+        "startedAt": "2026-12-23T09:12:00.000Z",
+        "throughput": 1997.084,
+        "errorRate": 0.047,
+        "latency": {
+          "count": 19964,
+          "min": 0.81,
+          "avg": 10.295,
+          "stdDev": 7.759,
+          "p50": 6.234,
+          "p90": 18.393,
+          "p95": 24.713,
+          "p99": 40.031,
+          "p999": 94.425,
+          "max": 233.63
+        }
+      },
+      {
+        "index": 1,
+        "startedAt": "2026-12-23T09:12:31.500Z",
+        "throughput": 2003.146,
+        "errorRate": 0.052,
+        "latency": {
+          "count": 19964,
+          "min": 0.924,
+          "avg": 10.173,
+          "stdDev": 7.682,
+          "p50": 6.339,
+          "p90": 18.347,
+          "p95": 25.282,
+          "p99": 37.984,
+          "p999": 92.742,
+          "max": 209.278
+        }
+      },
+      {
+        "index": 2,
+        "startedAt": "2026-12-23T09:12:42.000Z",
+        "throughput": 1993.771,
+        "errorRate": 0.053,
+        "latency": {
+          "count": 19964,
+          "min": 0.832,
+          "avg": 9.815,
+          "stdDev": 8.786,
+          "p50": 6.541,
+          "p90": 18.209,
+          "p95": 24.867,
+          "p99": 44.363,
+          "p999": 98.284,
+          "max": 201.166
+        }
+      },
+      {
+        "index": 3,
+        "startedAt": "2026-12-23T09:13:13.500Z",
+        "throughput": 1989.351,
+        "errorRate": 0.031,
+        "latency": {
+          "count": 19964,
+          "min": 0.87,
+          "avg": 9.391,
+          "stdDev": 7.772,
+          "p50": 6.374,
+          "p90": 17.459,
+          "p95": 26.106,
+          "p99": 41.726,
+          "p999": 93.862,
+          "max": 244.042
+        }
+      },
+      {
+        "index": 4,
+        "startedAt": "2026-12-23T09:13:24.000Z",
+        "throughput": 2003.177,
+        "errorRate": 0.041,
+        "latency": {
+          "count": 19964,
+          "min": 0.911,
+          "avg": 9.81,
+          "stdDev": 7.973,
+          "p50": 6.223,
+          "p90": 18.778,
+          "p95": 23.067,
+          "p99": 40.3,
+          "p999": 84.35,
+          "max": 225.943
+        }
+      },
+      {
+        "index": 5,
+        "startedAt": "2026-12-23T09:13:55.500Z",
+        "throughput": 2002.892,
+        "errorRate": 0.038,
+        "latency": {
+          "count": 19964,
+          "min": 0.84,
+          "avg": 9.689,
+          "stdDev": 7.749,
+          "p50": 6.333,
+          "p90": 17.737,
+          "p95": 24.023,
+          "p99": 41.535,
+          "p999": 91.016,
+          "max": 189.378
+        }
+      }
+    ]
+  },
+  "b": {
+    "label": "rust",
+    "target": "https://rust.resolver.example.com/api/resolve",
+    "result": {
+      "schemaVersion": 2,
+      "test": {
+        "id": "vsrust",
+        "config": {
+          "name": "rust",
+          "url": "https://rust.resolver.example.com/api/resolve",
+          "method": "GET",
+          "headers": {},
+          "body": "",
+          "durationSeconds": 10,
+          "workers": 64,
+          "requestsPerSecond": 2000,
+          "rampUpSeconds": 0,
+          "timeoutSeconds": 5,
+          "executor": "constant-rate",
+          "maxInFlight": 256,
+          "warmupSeconds": 5
+        },
+        "status": "completed",
+        "createdAt": "2026-12-23T09:12:00.000Z",
+        "startedAt": "2026-12-23T09:12:00.000Z",
+        "endedAt": "2026-12-23T09:14:06.000Z"
+      },
+      "metrics": {
+        "testId": "vsrust",
+        "status": "completed",
+        "phase": "measure",
+        "elapsedSeconds": 60,
+        "totalRequests": 119946,
+        "successfulRequests": 119934,
+        "failedRequests": 12,
+        "requestsPerSecond": 1999.1,
+        "avgLatencyMs": 3.1,
+        "p50LatencyMs": 2.21,
+        "p90LatencyMs": 5.9,
+        "p95LatencyMs": 8.1,
+        "p99LatencyMs": 14.2,
+        "p999LatencyMs": 33.5,
+        "minLatencyMs": 0.388,
+        "maxLatencyMs": 111.921,
+        "activeWorkers": 0,
+        "inFlight": 0,
+        "droppedIterations": 0,
+        "statusCodes": {
+          "200": 119934,
+          "502": 12
+        },
+        "errors": {},
+        "timestamp": "2026-12-23T09:14:06.000Z"
+      },
+      "durationSec": 60,
+      "warmupSec": 5,
+      "successRate": 99.99,
+      "throughput": 1999.1,
+      "targetRps": 2000,
+      "latency": {
+        "count": 119946,
+        "min": 0.388,
+        "avg": 3.1,
+        "stdDev": 2.6,
+        "p50": 2.21,
+        "p90": 5.9,
+        "p95": 8.1,
+        "p99": 14.2,
+        "p999": 33.5,
+        "max": 111.921
+      },
+      "statusCodes": {
+        "200": 119934,
+        "502": 12
+      },
+      "errors": {},
+      "environment": {
+        "brenchVersion": "v0.3.0-dev",
+        "goVersion": "go1.27.2",
+        "os": "linux",
+        "arch": "amd64",
+        "cpus": 2,
+        "gomaxprocs": 2
+      }
+    },
+    "rounds": [
+      {
+        "index": 0,
+        "startedAt": "2026-12-23T09:12:10.500Z",
+        "throughput": 1995.12,
+        "errorRate": 0.011,
+        "latency": {
+          "count": 19991,
+          "min": 0.429,
+          "avg": 3.15,
+          "stdDev": 2.67,
+          "p50": 2.214,
+          "p90": 5.904,
+          "p95": 8.314,
+          "p99": 15.324,
+          "p999": 32.531,
+          "max": 105.079
+        }
+      },
+      {
+        "index": 1,
+        "startedAt": "2026-12-23T09:12:21.000Z",
+        "throughput": 1993.56,
+        "errorRate": 0.006,
+        "latency": {
+          "count": 19991,
+          "min": 0.388,
+          "avg": 3.037,
+          "stdDev": 2.544,
+          "p50": 2.275,
+          "p90": 6.167,
+          "p95": 7.659,
+          "p99": 15.016,
+          "p999": 29.539,
+          "max": 93.384
+        }
+      },
+      {
+        "index": 2,
+        "startedAt": "2026-12-23T09:12:52.500Z",
+        "throughput": 2005.346,
+        "errorRate": 0.014,
+        "latency": {
+          "count": 19991,
+          "min": 0.44,
+          "avg": 2.996,
+          "stdDev": 2.669,
+          "p50": 2.131,
+          "p90": 5.87,
+          "p95": 8.205,
+          "p99": 13.274,
+          "p999": 37.457,
+          "max": 111.921
+        }
+      },
+      {
+        "index": 3,
+        "startedAt": "2026-12-23T09:13:03.000Z",
+        "throughput": 2002.957,
+        "errorRate": 0.01,
+        "latency": {
+          "count": 19991,
+          "min": 0.433,
+          "avg": 3.197,
+          "stdDev": 2.483,
+          "p50": 2.102,
+          "p90": 5.722,
+          "p95": 7.619,
+          "p99": 12.926,
+          "p999": 34.596,
+          "max": 86.577
+        }
+      },
+      {
+        "index": 4,
+        "startedAt": "2026-12-23T09:13:34.500Z",
+        "throughput": 2005.705,
+        "errorRate": 0.011,
+        "latency": {
+          "count": 19991,
+          "min": 0.415,
+          "avg": 3.003,
+          "stdDev": 2.799,
+          "p50": 2.151,
+          "p90": 5.811,
+          "p95": 8.547,
+          "p99": 13.225,
+          "p999": 33.399,
+          "max": 77.715
+        }
+      },
+      {
+        "index": 5,
+        "startedAt": "2026-12-23T09:13:45.000Z",
+        "throughput": 1994.445,
+        "errorRate": 0.011,
+        "latency": {
+          "count": 19991,
+          "min": 0.434,
+          "avg": 2.922,
+          "stdDev": 2.808,
+          "p50": 2.141,
+          "p90": 6.232,
+          "p95": 8.174,
+          "p99": 14.658,
+          "p999": 31.308,
+          "max": 86.244
+        }
+      }
+    ]
+  },
+  "metrics": [
+    {
+      "name": "p50",
+      "unit": "ms",
+      "lowerIsBetter": true,
+      "a": 6.42,
+      "b": 2.21,
+      "ratio": 0.3387,
+      "ciLow": 0.325,
+      "ciHigh": 0.361,
+      "p": 0.0022,
+      "significant": true,
+      "better": "b",
+      "roundsA": [
+        6.234,
+        6.339,
+        6.541,
+        6.374,
+        6.223,
+        6.333
+      ],
+      "roundsB": [
+        2.214,
+        2.275,
+        2.131,
+        2.102,
+        2.151,
+        2.141
+      ]
+    },
+    {
+      "name": "p95",
+      "unit": "ms",
+      "lowerIsBetter": true,
+      "a": 24.6,
+      "b": 8.1,
+      "ratio": 0.3304,
+      "ciLow": 0.311,
+      "ciHigh": 0.352,
+      "p": 0.0022,
+      "significant": true,
+      "better": "b",
+      "roundsA": [
+        24.713,
+        25.282,
+        24.867,
+        26.106,
+        23.067,
+        24.023
+      ],
+      "roundsB": [
+        8.314,
+        7.659,
+        8.205,
+        7.619,
+        8.547,
+        8.174
+      ]
+    },
+    {
+      "name": "p99",
+      "unit": "ms",
+      "lowerIsBetter": true,
+      "a": 41.3,
+      "b": 14.2,
+      "ratio": 0.3413,
+      "ciLow": 0.318,
+      "ciHigh": 0.371,
+      "p": 0.0022,
+      "significant": true,
+      "better": "b",
+      "roundsA": [
+        40.031,
+        37.984,
+        44.363,
+        41.726,
+        40.3,
+        41.535
+      ],
+      "roundsB": [
+        15.324,
+        15.016,
+        13.274,
+        12.926,
+        13.225,
+        14.658
+      ]
+    },
+    {
+      "name": "p999",
+      "unit": "ms",
+      "lowerIsBetter": true,
+      "a": 88.2,
+      "b": 33.5,
+      "ratio": 0.3533,
+      "ciLow": 0.33,
+      "ciHigh": 0.44,
+      "p": 0.0022,
+      "significant": true,
+      "better": "b",
+      "roundsA": [
+        94.425,
+        92.742,
+        98.284,
+        93.862,
+        84.35,
+        91.016
+      ],
+      "roundsB": [
+        32.531,
+        29.539,
+        37.457,
+        34.596,
+        33.399,
+        31.308
+      ]
+    },
+    {
+      "name": "throughput",
+      "unit": "req/s",
+      "lowerIsBetter": false,
+      "a": 1996.4,
+      "b": 1999.1,
+      "ratio": 0.9995,
+      "ciLow": 0.9982,
+      "ciHigh": 1.0047,
+      "p": 0.24,
+      "significant": false,
+      "better": "",
+      "roundsA": [
+        1997.084,
+        2003.146,
+        1993.771,
+        1989.351,
+        2003.177,
+        2002.892
+      ],
+      "roundsB": [
+        1995.12,
+        1993.56,
+        2005.346,
+        2002.957,
+        2005.705,
+        1994.445
+      ]
+    },
+    {
+      "name": "errorRate",
+      "unit": "%",
+      "lowerIsBetter": true,
+      "a": 0.04,
+      "b": 0.01,
+      "ratio": 0.25,
+      "ciLow": 0.08,
+      "ciHigh": 0.71,
+      "p": 0.026,
+      "significant": true,
+      "better": "b",
+      "roundsA": [
+        0.047,
+        0.052,
+        0.053,
+        0.031,
+        0.041,
+        0.038
+      ],
+      "roundsB": [
+        0.011,
+        0.006,
+        0.014,
+        0.01,
+        0.011,
+        0.011
+      ]
+    }
+  ],
+  "verdict": "rust is 2.9x faster at p99 (95% CI 2.7x–3.1x, p = 0.002)",
+  "winner": "b",
+  "environment": {
+    "brenchVersion": "v0.3.0-dev",
+    "goVersion": "go1.27.2",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 2,
+    "gomaxprocs": 2
+  }
+}

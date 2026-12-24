@@ -2,22 +2,19 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	_ "net/http/pprof"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"api-benchmark/internal/config"
-	"api-benchmark/internal/loadtest"
-	"api-benchmark/internal/models"
-	"api-benchmark/internal/store"
+	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/store"
 )
 
 // Server holds state and limits
@@ -31,6 +28,7 @@ type Server struct {
 	engines    map[string]*loadtest.Engine // history
 	webFS      fs.FS
 	store      store.Store
+	cmp        compareState // brench vs comparisons (api_compare.go)
 	// inbound rate limiter for POST /api/tests
 	rlMu   sync.Mutex
 	rlHits map[string][]time.Time
@@ -86,6 +84,15 @@ func (s *Server) persistEngine(e *loadtest.Engine) {
 	go func() {
 		e.Wait()
 		result := e.FinalResult()
+		// A run deleted while it was still running must not be saved when it
+		// finishes. Holding s.mu across the check and the save orders this
+		// with the delete handler, which removes the engine under s.mu before
+		// deleting from the store.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, live := s.engines[e.ID()]; !live {
+			return
+		}
 		// only persist completed/cancelled/failed (not idle)
 		if result.Test.Status == models.StatusCompleted || result.Test.Status == models.StatusCancelled || result.Test.Status == models.StatusFailed {
 			if err := s.store.Save(result); err != nil {
@@ -97,40 +104,26 @@ func (s *Server) persistEngine(e *loadtest.Engine) {
 	}()
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func parseEnvInt(key string, fallback int) int {
-	if v := os.Getenv(key); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
-	return fallback
-}
-
-func parseEnvBool(key string, fallback bool) bool {
-	if v := os.Getenv(key); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return fallback
-}
-
 // LoadLimitsFromEnv reads env vars per spec — kept for backwards compat (tests)
 func LoadLimitsFromEnv() models.Limits {
 	return config.LoadFromEnv().Limits
 }
 
+// Start listens on host:port and serves until Shutdown.
 func (s *Server) Start(host, port string) error {
-	addr := fmt.Sprintf("%s:%s", host, port)
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return err
+	}
+	return s.Serve(ln)
+}
+
+// Serve serves on ln until Shutdown. Callers that bind the listener
+// themselves (brench serve) can report a busy port before printing the URL.
+func (s *Server) Serve(ln net.Listener) error {
+	addr := ln.Addr().String()
 	s.httpServer.Addr = addr
-	slog.Info("API Benchmark Server", "addr", addr, "host", host, "port", port)
+	slog.Info("brench server listening", "addr", addr)
 	if !s.limits.AllowPrivate {
 		slog.Info("SSRF protection enabled: private IPs blocked", "hint", "set ALLOW_PRIVATE=true to allow")
 	}
@@ -139,7 +132,7 @@ func (s *Server) Start(host, port string) error {
 	if s.config.EnablePprof {
 		slog.Info("pprof enabled at /debug/pprof")
 	}
-	return s.httpServer.ListenAndServe()
+	return s.httpServer.Serve(ln)
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -186,11 +179,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/tests", s.handleCreateTest)
 	s.mux.HandleFunc("/api/tests/", s.handleTestSubroutes)
 	s.mux.HandleFunc("/api/profiles", s.handleProfiles)
+	s.registerLLM()
 	s.mux.HandleFunc("/api/profiles/", s.handleProfileByName)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readyz", s.handleReadyz)
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/ws/tests/", s.handleWebSocket)
+	s.shareRoutes()
+	s.registerCompareRoutes()
 	s.mux.HandleFunc("/", s.handleWeb)
 	// pprof via default mux if enabled — explicitly handle
 	if true {

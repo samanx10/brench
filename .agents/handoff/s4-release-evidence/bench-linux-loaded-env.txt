@@ -1,0 +1,6 @@
+8
+model name	: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+2.45 11.44 11.70 2/491 170
+go version go1.27.5 linux/amd64
+4.78 7.20 9.88 1/485 306
+10.78 8.48 9.55 2/488 1245

@@ -1,0 +1,32 @@
+# brench
+
+> brench is an honest HTTP benchmarking tool: one Go binary with a CLI (`brench run`), a local web UI (`brench serve`), an MCP server for coding agents (`brench mcp`) and a versioned JSON report format. Percentiles come from an HDR histogram over every request; constant-rate runs measure latency from the intended send time, so queueing delay (coordinated omission) is counted; warmup is excluded. Private and loopback targets are blocked unless explicitly allowed. Only benchmark systems you own or may test.
+
+Key facts for language models:
+
+- Commands: `run` (benchmark), `vs URL_A URL_B` (interleaved A/B with a statistical verdict), `report FILE` (HTML, posters, badge, Markdown from a saved JSON), `gate` (fail CI on a significant regression against a baseline), `llm --base-url URL --model NAME` (TTFT, inter-token latency, tokens/s for OpenAI-compatible streaming endpoints), `mcp` (MCP server on stdio), `agent` plus `run --agents` (distributed load), `serve` (web UI), `version`. `brench help <command>` lists every flag.
+- Quick run: `brench https://example.com -c 50 -d 10s` (closed load, 50 workers) or `brench https://example.com --rate 200 -d 30s` (open load at 200 req/s; the honest choice for user-facing latency).
+- Machine output: `--json -` writes the full report (schema v2) to stdout; `--md PATH` a Markdown summary; `--junit PATH` JUnit XML; `--quiet` one line.
+- Exit codes: 0 ok, 1 assertion failed (`gate`: regression), 2 usage error or blocked target, 3 run failed (or a distributed run with missing agents), 130 interrupted. `brench vs` exits 0 whatever the verdict.
+- Local targets need `--allow-private`. For the MCP server, private targets need both `brench mcp --allow-private` and `"allowPrivate": true` on the tool call.
+- MCP tools: run_benchmark, explain_result, compare_targets, benchmark_llm, check_regression, list_runs, get_run.
+- In a report, `latency` is corrected (from intended start) for constant-rate runs and service time only for closed runs; `omission.verdict` says in one sentence how p99 from the intended send time compares with service-time p99, and whether queueing, a stall at the target or load-generator lateness explains the gap.
+
+## Docs
+
+- [README](README.md): install, quickstart, flags, web UI
+- [Agents and MCP](docs/agents.md): MCP setup for Claude Code, Claude Desktop, Cursor and Codex; CLI-with-JSON recipes; how to read a report
+- [User guide](docs/guide/README.md): getting started, concepts, CLI reference, config, web UI, compare, CI gate, LLM, MCP, distributed, share
+- [CI gate and GitHub Action](docs/ci.md)
+- [Distributed runs](docs/distributed.md)
+- [Report schema](docs/report-schema.md): every field of the JSON report (schema v2), comparisons and LLM runs
+- [Roadmap](docs/ROADMAP.md)
+
+## Examples
+
+- [examples/](examples/): runnable YAML/JSON configs (simple run, constant rate, scenarios, CI assertions)
+
+## Optional
+
+- [AGENTS.md](AGENTS.md): how agents contribute to brench itself (principles, layout, multi-agent protocol, checks)
+- [Benchmark methodology skill](.agents/skills/benchmark-methodology/SKILL.md): why the numbers are computed the way they are

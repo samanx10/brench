@@ -1,0 +1,19 @@
+  brench  GET http://127.0.0.1:18220/stall?every=2&for=500          ● connecting
+  fixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s …
+
+  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%  0s / 10s · 10s left
+
+  rate      - / 1,000 req/s             in flight  0 / 10             backlog  0
+  requests  0                           errors     0
+
+  agents   status                req/s   errors        p99        clock
+  agent 1  ready                     -        -          -      +0.4 ms
+  agent 2  connecting                -        -          -            -
+  merged above: exact over all agents' requests · clock: agent minus controller
+
+  latency            p50        p99      p99.9
+  corrected            -          -          -   from each scheduled send
+  service              -          -          -   from the actual send
+
+  errors  none
+  2 agents · connecting to agents and measuring their clocks

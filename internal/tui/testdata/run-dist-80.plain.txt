@@ -1,0 +1,28 @@
+  brench  GET http://127.0.0.1:18310/sleep?ms=2                           ● live
+  fixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s …
+
+  ████████████████████████████████░░░░░░░░░░░░░░░░░░░░   62%  6s / 10s · 4s left
+
+  rate      1,000 / 1,000 req/s     in flight  10 / 10     backlog  212 waiting
+  requests  6,184                   errors     0
+
+  agents   status                req/s   errors        p99        clock
+  agent 1  measure           500 / 500        0     482 ms      +0.4 ms
+  agent 2  measure           498 / 500        7     471 ms    -312.6 ms
+  agent 3  failed     agent refused the config: private address (start the agen…
+  merged above: exact over all agents' requests · clock: agent minus controller
+
+  latency            p50        p99      p99.9
+  corrected     0.412 ms     482 ms     499 ms   from each scheduled send
+  service       0.380 ms   0.909 ms    1.20 ms   from the actual send
+  ▲ queueing adds 481 ms to p99: requests waited for a free sender
+
+  p99 /s  ▁█▆█▆█                                                          491 ms
+  req /s  ██████                                                           1,000
+          last 6 s · peak p99 491 ms · peak 1,000 req/s
+
+  spread  ▆█▇▄▂                               ▁     ▁      ▁     ▁     ▁▁▂▁▁▂▂▂▂
+          0.210 ms                       log scale                        501 ms
+
+  errors  none
+  2 of 3 agents running · Ctrl-C stops early and still prints the report

@@ -2,152 +2,181 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"time"
 
-	"api-benchmark/internal/loadtest"
-	"api-benchmark/internal/models"
-
-	"gopkg.in/yaml.v3"
+	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/models"
 )
 
-// RunConfig for headless CLI
-type RunConfig struct {
-	ConfigPath string
-	OutJSON    string
-	OutJUnit   string
-	Workers    int
-	Duration   int
-	RPS        int
-	URL        string
-	Method     string
-}
-
-func LoadTestConfig(path string, override RunConfig) (models.TestConfig, error) {
-	var cfg models.TestConfig
-	if path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return cfg, fmt.Errorf("read config %w", err)
-		}
-		// try json first, then yaml
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			if err2 := yaml.Unmarshal(data, &cfg); err2 != nil {
-				return cfg, fmt.Errorf("parse config as json/yaml: %v / %v", err, err2)
-			}
-		}
+func (a *App) run(args []string) int {
+	opts, err := parseRunArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(a.stdout, runHelp)
+		return ExitOK
 	}
-	if override.URL != "" {
-		cfg.URL = override.URL
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help run' for usage.\n", err)
+		return ExitUsage
 	}
-	if override.Method != "" {
-		cfg.Method = override.Method
-	}
-	if override.Workers > 0 {
-		cfg.Workers = override.Workers
-	}
-	if override.Duration > 0 {
-		cfg.DurationSeconds = override.Duration
-	}
-	// RPS: -1 means not set, 0 means unlimited, >=0 means explicit
-	if override.RPS != -1 {
-		cfg.RequestsPerSecond = override.RPS
-	}
-	return cfg, nil
-}
-
-func ExecuteHeadless(cfg models.TestConfig, limits models.Limits, outJSON, outJUnit string) (models.FinalResult, error) {
-	// defaults
-	if cfg.Method == "" {
-		cfg.Method = "GET"
-	}
-	if cfg.TimeoutSeconds == 0 {
-		cfg.TimeoutSeconds = limits.DefaultTimeoutSeconds
-	}
-	if cfg.Headers == nil {
-		cfg.Headers = make(map[string]string)
+	cfg, limits, notes, err := opts.testConfig(a.getenv)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
-		return models.FinalResult{}, err
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
 	}
-	id := fmt.Sprintf("cli-%d", time.Now().Unix())
-	engine := loadtest.NewEngine(id, cfg, limits)
-	if err := engine.Start(context.Background()); err != nil {
-		return models.FinalResult{}, err
-	}
-	// wait
-	engine.Wait()
-	// ensure completed (poll a bit)
-	time.Sleep(200 * time.Millisecond)
-	result := engine.FinalResult()
 
-	if outJSON != "" {
-		data, _ := json.MarshalIndent(result, "", "  ")
-		if err := os.WriteFile(outJSON, data, 0644); err != nil {
-			return result, fmt.Errorf("write json %w", err)
+	// Where things go. "-" sends a machine output to stdout; the human report
+	// then moves to stderr so the two never mix.
+	toStdout := 0
+	for _, p := range []string{opts.jsonOut, opts.junitOut, opts.mdOut} {
+		if p == "-" {
+			toStdout++
 		}
 	}
-	if outJUnit != "" {
-		if err := WriteJUnit(outJUnit, result); err != nil {
-			return result, fmt.Errorf("write junit %w", err)
+	if toStdout > 1 {
+		fmt.Fprintln(a.stderr, "brench: only one of --json, --junit and --md can be - (stdout)")
+		return ExitUsage
+	}
+	human := a.stdout
+	if toStdout == 1 {
+		human = a.stderr
+	}
+	color := a.colorFor(human, opts.noColor)
+
+	for _, n := range notes {
+		fmt.Fprintf(a.stderr, "note: %s\n", n)
+	}
+
+	// The engine logs through slog; keep the terminal for the report.
+	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+	sig := make(chan os.Signal, 2)
+	a.notify(sig)
+	defer a.stop(sig)
+
+	id := fmt.Sprintf("cli-%d", time.Now().UnixNano())
+	eng := loadtest.NewEngine(id, cfg, limits)
+	started := time.Now()
+	if err := eng.Start(context.Background()); err != nil {
+		fmt.Fprintf(a.stderr, "brench: run failed to start: %v\n", err)
+		return ExitRunFailed
+	}
+
+	prog := a.newRunDisplay(opts, eng, started)
+	prog.start()
+
+	done := make(chan struct{})
+	go func() {
+		eng.Wait()
+		close(done)
+	}()
+
+	interrupted := false
+	tick := time.NewTicker(prog.every())
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-done:
+			break loop
+		case <-sig:
+			if interrupted {
+				prog.clear()
+				fmt.Fprintln(a.stderr, "brench: interrupted twice, exiting without a report")
+				return ExitInterrupted
+			}
+			interrupted = true
+			if !prog.interrupt() {
+				prog.clear()
+				fmt.Fprintln(a.stderr, "Stopping… finishing in-flight requests (Ctrl-C again to quit now)")
+			}
+			go eng.Stop()
+		case <-tick.C:
+			prog.tick()
 		}
 	}
-	return result, nil
-}
+	prog.clear()
 
-// JUnit structures
-type TestSuite struct {
-	XMLName   xml.Name   `xml:"testsuite"`
-	Name      string     `xml:"name,attr"`
-	Tests     int        `xml:"tests,attr"`
-	Failures  int        `xml:"failures,attr"`
-	TestCases []TestCase `xml:"testcase"`
-}
-type TestCase struct {
-	XMLName   xml.Name `xml:"testcase"`
-	ClassName string   `xml:"classname,attr"`
-	Name      string   `xml:"name,attr"`
-	Time      string   `xml:"time,attr"`
-	Failure   *Failure `xml:"failure,omitempty"`
-}
-type Failure struct {
-	Message string `xml:"message,attr"`
-	Text    string `xml:",chardata"`
-}
+	res := eng.FinalResult()
+	if res.Environment != nil && (res.Environment.BrenchVersion == "" || res.Environment.BrenchVersion == "dev") {
+		res.Environment.BrenchVersion = a.build.Version
+	}
+	safe := redactResult(res)
 
-func WriteJUnit(path string, result models.FinalResult) error {
-	passed := true
-	failures := []string{}
-	if result.Assertions != nil {
-		passed = result.Assertions.Passed
-		failures = result.Assertions.Failures
+	code := ExitOK
+	writes := []struct {
+		flag, path string
+		render     func(io.Writer) error
+	}{
+		{"--json", opts.jsonOut, func(w io.Writer) error { return WriteJSON(w, safe) }},
+		{"--junit", opts.junitOut, func(w io.Writer) error { return WriteJUnit(w, safe) }},
+		{"--md", opts.mdOut, func(w io.Writer) error { return WriteMarkdown(w, safe) }},
 	}
-	suite := TestSuite{
-		Name:  "api-benchmark",
-		Tests: 1,
-	}
-	if !passed {
-		suite.Failures = 1
-	}
-	tc := TestCase{
-		ClassName: "benchmark",
-		Name:      fmt.Sprintf("%s %s", result.Test.Config.Method, result.Test.Config.URL),
-		Time:      fmt.Sprintf("%.3f", result.DurationSec),
-	}
-	if !passed {
-		tc.Failure = &Failure{
-			Message: "assertions failed: " + fmt.Sprintf("%v", failures),
-			Text:    fmt.Sprintf("Throughput %.1f rps p95 %.1f ms success %.2f%% failures %v", result.Throughput, result.Latency.P95, result.SuccessRate, failures),
+	for _, out := range writes {
+		if out.path == "" {
+			continue
+		}
+		if err := a.writeOutput(out.path, out.render); err != nil {
+			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
+			code = ExitRunFailed
 		}
 	}
-	suite.TestCases = []TestCase{tc}
-	data, err := xml.MarshalIndent(suite, "", "  ")
+
+	if opts.shareDir != "" {
+		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
+			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
+			code = ExitRunFailed
+		}
+	}
+
+	if opts.quiet {
+		fmt.Fprintln(human, quietLine(res))
+	} else {
+		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted})
+	}
+
+	switch {
+	case res.Test.Status == models.StatusFailed:
+		return ExitRunFailed
+	case code != ExitOK:
+		return code
+	case interrupted:
+		return ExitInterrupted
+	case res.Assertions != nil && !res.Assertions.Passed:
+		return ExitAssertions
+	}
+	return ExitOK
+}
+
+// colorFor decides whether to emit ANSI colours on w.
+func (a *App) colorFor(w io.Writer, noColor bool) bool {
+	if noColor || a.getenv("NO_COLOR") != "" || a.getenv("TERM") == "dumb" {
+		return false
+	}
+	if a.getenv("FORCE_COLOR") != "" || a.getenv("CLICOLOR_FORCE") == "1" {
+		return true
+	}
+	return a.isTTY(w)
+}
+
+// isTerminal reports whether w is a character device (a terminal), using only
+// the standard library.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
 	if err != nil {
-		return err
+		return false
 	}
-	out := []byte(xml.Header + string(data))
-	return os.WriteFile(path, out, 0644)
+	return st.Mode()&os.ModeCharDevice != 0
 }

@@ -1,0 +1,22 @@
+{
+    "version": "0.0.1-next",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/samanx10/brench/releases/download/v0.0.0/brench_0.0.1-next_windows_amd64.zip",
+            "bin": [
+                "brench.exe"
+            ],
+            "hash": "1323aef5543b613d2a0daffaa3537648583cabb8dcfc5728484f73c62948ddf8"
+        },
+        "arm64": {
+            "url": "https://github.com/samanx10/brench/releases/download/v0.0.0/brench_0.0.1-next_windows_arm64.zip",
+            "bin": [
+                "brench.exe"
+            ],
+            "hash": "84c40a2eddf576cef037db9a7ca130d6b477d842d410b5b135f675a31752bbde"
+        }
+    },
+    "homepage": "https://github.com/samanx10/brench",
+    "license": "MIT",
+    "description": "Honest HTTP benchmarks with coordinated-omission-corrected percentiles"
+}

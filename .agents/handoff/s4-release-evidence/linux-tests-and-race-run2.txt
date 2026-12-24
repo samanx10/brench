@@ -1,0 +1,66 @@
+=== go vet
+=== go test ./... -count=1
+ok  	github.com/samanx10/brench/internal/buildinfo	1.164s
+ok  	github.com/samanx10/brench/internal/cli	77.504s
+ok  	github.com/samanx10/brench/internal/clock	0.957s
+ok  	github.com/samanx10/brench/internal/compare	28.789s
+ok  	github.com/samanx10/brench/internal/config	0.318s
+ok  	github.com/samanx10/brench/internal/dist	26.236s
+ok  	github.com/samanx10/brench/internal/gate	2.056s
+ok  	github.com/samanx10/brench/internal/llm	3.352s
+ok  	github.com/samanx10/brench/internal/loadtest	55.851s
+ok  	github.com/samanx10/brench/internal/mcp	3.295s
+ok  	github.com/samanx10/brench/internal/render	0.116s
+ok  	github.com/samanx10/brench/internal/server	7.433s
+ok  	github.com/samanx10/brench/internal/stats	1.726s
+ok  	github.com/samanx10/brench/internal/store	0.044s
+ok  	github.com/samanx10/brench/internal/tui	0.012s
+ok  	github.com/samanx10/brench/scripts/fakellm	19.370s
+ok  	github.com/samanx10/brench/scripts/target	0.254s
+exit=0
+=== go test -race ./... -count=1
+ok  	github.com/samanx10/brench/internal/buildinfo	1.102s
+--- FAIL: TestGateRealRuns (34.75s)
+    cmd_gate_test.go:208: slow route: 0 brench gate  TOO NOISY TO JUDGE
+FAIL
+FAIL	github.com/samanx10/brench/internal/cli	98.362s
+ok  	github.com/samanx10/brench/internal/clock	1.870s
+--- FAIL: TestVsRealDetectsSlowerTarget (47.59s)
+    runner_test.go:73: p50 A=[28.127 53.215 2351.103 2713.599 125.759 27.279] B=[1281.023 3409.919 610.815 585.215 1356.799 161.279]
+    runner_test.go:73: p95 A=[782.847 257.919 2633.727 3012.607 920.575 1210.367] B=[1608.703 3536.895 1123.327 1287.167 3080.191 610.303]
+    runner_test.go:73: p99 A=[801.761 399.518 2635.765 3130.547 1091.667 1246.179] B=[1615.384 3626.985 1342.884 1565.257 3105.822 668.138]
+    runner_test.go:73: p999 A=[801.761 399.518 2635.765 3130.547 1091.667 1246.179] B=[1615.384 3626.985 1342.884 1565.257 3105.822 668.138]
+    runner_test.go:73: throughput A=[50 50 27 27 42 42] B=[23 20 42 37 35 50]
+    runner_test.go:73: errorRate A=[0 0 0 0 0 0] B=[0 0 0 0 0 0]
+    runner_test.go:75: verdict: No significant difference between fast and slow at p99 (slow/fast 1.36x, 95% CI 0.52x–3.6x, p = 0.394).
+    runner_test.go:79: winner "" verdict "No significant difference between fast and slow at p99 (slow/fast 1.36x, 95% CI 0.52x–3.6x, p = 0.394)."
+FAIL
+FAIL	github.com/samanx10/brench/internal/compare	61.482s
+ok  	github.com/samanx10/brench/internal/config	1.137s
+--- FAIL: TestConstantRateSplitsTheRate (7.90s)
+    dist_test.go:113: total 39, want about 400 (200/s for 2 s)
+FAIL
+FAIL	github.com/samanx10/brench/internal/dist	56.789s
+ok  	github.com/samanx10/brench/internal/gate	19.244s
+ok  	github.com/samanx10/brench/internal/llm	2.907s
+--- FAIL: TestConstantRateSendsEverySlot (12.77s)
+    constant_rate_test.go:17: run did not finish within 12s (status completed)
+--- FAIL: TestConstantRateCountsQueueing (6.90s)
+    constant_rate_test.go:65: 2981 slots dropped: service p50 66.37 ms gives the senders only 60 req/s, below the ~1,430 req/s catch-up rate
+    constant_rate_test.go:72: service p99 2300.6 ms should be far below corrected p99 3918.1 ms
+--- FAIL: TestConstantRateRamp (4.19s)
+    constant_rate_test.go:100: sent 102, want 400
+--- FAIL: TestConstantRateMarksBackloggedSlots (2.31s)
+    constant_rate_test.go:128: backlogged 74, late starts 74
+FAIL
+FAIL	github.com/samanx10/brench/internal/loadtest	90.865s
+ok  	github.com/samanx10/brench/internal/mcp	52.014s
+ok  	github.com/samanx10/brench/internal/render	26.811s
+ok  	github.com/samanx10/brench/internal/server	48.462s
+ok  	github.com/samanx10/brench/internal/stats	37.217s
+ok  	github.com/samanx10/brench/internal/store	20.114s
+ok  	github.com/samanx10/brench/internal/tui	1.346s
+ok  	github.com/samanx10/brench/scripts/fakellm	21.055s
+ok  	github.com/samanx10/brench/scripts/target	1.287s
+FAIL
+exit=1

@@ -1,0 +1,67 @@
+# Example: gate every pull request on HTTP performance with brench.
+#
+# Interleaved (recommended): the job builds the base branch and the PR side by
+# side, starts both servers, and brench measures them in alternating rounds
+# (baseline, current, then current, baseline, ...). A noisy neighbour on the
+# shared runner slows both sides of a round, so it cancels out. The gate fails
+# on a significant regression bigger than 10% (paired Wilcoxon test on 6
+# rounds) and keeps one PR comment up to date.
+#
+# This copy benchmarks brench's own test server (scripts/target) from both
+# checkouts. In your repo, build and start your app twice instead, and use
+#   uses: samanx10/brench@main   (or a release tag)
+# instead of "uses: ./". See docs/ci.md.
+name: brench gate (example)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # the PR comment
+
+concurrency:
+  group: brench-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the PR
+        uses: actions/checkout@v4
+        with:
+          path: pr
+
+      - name: Check out the base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pr/go.mod
+
+      - name: Build and start both servers
+        run: |
+          (cd base && go build -o "$RUNNER_TEMP/server-base" ./scripts/target)
+          (cd pr && go build -o "$RUNNER_TEMP/server-pr" ./scripts/target)
+          "$RUNNER_TEMP/server-base" -addr 127.0.0.1:18090 &
+          "$RUNNER_TEMP/server-pr" -addr 127.0.0.1:18091 &
+          for port in 18090 18091; do
+            ok=
+            for _ in $(seq 1 50); do
+              curl -fsS "http://127.0.0.1:$port/" >/dev/null && { ok=1; break; }
+              sleep 0.2
+            done
+            [ -n "$ok" ] || { echo "server on $port did not start"; exit 1; }
+          done
+
+      - name: brench gate
+        uses: ./pr
+        with:
+          baseline-target: http://127.0.0.1:18090/sleep?ms=5
+          command: http://127.0.0.1:18091/sleep?ms=5 -c 10 -d 10s --warmup 2s --allow-private
+          rounds: "8"
+          setup-go: "false"

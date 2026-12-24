@@ -1,0 +1,319 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
+	"github.com/samanx10/brench/internal/server"
+)
+
+const reportHelp = `Usage:
+  brench report <result.json> [flags]
+
+Turns a saved result into shareable files. The input can be a run
+(brench run --json), a comparison (brench vs --json) or an LLM run
+(brench llm --json); the type is detected. Use - to read stdin.
+With no output flags the summary is printed to the terminal.
+
+Outputs (use - as PATH for stdout, at most one):
+      --html PATH        self-contained HTML report (no external requests)
+      --svg PATH         tall poster, 1080x1350 SVG
+      --og PATH          Open Graph card, 1200x630 SVG (link previews)
+      --badge PATH       shields-style badge SVG for a README
+      --md PATH          Markdown summary for a PR comment or job summary
+      --share-dir DIR    all of the above plus result.json into DIR
+      --theme T          poster theme: dark (default) or light
+      --no-color         no ANSI colours in the terminal summary
+
+Posters show the verdict, the raw numbers next to every ratio, how the load was
+generated and the environment. Targets are shown without credentials or query
+strings. Social sites want PNG previews: convert with a browser or
+rsvg-convert -w 1200 og.svg > og.png.
+
+Examples:
+  brench run https://api.example.com --rate 200 -d 30s --json run.json
+  brench report run.json --og og.svg --badge badge.svg
+  brench report vs.json --share-dir share/
+  brench report run.json --md - >> "$GITHUB_STEP_SUMMARY"
+`
+
+type reportOptions struct {
+	input                              string
+	html, svg, og, badge, md, shareDir string
+	theme                              string
+	noColor                            bool
+}
+
+func parseReportArgs(args []string) (reportOptions, error) {
+	var o reportOptions
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	fs.StringVar(&o.html, "html", "", "")
+	fs.StringVar(&o.svg, "svg", "", "")
+	fs.StringVar(&o.svg, "poster", "", "")
+	fs.StringVar(&o.og, "og", "", "")
+	fs.StringVar(&o.badge, "badge", "", "")
+	fs.StringVar(&o.md, "md", "", "")
+	fs.StringVar(&o.md, "markdown", "", "")
+	fs.StringVar(&o.shareDir, "share-dir", "", "")
+	fs.StringVar(&o.theme, "theme", "", "")
+	fs.BoolVar(&o.noColor, "no-color", false, "")
+
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return o, errHelp
+			}
+			return o, usageError{flagx.Explain(err, fs)}
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+	switch len(positional) {
+	case 0:
+		return o, usagef("missing input file: brench report result.json (write one with brench run URL --json result.json, or - to read stdin)")
+	case 1:
+		o.input = positional[0]
+	default:
+		return o, usagef("expected one input file, got %d: %s", len(positional), strings.Join(positional, " "))
+	}
+	if !share.ValidTheme(o.theme) {
+		return o, usagef("--theme must be dark or light, got %q", o.theme)
+	}
+	n := 0
+	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md} {
+		if p == "-" {
+			n++
+		}
+	}
+	if n > 1 {
+		return o, usagef("only one output can be - (stdout)")
+	}
+	if o.shareDir == "-" {
+		return o, usagef("--share-dir needs a directory")
+	}
+	return o, nil
+}
+
+func (a *App) report(args []string) int {
+	o, err := parseReportArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(a.stdout, reportHelp)
+		return ExitOK
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help report' for usage.\n", err)
+		return ExitUsage
+	}
+
+	var data []byte
+	if o.input == "-" {
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, 256<<20))
+	} else {
+		data, err = os.ReadFile(o.input)
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", readErr(o.input, "input", err))
+		return ExitUsage
+	}
+	doc, err := share.Decode(data)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %s: %v\nbrench report reads what 'brench run --json', 'brench vs --json' or 'brench llm --json' wrote.\n", o.input, err)
+		return ExitUsage
+	}
+	doc = redactDoc(doc)
+	ropts := share.Options{Theme: o.theme}
+
+	outs := []struct {
+		flag, path string
+		render     func(io.Writer) error
+	}{
+		{"--html", o.html, func(w io.Writer) error { return writeHTML(w, doc) }},
+		{"--svg", o.svg, func(w io.Writer) error { return writeString(w, poster(doc, ropts)) }},
+		{"--og", o.og, func(w io.Writer) error { return writeString(w, ogCard(doc, ropts)) }},
+		{"--badge", o.badge, func(w io.Writer) error { return writeString(w, badge(doc)) }},
+		{"--md", o.md, func(w io.Writer) error { return writeMarkdownDoc(w, doc) }},
+	}
+	code := ExitOK
+	wrote := false
+	for _, out := range outs {
+		if out.path == "" {
+			continue
+		}
+		wrote = true
+		if err := a.writeOutput(out.path, out.render); err != nil {
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
+			code = ExitRunFailed
+		}
+	}
+	if o.shareDir != "" {
+		wrote = true
+		files, err := writeShareDir(o.shareDir, doc, ropts)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", o.shareDir, err)
+			code = ExitRunFailed
+		} else {
+			fmt.Fprintf(a.stderr, "wrote %s\n", strings.Join(files, ", "))
+		}
+	}
+	if !wrote {
+		switch doc.Kind {
+		case share.KindRun:
+			RenderReport(a.stdout, *doc.Run, ReportOptions{Color: a.colorFor(a.stdout, o.noColor)})
+		default:
+			if err := writeMarkdownDoc(a.stdout, doc); err != nil {
+				code = ExitRunFailed
+			}
+		}
+	}
+	return code
+}
+
+func writeString(w io.Writer, s string) error {
+	_, err := io.WriteString(w, s)
+	return err
+}
+
+func poster(d share.Doc, o share.Options) string {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsPoster(*d.Comparison, o)
+	case share.KindLLM:
+		return share.LLMPoster(*d.LLM, o)
+	}
+	return share.RunPoster(*d.Run, o)
+}
+
+func ogCard(d share.Doc, o share.Options) string {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsOG(*d.Comparison, o)
+	case share.KindLLM:
+		return share.LLMOG(*d.LLM, o)
+	}
+	return share.RunOG(*d.Run, o)
+}
+
+func badge(d share.Doc) string {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsBadge(*d.Comparison)
+	case share.KindLLM:
+		return share.LLMBadge(*d.LLM)
+	}
+	return share.RunBadge(*d.Run)
+}
+
+func writeHTML(w io.Writer, d share.Doc) error {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsHTML(w, *d.Comparison)
+	case share.KindLLM:
+		return share.LLMHTML(w, *d.LLM)
+	}
+	return server.RenderReport(w, *d.Run)
+}
+
+func writeMarkdownDoc(w io.Writer, d share.Doc) error {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsMarkdown(w, *d.Comparison)
+	case share.KindLLM:
+		return share.LLMMarkdown(w, *d.LLM)
+	}
+	return WriteMarkdown(w, *d.Run)
+}
+
+func writeJSONDoc(w io.Writer, d share.Doc) error {
+	switch d.Kind {
+	case share.KindComparison:
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(d.Comparison)
+	case share.KindLLM:
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(d.LLM)
+	}
+	return WriteJSON(w, *d.Run)
+}
+
+// redactDoc strips sensitive headers from every config inside the document,
+// the same way run --json does, so shared files never carry credentials.
+func redactDoc(d share.Doc) share.Doc {
+	switch d.Kind {
+	case share.KindRun:
+		r := redactResult(*d.Run)
+		d.Run = &r
+	case share.KindComparison:
+		c := *d.Comparison
+		c.Config.Base.Headers = redactHeaders(c.Config.Base.Headers)
+		c.A.Result = redactResult(c.A.Result)
+		c.B.Result = redactResult(c.B.Result)
+		d.Comparison = &c
+	}
+	return d
+}
+
+// shareFiles are the files --share-dir writes, in order.
+var shareFiles = []string{"report.html", "poster.svg", "og.svg", "badge.svg", "summary.md", "result.json"}
+
+// writeShareDir writes every shareable artifact of d into dir (created if
+// needed) and returns the paths written.
+func writeShareDir(dir string, d share.Doc, o share.Options) ([]string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	d = redactDoc(d)
+	renderers := map[string]func(io.Writer) error{
+		"report.html": func(w io.Writer) error { return writeHTML(w, d) },
+		"poster.svg":  func(w io.Writer) error { return writeString(w, poster(d, o)) },
+		"og.svg":      func(w io.Writer) error { return writeString(w, ogCard(d, o)) },
+		"badge.svg":   func(w io.Writer) error { return writeString(w, badge(d)) },
+		"summary.md":  func(w io.Writer) error { return writeMarkdownDoc(w, d) },
+		"result.json": func(w io.Writer) error { return writeJSONDoc(w, d) },
+	}
+	var written []string
+	for _, name := range shareFiles {
+		p := filepath.Join(dir, name)
+		f, err := os.Create(p)
+		if err != nil {
+			return written, err
+		}
+		if err := renderers[name](f); err != nil {
+			f.Close()
+			return written, fmt.Errorf("%s: %w", name, err)
+		}
+		if err := f.Close(); err != nil {
+			return written, err
+		}
+		written = append(written, p)
+	}
+	return written, nil
+}
+
+// WriteShareDirRun writes the share files for a finished run. `brench run
+// --share-dir` calls it; other commands (vs, llm) can call WriteShareDir.
+func WriteShareDirRun(dir string, r models.FinalResult) ([]string, error) {
+	return writeShareDir(dir, share.Doc{Kind: share.KindRun, Run: &r}, share.Options{})
+}
+
+// WriteShareDir writes the share files for any decoded brench document.
+func WriteShareDir(dir string, d share.Doc) ([]string, error) {
+	return writeShareDir(dir, d, share.Options{})
+}

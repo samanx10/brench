@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="t d">
+<title id="t">v1 (10 ms) vs v1 copy (10 ms) · brench vs</title>
+<desc id="d">No significant difference at p99 (ratio 1.01× (95% CI 0.51×–2.0×) · p = 0.89) p50: v1 (10 ms) 12.9 ms, v1 copy (10 ms) 12.0 ms. p99: v1 (10 ms) 49.4 ms, v1 copy (10 ms) 68.2 ms. throughput: v1 (10 ms) 200 req/s, v1 copy (10 ms) 200 req/s. 12 interleaved rounds × 5 s · constant rate 200 req/s · 2 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
+<rect width="1200" height="630" fill="#16181d"/>
+<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#93a8f0"/>
+<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#93a8f0"/>
+<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#93a8f0"/>
+<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<rect x="917.0" y="61.0" width="219.0" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
+<text x="1026.5" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">COMPARISON · 12 ROUNDS</text>
+<rect x="64.0" y="132.7" width="22.0" height="22.0" rx="3.0" fill="#5b9cf2"/>
+<text x="99.2" y="160.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="44.0" font-weight="700" fill="#eceae5">v1 (10 ms)</tspan><tspan font-size="30.8" fill="#8b909b"> vs </tspan></text>
+<rect x="380.4" y="132.7" width="22.0" height="22.0" rx="3.0" fill="#f2884b"/>
+<text x="415.6" y="160.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="44.0" font-weight="700" fill="#eceae5">v1 copy (10 ms)</text>
+<text x="64.0" y="196.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="17.0" font-variant-numeric="tabular-nums" fill="#b4b8c2">127.0.0.1:18230/sleep  vs  127.0.0.1:18231/sleep</text>
+<text x="64.0" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.4" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">NO SIGNIFICANT DIFFERENCE</text>
+<text x="60.0" y="376.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="112.0" font-weight="700" letter-spacing="-4.0" fill="#b4b8c2">1.01×</text>
+<text x="349.8" y="331.4" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="33.6" font-weight="600" fill="#eceae5">same p99</text>
+<text x="349.8" y="374.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="33.6" fill="#b4b8c2">within noise</text>
+<text x="64.0" y="416.6" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="19.0" font-variant-numeric="tabular-nums" fill="#eceae5">v1 (10 ms) 49.4 ms  ·  v1 copy (10 ms) 68.2 ms</text>
+<text x="64.0" y="444.6" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="16.8" fill="#b4b8c2">ratio 1.01× (95% CI 0.51×–2.0×) · p = 0.89</text>
+<text x="64.0" y="469.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="16.8" fill="#b4b8c2">v1 copy (10 ms) had the lower p99 in 7 of 12 paired rounds</text>
+<text x="650.0" y="262.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">p50</text>
+<text x="692.9" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.4" fill="#8b909b">lower is better</text>
+<text x="1136.0" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.3" font-weight="600" text-anchor="end" fill="#8b909b">no significant difference</text>
+<rect x="650.0" y="275.5" width="360.0" height="17.1" rx="3.0" fill="#5b9cf2"/>
+<text x="1020.0" y="288.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">12.9 ms</text>
+<rect x="650.0" y="298.6" width="334.3" height="17.1" rx="3.0" fill="#f2884b"/>
+<text x="994.3" y="311.9" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">12.0 ms</text>
+<text x="650.0" y="354.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">p99</text>
+<text x="692.9" y="354.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.4" fill="#8b909b">lower is better</text>
+<text x="1136.0" y="354.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.3" font-weight="600" text-anchor="end" fill="#8b909b">no significant difference</text>
+<rect x="650.0" y="367.5" width="260.5" height="17.1" rx="3.0" fill="#5b9cf2"/>
+<text x="920.5" y="380.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">49.4 ms</text>
+<rect x="650.0" y="390.6" width="360.0" height="17.1" rx="3.0" fill="#f2884b"/>
+<text x="1020.0" y="403.9" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">68.2 ms</text>
+<text x="650.0" y="446.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#eceae5">throughput</text>
+<text x="769.8" y="446.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.4" fill="#8b909b">higher is better</text>
+<text x="1136.0" y="446.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.3" font-weight="600" text-anchor="end" fill="#8b909b">no significant difference</text>
+<rect x="650.0" y="459.5" width="360.0" height="17.1" rx="3.0" fill="#5b9cf2"/>
+<text x="1020.0" y="472.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">200 req/s</text>
+<rect x="650.0" y="482.6" width="360.0" height="17.1" rx="3.0" fill="#f2884b"/>
+<text x="1020.0" y="495.9" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.2" font-weight="600" font-variant-numeric="tabular-nums" fill="#eceae5">200 req/s</text>
+<rect x="64.0" y="537.0" width="12.0" height="12.0" rx="2.0" fill="#5b9cf2"/>
+<text x="84.0" y="548.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.0" fill="#b4b8c2">v1 (10 ms)  127.0.0.1:18230/sleep</text>
+<rect x="341.5" y="537.0" width="12.0" height="12.0" rx="2.0" fill="#f2884b"/>
+<text x="361.5" y="548.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.0" fill="#b4b8c2">v1 copy (10 ms)  127.0.0.1:18231/sleep</text>
+<line x1="64.0" y1="572.0" x2="1136.0" y2="572.0" stroke="#30343c" stroke-width="1.0"/>
+<text x="1136.0" y="598.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" text-anchor="end" fill="#8b909b">brench v0.0.0-20261223141854-8f… · windows/amd64 · 8 CPU · go1.27.3 · 2026-12-23</text>
+<text x="64.0" y="598.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#b4b8c2">12 interleaved rounds × 5 s · constant rate 200 req/s · 2 s warmup · Mann–Whit…</text>
+</svg>

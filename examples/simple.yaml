@@ -1,13 +1,18 @@
-# Simple load test — run with:
-#   api-benchmark run -f examples/simple.yaml --json out.json --junit out.xml
-#   go run . run --config examples/simple.yaml --workers 50 --duration 10
-url: https://httpbin.org/get
+# Closed loop: 20 connections, each sends its next request as soon as the last
+# one returns. Answers "how fast can 20 clients go?".
+#
+# These examples target the local test server (routes in
+# .agents/skills/verify-brench/SKILL.md). Start it, then run:
+#   go run ./scripts/target &
+#   brench run -f examples/simple.yaml --allow-private
+# Point url at a server you own to use them for real.
+name: simple-closed
+url: http://127.0.0.1:18090/
 method: GET
 workers: 20
 durationSeconds: 10
-requestsPerSecond: 0
 timeoutSeconds: 10
 assertions:
-  maxP95Ms: 500
+  maxP99Ms: 50
   maxErrorRate: 1
   minSuccessRate: 99

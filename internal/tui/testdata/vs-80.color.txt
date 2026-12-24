@@ -1,0 +1,17 @@
+  [1;36mbrench vs[0m  [1m[35mA[0m[0m node  [2mhttp://127.0.0.1:18221/[0m                         [36m● round 3/4[0m
+             [1m[34mB[0m[0m rust  [2mhttp://127.0.0.1:18222/sleep?ms=2[0m
+  [2mfixed rate 200 req/s · 4 rounds x 5s per side, interleaved A,B,B,A[0m
+
+  [36m████████████████████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░[0m   55%  22s / 40s · 18s left
+  now [1m[34mB[0m[0m rust  [36m█████[0m[2m░░░░░░░[0m  2s/5s       200.0 req/s   p99 2.60 ms   0 errors
+
+  [2mmedian of     [0m       [1m[35mA[0m[0m node       [1m[34mB[0m[0m rust[2m      B/A[0m
+  rounds                    2            2
+  p50                0.300 ms      2.23 ms    7.42×
+  p99                0.860 ms      2.80 ms    3.26×
+  req/s                 200.0        199.9    1.00×
+  errors (sum)              0            3
+
+  p99 by round  [1m[35mA[0m[0m [35m▃▃[0m   [1m[34mB[0m[0m [34m██[0m
+
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m

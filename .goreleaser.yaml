@@ -1,0 +1,172 @@
+# goreleaser v2 configuration for brench.
+#
+#   Release (CI only):   a v* tag runs .github/workflows/release.yml
+#   Local dry run:       make release-snapshot   (goreleaser release --snapshot --clean)
+#   Validate this file:  goreleaser check
+#
+# Releases are created as drafts: a maintainer reads the notes and publishes.
+version: 2
+project_name: brench
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: brench
+    main: .
+    binary: brench
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    # main.version/commit/date feed internal/buildinfo (brench version, /health).
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+    # Reproducible: file times come from the commit, not the build machine.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: brench
+    ids: [brench]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # brench_0.2.0_linux_amd64.tar.gz; scripts/install.sh and install.ps1 rely on this name.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Fixed modes and times: a checkout on Windows or with odd umasks must not
+    # ship world-writable docs, and archives stay reproducible.
+    files:
+      - src: LICENSE
+        info: &docinfo
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *docinfo
+      - src: CHANGELOG.md
+        info: *docinfo
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# SPDX SBOM per archive. Needs syft on PATH (the release workflow installs it).
+sboms:
+  - artifacts: archive
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: git
+  filters:
+    exclude:
+      - "^Merge "
+      - "^chore\\(release\\)"
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Performance
+      regexp: '^.*?perf(\(.+\))??!?:.+$'
+      order: 2
+    - title: Documentation
+      regexp: '^.*?docs(\(.+\))??!?:.+$'
+      order: 3
+    - title: Build, CI and chores
+      regexp: '^.*?(build|ci|chore|refactor|test)(\(.+\))??!?:.+$'
+      order: 4
+    - title: Other
+      order: 999
+
+# Multi-arch image: ghcr.io/samanx10/brench:<version> and :latest (stable tags
+# only). The image copies the binary goreleaser built for each platform
+# (packaging/goreleaser.Dockerfile); it never compiles in Docker.
+dockers_v2:
+  - id: brench
+    ids: [brench]
+    dockerfile: packaging/goreleaser.Dockerfile
+    images:
+      - ghcr.io/samanx10/brench
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: brench
+      org.opencontainers.image.description: "Honest HTTP benchmarks: CLI, CI gate and local web UI"
+      org.opencontainers.image.source: https://github.com/samanx10/brench
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+
+# Homebrew cask (goreleaser's replacement for formulas). NEEDS the tap
+# repository github.com/samanx10/homebrew-tap (create it, empty, once) and a
+# HOMEBREW_TAP_GITHUB_TOKEN secret with write access to it. Without the token
+# the cask is generated into dist/ but not pushed, so a release never fails for
+# want of the tap. Install: brew install samanx10/tap/brench
+homebrew_casks:
+  - name: brench
+    ids: [brench]
+    binaries: [brench]
+    repository:
+      owner: samanx10
+      name: homebrew-tap
+      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+    directory: Casks
+    homepage: https://github.com/samanx10/brench
+    description: Honest HTTP benchmarks with coordinated-omission-corrected percentiles
+    commit_author:
+      name: samanx10
+      email: samanx10@users.noreply.github.com
+    commit_msg_template: "brew: brench {{ .Tag }}"
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+    # The binaries are not notarized; without this Gatekeeper blocks the first
+    # run. install_steps is Homebrew's declarative steps DSL (goreleaser >= 2.19
+    # renders it as `postflight_steps do`, with {{ .StagedPath }} becoming
+    # Homebrew's {{staged_path}} placeholder); not arbitrary Ruby.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/brench"]
+          end
+
+# Scoop manifest. NEEDS the bucket repository github.com/samanx10/scoop-bucket
+# and a SCOOP_BUCKET_GITHUB_TOKEN secret; skipped (not failed) without it.
+scoops:
+  - name: brench
+    ids: [brench]
+    repository:
+      owner: samanx10
+      name: scoop-bucket
+      token: '{{ index .Env "SCOOP_BUCKET_GITHUB_TOKEN" }}'
+    homepage: https://github.com/samanx10/brench
+    description: Honest HTTP benchmarks with coordinated-omission-corrected percentiles
+    license: MIT
+    commit_author:
+      name: samanx10
+      email: samanx10@users.noreply.github.com
+    commit_msg_template: "scoop: brench {{ .Tag }}"
+    skip_upload: '{{ if index .Env "SCOOP_BUCKET_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+
+release:
+  github:
+    owner: samanx10
+    name: brench
+  draft: true
+  prerelease: auto
+  name_template: "brench {{ .Tag }}"
+  footer: |
+    **Install:** `curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh`
+    (Windows: `irm https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.ps1 | iex`),
+    `go install github.com/samanx10/brench@{{ .Tag }}`, or `docker run --rm ghcr.io/samanx10/brench:{{ .Version }} version`.
+    Verify downloads against `checksums.txt`.

@@ -1,0 +1,11 @@
+.git
+.github
+.agents
+dist
+data
+site
+brench
+*.exe
+*.md
+!README.md
+out.*

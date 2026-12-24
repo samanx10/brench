@@ -1,5 +1,9 @@
-# Auth chain example (multi-step via single endpoint with headers)
-url: https://httpbin.org/post
+# A single authenticated POST with a JSON body, ramped up over 5 s.
+# brench writes reports with Authorization (and other secret-looking headers)
+# and request bodies redacted. Prefer passing secrets on the command line:
+#   brench run -f examples/auth.yaml -H "Authorization: Bearer $TOKEN" --allow-private
+name: authenticated-post
+url: http://127.0.0.1:18090/
 method: POST
 headers:
   Content-Type: application/json
@@ -8,8 +12,9 @@ body: '{"username":"test","value":123}'
 workers: 10
 durationSeconds: 15
 rampUpSeconds: 5
-requestsPerSecond: 50
 timeoutSeconds: 10
 assertions:
-  maxP95Ms: 800
-  maxP99Ms: 1500
+  maxP95Ms: 100
+  maxP99Ms: 250
+  requireStatus:
+    200: true

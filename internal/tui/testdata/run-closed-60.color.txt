@@ -1,0 +1,21 @@
+  [1;36mbrench[0m  checkout API                                [36m● live[0m
+  [2m50 connections (closed loop) · 5 s measured[0m
+
+  [36m██████████████████████[0m[2m░░░░░░░░░░░[0m   68%  3s / 5s · 2s left
+
+  [2mrate[0m      [1m98,400[0m req/s             [2min flight[0m  [1m50[0m
+  [2mrequests[0m  [1m376,400[0m                  [2merrors[0m     [1m[31m1,290[0m[0m[31m (0.3%)[0m
+
+  [2mlatency            p50        p99      p99.9[0m
+  service    [1m   0.269 ms[0m[1m    1.26 ms[0m[1m    3.90 ms[0m
+  [2mclosed loop: queueing is hidden; use --rate N to see it[0m
+
+  p99 /s  [35m▂▂█                                    [0m    4.80 ms
+  req /s  [36m██▆                                    [0m     98,400
+  [2m        last 3 s · peak p99 4.80 ms · peak 141,800 req/s[0m
+
+  spread  [36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m█[0m[36m█[0m[36m█[0m[36m█[0m[34m█[0m[34m█[0m[34m█[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m
+          [2m0.050 ms            log scale             6.40 ms[0m
+
+  errors  [31mHTTP 503[0m [1m1,000[0m[2m · [0m[31mconnection reset[0m [1m250[0m[2m · [0m[31mtimeout[0m [1m40[0m
+  [2mCtrl-C stops early and still prints the report[0m

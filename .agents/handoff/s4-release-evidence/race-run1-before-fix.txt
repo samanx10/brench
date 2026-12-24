@@ -1,0 +1,111 @@
+=== go vet
+=== go test ./... -count=1
+ok  	github.com/samanx10/brench/internal/buildinfo	0.005s
+--- FAIL: TestGateInterleavedRealRuns (32.50s)
+FAIL
+FAIL	github.com/samanx10/brench/internal/cli	169.506s
+ok  	github.com/samanx10/brench/internal/clock	0.283s
+ok  	github.com/samanx10/brench/internal/compare	24.250s
+ok  	github.com/samanx10/brench/internal/config	0.011s
+ok  	github.com/samanx10/brench/internal/dist	22.084s
+ok  	github.com/samanx10/brench/internal/gate	0.287s
+ok  	github.com/samanx10/brench/internal/llm	1.476s
+--- FAIL: TestIntervalsConstantRateAreFlatAndComplete (3.05s)
+--- FAIL: TestIntervalsShowAStall (8.49s)
+--- FAIL: TestPhasesOverTLS (3.07s)
+--- FAIL: TestReportV2Sections (2.64s)
+--- FAIL: TestSequenceThinkTime (2.09s)
+--- FAIL: TestSequenceAtConstantRate (2.61s)
+FAIL
+FAIL	github.com/samanx10/brench/internal/loadtest	74.612s
+ok  	github.com/samanx10/brench/internal/mcp	2.931s
+ok  	github.com/samanx10/brench/internal/render	0.112s
+ok  	github.com/samanx10/brench/internal/server	6.628s
+ok  	github.com/samanx10/brench/internal/stats	1.967s
+ok  	github.com/samanx10/brench/internal/store	0.078s
+ok  	github.com/samanx10/brench/internal/tui	0.044s
+ok  	github.com/samanx10/brench/scripts/fakellm	18.648s
+ok  	github.com/samanx10/brench/scripts/target	0.275s
+FAIL
+exit=1
+=== go test -race ./... -count=1
+ok  	github.com/samanx10/brench/internal/buildinfo	1.500s
+ok  	github.com/samanx10/brench/internal/cli	99.870s
+ok  	github.com/samanx10/brench/internal/clock	3.546s
+--- FAIL: TestVsRealDetectsSlowerTarget (14.14s)
+WARNING: DATA RACE
+--- FAIL: TestVsStopKeepsFinishedRounds (5.34s)
+    testing.go:1867: race detected during execution of test
+FAIL
+FAIL	github.com/samanx10/brench/internal/compare	37.878s
+ok  	github.com/samanx10/brench/internal/config	2.113s
+--- FAIL: TestConstantRateSplitsTheRate (3.65s)
+FAIL
+FAIL	github.com/samanx10/brench/internal/dist	67.012s
+ok  	github.com/samanx10/brench/internal/gate	12.328s
+ok  	github.com/samanx10/brench/internal/llm	7.145s
+--- FAIL: TestConstantRateCountsQueueing (3.40s)
+--- FAIL: TestConstantRateRamp (4.33s)
+--- FAIL: TestIntervalsConstantRateAreFlatAndComplete (3.13s)
+--- FAIL: TestReportV2Sections (2.19s)
+--- FAIL: TestSequenceThinkTime (1.02s)
+--- FAIL: TestSequenceAtConstantRate (2.51s)
+FAIL
+FAIL	github.com/samanx10/brench/internal/loadtest	83.759s
+ok  	github.com/samanx10/brench/internal/mcp	12.907s
+ok  	github.com/samanx10/brench/internal/render	8.732s
+ok  	github.com/samanx10/brench/internal/server	19.003s
+ok  	github.com/samanx10/brench/internal/stats	20.413s
+ok  	github.com/samanx10/brench/internal/store	1.366s
+ok  	github.com/samanx10/brench/internal/tui	5.911s
+--- FAIL: TestBrenchRecoversConfiguredLatency (47.34s)
+FAIL
+FAIL	github.com/samanx10/brench/scripts/fakellm	55.829s
+ok  	github.com/samanx10/brench/scripts/target	1.805s
+FAIL
+exit=1
+WARNING: DATA RACE
+Write at 0x00c000158d08 by goroutine 2202:
+  github.com/samanx10/brench/internal/loadtest.(*Engine).Start()
+      /src/internal/loadtest/engine.go:133 +0xb0e
+  github.com/samanx10/brench/internal/compare.(*Runner).runSide()
+      /src/internal/compare/compare.go:337 +0x978
+  github.com/samanx10/brench/internal/compare.(*Runner).loop()
+      /src/internal/compare/compare.go:303 +0x364
+  github.com/samanx10/brench/internal/compare.(*Runner).Start.gowrap1()
+      /src/internal/compare/compare.go:209 +0x46
+
+Previous read at 0x00c000158d08 by goroutine 2544:
+  github.com/samanx10/brench/internal/loadtest.(*Engine).Stop()
+      /src/internal/loadtest/engine.go:199 +0x4b5
+  github.com/samanx10/brench/internal/compare.(*Runner).Stop.1()
+      /src/internal/compare/compare.go:224 +0x299
+  sync.(*Once).doSlow()
+      /usr/local/go/src/sync/once.go:78 +0xa1
+
+Goroutine 2202 (running) created at:
+  github.com/samanx10/brench/internal/compare.(*Runner).Start()
+      /src/internal/compare/compare.go:209 +0x144
+  github.com/samanx10/brench/internal/compare.TestVsStopKeepsFinishedRounds()
+      /src/internal/compare/runner_test.go:135 +0x52d
+  testing.tRunner()
+      /usr/local/go/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /usr/local/go/src/testing/testing.go:2260 +0x38
+
+Goroutine 2544 (finished) created at:
+  github.com/samanx10/brench/internal/compare.TestVsStopKeepsFinishedRounds.func1()
+      /src/internal/compare/runner_test.go:132 +0xd9
+  github.com/samanx10/brench/internal/compare.(*Runner).runSide()
+      /src/internal/compare/compare.go:366 +0x11b1
+  github.com/samanx10/brench/internal/compare.(*Runner).loop()
+      /src/internal/compare/compare.go:303 +0x364
+  github.com/samanx10/brench/internal/compare.(*Runner).Start.gowrap1()
+      /src/internal/compare/compare.go:209 +0x46
+==================
+2026/12/24 07:13:00 INFO test started id=vs-stop-r3a executor=constant-rate workers=20 rate=50 duration=1 warmup=0
+2026/12/24 07:13:01 INFO test finished id=vs-stop-r3a status=cancelled requests=50
+--- FAIL: TestVsStopKeepsFinishedRounds (5.34s)
+    testing.go:1867: race detected during execution of test
+FAIL
+FAIL	github.com/samanx10/brench/internal/compare	37.878s

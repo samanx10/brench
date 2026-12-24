@@ -1,21 +1,35 @@
-# Build stage
-FROM golang:1.22-alpine AS builder
-WORKDIR /app
+# syntax=docker/dockerfile:1
+# From-source image: docker build -t brench .
+# Release images are built by goreleaser from packaging/goreleaser.Dockerfile.
+ARG GO_VERSION=1.27.5
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /api-benchmark . && go vet ./...
+ARG TARGETOS TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=""
+ARG DATE=""
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+      -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+      -o /out/brench . \
+ && mkdir -p /out/data
 
-# Run stage — distroless-ish hardened
-FROM alpine:3.19
-RUN adduser -D -H -g '' appuser && apk add --no-cache ca-certificates && mkdir -p /data && chown appuser /data
-WORKDIR /app
-COPY --from=builder /api-benchmark /api-benchmark
-EXPOSE 8080
-ENV HOST=0.0.0.0
-ENV PORT=8080
-ENV STORE_PATH=/data/runs.json
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/brench /usr/local/bin/brench
+# /data must belong to the nonroot user (65532) so a fresh volume is writable.
+COPY --from=build --chown=65532:65532 /out/data /data
+# Inside the container the UI listens on all interfaces so a published port can
+# reach it. Publish it on loopback only: docker run -p 127.0.0.1:8080:8080 brench
+ENV HOST=0.0.0.0 \
+    PORT=8080 \
+    STORE_PATH=/data/runs.json
 VOLUME ["/data"]
-HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/readyz || exit 1
-USER appuser
-ENTRYPOINT ["/api-benchmark"]
+EXPOSE 8080
+USER nonroot:nonroot
+# No HEALTHCHECK: distroless has no shell or wget. Orchestrators can probe
+# GET /readyz (Kubernetes httpGet) instead.
+ENTRYPOINT ["/usr/local/bin/brench"]
+CMD ["serve"]

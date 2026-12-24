@@ -1,0 +1,149 @@
+# Getting started
+
+Install brench, run your first benchmark and read the report. It takes about five minutes.
+
+## Install
+
+brench is one Go binary. You need Go 1.27.5 or newer.
+
+```bash
+go install github.com/samanx10/brench@latest
+brench version
+```
+
+`go install` puts the binary in `$(go env GOPATH)/bin`. If your shell cannot find `brench`, add that folder to your `PATH`.
+
+Other ways to get it:
+
+- **From source.** `git clone https://github.com/samanx10/brench && cd brench && make build` gives you `./brench` with the version stamped in (`go build -o brench .` without make).
+- **Docker, from source.** The image runs the web UI. Build it with `docker build -t brench .`, then publish the port on loopback only: `docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench`.
+- **Release builds.** Install scripts that check the SHA-256 (`scripts/install.sh` for Linux and macOS, `scripts/install.ps1` for Windows), archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image `ghcr.io/samanx10/brench` are all set up in the release pipeline, but **no release has been published yet**: they work from the first tagged release, v0.2.0. Until then use `go install` or build from source. [Install](../install.md) has every option and its status.
+
+Before a benchmark you care about, run `brench doctor`. It checks this machine for things that quietly distort numbers (open-file limit, outgoing ports, CPUs and `GOMAXPROCS`, the clock brench measures with, the power plan or CPU governor, how the binary was built) and, given a URL, whether the target shares the machine with the load. It changes nothing and sends nothing. See [brench doctor](cli.md#brench-doctor).
+
+## Your first run
+
+```bash
+brench https://example.com -c 50 -d 10s
+```
+
+This opens 50 connections and keeps them busy for 10 seconds. Each connection sends its next request as soon as the previous one returns. Replace `https://example.com` with a service you own or have permission to test.
+
+While the run is going, an interactive terminal shows a live dashboard on stderr: progress, the achieved rate, requests in flight, p50, p99 and p99.9 so far, per-second sparklines and errors. Pipes and CI logs get a plain line every 5 seconds instead, and `--no-live` asks for a single progress line. The [CLI reference](cli.md#live-dashboard---live) explains each row. Press Ctrl-C once to stop early. brench finishes the requests already in flight and still prints the report. Press Ctrl-C twice to quit at once.
+
+`brench <URL>` is a shortcut for `brench run <URL>`. Flags and the URL can come in any order.
+
+## Try it on your own machine
+
+brench blocks loopback and private addresses unless you say they are yours. This stops a typo or a copied command from sending load into a network you did not mean to hit. For a service on your own machine, add `--allow-private`:
+
+```bash
+brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s
+```
+
+Without the flag, brench exits with code 2 and tells you which flag to add.
+
+The repository has a small test server you can practise on. It listens on `127.0.0.1:18090`:
+
+```bash
+git clone https://github.com/samanx10/brench && cd brench
+go run ./scripts/target &
+brench http://127.0.0.1:18090/ --allow-private -c 20 -d 5s
+```
+
+| Route | What it does |
+|---|---|
+| `/` | Answers at once with a 12-byte body. |
+| `/sleep?ms=N` | Waits N ms, then answers. |
+| `/stall?every=S&for=MS` | Answers at once, except for MS ms every S seconds, when every request stalls. Like a garbage-collection pause or a database lock. |
+| `/status?code=N` | Answers with status N. |
+| `/json` | Returns `{"id": n, "token": "t-n"}`, for scenario tests. |
+| `/big?kb=N` | Returns an N KB body. |
+
+## Fixed concurrency or fixed rate
+
+brench has two ways to send load. Pick the one that matches your question.
+
+- **Fixed concurrency** (`-c 50`, the default). 50 clients, each waiting for its answer before asking again. Answers "how fast can 50 clients go?".
+- **Fixed rate** (`--rate 200`). 200 requests every second on a fixed schedule, whether or not earlier ones came back. Answers "what do users wait at 200 requests per second?".
+
+```bash
+brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private -c 10 -d 10s
+brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000 -d 10s
+```
+
+Run both against the stalling route and compare the p99 lines. The first run reports a small p99 because its 10 clients wait out each stall instead of sending. The second keeps sending on schedule, so the queue behind each stall shows up in the numbers. [Concepts](concepts.md#coordinated-omission) explains why.
+
+## Reading the report
+
+The report is printed when the run ends. Sections with no data are left out. This one is a real run from the [case study](../case-studies/p99-your-load-tester-is-hiding.md): 1,000 requests per second against a server that stalls for 500 ms every 2 seconds, on a Windows laptop (abridged):
+
+```text
+  brench  open model, 1000 req/s  GET http://127.0.0.1:18230/stall?every=2&for=500
+          fixed rate 1,000 req/s (open model) · max 1,000 in flight
+          20 s measured · 2 s warmup not counted
+
+  Result    completed
+  Requests  20,000 in 20 s  ·  1,000.0 req/s
+  Success   100.00%  ·  no failures
+
+  Latency                            from each request's scheduled send time
+    p50        10.9 ms   half of requests were faster than this
+    p90         345 ms   9 in 10 were faster
+    p95         439 ms   19 in 20 were faster
+    p99         511 ms   99 in 100 were faster: the slow end people notice
+    p99.9       599 ms   999 in 1,000 were faster
+    max         628 ms   the single slowest request
+    mean       83.9 ms   ± 143 ms · averages hide the slow tail
+    service     507 ms   p99 from actual send; the gap above is queueing
+
+  Per second                                           one column per second
+    req/s   ████████████████████  min 1,000.0 · max 1,000.0
+    p99     ▆▇▆▇▇▇▆██▇▆▇▆▇▆▇▆▇▇▇  min 471 ms · max 618 ms
+
+  Where the time went        p50 / p99, for requests that paid for the phase
+    Connect     1.92 ms / 22.4 ms         ×102  TCP connection setup
+    TTFB        6.12 ms / 504 ms       ×20,000  server work + network
+    Transfer       0 ms / 74.0 ms      ×20,000  reading the response body
+    102 new connections; 99.5% of requests reused one
+```
+
+Read it top to bottom:
+
+- **Header.** What was tested, the load model, how long was measured, and how much warmup was left out.
+- **Requests.** How many requests finished in the measured window, and the achieved throughput.
+- **Success.** The share of responses with a 2xx or 3xx status.
+- **Latency.** Percentiles from every request, measured from the time each request was due. p99 = 511 ms means 99 of 100 requests were faster than 511 ms.
+- **service.** p99 measured from the actual send. When it is much lower than p99 above, requests waited in line before they could be sent. Here both are about 510 ms: the stalled requests were already sent, so the server held them, and service time includes the stall.
+- **Per second.** Independent one-second windows, not a running average, so a collapse shows when it happens.
+- **Where the time went.** DNS, connect, TLS, time to first byte and transfer, and how often a connection was reused.
+
+The same server measured with 10 closed-loop connections reports p99 = 22.5 ms: those clients wait out each stall instead of sending, so the stall is sampled a few times instead of hundreds. That gap is what [coordinated omission](concepts.md#coordinated-omission) means. When the schedule wanted to send while `--max-in-flight` requests were open, a **Dropped** line counts those requests; they are never silently skipped.
+
+The full report also has a latency histogram, a coordinated-omission section, per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
+
+## Save the report
+
+```bash
+brench run http://127.0.0.1:18090/ --allow-private -c 20 -d 5s \
+  --json out.json --md summary.md --junit out.xml
+```
+
+- `--json` writes the full report, schema v2, field by field in [report-schema.md](../report-schema.md).
+- `--md` writes a Markdown summary for a pull request comment or a CI job summary.
+- `--junit` writes JUnit XML with one test case that fails when an assertion fails.
+
+Use `-` as the path to write to stdout. The human report then moves to stderr, so the two never mix: `brench run -f bench.yaml --json - | jq .latency.p99`.
+
+## Next steps
+
+- [Your first honest benchmark](../launch/tutorial-first-benchmark.md): a 10-minute tutorial that walks through a run, an SLO check and a comparison.
+- [Concepts](concepts.md): percentiles, coordinated omission and open versus closed load, explained from zero.
+- [CLI reference](cli.md): every command and flag.
+- [Config files](config.md): put a run in YAML, add assertions and multi-step scenarios.
+- [Web UI](web-ui.md): `brench serve` for a local dashboard.
+- [Compare two targets](compare.md): `brench vs A B` with a statistical verdict.
+- [CI gate](ci.md): fail a pull request on a real regression, not on noise.
+- [Case studies](../case-studies/README.md): real measurements with commands, posters and caveats.
+- [Gallery](../../site/gallery/index.html): real reports produced by brench.
+- [FAQ](faq.md): blocked targets, exit codes, noisy CI and more.

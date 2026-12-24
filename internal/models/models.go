@@ -1,6 +1,19 @@
+// Package models holds the data contract shared by the engine, the CLI, the HTTP API,
+// the web UI and stored history. docs/report-schema.md documents every field.
+//
+// Contract rules (see AGENTS.md "Contract changes"):
+//   - Additive changes only inside a schema version. Renaming or removing a JSON field
+//     bumps SchemaVersion and needs a store migration note.
+//   - Only the orchestrator edits this file during a multi-agent sprint. Workstreams
+//     that need a field ask for it in .agents/board.md.
 package models
 
 import "time"
+
+// SchemaVersion of FinalResult as written by this build.
+// 1 = original api-benchmark format (cumulative time series, sampled percentiles).
+// 2 = honest report: HDR percentiles, per-interval series, CO correction, phase timings.
+const SchemaVersion = 2
 
 // TestStatus lifecycle
 const (
@@ -8,18 +21,39 @@ const (
 	StatusStarting  = "starting"
 	StatusRunning   = "running"
 	StatusStopping  = "stopping"
-	StatusCompleted = "completed"
-	StatusFailed    = "failed"
-	StatusCancelled = "cancelled"
+	StatusCompleted = "completed" // ran for the full duration (or finished its iterations)
+	StatusFailed    = "failed"    // could not start or aborted on an internal error
+	StatusCancelled = "cancelled" // stopped early by a user (UI, API, CLI signal)
+)
+
+// Executors decide how load is generated.
+const (
+	// ExecutorClosed: N workers, each sends the next request when the previous one
+	// finishes (optionally throttled). Measures "how fast can N clients go".
+	// Latency is service time only; it hides queueing (coordinated omission).
+	ExecutorClosed = "closed"
+	// ExecutorConstantRate: requests arrive on a fixed schedule (requestsPerSecond),
+	// whether or not earlier ones finished, up to maxInFlight. Latency is measured
+	// from the intended send time, so queueing delay is counted. This is how real
+	// traffic behaves and is the default whenever a rate is set.
+	ExecutorConstantRate = "constant-rate"
+)
+
+// Scenario modes.
+const (
+	ScenarioWeighted = "weighted" // each iteration picks one step at random by weight
+	ScenarioSequence = "sequence" // each iteration runs every step in order (login -> create -> fetch)
 )
 
 // Assertions defines SLO gates for CI
 type Assertions struct {
-	MaxP95Ms       float64    `json:"maxP95Ms,omitempty" yaml:"maxP95Ms,omitempty"`
-	MaxP99Ms       float64    `json:"maxP99Ms,omitempty" yaml:"maxP99Ms,omitempty"`
-	MaxAvgMs       float64    `json:"maxAvgMs,omitempty" yaml:"maxAvgMs,omitempty"`
-	MaxErrorRate   float64    `json:"maxErrorRate,omitempty" yaml:"maxErrorRate,omitempty"`     // 0..100 percent
-	MinSuccessRate float64    `json:"minSuccessRate,omitempty" yaml:"minSuccessRate,omitempty"` // 0..100
+	MaxP95Ms       float64      `json:"maxP95Ms,omitempty" yaml:"maxP95Ms,omitempty"`
+	MaxP99Ms       float64      `json:"maxP99Ms,omitempty" yaml:"maxP99Ms,omitempty"`
+	MaxP999Ms      float64      `json:"maxP999Ms,omitempty" yaml:"maxP999Ms,omitempty"`
+	MaxAvgMs       float64      `json:"maxAvgMs,omitempty" yaml:"maxAvgMs,omitempty"`
+	MaxErrorRate   float64      `json:"maxErrorRate,omitempty" yaml:"maxErrorRate,omitempty"`     // 0..100 percent
+	MinSuccessRate float64      `json:"minSuccessRate,omitempty" yaml:"minSuccessRate,omitempty"` // 0..100
+	MinRPS         float64      `json:"minRps,omitempty" yaml:"minRps,omitempty"`                 // achieved throughput floor
 	RequireStatus  map[int]bool `json:"requireStatus,omitempty" yaml:"requireStatus,omitempty"`   // if set, all responses must be in this set
 }
 
@@ -30,33 +64,52 @@ type AssertionResult struct {
 
 // Step defines one endpoint in a scenario
 type Step struct {
+	Name      string            `json:"name,omitempty" yaml:"name,omitempty"` // shown in per-step stats; defaults to "METHOD path"
 	Method    string            `json:"method" yaml:"method"`
 	URL       string            `json:"url" yaml:"url"`
 	Headers   map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
 	Body      string            `json:"body,omitempty" yaml:"body,omitempty"`
-	Weight    int               `json:"weight,omitempty" yaml:"weight,omitempty"`       // relative weight for picker (default 1)
-	Extractor string            `json:"extractor,omitempty" yaml:"extractor,omitempty"` // jq-like e.g. ".id" or "data.token"
+	Weight    int               `json:"weight,omitempty" yaml:"weight,omitempty"`       // weighted mode: relative weight (default 1)
+	Extractor string            `json:"extractor,omitempty" yaml:"extractor,omitempty"` // legacy: one dot path, stored as {{.Prev.<path>}}
+	// Extract maps a variable name to a dot path in the JSON response body.
+	// The value is available to later steps of the same iteration as {{.Vars.<name>}}.
+	Extract     map[string]string `json:"extract,omitempty" yaml:"extract,omitempty"`
+	ThinkTimeMs int               `json:"thinkTimeMs,omitempty" yaml:"thinkTimeMs,omitempty"` // pause after this step (sequence mode)
 }
 
 // Scenario groups multiple steps (login → create → fetch)
 type Scenario struct {
 	Name  string `json:"name,omitempty" yaml:"name,omitempty"`
+	Mode  string `json:"mode,omitempty" yaml:"mode,omitempty"` // ScenarioWeighted (default) or ScenarioSequence
 	Steps []Step `json:"steps" yaml:"steps"`
 }
 
 // TestConfig mirrors spec + safety limits
 type TestConfig struct {
+	Name              string            `json:"name,omitempty" yaml:"name,omitempty"` // free label shown in history and reports
 	URL               string            `json:"url" yaml:"url"`
 	Method            string            `json:"method" yaml:"method"`
 	Headers           map[string]string `json:"headers" yaml:"headers"`
 	Body              string            `json:"body" yaml:"body"`
 	DurationSeconds   int               `json:"durationSeconds" yaml:"durationSeconds"`
-	Workers           int               `json:"workers" yaml:"workers"`
-	RequestsPerSecond int               `json:"requestsPerSecond" yaml:"requestsPerSecond"` // 0 = unlimited (concurrency-based)
-	RampUpSeconds     int               `json:"rampUpSeconds" yaml:"rampUpSeconds"`
+	Workers           int               `json:"workers" yaml:"workers"`                     // closed: concurrent workers; constant-rate: default maxInFlight
+	RequestsPerSecond int               `json:"requestsPerSecond" yaml:"requestsPerSecond"` // 0 = unlimited (closed executor only)
+	RampUpSeconds     int               `json:"rampUpSeconds" yaml:"rampUpSeconds"`         // closed: workers start gradually; constant-rate: rate ramps 0 -> target
 	TimeoutSeconds    int               `json:"timeoutSeconds" yaml:"timeoutSeconds"`
-	Assertions        *Assertions       `json:"assertions,omitempty" yaml:"assertions,omitempty"`
-	Scenario          *Scenario         `json:"scenario,omitempty" yaml:"scenario,omitempty"`
+	// Executor: "" picks constant-rate when requestsPerSecond > 0, else closed.
+	Executor string `json:"executor,omitempty" yaml:"executor,omitempty"`
+	// MaxInFlight caps concurrent requests for constant-rate (0 = workers, or 1000).
+	// When the cap is hit, arrivals are counted in DroppedIterations, never silently skipped.
+	MaxInFlight int `json:"maxInFlight,omitempty" yaml:"maxInFlight,omitempty"`
+	// WarmupSeconds runs load first but leaves it out of every reported number.
+	WarmupSeconds int         `json:"warmupSeconds,omitempty" yaml:"warmupSeconds,omitempty"`
+	Assertions    *Assertions `json:"assertions,omitempty" yaml:"assertions,omitempty"`
+	Scenario      *Scenario   `json:"scenario,omitempty" yaml:"scenario,omitempty"`
+	// MaxDialsPerSec paces new connections: 0 (absent) = the engine default
+	// (a burst of 50, then 500/s), -1 = no limit, N = N new connections per
+	// second. The wait counts in latency. A distributed run splits it across
+	// agents like the rate.
+	MaxDialsPerSec int `json:"maxDialsPerSec,omitempty" yaml:"maxDialsPerSec,omitempty"`
 }
 
 // Limits holds safety guardrails (from env)
@@ -94,48 +147,176 @@ type Test struct {
 	Error     string     `json:"error,omitempty"`
 }
 
-// MetricsSnapshot live metrics pushed over WS every 500ms-1s
+// MetricsSnapshot live metrics pushed over WS every 500ms-1s.
+// Totals and percentiles are cumulative since the measured window began (after warmup).
+// Interval holds the most recent closed 1 s window: that is what live charts plot.
 type MetricsSnapshot struct {
 	TestID             string           `json:"testId"`
 	Status             string           `json:"status"`
+	Phase              string           `json:"phase,omitempty"` // "warmup" or "measure"
 	ElapsedSeconds     float64          `json:"elapsedSeconds"`
 	TotalRequests      int64            `json:"totalRequests"`
 	SuccessfulRequests int64            `json:"successfulRequests"`
 	FailedRequests     int64            `json:"failedRequests"`
-	RequestsPerSecond  float64          `json:"requestsPerSecond"`
+	RequestsPerSecond  float64          `json:"requestsPerSecond"` // cumulative average
 	AvgLatencyMs       float64          `json:"avgLatencyMs"`
 	P50LatencyMs       float64          `json:"p50LatencyMs"`
 	P90LatencyMs       float64          `json:"p90LatencyMs"`
 	P95LatencyMs       float64          `json:"p95LatencyMs"`
 	P99LatencyMs       float64          `json:"p99LatencyMs"`
+	P999LatencyMs      float64          `json:"p999LatencyMs"`
 	MinLatencyMs       float64          `json:"minLatencyMs"`
 	MaxLatencyMs       float64          `json:"maxLatencyMs"`
 	ActiveWorkers      int              `json:"activeWorkers"`
+	InFlight           int64            `json:"inFlight"`
+	DroppedIterations  int64            `json:"droppedIterations"`
 	StatusCodes        map[int]int64    `json:"statusCodes"`
 	Errors             map[string]int64 `json:"errors"`
+	Interval           *IntervalStat    `json:"interval,omitempty"`
 	Timestamp          time.Time        `json:"timestamp"`
+}
+
+// IntervalStat is one fixed window (1 s) of the measured run. Never cumulative.
+type IntervalStat struct {
+	T        float64 `json:"t"` // window end, seconds since the measured window began
+	Requests int64   `json:"requests"`
+	RPS      float64 `json:"rps"`
+	OK       int64   `json:"ok"`
+	Failed   int64   `json:"failed"`
+	P50Ms    float64 `json:"p50Ms"`
+	P95Ms    float64 `json:"p95Ms"`
+	P99Ms    float64 `json:"p99Ms"`
+	MaxMs    float64 `json:"maxMs"`
+	InFlight int64   `json:"inFlight"`
+	Dropped  int64   `json:"dropped"`
+}
+
+// LatencyStats summarises one latency distribution in milliseconds.
+// Computed from an HDR histogram over every recorded request (not a sample):
+// values are exact to within the histogram precision (3 significant digits).
+type LatencyStats struct {
+	Count  int64   `json:"count,omitempty"`
+	Min    float64 `json:"min"`
+	Avg    float64 `json:"avg"`
+	StdDev float64 `json:"stdDev,omitempty"`
+	P50    float64 `json:"p50"`
+	P90    float64 `json:"p90"`
+	P95    float64 `json:"p95"`
+	P99    float64 `json:"p99"`
+	P999   float64 `json:"p999,omitempty"`
+	Max    float64 `json:"max"`
+}
+
+// HistogramBucket is one bar of the latency distribution (log-spaced buckets).
+type HistogramBucket struct {
+	LeMs  float64 `json:"leMs"` // upper bound, inclusive
+	Count int64   `json:"count"`
+}
+
+// Sample is one request picked by uniform reservoir sampling, for scatter plots.
+type Sample struct {
+	T         float64 `json:"t"`         // seconds since the measured window began (intended start)
+	LatencyMs float64 `json:"latencyMs"` // corrected latency (from intended start)
+	Status    int     `json:"status"`    // 0 = network error
+	Step      string  `json:"step,omitempty"`
+}
+
+// PhaseStats breaks request time down with net/http/httptrace. Phases that did not
+// happen on a request (DNS, connect and TLS on a reused connection) are skipped
+// for that request, so each phase's Count says how many requests paid for it.
+type PhaseStats struct {
+	DNS          LatencyStats `json:"dns"`
+	Connect      LatencyStats `json:"connect"`
+	TLS          LatencyStats `json:"tls"`
+	TTFB         LatencyStats `json:"ttfb"`     // request written -> first response byte (server think time + network)
+	Transfer     LatencyStats `json:"transfer"` // first byte -> body fully read
+	ConnReusePct float64      `json:"connReusePct"`
+	NewConns     int64        `json:"newConns"`
+}
+
+// OmissionReport explains coordinated omission for this run in plain numbers.
+// For constant-rate runs Latency is measured from the intended send time and
+// ServiceLatency from the actual send time; the gap is queueing the target caused.
+// For closed runs only service time exists, so Corrected is false and the UI
+// warns that queueing is not visible.
+type OmissionReport struct {
+	Executor          string  `json:"executor"`
+	Corrected         bool    `json:"corrected"`
+	ServiceP99Ms      float64 `json:"serviceP99Ms"`   // service time p99, send to response (a closed-loop tool would typically report lower)
+	CorrectedP99Ms    float64 `json:"correctedP99Ms"` // what users actually waited
+	HiddenP99Ms       float64 `json:"hiddenP99Ms"`    // corrected - service
+	MaxQueueDelayMs   float64 `json:"maxQueueDelayMs"`
+	LateStartsPct     float64 `json:"lateStartsPct"` // requests that started >1 ms after their slot
+	DroppedIterations int64   `json:"droppedIterations"`
+	Verdict           string  `json:"verdict"` // one human sentence, e.g. "p99 is 4.1x worse than service time shows"
+}
+
+// StepStats are per-step numbers for scenario runs.
+type StepStats struct {
+	Name        string           `json:"name"`
+	Requests    int64            `json:"requests"`
+	Failed      int64            `json:"failed"`
+	Latency     LatencyStats     `json:"latency"`
+	StatusCodes map[int]int64    `json:"statusCodes"`
+	Errors      map[string]int64 `json:"errors,omitempty"`
+}
+
+// Environment records where a run happened, so results are comparable.
+// Never record hostnames, usernames, IPs or anything else that identifies a person.
+type Environment struct {
+	BrenchVersion string `json:"brenchVersion"`
+	GoVersion     string `json:"goVersion"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	CPUs          int    `json:"cpus"`
+	GOMAXPROCS    int    `json:"gomaxprocs"`
+	// Agents describes each load generator of a distributed run (brench run
+	// --agents); the fields above then describe the controller. Never hostnames.
+	Agents []AgentEnv `json:"agents,omitempty"`
+}
+
+// AgentEnv is one agent of a distributed run.
+type AgentEnv struct {
+	Label         string  `json:"label"` // "agent 1", "agent 2", ... (never a host name)
+	BrenchVersion string  `json:"brenchVersion,omitempty"`
+	OS            string  `json:"os,omitempty"`
+	Arch          string  `json:"arch,omitempty"`
+	CPUs          int     `json:"cpus,omitempty"`
+	ClockOffsetMs float64 `json:"clockOffsetMs"`     // agent clock minus controller clock
+	RTTMs         float64 `json:"rttMs"`             // controller <-> agent round trip
+	Rate          int     `json:"rate,omitempty"`    // this agent's share of requestsPerSecond
+	Workers       int     `json:"workers,omitempty"` // this agent's share of workers
+	Requests      int64   `json:"requests"`          // requests this agent measured
+	Status        string  `json:"status"`            // the agent's run status, or "failed"
+	Error         string  `json:"error,omitempty"`
 }
 
 // FinalResult complete summary for export
 type FinalResult struct {
-	Test        Test              `json:"test"`
-	Metrics     MetricsSnapshot   `json:"metrics"`
-	DurationSec float64           `json:"durationSec"`
-	SuccessRate float64           `json:"successRate"`
-	Throughput  float64           `json:"throughput"`
-	Latency     LatencyStats      `json:"latency"`
-	StatusCodes map[int]int64     `json:"statusCodes"`
-	Errors      map[string]int64  `json:"errors"`
-	TimeSeries  []MetricsSnapshot `json:"timeSeries"`
+	SchemaVersion int               `json:"schemaVersion"`
+	Test          Test              `json:"test"`
+	Metrics       MetricsSnapshot   `json:"metrics"`
+	DurationSec   float64           `json:"durationSec"` // measured window only (warmup excluded)
+	WarmupSec     float64           `json:"warmupSec,omitempty"`
+	SuccessRate   float64           `json:"successRate"`
+	Throughput    float64           `json:"throughput"`
+	TargetRPS     float64           `json:"targetRps,omitempty"`   // constant-rate only
+	Latency       LatencyStats      `json:"latency"`               // corrected (intended start) for constant-rate; service time for closed
+	ServiceTime   *LatencyStats     `json:"serviceTime,omitempty"` // actual send -> response, constant-rate only
+	Omission      *OmissionReport   `json:"omission,omitempty"`
+	Phases        *PhaseStats       `json:"phases,omitempty"`
+	Histogram     []HistogramBucket `json:"histogram,omitempty"`
+	Samples       []Sample          `json:"samples,omitempty"` // <= 5000, uniform reservoir
+	Steps         []StepStats       `json:"steps,omitempty"`
+	StatusCodes   map[int]int64     `json:"statusCodes"`
+	Errors        map[string]int64  `json:"errors"`
+	// TimeSeries: schema 2 stores per-second IntervalStat in Intervals and leaves
+	// TimeSeries empty. TimeSeries is kept only so schema-1 history still loads.
+	TimeSeries  []MetricsSnapshot `json:"timeSeries,omitempty"`
+	Intervals   []IntervalStat    `json:"intervals,omitempty"`
+	Environment *Environment      `json:"environment,omitempty"`
 	Assertions  *AssertionResult  `json:"assertions,omitempty"`
-}
-
-type LatencyStats struct {
-	Min float64 `json:"min"`
-	Avg float64 `json:"avg"`
-	P50 float64 `json:"p50"`
-	P90 float64 `json:"p90"`
-	P95 float64 `json:"p95"`
-	P99 float64 `json:"p99"`
-	Max float64 `json:"max"`
+	// Partial is true when a distributed run is missing one or more agents:
+	// totals, throughput and percentiles cover only the agents that reported.
+	Partial bool `json:"partial,omitempty"`
 }

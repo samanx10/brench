@@ -1,0 +1,67 @@
+# Handoff
+
+The fastest way for a new developer or agent session to pick up brench. Read [AGENTS.md](AGENTS.md) first (rules, ownership, checks), then this file, then `.agents/board.md` for the live sprint.
+
+Last updated: 2026-12-24. Repo: `git@github.com:samanx10/brench.git`. Canonical clone: `~/inCoding/nextgen/brench` on the maintainer's Mac.
+
+## 1. What brench is
+
+An honest, shareable HTTP benchmarking tool in one Go binary: a CLI for terminals and CI, a local web UI with live charts, and a JSON report format (schema v2) that agents can read. Audience: working engineers, freshers learning performance, and coding agents.
+
+The bet: most quick load tools hide queueing (coordinated omission), compute percentiles from samples and print cumulative averages. brench measures from the intended send time, records every request in an HDR histogram, shows per-second windows, and explains each number in plain words. Then it makes results easy to share and compare.
+
+## 2. State
+
+| When | What |
+|---|---|
+| 2026-09/10 | Original `api-benchmark` code: closed-loop engine, UI, history, assertions, YAML scenarios, JUnit. |
+| 2026-12-22 | Review found under-reported tail latency, sampled percentiles, cumulative "RPS", broken CI. `chore/foundation`: module `github.com/samanx10/brench`, report schema v2, this agent workspace. |
+| Sprint 1 | Honest engine (HDR, constant-rate, dropped, warmup, per-second windows, phases, sequence scenarios), CLI (`run`, `serve`, `version`, JSON/JUnit/Markdown, exit codes), honest report UI. |
+| Sprint 2: vs | `brench vs URL_A URL_B`: interleaved rounds, Mann–Whitney U + bootstrap CI, `/api/compare` + `/ws/compare/{id}`, `compares.json`. |
+| Sprint 2: share | `brench report` (HTML, poster, OG card, badge, Markdown, `--share-dir`), `run --share-dir`, `/api/{tests,compare,llm}/{id}/{poster,og,badge}.svg`. |
+| Sprint 2: gate | `brench gate` (baseline files, `--runs`, `--max-regression`), composite GitHub Action in `action.yml`, docs/ci.md. |
+| Sprint 2: llm | `brench llm --base-url URL --model NAME`: TTFT, ITL, E2E, tokens/s over a concurrency sweep, `/api/llm`, `llm-runs.json`. |
+| Sprint 2: mcp | `brench mcp`: 7 tools over stdio, two-key private targets, docs/agents.md. |
+| Sprint 2: dist | `brench agent --stdio/--listen`, `run --agents`, clock-offset start, exact histogram merge, partial = exit 3. |
+| Sprint 2: site | `site/`: landing, 12 docs pages (generated from `docs/guide/*.md`), gallery, Pages workflow with link check. |
+| Sprint 2: web app v2 | Compare view, LLM view, unified history (tests, comparisons, LLM runs), share bar, keyboard shortcuts and command palette, collapsible edit panel, HTML report matching the web report. Merged 2026-12-24; Sprint 2 is done. |
+| Sprint 3 (branch `sprint3`, local) | `brench doctor`; live terminal dashboards (`--live`); interleaved `brench gate` (paired rounds, Wilcoxon, noise guard); honest coordinated-omission wording; QueryPerformanceCounter measurement clock on Windows (`docs/timing.md`); version stamping, goreleaser, install scripts, distroless image, CI on three OSes; fuzzing and error-message work; examples cookbook, case studies, launch drafts. Go 1.27.5 minimum. Not pushed or tagged. Status and remaining work: `.agents/board.md`. |
+| Sprint 4 (branch `sprint4`, local) | Holm-corrected gate with gated metrics (`--metrics`, default p50/throughput/errorRate; 8 interleaved rounds); connection pacing (`--max-dials-per-sec`, `TestConfig.maxDialsPerSec` through serve, vs, gate, mcp and agents); "did you mean" for flags and commands; drain cut-off counted (`cut off at end of run`); distributed live dashboard, `--share-dir` and TLS-pinned TCP agents (protocol v2); `scripts/sitegen` (site generated from `docs/`, checked in CI); `-race` in a Linux container (one race fixed), goreleaser snapshot, ConPTY tty harness (`scripts/ttycheck`), benchmark reruns; load-proof tests. Not pushed or tagged. |
+
+Known gaps at this commit: distributed runs' per-second percentiles are still the worst agent's value (agents stream histogram increments for the live view, not per-window histograms). `-race` last ran on `s4/release` in a `golang:1.27.5` container (0 races after the fix in a9e3b83), not on the final `sprint4` tree (the C: drive was full). Nothing has run on GitHub yet (no push). `site/docs/` is generated: edit `docs/` and run `go run ./scripts/sitegen` (`TestSiteUpToDate` fails otherwise). `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
+
+## 3. Roadmap
+
+1. First release v0.2.0: push, run ci.yml and release.yml on GitHub, create the Homebrew tap and Scoop bucket (the goreleaser snapshot and install scripts are verified locally), `brew install`/`scoop install` from the generated manifests.
+2. PNG export of posters and cards without an external converter.
+3. Per-window histograms from agents (exact per-second percentiles). (TLS for TCP agents, the distributed live dashboard and `--share-dir` landed in Sprint 4 `s4/dist`.)
+4. `brench cloud` (ephemeral spot agents in the user's own AWS account) and a public reproducible leaderboard.
+
+Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## 4. Run it
+
+Same commands on Windows (Git Bash or PowerShell, add `.exe`) and macOS (`export PATH=/opt/homebrew/bin:$HOME/go/bin:$PATH` over SSH):
+
+```bash
+go build -o brench . && ./brench help
+go run ./scripts/target &                                  # test target on 127.0.0.1:18090
+./brench http://127.0.0.1:18090/ --allow-private -c 20 -d 5s
+./brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000 -d 10s --json run.json
+./brench report run.json --share-dir share/
+./brench vs http://127.0.0.1:18090/ "http://127.0.0.1:18090/sleep?ms=2" --allow-private --rate 200 --round 5s --rounds 4
+./brench gate --baseline-target http://127.0.0.1:18090/ "http://127.0.0.1:18090/sleep?ms=2" --allow-private -c 4 -d 2s
+./brench doctor http://127.0.0.1:18090/
+./brench serve --allow-private                             # http://127.0.0.1:8080
+go test ./... -count=1
+```
+
+Stop the target afterwards (`kill %1`, or `Stop-Process` by PID on Windows). User docs: [docs/guide/](docs/guide/README.md); site pages in `site/docs/` mirror them.
+
+## 5. Gotchas
+
+- Loopback and LAN targets are blocked unless `--allow-private` / `ALLOW_PRIVATE=true`.
+- Do not expose `brench serve` on `0.0.0.0` with private targets allowed: it is then an open load generator for anyone on the network.
+- Go is in `/opt/homebrew/bin`, not on the non-interactive SSH PATH.
+- Controller and agents must run the same brench version (agent protocol v2). TCP agents are TLS by default: pin the fingerprint the agent prints (`host:port#sha256:...`).
+- Timing tests are written to hold on a starved machine (they assert sent + dropped = scheduled, brackets, and skip verdict checks when rounds were starved). Keep new tests that way: `go test ./... -count=3` with a CPU burner running is the bar.

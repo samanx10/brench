@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/mcp"
+	"github.com/samanx10/brench/internal/models"
+)
+
+// mcpBackends lets other packages plug the vs, llm and gate features into the
+// MCP server without this file importing them. Add an init() in a file of
+// this package:
+//
+//	func init() { registerMCPBackend(func(o *mcp.Options) { o.Comparer = vsComparer{} }) }
+var mcpBackends []func(*mcp.Options)
+
+func registerMCPBackend(f func(*mcp.Options)) { mcpBackends = append(mcpBackends, f) }
+
+const mcpHelp = `Usage:
+  brench mcp [flags]
+
+Runs brench as a Model Context Protocol server over stdio (JSON-RPC 2.0,
+protocol 2025-06-18) so coding agents can benchmark, compare and explain.
+Stdout carries protocol messages only; logs go to stderr.
+
+Tools: run_benchmark, explain_result, compare_targets, benchmark_llm,
+check_regression, list_runs, get_run.
+
+Flags:
+      --allow-private     let tool calls target private and loopback addresses;
+                          each call must also pass "allowPrivate": true
+      --store-path P      run history shared with brench serve
+                          (default: env STORE_PATH, else <user config dir>/brench/runs.json)
+      --report-dir D      where full JSON reports are written
+                          (default: <dir of store>/reports; "" disables)
+      --max-duration N    longest single benchmark in seconds (default 300)
+      --log-level L       debug | info | warn | error (default warn)
+
+Setup for Claude Code:  claude mcp add brench -- brench mcp
+More: docs/agents.md
+`
+
+func (a *App) mcp(args []string) int {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+
+	cfg := config.LoadFromEnvFunc(a.getenv)
+	allowPrivate := fs.Bool("allow-private", cfg.Limits.AllowPrivate, "")
+	storePath := fs.String("store-path", a.getenv("STORE_PATH"), "")
+	reportDir := fs.String("report-dir", "\x00default", "")
+	maxDuration := fs.Int("max-duration", 300, "")
+	logLevel := fs.String("log-level", "warn", "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(a.stderr, mcpHelp) // stdout is the MCP channel
+			return ExitOK
+		}
+		fmt.Fprintf(a.stderr, "brench mcp: %v\nRun 'brench help mcp' for usage.\n", flagx.Explain(err, fs))
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(a.stderr, "brench mcp: unexpected argument %q\n", fs.Arg(0))
+		return ExitUsage
+	}
+	if *storePath == "" {
+		if dir, err := os.UserConfigDir(); err == nil {
+			*storePath = filepath.Join(dir, "brench", "runs.json")
+		}
+	}
+	if *reportDir == "\x00default" {
+		*reportDir = ""
+		if *storePath != "" {
+			*reportDir = filepath.Join(filepath.Dir(*storePath), "reports")
+		}
+	}
+	if *storePath != "" {
+		if err := os.MkdirAll(filepath.Dir(*storePath), 0o755); err != nil {
+			fmt.Fprintf(a.stderr, "brench mcp: %v\n", err)
+			return ExitUsage
+		}
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
+		fmt.Fprintf(a.stderr, "brench mcp: bad --log-level %q\n", *logLevel)
+		return ExitUsage
+	}
+	// The engine logs through slog's default logger: keep it off stdout.
+	logger := slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(logger)
+
+	stampEngineVersion(a.build.Version)
+	limits := cfg.Limits
+	limits.AllowPrivate = *allowPrivate
+	opts := mcp.Options{
+		Version:            a.build.Version,
+		Limits:             limits,
+		MaxDurationSeconds: *maxDuration,
+		StorePath:          *storePath,
+		ReportDir:          *reportDir,
+		Prepare:            func(c *models.TestConfig) { normalize(c) },
+		Redact:             redactResult,
+		Log:                logger,
+	}
+	for _, f := range mcpBackends {
+		f(&opts)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	logger.Info("brench mcp: serving on stdio", "store", *storePath, "reports", *reportDir, "allowPrivate", *allowPrivate)
+	if err := mcp.New(opts).Serve(ctx, a.stdin, a.stdout); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintf(a.stderr, "brench mcp: %v\n", err)
+		return ExitRunFailed
+	}
+	return ExitOK
+}

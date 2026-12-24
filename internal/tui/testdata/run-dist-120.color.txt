@@ -1,0 +1,28 @@
+  [1;36mbrench[0m  GET http://127.0.0.1:18310/sleep?ms=2                                                                   [36m● live[0m
+  [2mfixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s warmup · 3 agents[0m
+
+  [36m█████████████████████████████████████████████████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   62%  6s / 10s · 4s left
+
+  [2mrate[0m      [1m1,000[0m[2m / [0m1,000 req/s                [2min flight[0m  [1m10[0m[2m / 10[0m                [2mbacklog[0m  [1m[33m212[0m[0m[33m waiting[0m
+  [2mrequests[0m  [1m6,184[0m                              [2merrors[0m     [1m0[0m
+
+  [2magents                    status                req/s   errors        p99        clock[0m
+  agent 1  [2m127.0.0.1:18311  [0m[36mmeasure    [0m       500 / 500        0     482 ms      +0.4 ms
+  agent 2  [2mssh://load2      [0m[36mmeasure    [0m       498 / 500        [31m7[0m     471 ms    [33m-312.6 ms[0m
+  agent 3  [2m127.0.0.1:18313  [0m[31mfailed     [0m[31magent refused the config: private address (start the agent with --allow-private …[0m
+  [2mmerged above: exact over all agents' requests · clock: agent minus controller[0m
+
+  [2mlatency            p50        p99      p99.9[0m
+  corrected  [1m   0.412 ms[0m[1m     482 ms[0m[1m     499 ms[0m   [2mfrom each scheduled send[0m
+  service       0.380 ms   0.909 ms    1.20 ms   [2mfrom the actual send[0m
+  [33m▲ queueing adds 481 ms to p99: requests waited for a free sender[0m
+
+  p99 /s  [35m▁█▆█▆█                                                                                             [0m     491 ms
+  req /s  [36m██████                                                                                             [0m      1,000
+  [2m        last 6 s · peak p99 491 ms · peak 1,000 req/s[0m
+
+  spread  [36m▂[0m[36m▆[0m[36m█[0m[34m▇[0m[34m▄[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m▂[0m
+          [2m0.210 ms                            log scale                             501 ms[0m
+
+  errors  [2mnone[0m
+  [2m2 of 3 agents running · Ctrl-C stops early and still prints the report[0m

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"api-benchmark/internal/models"
+	"github.com/samanx10/brench/internal/models"
 )
 
 type Profile struct {

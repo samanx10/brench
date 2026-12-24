@@ -1,0 +1,19 @@
+  [1;36mbrench[0m  GET http://127.0.0.1:18220/stall?every=2&for=500                                                  [33m● connecting[0m
+  [2mfixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s warmup[0m
+
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 10s · 10s left
+
+  [2mrate[0m      [1m-[0m[2m / [0m1,000 req/s                [2min flight[0m  [1m0[0m[2m / 10[0m                [2mbacklog[0m  [1m0[0m
+  [2mrequests[0m  [1m0[0m                              [2merrors[0m     [1m0[0m
+
+  [2magents                    status                req/s   errors        p99        clock[0m
+  agent 1  [2m127.0.0.1:18311  [0m[33mready      [0m               -        -          -      +0.4 ms
+  agent 2  [2mssh://load2      [0m[33mconnecting [0m               -        -          -            -
+  [2mmerged above: exact over all agents' requests · clock: agent minus controller[0m
+
+  [2mlatency            p50        p99      p99.9[0m
+  corrected  [1m          -[0m[1m          -[0m[1m          -[0m   [2mfrom each scheduled send[0m
+  service              -          -          -   [2mfrom the actual send[0m
+
+  errors  [2mnone[0m
+  [2m2 agents · connecting to agents and measuring their clocks[0m

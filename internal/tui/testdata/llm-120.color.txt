@@ -1,0 +1,10 @@
+  [1;36mbrench llm[0m  [1mllama3.2[0m  [2mhttp://127.0.0.1:18223/v1[0m                                                            [36m● level 2/3[0m
+
+  [2m  conc  progress              reqs   err   TTFT p50   TTFT p99     tok/s[0m
+       1  [36m████████████[0m done       20     0     120 ms     [1m181 ms[0m      [1m48.2[0m
+       4  [36m███████[0m[2m░░░░░[0m  55%       11     [31m1[0m     140 ms     [1m212 ms[0m    [1m≈170.0[0m
+  [2m    16  ░░░░░░░░░░░░ -           -     -          -          -         -[0m
+
+  tok/s by level  [36m▃█ [0m[2m   does throughput keep scaling with concurrency?[0m
+
+  [2mTTFT: sent to first content token · ≈ live estimate, exact numbers at the end[0m

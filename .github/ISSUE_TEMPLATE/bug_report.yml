@@ -1,0 +1,41 @@
+name: Bug report
+description: Something brench does wrong, or a number that looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go to Security → Report a vulnerability, not here.
+  - type: input
+    id: version
+    attributes:
+      label: brench version
+      description: Output of `brench version`
+      placeholder: brench v0.2.0 (commit abc1234, built 2026-12-24T00:00:00Z, go1.27.5, linux/amd64)
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or config
+      description: What you ran. Remove tokens, hostnames and anything private.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report JSON (optional but very useful)
+      description: Attach or paste the `--json` output. It contains no hostnames, IPs or auth headers.
+      render: json
+  - type: input
+    id: reference
+    attributes:
+      label: Reference numbers (optional)
+      description: For "wrong number" bugs, the same test with oha, wrk2, k6 or vegeta.

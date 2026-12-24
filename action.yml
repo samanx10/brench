@@ -1,0 +1,233 @@
+name: brench gate
+description: >-
+  Fail a pull request on a statistically significant HTTP performance
+  regression. Recommended: start the base build and the PR build side by side
+  and set baseline-target, so brench measures both in alternating rounds and
+  runner drift cancels out. Fallback: compare against a baseline cached from
+  the default branch. Keeps one PR comment up to date.
+author: samanx10
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  command:
+    description: >-
+      brench run flags: a URL (or -f config.yaml) plus load flags, for example
+      "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private". With
+      baseline-target this URL is the PR (current) build and -d is the length
+      of one round per side. Split on
+      whitespace (no shell quoting): put headers and bodies in a config file.
+      Start the server under test in an earlier step.
+    required: true
+  baseline-target:
+    description: >-
+      URL of the baseline build (for example the base branch, started in an
+      earlier step next to the PR build). Setting it selects interleaved mode:
+      both builds are measured in the same job in alternating rounds, and no
+      cached baseline is used. Recommended.
+    default: ""
+  rounds:
+    description: >-
+      Paired rounds in interleaved mode. Empty uses brench's default: 8 with
+      the default gated metrics (7 is the minimum after the Holm correction).
+    default: ""
+  metrics:
+    description: >-
+      Metrics that can fail the gate, comma-separated (p50, p95, p99,
+      throughput, errorRate or all). Empty: p50,throughput,errorRate. Their
+      p-values are Holm-adjusted together so an unchanged build fails at most
+      alpha of the time.
+    default: ""
+  runs:
+    description: Runs per side in cached-baseline (sequential) mode. 5 is the minimum that can be significant at alpha 0.05 with the default gated metrics; 6-8 is better.
+    default: "5"
+  max-regression:
+    description: >-
+      Relative change that fails the gate, as a fraction (0.1) or percentage
+      (10%). Empty uses brench's default for the mode: 10% interleaved, 25%
+      sequential (a cached baseline also carries runner drift).
+    default: ""
+  max-noise:
+    description: >-
+      Noise limit (coefficient of variation of p50) above which a result with
+      no regression is reported as "too noisy to judge". Empty uses 20%.
+    default: ""
+  fail-on-noise:
+    description: Fail the job when the result is too noisy to judge.
+    default: "false"
+  max-error-increase:
+    description: Error-rate increase, in percentage points, that fails the gate.
+    default: "1"
+  alpha:
+    description: Significance level of the whole gate (p-values are Holm-adjusted across the gated metrics).
+    default: "0.05"
+  mode:
+    description: >-
+      auto (interleaved when baseline-target is set; otherwise save a baseline
+      on pushes to the default branch and gate everything else), interleaved,
+      save, or gate.
+    default: auto
+  cache-key:
+    description: Name of this benchmark, so several gates in one repo keep separate baselines.
+    default: default
+  comment:
+    description: Post or update one PR comment with the result (needs pull-requests write permission).
+    default: "true"
+  fail-on-regression:
+    description: Fail the job when the gate finds a regression.
+    default: "true"
+  github-token:
+    description: Token for the PR comment.
+    default: ${{ github.token }}
+  version:
+    description: >-
+      brench version to go install (for example v0.3.0). Empty builds brench
+      from the action's own checkout, i.e. exactly the ref in `uses:`.
+    default: ""
+  go-version:
+    description: Go version for building brench. Empty uses the version in brench's go.mod.
+    default: ""
+  setup-go:
+    description: Run actions/setup-go. Set to "false" if the job already installed Go.
+    default: "true"
+
+outputs:
+  regressed:
+    description: '"true" when the gate found a regression.'
+    value: ${{ steps.run.outputs.regressed }}
+  noisy:
+    description: '"true" when nothing regressed but the result was too noisy to judge.'
+    value: ${{ steps.run.outputs.noisy }}
+  status:
+    description: pass, fail or noisy (empty when no gate ran, for example in save mode).
+    value: ${{ steps.run.outputs.status }}
+  exit-code:
+    description: brench gate exit code (0 pass or noisy, 1 regression, 2 usage error, 3 run failed).
+    value: ${{ steps.run.outputs.exit-code }}
+  report-md:
+    description: Path of the Markdown report (also added to the job summary).
+    value: ${{ steps.run.outputs.report-md }}
+  report-json:
+    description: Path of the JSON report (gate mode only).
+    value: ${{ steps.run.outputs.report-json }}
+  mode:
+    description: The mode that ran (interleaved, save or gate).
+    value: ${{ steps.mode.outputs.mode }}
+
+runs:
+  using: composite
+  steps:
+    - name: Choose mode
+      id: mode
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        EVENT: ${{ github.event_name }}
+        REF_NAME: ${{ github.ref_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        BASELINE_TARGET: ${{ inputs.baseline-target }}
+      run: |
+        mode="$INPUT_MODE"
+        if [ "$mode" = auto ] && [ -n "$BASELINE_TARGET" ]; then
+          mode=interleaved
+        elif [ "$mode" = auto ]; then
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != pull_request_target ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            mode=save
+          else
+            mode=gate
+          fi
+        fi
+        case "$mode" in save|gate|interleaved) ;; *) echo "::error::mode must be auto, interleaved, save or gate"; exit 2 ;; esac
+        if [ "$mode" = interleaved ] && [ -z "$BASELINE_TARGET" ]; then
+          echo "::error::mode interleaved needs the baseline-target input"; exit 2
+        fi
+        echo "mode=$mode" >>"$GITHUB_OUTPUT"
+        echo "brench gate mode: $mode"
+
+    - name: Set up Go
+      if: inputs.setup-go == 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Install brench
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        bin="$RUNNER_TEMP/brench-bin"
+        mkdir -p "$bin"
+        if [ -n "$VERSION" ]; then
+          GOBIN="$bin" go install "github.com/samanx10/brench@$VERSION"
+        else
+          (cd "$GITHUB_ACTION_PATH" && go build -trimpath -ldflags "-s -w -X main.version=${ACTION_REF:-action}" -o "$bin/brench" .)
+        fi
+        "$bin/brench" version
+        echo "BRENCH=$bin/brench" >>"$GITHUB_ENV"
+
+    - name: Restore baseline
+      if: steps.mode.outputs.mode == 'gate'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/brench-baseline
+        key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}
+        restore-keys: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-
+
+    - name: Run brench gate
+      id: run
+      shell: bash
+      env:
+        MODE: ${{ steps.mode.outputs.mode }}
+        BENCH_ARGS: ${{ inputs.command }}
+        RUNS: ${{ inputs.runs }}
+        ROUNDS: ${{ inputs.rounds }}
+        METRICS: ${{ inputs.metrics }}
+        BASELINE_TARGET: ${{ inputs.baseline-target }}
+        MAX_NOISE: ${{ inputs.max-noise }}
+        MAX_REGRESSION: ${{ inputs.max-regression }}
+        MAX_ERROR_INCREASE: ${{ inputs.max-error-increase }}
+        ALPHA: ${{ inputs.alpha }}
+        BASELINE_FILE: ${{ runner.temp }}/brench-baseline/baseline.json
+        OUT_DIR: ${{ runner.temp }}/brench-gate
+        REF: ${{ github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/gate/run.sh"
+
+    - name: Save baseline
+      if: steps.mode.outputs.mode == 'save' && steps.run.outputs.saved == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/brench-baseline
+        key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}
+
+    - name: Comment on the pull request
+      if: >-
+        always() && inputs.comment == 'true' && steps.mode.outputs.mode != 'save'
+        && github.event.pull_request.number && steps.run.outputs.report-md
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BODY_FILE: ${{ steps.run.outputs.report-md }}
+      run: |
+        [ -s "$BODY_FILE" ] || { echo "no report to post"; exit 0; }
+        if ! bash "$GITHUB_ACTION_PATH/scripts/gate/comment.sh"; then
+          echo "::warning title=brench gate::could not post the PR comment (pull requests from forks get a read-only token; add 'permissions: pull-requests: write' otherwise). The result is in the job summary."
+        fi
+
+    - name: Fail on regression
+      if: steps.run.outputs.regressed == 'true' && inputs.fail-on-regression == 'true'
+      shell: bash
+      run: |
+        echo "::error title=brench gate::performance regression; see the job summary or the PR comment"
+        exit 1
+
+    - name: Fail when too noisy to judge
+      if: steps.run.outputs.noisy == 'true' && inputs.fail-on-noise == 'true'
+      shell: bash
+      run: |
+        echo "::error title=brench gate::too noisy to judge; use longer rounds, more rounds or a quieter runner"
+        exit 1

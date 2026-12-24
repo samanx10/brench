@@ -1,0 +1,20 @@
+# brench guides
+
+Markdown versions of the guides on the brench website. `go run ./scripts/sitegen` renders them, with the case studies, the tutorial and the reference docs, into `site/docs/`; edit the Markdown, never the HTML.
+
+| Guide | What it covers |
+|---|---|
+| [Getting started](getting-started.md) | Install, first run, reading the report, testing on your own machine. |
+| [Concepts](concepts.md) | Latency and throughput, percentiles, coordinated omission, open and closed load, warmup, statistical comparison. Written for freshers. |
+| [CLI reference](cli.md) | Every command and flag, exit codes, environment variables. |
+| [Config files](config.md) | YAML and JSON configs, assertions, weighted and sequence scenarios, extract, templates. |
+| [Web UI and API](web-ui.md) | `brench serve`, what each view shows, the HTTP API and WebSocket, safe binding. |
+| [Compare two targets](compare.md) | `brench vs A B`: interleaved rounds, reading the verdict, JSON. |
+| [CI gate](ci.md) | Assertions with JUnit and Markdown, `brench gate` (interleaved or against a baseline), the GitHub Action. |
+| [LLM endpoints](llm.md) | `brench llm`: TTFT, inter-token latency, tokens per second, concurrency sweeps. |
+| [MCP and agents](mcp.md) | `brench mcp` for coding agents, client setup, JSON recipes for the CLI. |
+| [Distributed load](distributed.md) | `brench agent` and `--agents`, clock skew, partial results. |
+| [Share and badges](share.md) | Posters, social cards, badges, `brench report`, `--share-dir`. |
+| [FAQ and troubleshooting](faq.md) | Blocked targets, exit codes, noisy CI, differences from other tools. |
+
+The report format is documented in [report-schema.md](../report-schema.md).

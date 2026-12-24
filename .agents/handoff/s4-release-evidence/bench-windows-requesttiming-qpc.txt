@@ -1,0 +1,16 @@
+goos: windows
+goarch: amd64
+pkg: github.com/samanx10/brench/internal/loadtest
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkRequestTiming-8   	 2925544	       564.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2473064	       457.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2670870	       437.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2765631	       448.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2281298	       500.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2892546	       407.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2899924	       436.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2982655	       412.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2848046	       431.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRequestTiming-8   	 2619884	       424.8 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/samanx10/brench/internal/loadtest	18.335s

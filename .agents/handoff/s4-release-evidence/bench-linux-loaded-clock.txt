@@ -1,0 +1,36 @@
+goos: linux
+goarch: amd64
+pkg: github.com/samanx10/brench/internal/clock
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkNow-8             	 8697205	       161.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 7279716	       169.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 7264610	       182.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 9040418	       130.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 6947234	       178.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	11336598	       169.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	14494004	       141.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 6443886	       158.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 7335321	       154.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-8             	 7790400	       161.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	10985337	       151.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	 7996492	       167.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	11470916	       104.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	 9945045	       163.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	15756168	       164.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	 8939647	       172.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	 9061863	       125.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	11871415	       110.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	10735239	       106.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-8         	14455525	        88.17 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	54552374	        29.06 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	60254020	        29.26 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	34044253	        31.82 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	60018010	        29.19 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	59405992	        30.74 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	58590474	        29.65 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	41067003	        39.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	39777242	        33.54 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	59651174	        29.28 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-8   	59110827	        28.45 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/samanx10/brench/internal/clock	53.101s

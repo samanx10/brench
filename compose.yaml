@@ -1,34 +1,39 @@
+# docker compose up                        -> brench web UI on http://127.0.0.1:8080
+# docker compose --profile monitoring up   -> plus Prometheus (9090) and Grafana (3000)
+# Ports are published on 127.0.0.1 only: brench is a load generator, keep it off your network.
+# To use the released image instead of building: set `image: ghcr.io/samanx10/brench:latest`
+# and remove `build`.
 services:
-  bench:
+  brench:
     build: .
-    ports: ["8080:8080"]
+    image: brench:local
+    command: ["serve"]
+    ports: ["127.0.0.1:8080:8080"]
     environment:
-      HOST: "0.0.0.0"
-      PORT: "8080"
       ALLOW_PRIVATE: "false"
       STORE_PATH: "/data/runs.json"
       MAX_HISTORY: "1000"
     volumes:
-      - bench_data:/data
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
+      - brench_data:/data
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:v2.55.0
-    ports: ["9090:9090"]
-    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml"]
-    depends_on: [bench]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    depends_on: [brench]
     profiles: ["monitoring"]
 
   grafana:
     image: grafana/grafana:11.2.0
-    ports: ["3000:3000"]
-    environment: { GF_SECURITY_ADMIN_PASSWORD: "admin" }
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "admin" # local only; change it if you expose Grafana
     depends_on: [prometheus]
     profiles: ["monitoring"]
 
 volumes:
-  bench_data:
+  brench_data:
