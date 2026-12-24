@@ -1,73 +1,77 @@
-# Sprint board — Sprint 1: honest engine + truthful repo (roadmap weeks 1–2)
+# Sprint board — Sprint 2: the complete app (done)
 
-Integration branch: `chore/foundation` (module renamed, contract v2 in `internal/models`, agent workspace).
-Each workstream branches from it in `../brench-wt/<workstream>`.
+Status 2026-12-24: all eight workstreams merged into `sprint2`; `go build`, `go vet`, `gofmt -l`, `go test ./...` pass on Windows (no `-race`: no gcc). Sprint 3 is assembled on branch `sprint3`.
 
-Goal of the sprint: every number brench prints is defensible, the repo tells the truth about itself, and the UI shows the honest report beautifully.
+Development happens on this Windows machine: repo `C:\Users\Admin\dev\brench`, base branch `sprint2`. Each workstream has a worktree `C:\Users\Admin\dev\brench-wt\<ws>` on branch `s2/<ws>`. Go 1.27 is on PATH (`go`). The Mac is not used by workstreams. No `-race` on Windows unless gcc exists (skip it, say so). Sprint 1 (honest engine, CLI, UI) is done: read `.agents/handoff/{engine,cli,ui}.md` for what exists.
 
----
+Shared rules: AGENTS.md principles; contract files in `internal/models/` (`models.go`, `compare.go`, `llm.go`) are fixed — add new contract needs to "Contract requests" below and work around them. `internal/stats` (Mann–Whitney U, bootstrap median-ratio CI, `Compare`) is ready for use. **CLI commands**: add your command in its own file `internal/cli/cmd_<name>.go` and register it with exactly one `case` line in the dispatcher plus one line in help; the orchestrator resolves those tiny conflicts. **Server endpoints**: put them in your own file `internal/server/api_<name>.go`, register routes with one line in `server.go`. Commit locally on your branch, Conventional Commits, no AI attribution, never push. Write `.agents/handoff/s2-<ws>.md` at the end with evidence.
 
-## Workstream `engine` — branch `feat/honest-engine`
+Ports per workstream for local tests (127.0.0.1 only, never 0.0.0.0): vs 18100–18109, share 18110–18119, gate 18120–18129, llm 18130–18139, mcp 18140–18149, dist 18150–18159, site 18160–18169, ui 18170–18179.
 
-Owns `internal/loadtest/`, `internal/store/`, `scripts/` (new), engine-side wiring in `internal/server/` (non-report). Read: benchmark-methodology, go-hot-path, verify-brench.
+## vs — `brench vs A B`
+Owns `internal/compare/`, `internal/cli/cmd_vs.go`, `internal/server/api_compare.go`.
+- [x] Interleaved rounds (A,B,B,A,…; order alternates), shared base config (all `run` flags), warmup per side once, `--rounds`, `--round`, `--label-a/b`, `--alpha`, `--min-change`.
+- [x] Merge histograms across rounds per side (exact, not averaged); per-round summaries; `VsMetric` for p50/p95/p99/p999/throughput/errorRate via `stats.Compare` (lower-is-better flips for throughput); `Winner` + one-sentence `Verdict` with CI and p.
+- [x] Terminal report (side-by-side table, ratio bars, verdict), `--json`, `--md`, exit code 0 always unless error (gate does pass/fail).
+- [x] Server: `POST /api/compare` (same safety rules/limits as tests, one active run at a time shared with tests), `GET /api/compare/{id}`, `GET /api/compare` list, `WS /ws/compare/{id}` progress; persisted in the store (new file or new key; don't break test history).
+- [x] Tests incl. a real vs of two local servers with different latency where B is reliably detected slower, and two identical servers giving "no significant difference".
 
-Acceptance:
-- [x] HDR-style histogram (own small log-linear implementation or `github.com/HdrHistogram/hdrhistogram-go`; justify in handoff), mergeable, used for every LatencyStats incl. p99.9, exact max, stddev, count.
-- [x] Recording without a global per-request mutex (sharded per worker), `go test -race` clean, `BenchmarkRecord` added with ns/op + allocs/op in handoff.
-- [x] `constant-rate` executor: dispatcher with absolute slots, bounded senders (`maxInFlight`), dropped iterations counted, latency from intended start, service time tracked separately, rate ramp when `rampUpSeconds` > 0. Default executor rule from the contract (`rate > 0` → constant-rate).
-- [x] `closed` executor keeps today's behaviour (optional throttle), fixed status lifecycle: duration end → `completed`, user stop → `cancelled`.
-- [x] Warmup excluded from all numbers; `durationSec` = measured window.
-- [x] Per-second `IntervalStat` windows (non-cumulative) in `FinalResult.Intervals` and in live `MetricsSnapshot.Interval`; cumulative fields stay correct.
-- [x] httptrace `PhaseStats` (DNS/connect/TLS/TTFB/transfer, connReusePct, newConns).
-- [x] `OmissionReport` filled for both executors, with a plain `verdict` sentence.
-- [x] `Histogram` buckets (~60–100 log buckets) and `Samples` (true uniform reservoir, ≤5000).
-- [x] Scenarios: `mode: sequence` runs steps in order per iteration with `extract` → `{{.Vars.x}}`, `thinkTimeMs`; weighted mode unchanged; legacy `extractor`/`{{.Prev.x}}` still work; `StepStats` per step.
-- [x] `Environment` filled; `SchemaVersion` = 2; store loads schema-1 history without crashing.
-- [x] `scripts/target` test server (routes in verify-brench) and all 7 verify-brench checks run with numbers recorded in the handoff.
-- [x] Engine API used by server/cli unchanged or updated in the same commit (`NewEngine`, `Start`, `Stop`, `Wait`, `MetricsSnapshot`, `FinalResult`).
+## share — posters, badges, `brench report`
+Owns `internal/render/`, `internal/cli/cmd_report.go`, `internal/server/api_share.go`.
+- [x] Pure-Go SVG renderers: run poster (1200×630 OG card + tall 1080×1350 poster) and vs poster (like a Node-vs-Rust benchmark poster: title, verdict, headline ratio, bars for p50/p99/throughput, environment, method line), shields-style badge SVG (`p99 12ms @ 5k rps`). System font stack, no external requests, light/dark.
+- [x] `brench report <run.json|vs.json> [--html out] [--svg out] [--og out] [--badge out] [--md out]` auto-detects Run vs Comparison vs LLMRun JSON. `--html` reuses the server's HTML report (export a function from a new file `internal/server/export.go` wrapping `serveReportHTML`'s renderer; do not edit report.go beyond exporting if unavoidable).
+- [x] `brench run`/`vs` gain `--share-dir DIR` writing html+svg+og+badge+json there (one line each in cmd files — coordinate via the dispatcher only if needed; otherwise implement in `report` only and document).
+- [x] Server: `GET /api/tests/{id}/poster.svg`, `/og.svg`, `/badge.svg`, and the same for compare. Golden-file tests for SVG output; XML-escape every user string.
 
-## Workstream `cli` — branch `chore/cli-and-repo-truth`
+## gate — CI regression bot
+Owns `internal/gate/`, `internal/cli/cmd_gate.go`, `action.yml` (repo root, composite GitHub Action), `.github/workflows/brench-gate-example.yml`, `docs/ci.md`.
+- [x] `brench gate --baseline base.json --current cur.json` or `brench gate --baseline-url URL --config file --runs N` (runs N times itself). Compares per-run p50/p95/p99/throughput/errorRate distributions with `stats.Compare`; regression only when significant and > `--max-regression` (default 10%). Outputs terminal + `--md` PR-comment (table with ratio, CI, p, verdict emoji-free) + `--json`; exit 1 on regression, 0 otherwise.
+- [x] Baseline file format: `{schemaVersion, runs: [FinalResult...]}` (`brench gate --save-baseline out.json --runs N`).
+- [x] `action.yml`: installs brench (go install at the action ref), runs the target command, restores/saves a baseline via actions/cache keyed on default branch, posts/updates one PR comment (uses `gh` CLI with GITHUB_TOKEN), fails on regression. Document clearly in docs/ci.md with a copy-paste workflow.
+- [x] Tests: synthetic baselines (same → pass, 20% slower → fail, noisy but same → pass).
 
-Owns `main.go`, `internal/cli/`, `internal/config/`, `cmd/` (delete), `README.md`, `FUTURE.md` (→ `docs/ROADMAP.md`), `docs/` (except report-schema.md), `examples/`, `.github/`, `Makefile`, `Dockerfile`, `compose.yaml`, `.goreleaser.yml`, `api-benchmark.service` (rename), `prometheus.yml`, `LICENSE` (new), `.golangci.yml`.
+## llm — `brench llm`
+Owns `internal/llm/`, `internal/cli/cmd_llm.go`, `internal/server/api_llm.go`, `scripts/fakellm/` (fake OpenAI-compatible streaming server for tests).
+- [x] Streams `POST {base}/chat/completions` with `stream:true` (SSE), measures TTFT, inter-token latency, e2e, per-stream and aggregate output tokens/s, using HDR histograms from the engine package (reuse it; export what you need via a small exported API in a new file in internal/loadtest only if needed — list in handoff). Concurrency sweep `--concurrency 1,4,16`, per level `--duration` or `--requests`. `--api-key-env NAME` reads the key from an env var (never stored, never printed). Usage tokens when the server sends `stream_options.include_usage`, else estimate and flag.
+- [x] Prompt sets short/medium/long built in, `--prompt`/`--prompt-file`. Same private-IP safety as run (Ollama on localhost needs `--allow-private`).
+- [x] Terminal report per level (TTFT p50/p99, ITL p50/p99, tok/s), knee detection in the verdict ("throughput stops scaling after concurrency 8"), `--json`, `--md`.
+- [x] Server endpoints `POST /api/llm`, `GET /api/llm/{id}`, list; persisted.
+- [x] `scripts/fakellm` with configurable TTFT/ITL/tokens and tests that check brench recovers the configured TTFT/ITL within 10%.
 
-Acceptance:
-- [x] Commands: `brench run [URL] [flags]`, `brench <URL> [flags]` (shortcut for run), `brench serve` (web UI), `brench version`, `brench help`. No-args prints help. `cmd/server` removed.
-- [x] Run flags (keep old long names as hidden aliases): `-c/--concurrency` (alias `--workers`), `-d/--duration` (Go duration or seconds, default 10s), `-r/--rate` (alias `--rps`), `-m/--method`, `-H/--header` (repeatable), `-b/--body`, `--body-file`, `--timeout`, `--warmup`, `--ramp`, `--max-in-flight`, `--executor`, `-f/--config` (alias `--config`), `--json FILE`, `--junit FILE`, `--md FILE`, `--allow-private`, `--quiet`, `--no-color`, `--name`. Ctrl-C stops the run gracefully and still prints/writes the (cancelled) report.
-- [x] Live terminal progress line (rps, p99, errors, elapsed) that degrades to plain lines when not a TTY.
-- [x] Final terminal report built from schema v2: summary, latency table incl. p99.9 with one-line beginner hints, a compact histogram bar chart, phases, status codes/errors, the coordinated-omission callout, assertions pass/fail. `--quiet` prints one line. Colours off when not a TTY or `--no-color`/`NO_COLOR`.
-- [x] `--md` writes a GitHub-flavoured Markdown summary suitable for a PR comment.
-- [x] Exit codes: 0 pass, 1 assertions failed, 2 usage/config error, 3 run failed.
-- [x] `go 1.24` or newer in go.mod; version injected via ldflags (`-X main.version`), `brench version` prints version, commit, Go version.
-- [x] Repo truth: README rewritten from scratch (pitch, 30-second quickstart, why honest numbers, CLI reference, UI, config reference, safety, how it compares to k6/oha/vegeta/wrk2 — factual, no invented claims), roadmap in `docs/ROADMAP.md` (from our plan: weeks 1–2 honest engine; 3–4 `brench vs` + share links; then PR regression bot, `brench llm`, agents/cloud, leaderboard), MIT `LICENSE` (copyright 2026 Saman Pandey), no references to files that don't exist.
-- [x] CI: gofmt check, vet, `go test -race`, build, golangci-lint, and a smoke run of the binary against a local target. Goreleaser: binary `brench`, owner `samanx10`, linux/darwin/windows × amd64/arm64. Dockerfile: `brench serve`. Makefile targets updated.
-- [x] `examples/` updated to the new flags/config fields (incl. a constant-rate example and a sequence scenario), each one validated by a test that parses it.
+## mcp — agents use brench
+Owns `internal/mcp/`, `internal/cli/cmd_mcp.go`, `docs/agents.md`, `llms.txt` (repo root).
+- [x] `brench mcp` = MCP server over stdio (JSON-RPC 2.0, protocol 2025-06-18, initialize/tools/list/tools/call, no external deps). Tools: `run_benchmark` (config → summary + report path), `compare_targets` (vs), `benchmark_llm`, `explain_result` (plain-English reading of a report JSON incl. omission verdict), `list_runs`/`get_run` (reads the store), `check_regression` (gate). Each tool enforces the same safety limits; private targets only with an explicit `allowPrivate` argument AND server started with `--allow-private`.
+- [x] Results are concise structured JSON (no giant histograms unless asked). Tool descriptions written for agents.
+- [x] Tests driving the server over pipes. `docs/agents.md`: setup snippets for Claude Code, Claude Desktop, Cursor, Codex; JSON-output recipes for agents using the CLI directly. `llms.txt` describing the project for LLMs.
 
-Evidence and open issues: .agents/handoff/cli.md. Not verified: GitHub Actions runs, golangci-lint, goreleaser, docker build (tools absent, nothing pushed).
+## dist — load from many machines
+Owns `internal/dist/`, `internal/cli/cmd_agent.go`, and the `--agents` flag wiring (one line in run's flag set; coordinate by adding it in `cmd_agent.go` via an exported hook the run command calls — if impossible, document a `brench run-dist` command instead).
+- [x] `brench agent --listen 127.0.0.1:PORT --token T` worker mode, and controller `brench run ... --agents host1:port,host2:port --agent-token T` (or `--agents ssh://user@host` which starts `brench agent --stdio` over ssh and talks over stdin/stdout — preferred, no open ports). Controller splits rate/concurrency across agents, starts them in sync (start-at timestamp), collects serialized HDR histograms + counters + intervals, merges into one FinalResult with `environment` per agent.
+- [x] Clock-skew check and warning; agent failures reported, partial results labelled.
+- [x] Tests with two in-process agents over pipes producing a merged result equal (counts) to the sum.
+- [x] `docs/distributed.md`.
+  Evidence: `.agents/handoff/s2-dist.md`. `--agents` is stripped in `cmd_agent.go` (`runOrDist`), one dispatcher line changed.
 
-## Workstream `ui` — branch `feat/ui-honest-report`
+## site — website and docs
+Owns `site/` (static site, no build step, deployable to GitHub Pages), `.github/workflows/pages.yml`, `docs/guide/` (markdown guides). Use the Banger kit (Full track landing page; Lean build, one Verified browser pass).
+- [x] Landing page: one-line pitch, 30-second quickstart, the "honesty" story with an interactive coordinated-omission demo (pure JS simulation: closed vs open load against a server that stalls; shows the hidden p99), feature sections (run, vs, share, gate, llm, mcp, dist), comparison table vs k6/oha/vegeta/wrk2 (factual), install, FAQ.
+- [x] Docs pages (HTML, rendered from hand-written content, shared layout): Getting started, Concepts (percentiles, coordinated omission, open vs closed load, warmup, why per-second windows) written for freshers, CLI reference, Config reference, Web UI, Compare, CI gate, LLM, MCP/agents, Distributed, FAQ/troubleshooting. Content must match the code (read cmd files and README).
+- [x] Example report gallery using real JSON produced by brench (run `go run . run …` against `scripts/target`).
+- [x] Lighthouse-quality basics: responsive 375–1440, dark mode, accessible, fast, no external fonts/CDNs, OG tags.
 
-Owns `web/`, `internal/server/report.go`. Uses the Banger kit (Standard track, redesign of an existing app: adopt the current vanilla stack, no frameworks, no build step). Lean mode while building; one Verified browser pass before the final commit.
-
-Acceptance:
-- [x] Redesign with a distinct, credible "instrument" identity (not a generic admin form): design tokens in CSS custom properties, light + dark, 1440 and 375 px layouts, keyboard and screen-reader friendly.
-- [x] Config panel speaks the new contract: mode switch "Concurrency (closed)" vs "Fixed rate (open)" with one-line explanations, warmup, max in-flight, scenario builder with weighted/sequence mode, per-step `extract` and think time.
-- [x] Live view plots per-second `interval` data (RPS, p50/p95/p99, errors, in-flight, dropped), not cumulative values.
-- [x] Final report: big honest summary, latency percentiles incl. p99.9, histogram, request scatter over time from `samples` (status-coloured), phase breakdown bar, per-step table, status/errors, environment, and the coordinated-omission callout ("closed-loop tools would show p99 = X; users waited Y").
-- [x] Every metric has a beginner hint (tooltip or inline), written plainly.
-- [x] History + diff still work with schema 2 runs and do not crash on schema 1 runs.
-- [x] `report.go` renders a self-contained, good-looking HTML report from schema v2 (inline CSS/SVG, no external requests), printable.
-- [ ] Works with a hand-written schema-v2 fixture (`web/fixtures/report-v2.json`) before the engine lands; verified again against real engine output at integration. _(fixture half done; real v2 engine output not yet seen — see .agents/handoff/ui.md)_
+## ui — web app v2
+Owns `web/`, `internal/server/report.go`. Banger Standard track; reach ≥ 85 on an independent critique (Sprint 1 scored 76: mobile 5, expert credibility 6, web vs HTML report consistency 6).
+- [x] Verify every view against REAL engine output (run `go run . serve` + `scripts/target`, start runs from the UI). Fix any mismatch with fixture assumptions.
+- [x] Collapsible "edit run" panel on ≤1080 px, better empty state, consistent web vs HTML report.
+- [x] New views: **Compare (vs)** consuming `models.Comparison` (side-by-side, ratio bars with CI whiskers, per-round dots, verdict), **LLM** consuming `models.LLMRun` (TTFT/ITL/tok/s vs concurrency charts), share buttons (download poster/og/badge via the share endpoints, copy Markdown), history listing tests + comparisons + llm runs. Build against fixtures `web/fixtures/compare.json`, `web/fixtures/llm.json` that match the contract exactly; endpoints land in parallel (`/api/compare*`, `/api/llm*`, `/api/tests/{id}/poster.svg` etc.).
+- [x] Keyboard shortcuts (r = run, s = stop, ? = help), command palette-lite, onboarding hints for first-time users.
+  Evidence: `.agents/handoff/s2-ui.md` (62 Playwright checks at 320/375/768/1440, light and dark, 0 failing, 0 console errors). Merged into `sprint2` 2026-12-24.
 
 ---
 
 ## Contract requests
-
-(Workstreams: add requests here — field, type, why. Orchestrator decides and updates `internal/models` + `docs/report-schema.md`.)
-
-- cli: a way to stamp `Environment.BrenchVersion` from the binary for runs started by `brench serve` (e.g. `loadtest.Version` set by cli at start-up). Not a schema change. Workaround: the CLI fills it when empty or `dev`.
-- engine: `OmissionReport.backloggedPct` (number, %): share of constant-rate requests whose slot was already overdue when a sender became free, i.e. they waited because every sender was busy. `lateStartsPct` also counts generator timer jitter; this field separates target queueing from generator lateness. The engine computes it today and uses it only for the verdict wording.
-- engine: `MetricsSnapshot.backlog` (int): constant-rate slots due but not yet sent, live. `droppedIterations` is only known at the end (unsent backlog when the window closes), so the live view has no queueing signal besides p99.
+- (dist) `Environment.Agents []AgentEnv` (label "agent N", brenchVersion, os/arch/cpus, clockOffsetMs, rttMs, share rate/workers, requests, status, error) and `FinalResult.Partial bool`. Today the merged report carries the controller environment only and the partial label lives in `test.error`.
 
 ## Integration log
-
-(Orchestrator: merges, conflicts resolved, verification results.)
+- 2026-12-23: Sprint 1 squashed into one commit on the Mac (`dev` branch). Sprint 2 base adds `internal/stats`, contract `models/compare.go` + `models/llm.go`.
+- 2026-12-24: `s2/ui` merged into `sprint2` (clean merge). Smoke on Windows: `serve` /health and / OK, `run` and `vs` against `scripts/target` OK. Sprint 2 done.

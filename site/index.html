@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>brench: honest HTTP benchmarks from one Go binary</title>
+<meta name="description" content="brench is an open-source HTTP load tester in one Go binary. It measures latency from when each request was due, so the queueing other tools leave out shows up in p99. CLI, local web UI, A/B comparisons, CI gate, LLM streaming and an MCP server for agents.">
+<link rel="canonical" href="https://samanx10.github.io/brench/">
+<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181d" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="brench">
+<meta property="og:title" content="brench: honest HTTP benchmarks from one Go binary">
+<meta property="og:description" content="Latency measured from when each request was due, exact percentiles to p99.9, plain-English reports. CLI, web UI, A/B comparisons, CI gate, LLM and MCP.">
+<meta property="og:url" content="https://samanx10.github.io/brench/">
+<meta property="og:image" content="https://samanx10.github.io/brench/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="brench: a closed-loop tool reports p99 of 1 ms; measured from when requests were due, p99 is 901 ms.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="brench: honest HTTP benchmarks from one Go binary">
+<meta name="twitter:description" content="Latency measured from when each request was due, exact percentiles to p99.9, plain-English reports.">
+<meta name="twitter:image" content="https://samanx10.github.io/brench/og.png">
+<script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/base.css">
+<link rel="stylesheet" href="assets/home.css">
+<script src="assets/site.js" defer></script>
+<script src="assets/co-sim.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="./index.html" aria-current="page"><img src="./favicon.svg" alt="" width="20" height="20"> brench</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="./docs/index.html">Docs</a><a href="./docs/concepts.html">Concepts</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme"></button>
+</div></header>
+
+<main id="main">
+
+<!-- ============ hero ============ -->
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow">Open-source HTTP load testing · MIT</p>
+      <h1 id="hero-title">Benchmarks that count the wait.</h1>
+      <p class="lede">brench sends load to an HTTP service you own and tells you how long people would wait, including the queueing most quick load tools leave out. One Go binary: a CLI, a local web UI, A/B comparisons, a CI gate and an MCP server for agents.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#quickstart">Start in 30 seconds</a>
+        <a class="btn" href="#honesty">See what other tools miss</a>
+      </div>
+      <div class="hero-install">
+        <pre><code>go install github.com/samanx10/brench@latest</code></pre>
+      </div>
+      <ul class="hero-facts">
+        <li>No account, nothing leaves your machine</li>
+        <li>Exact p50 to p99.9 from every request</li>
+        <li>Every number explained in one line</li>
+      </ul>
+    </div>
+
+    <figure class="term" aria-labelledby="term-cap">
+      <div class="term-bar"><code class="term-cmd">brench URL --rate 1000 -d 10s --warmup 2s</code><span class="tag">Terminal report</span></div>
+      <pre data-no-copy tabindex="0" aria-label="Example brench terminal report"><code>  <b>brench</b>  checkout API  GET /stall?every=2&amp;for=500
+          fixed rate 1,000 req/s (open model)
+          10 s measured · 2 s warmup not counted
+
+  Requests  10,000 in 10 s  ·  999.6 req/s
+  Success   99.85%  ·  15 failed
+  Dropped   4  scheduled requests not sent
+
+  <span class="k">Latency          from each request's scheduled send time</span>
+    p50      1.12 ms   <span class="k">half of requests were faster</span>
+    p99   <span class="hl"> 471 ms</span>   <span class="k">99 in 100 were faster</span>
+    p99.9  508 ms   <span class="k">999 in 1,000 were faster</span>
+    service <span class="ok">3.20 ms</span>   <span class="k">p99 from actual send</span>
+
+  <span class="k">Coordinated omission</span>
+    A closed-loop tool would report p99 = <span class="ok">3.20 ms</span>.
+    Measured from when each request was due,
+    people waited p99 = <span class="hl">471 ms</span>.
+
+  Assertions  <span class="bad">✗ p99 471.0ms &gt; max 200.0ms</span></code></pre>
+      <figcaption id="term-cap">Abridged from the report test fixture: a constant-rate run against a server that stalls for 500 ms every 2 seconds.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============ quickstart ============ -->
+<section class="section" id="quickstart" aria-labelledby="qs-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Quickstart</p>
+      <h2 id="qs-title">Thirty seconds from install to a report</h2>
+      <p>You need Go 1.24 or newer. Replace <code>https://example.com</code> with a service you own or have permission to test.</p>
+    </div>
+    <ol class="steps">
+      <li>
+        <h3>Install</h3>
+        <p>Puts <code>brench</code> in <code>$(go env GOPATH)/bin</code>.</p>
+        <pre><code>go install github.com/samanx10/brench@latest</code></pre>
+      </li>
+      <li>
+        <h3>Ask how fast 50 clients can go</h3>
+        <p>50 connections for 10 seconds. Each sends its next request when the last one returns.</p>
+        <pre><code>brench https://example.com -c 50 -d 10s</code></pre>
+      </li>
+      <li>
+        <h3>Ask what users wait at a given rate</h3>
+        <p>200 requests every second on a fixed schedule. Latency counts from when each request was due.</p>
+        <pre><code>brench https://example.com --rate 200 -d 30s</code></pre>
+      </li>
+      <li>
+        <h3>Or use the web UI</h3>
+        <p>Configure, watch live charts and keep a history on <code>http://127.0.0.1:8080</code>.</p>
+        <pre><code>brench serve</code></pre>
+      </li>
+    </ol>
+    <div class="callout safety">
+      <p><strong>Testing something on your own machine?</strong> Loopback and private addresses are blocked by default, so a typo cannot point load at your network. Say the target is yours:</p>
+      <pre><code>brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s</code></pre>
+      <p class="hint">Only test systems you own or have written permission to test. brench has limits on concurrency, rate and duration, and no stealth or bypass features.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ honesty ============ -->
+<section class="section" id="honesty" aria-labelledby="honesty-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Why "honest"</p>
+      <h2 id="honesty-title">The requests a load tool never sends are never measured</h2>
+      <p>Most quick load tools keep a fixed number of connections busy. Each connection sends its next request only after the previous one comes back. When the server slows down, the tool slows down with it, and the requests that would have piled up are simply never sent. This is called <strong>coordinated omission</strong>.</p>
+    </div>
+
+    <div class="story">
+      <div>
+        <p class="figure">1 ms</p>
+        <h3>The server, most of the time</h3>
+        <p>It answers in 1 ms, but once during a 10-second test it freezes for 1 second.</p>
+      </div>
+      <div>
+        <p class="figure">p99 = 1 ms</p>
+        <h3>What a closed loop reports</h3>
+        <p>With one connection, about 9,000 requests take 1 ms and one takes 1,000 ms. The freeze is a single slow request out of nine thousand.</p>
+      </div>
+      <div>
+        <p class="figure bad">p99 ≈ 900 ms</p>
+        <h3>What users saw</h3>
+        <p>Users kept arriving, 1,000 a second. The 1,000 who came during the freeze waited up to a second. That is 10% of all requests.</p>
+      </div>
+    </div>
+
+    <div class="co-sim" id="demo" data-co-sim data-co-nojs aria-labelledby="co-title">
+      <div class="co-head">
+        <h3 id="co-title">Try it: one server, two ways to load it</h3>
+        <p>A simulation in your browser. Every request is computed; nothing is sent anywhere.</p>
+      </div>
+
+      <noscript><p class="co-fine">The simulation needs JavaScript. The three numbers above are what it shows with its default settings.</p></noscript>
+
+      <form class="co-controls" onsubmit="return false" aria-label="Simulation settings">
+        <label class="co-ctl">
+          <span class="co-ctl-top"><span>Stall length</span><output data-co-out="stall">1,000 ms</output></span>
+          <input type="range" name="co-stall" min="100" max="2000" step="100" value="1000">
+          <span class="hint">How long the server freezes</span>
+        </label>
+        <label class="co-ctl">
+          <span class="co-ctl-top"><span>Stall every</span><output data-co-out="period">10 s</output></span>
+          <input type="range" name="co-period" min="1" max="10" step="1" value="10">
+          <span class="hint">Gap between freezes in a 10 s run</span>
+        </label>
+        <label class="co-ctl">
+          <span class="co-ctl-top"><span>Open model rate</span><output data-co-out="rate">1,000 req/s</output></span>
+          <input type="range" name="co-rate" min="100" max="2000" step="100" value="1000">
+          <span class="hint">How often users arrive</span>
+        </label>
+        <label class="co-ctl">
+          <span class="co-ctl-top"><span>Closed loop</span><output data-co-out="conns">1 connection</output></span>
+          <input type="range" name="co-conns" min="1" max="16" step="1" value="1">
+          <span class="hint">Each connection waits for its answer</span>
+        </label>
+        <button class="btn btn-primary co-run" type="button" data-co-run>Run the simulation</button>
+        <p class="co-note" data-co-note hidden></p>
+      </form>
+
+      <div class="co-lanes">
+        <section class="co-lane" aria-labelledby="lane-closed">
+          <div class="co-lane-head"><h4 id="lane-closed">Closed loop</h4><span data-co-out="closed-title">1 connection, next request only after the last returns</span></div>
+          <canvas data-co-canvas="closed" role="img" aria-label="Closed loop timeline"></canvas>
+        </section>
+        <section class="co-lane" aria-labelledby="lane-open">
+          <div class="co-lane-head"><h4 id="lane-open">Open model (what <code>--rate</code> does)</h4><span data-co-out="open-title">1,000 requests every second, on a schedule</span></div>
+          <canvas data-co-canvas="open" role="img" aria-label="Open model timeline"></canvas>
+        </section>
+      </div>
+      <div class="co-legend" aria-hidden="true">
+        <span><i class="sw-fast"></i> request answered in about 1 ms</span>
+        <span><i class="sw-slow"></i> request that waited</span>
+        <span><i class="sw-stall"></i> server frozen</span>
+        <span>x: when the request was sent (or due) · y: latency, log scale</span>
+      </div>
+
+      <div class="co-results">
+        <div class="table-wrap">
+          <table class="co-table">
+            <caption class="sr-only">Latency percentiles for each load model</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Closed loop</th><th scope="col">Open model</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">p50<small>half were faster</small></th><td data-co-out="closed-p50">–</td><td data-co-out="open-p50">–</td></tr>
+              <tr class="row-key"><th scope="row">p99<small>99 in 100 were faster</small></th><td data-co-out="closed-p99">–</td><td data-co-out="open-p99">–</td></tr>
+              <tr><th scope="row">p99.9<small>999 in 1,000 were faster</small></th><td data-co-out="closed-p999">–</td><td data-co-out="open-p999">–</td></tr>
+              <tr><th scope="row">max<small>the slowest one</small></th><td data-co-out="closed-max">–</td><td data-co-out="open-max">–</td></tr>
+              <tr><th scope="row">Requests<small>in 10 simulated seconds</small></th><td data-co-out="closed-n">–</td><td data-co-out="open-n">–</td></tr>
+              <tr><th scope="row">Sent while frozen<small>requests sent during a stall</small></th><td data-co-out="closed-stall">–</td><td data-co-out="open-stall">–</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="co-verdict-box">
+          <div class="truth" aria-hidden="true">
+            <div class="t-label">closed loop p99<b data-co-out="closed-p99">–</b></div>
+            <div class="t-track"><div class="t-bar" data-co-bar="closed" style="width:0"></div><div class="t-hidden" data-co-bar="hidden" style="left:0;width:0"></div></div>
+            <div class="t-label">open model p99<b data-co-out="open-p99">–</b></div>
+            <div class="t-track"><div class="t-bar users" data-co-bar="open" style="width:0"></div></div>
+          </div>
+          <p class="truth-cap">Hatched: the hidden p99, <b data-co-out="hidden">–</b> of waiting that the closed loop never saw.</p>
+          <p class="co-verdict" data-co-verdict aria-live="polite"></p>
+        </div>
+      </div>
+      <p class="co-fine">How it is computed: the server does 1 ms of work per request and can handle any number at once, but does no work while frozen. Every request in the 10 seconds is simulated in whole microseconds, and percentiles are exact nearest-rank values over all of them, with no sampling. p99.9 is shown only with at least 1,000 requests.</p>
+    </div>
+
+    <div class="after-sim">
+      <div>
+        <h3>What brench does about it</h3>
+        <p>With <code>--rate N</code>, requests are scheduled at fixed times (<code>start + k/rate</code>) whether or not earlier ones came back, up to <code>--max-in-flight</code>. Latency is measured from the scheduled time, so waiting in line counts. Requests that could not be sent because too many were already open are counted as <strong>dropped</strong>, never skipped silently.</p>
+        <p>Service time (from the actual send) is reported next to it. The gap between the two is the queueing the server caused.</p>
+      </div>
+      <div>
+        <h3>And when you use connections instead</h3>
+        <p>A <code>-c N</code> run without a rate is still useful: it answers "how fast can N clients go?". brench reports it as service time and prints a note that queueing is not visible in it.</p>
+        <p>Every request goes into an HDR histogram with 3 significant digits. Percentiles are never computed from samples or averaged across windows, warmup is excluded, and percentiles with too few requests behind them are flagged. <a href="./docs/concepts.html">Read the concepts guide</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ features ============ -->
+<section class="section" id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">What is in the binary</p>
+      <h2 id="features-title">Seven commands, one set of honest numbers</h2>
+      <p>Each command uses the same engine, the same safety limits and the same versioned JSON report.</p>
+    </div>
+    <div class="specs">
+      <article class="spec" id="f-run">
+        <p class="spec-name">run<small>Benchmark</small></p>
+        <div class="spec-body">
+          <h3>Benchmark one URL or a scenario</h3>
+          <p>Fixed concurrency (<code>-c</code>) or fixed rate (<code>--rate</code>), warmup that is left out of every number, and a YAML config for weighted or ordered multi-step scenarios with JSON extraction.</p>
+          <ul>
+            <li>p50, p90, p95, p99, p99.9 and the exact max</li>
+            <li>Per-second windows, DNS/connect/TLS/TTFB breakdown, connection reuse</li>
+            <li>Ctrl-C once stops early and still writes the report</li>
+          </ul>
+        </div>
+        <div class="spec-code"><pre><code>brench https://staging.example.com/api \
+  --rate 500 -d 60s --warmup 5s \
+  --json result.json --md summary.md</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-vs">
+        <p class="spec-name">vs<small>Compare</small></p>
+        <div class="spec-body">
+          <h3>Is B really slower than A?</h3>
+          <p>Runs A and B in interleaved rounds (A, B, B, A, …) so machine drift hits both sides. Histograms are merged across rounds per side, then p50, p95, p99, p99.9, throughput and error rate are compared with a Mann–Whitney U test and a bootstrap confidence interval.</p>
+          <ul>
+            <li>A one-sentence verdict with the ratio, its interval and p</li>
+            <li>"No significant difference" when that is the honest answer</li>
+          </ul>
+        </div>
+        <div class="spec-code"><pre><code>brench vs https://a.example.com https://b.example.com \
+  --rate 300 --round 20s --rounds 6 \
+  --label-a main --label-b branch --md vs.md</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-share">
+        <p class="spec-name">report<small>Share</small></p>
+        <div class="spec-body">
+          <h3>Posters, cards and badges from a report</h3>
+          <p>Turns a run or comparison JSON into a self-contained HTML report, a 1200×630 social card, a tall poster and a shields-style badge such as <code>p99 12ms @ 5k rps</code>. Plain SVG, system fonts, light and dark, no external requests.</p>
+          <ul><li>Detects whether the JSON is a run, a comparison or an LLM run</li></ul>
+        </div>
+        <div class="spec-code"><pre><code>brench report result.json \
+  --html report.html --og card.svg \
+  --svg poster.svg --badge badge.svg</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-gate">
+        <p class="spec-name">gate<small>CI</small></p>
+        <div class="spec-body">
+          <h3>Fail a pull request only on a real regression</h3>
+          <p>Runs the benchmark several times and compares the distribution of p50, p95, p99, throughput and error rate against a saved baseline. It fails only when a change is both statistically significant and larger than <code>--max-regression</code> (10% by default), so one noisy CI run does not block a merge.</p>
+          <ul>
+            <li>Markdown PR comment, JSON, exit code 1 on regression</li>
+            <li>A composite GitHub Action that caches the baseline and updates one comment</li>
+          </ul>
+        </div>
+        <div class="spec-code"><pre><code><span class="c"># on the default branch</span>
+brench gate --save-baseline base.json --runs 5 -f bench.yaml
+<span class="c"># on a pull request</span>
+brench gate --baseline base.json --runs 5 -f bench.yaml --md -</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-llm">
+        <p class="spec-name">llm<small>LLM serving</small></p>
+        <div class="spec-body">
+          <h3>Time to first token, inter-token latency, tokens per second</h3>
+          <p>Streams chat completions from any OpenAI-compatible endpoint and sweeps concurrency levels. The verdict names the knee, for example "throughput stops scaling after concurrency 8". The API key is read from an environment variable and never stored or printed.</p>
+          <ul><li>Uses the server's token counts when it sends them, otherwise estimates and says so</li></ul>
+        </div>
+        <div class="spec-code"><pre><code><span class="c"># a local model server, e.g. Ollama</span>
+brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 \
+  --allow-private -c 1,4,16 -d 30s
+<span class="c"># a hosted API</span>
+brench llm --base-url https://api.example.com/v1 --model my-model \
+  --api-key-env MY_API_KEY -c 1,8</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-mcp">
+        <p class="spec-name">mcp<small>Agents</small></p>
+        <div class="spec-body">
+          <h3>Let a coding agent benchmark and explain</h3>
+          <p>An MCP server over stdio with tools to run a benchmark, compare two targets, benchmark an LLM endpoint, explain a result in plain English, list and read past runs, and check for a regression. Results come back as concise JSON.</p>
+          <ul><li>Private targets need <code>--allow-private</code> on the server and <code>allowPrivate</code> on the call</li></ul>
+        </div>
+        <div class="spec-code"><pre><code><span class="c"># Claude Code</span>
+claude mcp add brench -- brench mcp</code></pre></div>
+      </article>
+
+      <article class="spec" id="f-dist">
+        <p class="spec-name">agent<small>Distributed</small></p>
+        <div class="spec-body">
+          <h3>Load from several machines, one merged report</h3>
+          <p>Start workers over SSH (no open ports) or on a listening port with a token. The controller splits the rate or connections across them, starts them at the same moment, and merges their exact histograms into one report. Clock skew is measured and corrected, and partial results are labelled and exit with code 3.</p>
+        </div>
+        <div class="spec-code"><pre><code><span class="c"># on each worker</span>
+brench agent --listen 127.0.0.1:7070 --token "$T"
+<span class="c"># on the controller</span>
+brench run https://staging.example.com --rate 2000 -d 60s \
+  --agents w1:7070,w2:7070 --agent-token "$T"</code></pre></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ comparison ============ -->
+<section class="section" id="compare" aria-labelledby="cmp-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">How brench compares</p>
+      <h2 id="cmp-title">All of these are good tools</h2>
+      <p>This is how they differ as of December 2026, as far as we know. Check each project's docs for the current state.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr><th scope="col"><span class="sr-only">Aspect</span></th><th scope="col">brench</th><th scope="col"><a href="https://github.com/grafana/k6">k6</a></th><th scope="col"><a href="https://github.com/hatoo/oha">oha</a></th><th scope="col"><a href="https://github.com/tsenart/vegeta">vegeta</a></th><th scope="col"><a href="https://github.com/giltene/wrk2">wrk2</a></th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Written in</th><td>Go</td><td>Go</td><td>Rust</td><td>Go</td><td>C</td></tr>
+          <tr><th scope="row">Load model</th><td>closed (<code>-c</code>) or constant rate (<code>--rate</code>)</td><td>closed and open (arrival-rate executors)</td><td>closed; <code>-q</code> sets a rate</td><td>constant rate</td><td>constant rate (<code>-R</code> is required)</td></tr>
+          <tr><th scope="row">Coordinated omission</th><td>constant-rate latency from scheduled time, service time beside it, CO section in the report</td><td>arrival-rate executors keep sending while the target is slow</td><td>optional <code>--latency-correction</code></td><td>open model by design</td><td>latency corrected from the schedule</td></tr>
+          <tr><th scope="row">Scenarios</th><td>YAML: weighted or ordered steps, JSON extraction</td><td>JavaScript</td><td>single URL</td><td>targets list</td><td>Lua scripts</td></tr>
+          <tr><th scope="row">Live view</th><td>terminal line, local web UI</td><td>terminal; web dashboard</td><td>terminal UI</td><td>periodic text reports; <code>vegeta plot</code> after the run</td><td>none</td></tr>
+          <tr><th scope="row">CI gates</th><td>assertions, exit codes, JUnit, Markdown</td><td>thresholds with a failing exit code</td><td>none built in</td><td>none built in</td><td>none built in</td></tr>
+          <tr><th scope="row">Protocols</th><td>HTTP/1.1, HTTP/2</td><td>HTTP, WebSocket, gRPC and more</td><td>HTTP/1.1, HTTP/2</td><td>HTTP/1.1, HTTP/2</td><td>HTTP/1.1</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>When to pick something else</h3>
+    <ul class="pick-else">
+      <li><b>k6</b> when you want to script tests in JavaScript, need protocols beyond HTTP, or run large distributed tests. It is far more mature than brench.</li>
+      <li><b>oha</b> for a quick, pretty look at an endpoint from the terminal.</li>
+      <li><b>vegeta</b> when you want a Go library or to compose attacks and reports with Unix pipes.</li>
+      <li><b>wrk2</b> for very high request rates from a small C binary with Lua hooks.</li>
+    </ul>
+    <p class="hint" style="margin-top:var(--s-6)">brench aims at the gap between them: honest open-model numbers by default when you give a rate, explanations a beginner can follow, and reports that drop straight into CI and pull requests.</p>
+  </div>
+</section>
+
+<!-- ============ install ============ -->
+<section class="section" id="install" aria-labelledby="install-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Install</p>
+      <h2 id="install-title">Pick the way that fits your machine</h2>
+    </div>
+    <div class="install">
+      <div>
+        <h3>With Go</h3>
+        <p>Go 1.24 or newer. The binary lands in <code>$(go env GOPATH)/bin</code>.</p>
+        <pre><code>go install github.com/samanx10/brench@latest</code></pre>
+      </div>
+      <div>
+        <h3>Release binaries</h3>
+        <p>Tagged versions are built by goreleaser for Linux, macOS and Windows on amd64 and arm64, with checksums, on the <a href="https://github.com/samanx10/brench/releases">GitHub releases page</a>.</p>
+        <pre><code>brench version</code></pre>
+      </div>
+      <div>
+        <h3>Docker</h3>
+        <p>The image runs <code>brench serve</code>. Publish the port on loopback only.</p>
+        <pre><code>docker build -t brench .
+docker run --rm -p 127.0.0.1:8080:8080 brench</code></pre>
+      </div>
+      <div>
+        <h3>From source</h3>
+        <p>Stamps version, commit and date into <code>./brench</code>.</p>
+        <pre><code>git clone https://github.com/samanx10/brench
+cd brench &amp;&amp; make build</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="section" id="faq" aria-labelledby="faq-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-title">Questions people ask first</h2>
+    </div>
+    <div class="faq">
+      <details>
+        <summary>Should I use <code>-c</code> or <code>--rate</code>?</summary>
+        <div class="faq-a"><p>Use <code>--rate</code> when you want to know what users wait at a given traffic level: it keeps sending on schedule while the server struggles, so queueing shows up in the percentiles. Use <code>-c</code> when you want to know how much throughput N busy clients can push. The report labels which model ran.</p></div>
+      </details>
+      <details>
+        <summary>Why is my localhost target blocked?</summary>
+        <div class="faq-a"><p>Loopback, private and link-local addresses (and <code>localhost</code>) are blocked by default, and host names are resolved and checked before the run starts. Pass <code>--allow-private</code> (or set <code>ALLOW_PRIVATE=true</code>) when the target is yours. This stops a stray command from sending load into a network you did not mean to hit.</p></div>
+      </details>
+      <details>
+        <summary>What does "dropped" mean in a constant-rate run?</summary>
+        <div class="faq-a"><p>The schedule wanted to send a request while <code>--max-in-flight</code> requests were already open. brench counts it as dropped instead of quietly skipping it. Many drops mean the target, or the machine running brench, could not keep up with the rate you asked for.</p></div>
+      </details>
+      <details>
+        <summary>Why do p99 and p99.9 sometimes say there are not enough requests?</summary>
+        <div class="faq-a"><p>A p99.9 needs at least 1,000 requests behind it; with fewer it is just the slowest request. brench flags those percentiles instead of showing a number that looks more precise than it is. Run longer or at a higher rate.</p></div>
+      </details>
+      <details>
+        <summary>Can I trust a single run in CI?</summary>
+        <div class="faq-a"><p>CI machines are noisy, so one run against a tight threshold will flake. Leave headroom on assertions, or use <code>brench gate</code>, which runs several times and only fails when a change is statistically significant and bigger than your limit.</p></div>
+      </details>
+      <details>
+        <summary>Does brench send any data anywhere?</summary>
+        <div class="faq-a"><p>No. There is no account and no telemetry; the web UI binds to <code>127.0.0.1</code> and makes no external requests. Written reports redact secret-looking headers and request bodies, and the environment section records only versions, OS, architecture and CPU count, never host names, user names or IP addresses.</p></div>
+      </details>
+      <details>
+        <summary>Is brench a replacement for k6?</summary>
+        <div class="faq-a"><p>Not for everything. k6 is far more mature, scripts in JavaScript and speaks many protocols. brench focuses on HTTP, honest open-model numbers, plain-English reports and CI and agent workflows from one binary. Pick the tool that fits the question.</p></div>
+      </details>
+      <details>
+        <summary>Can I point it at someone else's site?</summary>
+        <div class="faq-a"><p>Only with written permission. A load generator pointed at the wrong place is a denial-of-service tool. brench keeps limits on concurrency, rate, duration and body size, and has no IP rotation, stealth or protection-bypass features, now or later.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="closing-title">
+  <div class="wrap closing">
+    <h2 id="closing-title">Measure what your users wait for.</h2>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="./docs/index.html">Read the docs</a>
+      <a class="btn" href="./gallery/index.html">See example reports</a>
+      <a class="btn" href="https://github.com/samanx10/brench">Source on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer"><div class="wrap">
+  <span>brench is open source under the <a href="https://github.com/samanx10/brench/blob/main/LICENSE">MIT licence</a>. Only test systems you own or may test.</span>
+  <nav aria-label="Footer"><a href="./docs/index.html">Docs</a><a href="./docs/concepts.html">Concepts</a><a href="./gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a></nav>
+</div></footer>
+</body>
+</html>

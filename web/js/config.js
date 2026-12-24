@@ -107,6 +107,154 @@ function summarize() {
   $('sumScenario').textContent = sc ? `${scenarioMode()} · ${n} step${n === 1 ? '' : 's'}` : 'off';
   const gates = ['aP95', 'aP99', 'aP999', 'aAvg', 'aErr', 'aRps'].filter((id) => $(id).value.trim() !== '').length;
   $('sumAssert').textContent = gates ? `${gates} set` : 'none';
+  syncBar();
+  refreshEmpty();
+}
+
+// ---------- CLI equivalent of the form ----------
+const shq = (v) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
+const isPrivateHost = (u) => {
+  try {
+    const h = new URL(u).hostname.replace(/^\[|\]$/g, '');
+    return h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === '::1' || /\.local$/.test(h);
+  } catch { return false; }
+};
+export function cliCommand(cfg = collectConfig()) {
+  if (cfg.scenario) return 'brench run -f scenario.yaml   # multi-step scenarios need a config file: see examples/';
+  const p = ['brench run', shq(cfg.url || 'https://api.example.com/health')];
+  if (cfg.method && cfg.method !== 'GET') p.push('-m', cfg.method);
+  Object.entries(cfg.headers || {}).forEach(([k, v]) => p.push('-H', shq(`${k}: ${v}`)));
+  if (cfg.body) p.push('-b', shq(cfg.body));
+  if (cfg.executor === 'constant-rate') {
+    p.push('--rate', cfg.requestsPerSecond);
+    if (cfg.maxInFlight) p.push('--max-in-flight', cfg.maxInFlight);
+  } else {
+    p.push('-c', cfg.workers);
+    if (cfg.requestsPerSecond > 0) p.push('--executor', 'closed', '--rate', cfg.requestsPerSecond);
+  }
+  p.push('-d', `${cfg.durationSeconds}s`);
+  if (cfg.warmupSeconds) p.push('--warmup', `${cfg.warmupSeconds}s`);
+  if (cfg.rampUpSeconds) p.push('--ramp', `${cfg.rampUpSeconds}s`);
+  if (cfg.timeoutSeconds && cfg.timeoutSeconds !== 10) p.push('--timeout', `${cfg.timeoutSeconds}s`);
+  if (cfg.name) p.push('--name', shq(cfg.name));
+  if (isPrivateHost(cfg.url)) p.push('--allow-private');
+  return p.join(' ');
+}
+
+// ---------- onboarding tips: dismissible, remembered per browser ----------
+const TIP_KEY = 'brench.tips.dismissed';
+const dismissed = () => { try { return JSON.parse(localStorage.getItem(TIP_KEY) || '[]'); } catch { return []; } };
+export function tipMarkup(id, body) {
+  if (dismissed().includes(id)) return '';
+  return html`<div class="tip no-print" data-tip="${id}" role="note">${icon('info')}<p>${body}</p><button class="btn btn-icon btn-ghost btn-sm" type="button" data-tip-close aria-label="Dismiss this tip">${icon('x')}</button></div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tip-close]');
+  if (!b) return;
+  const tip = b.closest('[data-tip]');
+  const list = dismissed(); list.push(tip.dataset.tip);
+  try { localStorage.setItem(TIP_KEY, JSON.stringify([...new Set(list)])); } catch { /* private mode: dismissed for this page only */ }
+  tip.remove();
+});
+
+// ---------- first-run panel ----------
+export function renderEmpty(root) {
+  const cfg = collectConfig();
+  const hasUrl = /^https?:\/\//i.test(cfg.url || '');
+  render(root, html`<section class="panel empty" aria-labelledby="empty-h">
+    ${tipMarkup('keys', html`New here? Press <kbd>?</kbd> for keyboard shortcuts or <kbd>Ctrl</kbd> <kbd>K</kbd> for every command. Hints like this one go away for good when you close them.`)}
+    <div class="empty-grid">
+      <div class="stack" style="gap:var(--s-3)">
+        <span class="label">No run yet</span>
+        <h2 id="empty-h">Point brench at an endpoint you own and press Start.</h2>
+        <p class="empty-lede">You will see every second of the run live, then a full report: what your users waited at p50, p99 and p99.9, where the time went, and whether a slow moment was hidden by the way load was generated.</p>
+        <ol class="quick">
+          <li><b>Enter a URL</b> <span class="at-wide">on the left</span><span class="at-narrow">in Target above</span>, or <button class="linkish" type="button" data-empty="curl">paste a curl command</button>.</li>
+          <li><b>Pick a load model.</b> Fixed rate is how real users arrive; concurrency answers "how fast can N clients go".</li>
+          <li><b>Press Start</b> (or <kbd>R</kbd>). Read the big <i>p99 users felt</i> number first, then the omission check under it.</li>
+        </ol>
+        <div class="row row-wrap">
+          ${hasUrl ? html`<button class="btn btn-primary" type="button" data-empty="quick">${icon('play')}10-second check of ${cfg.url.replace(/^https?:\/\//, '').slice(0, 40)}</button>` : ''}
+          <a class="btn" href="?fixture=report-v2">${icon('doc')}Open a sample report</a>
+        </div>
+      </div>
+      <aside class="measures" aria-labelledby="meas-h">
+        <h3 id="meas-h" class="label">What brench measures</h3>
+        <dl>
+          <div><dt>Latency percentiles</dt><dd>p50 to p99.9 and the true max, from an HDR histogram of every request.</dd></div>
+          <div><dt>Second by second</dt><dd>Throughput, latency and failures for each one-second window, not running averages.</dd></div>
+          <div><dt>Queueing users feel</dt><dd>Fixed-rate runs count time from when a request was due, so stalls show up.</dd></div>
+          <div><dt>Where time went</dt><dd>DNS, connect, TLS, server wait and download, plus connection reuse.</dd></div>
+        </dl>
+      </aside>
+    </div>
+    <div class="cli-eq">
+      <div class="row" style="justify-content:space-between"><span class="label">Same run from a terminal</span><button class="btn btn-sm" type="button" data-empty="copycli">Copy</button></div>
+      <pre><code id="cliEq">${cliCommand(cfg)}</code></pre>
+      <p class="hint">Updates as you edit the form. Header values are shown here because they are on your screen anyway; they are never written to reports.</p>
+    </div>
+  </section>`);
+  root.querySelectorAll('[data-empty]').forEach((b) => b.addEventListener('click', () => {
+    const act = b.dataset.empty;
+    if (act === 'curl') $('curlBtn').click();
+    else if (act === 'copycli') navigator.clipboard.writeText($('cliEq').textContent).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true));
+    else if (act === 'quick') {
+      $('duration').value = 10; $('warmup').value = 2;
+      if (executor() === 'constant-rate' && !(numVal('rate') > 0)) $('rate').value = 50;
+      summarize();
+      $('configForm').requestSubmit();
+    }
+  }));
+}
+// keep the empty state's CLI line and quick-check button in step with the form
+function refreshEmpty() {
+  const code = $('cliEq');
+  if (!code) return;
+  const panel = code.closest('.empty');
+  const hasQuick = !!panel.querySelector('[data-empty="quick"]');
+  const hasUrl = /^https?:\/\//i.test($('url').value.trim());
+  if (hasQuick !== hasUrl) { renderEmpty(panel.parentElement); return; }
+  code.textContent = cliCommand();
+}
+
+// ---------- small screens: collapse the form into one line once there are results ----------
+function barText() {
+  const sc = $('scenarioOn').checked;
+  const url = $('url').value.trim().replace(/^https?:\/\//, '');
+  const target = sc ? `${$('steps').children.length}-step ${scenarioMode()} scenario` : (url ? `${$('method').value} ${url}` : 'no target yet');
+  const ex = executor();
+  const load = ex === 'constant-rate' ? `Fixed rate ${fmtInt(numVal('rate'))}/s` : `Concurrency ${fmtInt(numVal('workers'))} workers`;
+  return { target, load, dur: `${numVal('duration')} s` };
+}
+function syncBar() {
+  const b = $('configBar');
+  if (!b) return;
+  const t = barText();
+  b.querySelector('.cb-target').textContent = t.target;
+  b.querySelector('.cb-load').textContent = `${t.load} · ${t.dur}`;
+}
+function initCollapse() {
+  const form = $('configForm');
+  const bar = document.createElement('div');
+  bar.className = 'config-bar'; bar.id = 'configBar';
+  render(bar, html`<div class="cb-sum"><span class="label">Run setup</span><span class="cb-target mono"></span><span class="cb-load mono"></span></div>
+    <button class="btn btn-sm" type="button" aria-expanded="false" aria-controls="configScroll">Edit run</button>`);
+  form.prepend(bar);
+  form.querySelector('.config-scroll').id = 'configScroll';
+  const btn = bar.querySelector('button');
+  const setEditing = (on) => { form.classList.toggle('editing', on); btn.setAttribute('aria-expanded', String(on)); btn.textContent = on ? 'Hide setup' : 'Edit run'; };
+  btn.addEventListener('click', () => { setEditing(!form.classList.contains('editing')); if (form.classList.contains('editing')) $('url').focus({ preventScroll: true }); });
+  // results present (live run or report) => collapse; a fresh result always collapses again
+  const main = $('main');
+  let had = null;
+  const check = () => {
+    const has = !!main.querySelector('.rhead');
+    if (has !== had || has) { if (has && had !== has) setEditing(false); form.classList.toggle('has-results', has); }
+    had = has;
+    syncBar();
+  };
+  new MutationObserver(check).observe(main, { childList: true });
+  check();
 }
 
 // ---------- collect / apply ----------
@@ -255,6 +403,7 @@ export function initConfig({ onSubmit, onStop }) {
     syncMode();
   }));
   $('configForm').addEventListener('input', summarize);
+  $('configForm').addEventListener('change', summarize);
   $('configForm').addEventListener('submit', (e) => { e.preventDefault(); onSubmit(); });
   $('stopBtn').addEventListener('click', onStop);
 
@@ -297,5 +446,6 @@ export function initConfig({ onSubmit, onStop }) {
     if (q) { applyConfig(JSON.parse(decodeURIComponent(escape(atob(q))))); toast('Loaded config from the link'); }
   } catch { toast('The config link could not be read', true); }
   refreshProfiles();
+  initCollapse();
   syncMode();
 }

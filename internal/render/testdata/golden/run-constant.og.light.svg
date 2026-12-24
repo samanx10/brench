@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="t d">
+<title id="t">orders API at 500 req/s · brench</title>
+<desc id="d">p99 694 ms, p50 4.46 ms, 500 req/s, 100.00% success. constant rate 500 req/s · 10 s measured after 2 s warmup · HDR histogram over all 5,000 requests.</desc>
+<rect width="1200" height="630" fill="#f7f5f0"/>
+<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#3651c9"/>
+<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#3651c9"/>
+<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#3651c9"/>
+<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#23262f">brench</text>
+<rect x="990.5" y="61.0" width="145.4" height="25.0" rx="4.0" fill="#fdfcfa" stroke="#c5c0b6"/>
+<text x="1063.3" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#575b66">CONSTANT RATE</text>
+<text x="64.0" y="152.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="40.0" font-weight="700" letter-spacing="-0.6" fill="#23262f">orders API at 500 req/s</text>
+<text x="64.0" y="188.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-variant-numeric="tabular-nums" fill="#575b66">127.0.0.1:18110/sleep  ·  constant rate 500 req/s</text>
+<text x="64.0" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.0" font-weight="600" letter-spacing="1.6" fill="#b5307a">P99 LATENCY</text>
+<text x="60.0" y="372.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="124.0" font-weight="700" letter-spacing="-4.0" fill="#23262f">694</tspan><tspan font-size="40.0" dx="10.0" fill="#575b66">ms</tspan></text>
+<text x="64.0" y="412.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="18.0" fill="#575b66">99 of 100 requests finished faster than this.</text>
+<text x="620.0" y="259.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.0" font-variant-numeric="tabular-nums" fill="#575b66">p50</text>
+<rect x="687.2" y="247.5" width="332.0" height="13.0" rx="6.5" fill="#e8e5de"/>
+<rect x="687.2" y="247.5" width="13.0" height="13.0" rx="6.5" fill="#c5c0b6"/>
+<text x="1136.0" y="260.5" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#23262f">4.46 ms</text>
+<text x="620.0" y="295.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.0" font-variant-numeric="tabular-nums" fill="#575b66">p90</text>
+<rect x="687.2" y="283.5" width="332.0" height="13.0" rx="6.5" fill="#e8e5de"/>
+<rect x="687.2" y="283.5" width="77.8" height="13.0" rx="6.5" fill="#c5c0b6"/>
+<text x="1136.0" y="296.5" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#23262f">208 ms</text>
+<text x="620.0" y="331.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.0" font-variant-numeric="tabular-nums" fill="#575b66">p95</text>
+<rect x="687.2" y="319.5" width="332.0" height="13.0" rx="6.5" fill="#e8e5de"/>
+<rect x="687.2" y="319.5" width="186.9" height="13.0" rx="6.5" fill="#c5c0b6"/>
+<text x="1136.0" y="332.5" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#23262f">500 ms</text>
+<text x="620.0" y="367.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.0" font-weight="700" font-variant-numeric="tabular-nums" fill="#575b66">p99</text>
+<rect x="687.2" y="355.5" width="332.0" height="13.0" rx="6.5" fill="#e8e5de"/>
+<rect x="687.2" y="355.5" width="259.3" height="13.0" rx="6.5" fill="#b5307a"/>
+<text x="1136.0" y="368.5" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="700" text-anchor="end" font-variant-numeric="tabular-nums" fill="#b5307a">694 ms</text>
+<text x="620.0" y="403.8" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="16.0" font-variant-numeric="tabular-nums" fill="#575b66">p99.9</text>
+<rect x="687.2" y="391.5" width="332.0" height="13.0" rx="6.5" fill="#e8e5de"/>
+<rect x="687.2" y="391.5" width="332.0" height="13.0" rx="6.5" fill="#c5c0b6"/>
+<text x="1136.0" y="404.5" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="18.0" font-weight="500" text-anchor="end" font-variant-numeric="tabular-nums" fill="#23262f">889 ms</text>
+<line x1="64.0" y1="444.0" x2="1136.0" y2="444.0" stroke="#dedad2" stroke-width="1.0"/>
+<text x="64.0" y="474.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" letter-spacing="1.2" fill="#575b66">THROUGHPUT</text>
+<text x="64.0" y="509.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-variant-numeric="tabular-nums" font-size="28.0" font-weight="600" fill="#23262f">500</tspan><tspan font-size="14.0" dx="6.0" fill="#575b66">req/s</tspan></text>
+<text x="64.0" y="533.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#7b7f89">target 500</text>
+<line x1="320.0" y1="458.0" x2="320.0" y2="516.8" stroke="#dedad2" stroke-width="1.0"/>
+<text x="332.0" y="474.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" letter-spacing="1.2" fill="#575b66">REQUESTS</text>
+<text x="332.0" y="509.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-variant-numeric="tabular-nums" font-size="28.0" font-weight="600" fill="#23262f">5,000</tspan></text>
+<text x="332.0" y="533.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#7b7f89">0 failed</text>
+<line x1="588.0" y1="458.0" x2="588.0" y2="516.8" stroke="#dedad2" stroke-width="1.0"/>
+<text x="600.0" y="474.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" letter-spacing="1.2" fill="#575b66">SUCCESS</text>
+<text x="600.0" y="509.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-variant-numeric="tabular-nums" font-size="28.0" font-weight="600" fill="#23262f">100.00%</tspan></text>
+<text x="600.0" y="533.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#7b7f89">2xx/3xx, no network error</text>
+<line x1="856.0" y1="458.0" x2="856.0" y2="516.8" stroke="#dedad2" stroke-width="1.0"/>
+<text x="868.0" y="474.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" letter-spacing="1.2" fill="#575b66">SLOWEST</text>
+<text x="868.0" y="509.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-variant-numeric="tabular-nums" font-size="28.0" font-weight="600" fill="#23262f">906 ms</tspan></text>
+<text x="868.0" y="533.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#7b7f89">max latency</text>
+<text x="64.0" y="562.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="15.0" fill="#7b7f89">Latency is measured from each request&#39;s scheduled send time, so queueing counts (service time alone: p99 616 ms).</text>
+<line x1="64.0" y1="584.0" x2="1136.0" y2="584.0" stroke="#dedad2" stroke-width="1.0"/>
+<text x="1136.0" y="610.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" text-anchor="end" fill="#7b7f89">brench v0.2.0 · windows/amd64 · 8 CPU · go1.27.3 · 2026-12-23</text>
+<text x="64.0" y="610.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" fill="#575b66">constant rate 500 req/s · 10 s measured after 2 s warmup · HDR histogram over all 5,000 requests</text>
+</svg>

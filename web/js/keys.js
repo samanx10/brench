@@ -1,0 +1,180 @@
+// Keyboard shortcuts, a help dialog and a small command palette (Ctrl/Cmd+K).
+// Self-contained: it drives the page through the same buttons a mouse would use,
+// so it needs no hooks into the other modules. Tabs are found generically by
+// [role=tab] with id "tab-<name>", so views added later get shortcuts for free.
+import { $, html, render, icon, toast } from './util.js';
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = isMac ? '⌘' : 'Ctrl';
+
+const tabs = () => [...document.querySelectorAll('[role="tablist"] [role="tab"]')].filter((t) => !t.hidden);
+const tabName = (t) => t.id.replace(/^tab-/, '');
+const visible = (el) => el && !el.hidden && !el.disabled && el.offsetParent !== null;
+
+function goTab(name) {
+  const t = $(`tab-${name}`);
+  if (!t) return false;
+  t.click();
+  return true;
+}
+function startRun() {
+  goTab('run');
+  const b = $('startBtn');
+  if (!b || b.hidden || b.disabled) { toast('A run is already going. Press S to stop it.'); return; }
+  $('configForm').requestSubmit();
+}
+function stopRun() {
+  const b = $('stopBtn');
+  if (b && !b.hidden && !b.disabled) b.click();
+  else toast('Nothing is running.');
+}
+function focusUrl() {
+  goTab('run');
+  const form = $('configForm');
+  // on small screens the form may be folded into its summary bar
+  if (form && form.classList.contains('has-results') && !form.classList.contains('editing')) {
+    const edit = form.querySelector('#configBar button');
+    if (edit && visible(edit)) edit.click();
+  }
+  const sect = $('url') && $('url').closest('details');
+  if (sect) sect.open = true;
+  const u = $('url');
+  if (u && !u.disabled) { u.focus(); u.select(); }
+}
+
+// what applies right now: a run is going when Stop is showing
+const running = () => { const b = $('stopBtn'); return !!b && !b.hidden && !b.disabled; };
+const canStart = () => { const b = $('startBtn'); return !!b && !b.hidden && !b.disabled; };
+const canLink = () => { const b = $('shareConfig'); return !!b && !b.disabled; };
+
+function commands() {
+  const list = [
+    { id: 'start', label: 'Start run', keys: ['R'], run: startRun, when: canStart },
+    { id: 'stop', label: 'Stop the run', keys: ['S'], run: stopRun, when: running },
+    { id: 'url', label: 'Edit the target URL', keys: ['/'], run: focusUrl },
+  ];
+  tabs().forEach((t, i) => list.push({ id: `tab-${tabName(t)}`, label: `Go to ${t.textContent.trim()}`, keys: [String(i + 1)], run: () => t.click() }));
+  list.push(
+    { id: 'theme', label: 'Switch theme (light / dark)', keys: ['T'], run: () => $('themeBtn').click() },
+    { id: 'curl', label: 'Import a curl command', keys: ['I'], run: () => { goTab('run'); $('curlBtn').click(); } },
+    { id: 'sample', label: 'Open the sample report', keys: [], run: () => { location.href = '?fixture=report-v2'; } },
+    { id: 'link', label: 'Copy config link', keys: [], run: () => { const b = $('shareConfig'); if (b && !b.disabled) b.click(); else toast('The config link is available when no run is going.', true); }, when: canLink },
+    { id: 'help', label: 'Keyboard shortcuts', keys: ['?'], run: openHelp },
+  );
+  // actions that do not apply in the current state are left out, not shown greyed
+  return list.filter((c) => !c.when || c.when());
+}
+
+// ---------- dialogs ----------
+function dialog(id, title) {
+  let d = $(id);
+  if (d) return d;
+  d = document.createElement('dialog');
+  d.id = id; d.className = 'kdialog'; d.setAttribute('aria-labelledby', `${id}-h`);
+  document.body.appendChild(d);
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // backdrop click
+  d.dataset.title = title;
+  return d;
+}
+const keyCaps = (keys) => keys.map((k) => html`<kbd>${k}</kbd>`);
+
+function openHelp() {
+  const d = dialog('keysDialog', 'Keyboard shortcuts');
+  const rows = [
+    [['R'], 'Start a run with the current setup'],
+    [['S'], 'Stop the running test'],
+    [['/'], 'Jump to the URL field'],
+    [tabs().map((_, i) => String(i + 1)), `Switch view: ${tabs().map((t) => t.textContent.trim()).join(', ')}`],
+    [['G', 'R'], 'Go to Run (then H History, C Compare, L LLM)'],
+    [['T'], 'Switch light / dark theme'],
+    [['I'], 'Import a curl command'],
+    [[MOD, 'K'], 'Command palette'],
+    [['?'], 'This list'],
+    [['Esc'], 'Close a dialog'],
+  ];
+  render(d, html`<div class="stack">
+    <div class="row" style="justify-content:space-between"><h2 id="keysDialog-h">Keyboard shortcuts</h2>
+      <button class="btn btn-icon btn-ghost" type="button" data-close aria-label="Close">${icon('x')}</button></div>
+    <table class="tbl keys-tbl"><tbody>${rows.map(([k, what]) => html`<tr><td>${keyCaps(k)}</td><td>${what}</td></tr>`)}</tbody></table>
+    <p class="hint">Shortcuts are ignored while you type in a field. Press <kbd>Esc</kbd> first to leave it.</p>
+  </div>`);
+  d.querySelector('[data-close]').addEventListener('click', () => d.close());
+  if (!d.open) d.showModal();
+  d.querySelector('[data-close]').focus();
+}
+
+let palSel = 0;
+function openPalette() {
+  const d = dialog('paletteDialog', 'Command palette');
+  render(d, html`<div class="palette">
+    <h2 id="paletteDialog-h" class="sr-only">Command palette</h2>
+    <input type="text" id="palInput" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" placeholder="Type a command…" autocomplete="off" spellcheck="false">
+    <ul id="palList" role="listbox" aria-label="Commands"></ul>
+    <p class="hint pal-foot"><kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to run · <kbd>Esc</kbd> to close</p>
+  </div>`);
+  const input = d.querySelector('#palInput');
+  const list = d.querySelector('#palList');
+  const all = commands();
+  let shown = all;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = q ? all.filter((c) => c.label.toLowerCase().includes(q) || c.id.includes(q)) : all;
+    palSel = Math.min(palSel, Math.max(0, shown.length - 1));
+    render(list, shown.length
+      ? shown.map((c, i) => html`<li role="option" id="${`pal-${c.id}`}" aria-selected="${String(i === palSel)}" data-i="${i}"><span>${c.label}</span><span class="pal-keys">${keyCaps(c.keys)}</span></li>`)
+      : html`<li class="pal-empty" role="option" aria-disabled="true">No command matches “${input.value}”.</li>`);
+    if (shown[palSel]) { input.setAttribute('aria-activedescendant', `pal-${shown[palSel].id}`); list.children[palSel].scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+  };
+  const run = (c) => { if (!c) return; d.close(); setTimeout(c.run, 0); };
+  input.addEventListener('input', () => { palSel = 0; draw(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); palSel = (palSel + 1) % Math.max(1, shown.length); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); palSel = (palSel - 1 + shown.length) % Math.max(1, shown.length); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); run(shown[palSel]); }
+  });
+  list.addEventListener('mousemove', (e) => { const li = e.target.closest('li[data-i]'); if (li && Number(li.dataset.i) !== palSel) { palSel = Number(li.dataset.i); draw(); } });
+  list.addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (li) run(shown[Number(li.dataset.i)]); });
+  palSel = 0; draw();
+  if (!d.open) d.showModal();
+  input.focus();
+}
+
+// ---------- key handling ----------
+const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+let gPending = 0;
+const G_TARGETS = { r: 'run', h: 'history', c: 'compare', l: 'llm' };
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    const p = $('paletteDialog');
+    if (p && p.open) p.close(); else { document.querySelectorAll('dialog[open]').forEach((x) => x.close()); openPalette(); }
+    return;
+  }
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') {
+    const open = document.querySelector('dialog[open]');
+    if (open) { open.close(); e.preventDefault(); } else if (typing(e.target)) e.target.blur();
+    return;
+  }
+  if (typing(e.target) || document.querySelector('dialog[open]')) return;
+  const k = e.key;
+  if (gPending && Date.now() - gPending < 1200) {
+    gPending = 0;
+    const name = G_TARGETS[k.toLowerCase()];
+    if (name && goTab(name)) e.preventDefault();
+    return;
+  }
+  gPending = 0;
+  if (k === 'g' || k === 'G') { gPending = Date.now(); return; }
+  if (k === '?') { e.preventDefault(); openHelp(); return; }
+  if (k === '/') { e.preventDefault(); focusUrl(); return; }
+  if (/^[1-9]$/.test(k)) { const t = tabs()[Number(k) - 1]; if (t) { e.preventDefault(); t.click(); t.focus(); } return; }
+  switch (k.toLowerCase()) {
+    case 'r': e.preventDefault(); startRun(); break;
+    case 's': e.preventDefault(); stopRun(); break;
+    case 't': e.preventDefault(); $('themeBtn').click(); break;
+    case 'i': e.preventDefault(); goTab('run'); $('curlBtn').click(); break;
+    default:
+  }
+});

@@ -22,6 +22,7 @@ const (
 // App is one invocation of the brench binary. Fields are injectable for tests.
 type App struct {
 	build  BuildInfo
+	stdin  io.Reader // brench mcp reads protocol messages here
 	stdout io.Writer
 	stderr io.Writer
 
@@ -36,6 +37,7 @@ type App struct {
 func New(build BuildInfo, stdout, stderr io.Writer) *App {
 	return &App{
 		build:  build,
+		stdin:  os.Stdin,
 		stdout: stdout,
 		stderr: stderr,
 		getenv: os.Getenv,
@@ -53,9 +55,21 @@ func (a *App) Main(args []string) int {
 	}
 	switch args[0] {
 	case "run":
-		return a.run(args[1:])
+		return a.runOrDist(args[1:])
+	case "agent":
+		return a.agent(args[1:])
 	case "serve":
 		return a.serve(args[1:])
+	case "mcp":
+		return a.mcp(args[1:])
+	case "gate":
+		return a.gate(args[1:])
+	case "llm":
+		return a.llm(args[1:])
+	case "report":
+		return a.report(args[1:])
+	case "vs":
+		return a.vs(args[1:])
 	case "version", "--version", "-version", "-v":
 		fmt.Fprintln(a.stdout, a.build.Line())
 		return ExitOK
@@ -82,13 +96,25 @@ func (a *App) Main(args []string) int {
 func (a *App) helpTopic(topic string) int {
 	switch topic {
 	case "run":
-		fmt.Fprint(a.stdout, runHelp)
+		fmt.Fprint(a.stdout, runHelp+distRunHelp)
+	case "agent":
+		fmt.Fprint(a.stdout, agentHelp)
 	case "serve":
 		fmt.Fprint(a.stdout, serveHelp)
+	case "mcp":
+		fmt.Fprint(a.stdout, mcpHelp)
+	case "gate":
+		fmt.Fprint(a.stdout, gateHelp)
+	case "llm":
+		fmt.Fprint(a.stdout, llmHelp)
+	case "report":
+		fmt.Fprint(a.stdout, reportHelp)
+	case "vs":
+		fmt.Fprint(a.stdout, vsHelp)
 	case "version":
 		fmt.Fprintln(a.stdout, "Usage: brench version\n\nPrints the brench version, commit, build date, Go version and platform.")
 	default:
-		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, serve, version)\n", topic)
+		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, vs, report, gate, llm, mcp, agent, serve, version)\n", topic)
 		return ExitUsage
 	}
 	return ExitOK
@@ -103,7 +129,13 @@ const mainHelp = `brench: honest HTTP benchmarks from your terminal, your CI and
 Usage:
   brench <URL> [flags]          benchmark a URL (same as brench run)
   brench run [URL] [flags]      benchmark a URL or a config file
+  brench gate [flags]           fail CI on a significant performance regression
+  brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
   brench serve [flags]          start the local web UI on http://127.0.0.1:8080
+  brench mcp [flags]            MCP server on stdio for coding agents (docs/agents.md)
+  brench agent [flags]          load agent for distributed runs (run --agents)
+  brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
+  brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
   brench version                print version information
   brench help [command]         show help for a command
 
@@ -146,6 +178,8 @@ Output:
       --junit PATH        write a JUnit XML file (assertions become a test case)
       --md PATH           write a Markdown summary for a PR comment or job summary
                           use - as PATH to write to stdout; the terminal report moves to stderr
+      --share-dir DIR     write report.html, poster.svg, og.svg, badge.svg, summary.md
+                          and result.json into DIR (see brench help report)
   -q, --quiet             print one summary line instead of the full report
       --no-color          no ANSI colours (also: NO_COLOR=1, or when stdout is not a terminal)
 

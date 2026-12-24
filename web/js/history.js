@@ -1,25 +1,81 @@
-// History list and A/B compare. Works for schema-2 runs and older schema-1 runs.
-import { html, render, trusted, icon, fmtMs, fmtInt, fmtRate, fmtPct, fmtWhen, isNum, toast } from './util.js';
+// History: saved runs (with the A/B compare of two runs), saved comparisons
+// (brench vs) and LLM runs, with filter chips. Works for schema-2 and schema-1 runs.
+import { html, render, trusted, icon, fmtMs, lat, fmtInt, fmtRate, fmtPct, whenTag, urlTag, isNum, toast } from './util.js';
 import { normalize } from './normalize.js';
 import { TimeChart } from './charts.js';
 import { modeName } from './report.js';
+import { getJson, times } from './share.js';
 
 const LIMIT = 20;
 let offset = 0, rows = [], total = 0, pick = { A: '', B: '' }, cmpCharts = [], state = 'loading', errMsg = '';
-let root, onOpen;
+let root, onOpen, openCompare = () => {}, openLlm = () => {};
+let filter = 'all';
+const other = { compare: { rows: [], missing: true, err: '' }, llm: { rows: [], missing: true, err: '' } };
+const listOf = (d) => (Array.isArray(d) ? d : (d && (d.comparisons || d.runs || d.items || d.llm || d.results)) || []);
 
-export function initHistory(el, open) { root = el; onOpen = open; }
+export function initHistory(el, open, opts = {}) {
+  root = el; onOpen = open;
+  if (opts.openCompare) openCompare = opts.openCompare;
+  if (opts.openLlm) openLlm = opts.openLlm;
+}
+
+async function loadOther(kind, url) {
+  const r = await getJson(url);
+  other[kind] = r.ok ? { rows: listOf(r.data), missing: false, err: '' } : { rows: [], missing: r.missing, err: r.missing ? '' : r.message };
+}
 
 export async function loadHistory() {
   if (!root) return;
   if (!rows.length) { state = 'loading'; draw(); }
+  const extra = Promise.all([loadOther('compare', '/api/compare'), loadOther('llm', '/api/llm')]);
   try {
     const r = await fetch(`/api/tests?limit=${LIMIT}&offset=${offset}`);
     if (!r.ok) throw new Error(`server answered ${r.status}`);
     const d = await r.json();
     rows = (d.tests || []).map(normalize); total = d.total || 0; state = 'ready';
   } catch (e) { state = 'error'; errMsg = e.message; }
+  await extra;
   draw();
+}
+
+function chipsMarkup() {
+  const n = { all: total + other.compare.rows.length + other.llm.rows.length, runs: total, compare: other.compare.rows.length, llm: other.llm.rows.length };
+  const chip = (k, label) => html`<button class="chip" type="button" data-filter="${k}" aria-pressed="${String(filter === k)}">${label}<span class="num">${fmtInt(n[k])}</span></button>`;
+  return html`<div class="chips" role="group" aria-label="Show">${chip('all', 'All')}${chip('runs', 'Runs')}${chip('compare', 'Compare')}${chip('llm', 'LLM')}</div>`;
+}
+
+function otherPanel(kind) {
+  const o = other[kind];
+  const isCmp = kind === 'compare';
+  const title = isCmp ? 'Comparisons' : 'LLM runs';
+  if (filter === 'all' && !o.rows.length) return '';
+  let body;
+  if (o.rows.length) {
+    body = html`<div class="tbl-scroll"><table class="tbl hist-tbl tbl-stack">
+      <thead><tr><th scope="col"><span class="sr-only">Kind</span></th><th scope="col">${isCmp ? 'Comparison' : 'Model'}</th><th scope="col">When</th><th scope="col">Status</th><th scope="col">Verdict</th><th scope="col" class="r"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>${o.rows.map((x) => {
+        const cfg = x.config || {};
+        const name = isCmp ? x.name || `${(x.a && x.a.label) || cfg.labelA || 'A'} vs ${(x.b && x.b.label) || cfg.labelB || 'B'}` : x.name || cfg.model || x.id;
+        const sub = isCmp ? [cfg.targetA || (x.a && x.a.target), cfg.targetB || (x.b && x.b.target)].filter(Boolean).map(urlTag) : [cfg.model, cfg.baseUrl].filter(Boolean).map(urlTag);
+        return html`<tr>
+          <td class="stk-head"><span class="kind-tag">${isCmp ? 'vs' : 'llm'}</span></td>
+          <td class="stk-head"><div class="t-name">${name}</div>${sub.length ? html`<div class="t-url">${sub}</div>` : ''}</td>
+          <td class="num stk-row" style="white-space:nowrap" data-label="When">${whenTag(x.createdAt, { short: true })}</td>
+          <td class="stk-row" data-label="Status">${statusCell(x)}</td>
+          <td class="cmp-list-verdict" data-label="Verdict">${x.verdict ? times(x.verdict) : html`<span class="muted">—</span>`}</td>
+          <td class="r stk-full"><button class="btn btn-sm" type="button" data-open-${trusted(kind)}="${x.id}">Open</button></td></tr>`;
+      })}</tbody></table></div>`;
+  } else if (o.err) {
+    body = html`<div class="banner banner-warn">${icon('alert')}<p>Could not load ${title.toLowerCase()}: ${o.err}.</p></div>`;
+  } else if (o.missing) {
+    body = html`<p class="hint">This brench server does not keep ${title.toLowerCase()} yet. Use <code>${isCmp ? 'brench vs A B' : 'brench llm --base-url … --model …'}</code> in the terminal, or <a href="${`?fixture=${kind}`}">see a sample</a>.</p>`;
+  } else {
+    body = html`<p class="hint">None saved yet. ${isCmp ? 'Start one from the Compare tab.' : html`Run <code>brench llm</code> to add one.`}</p>`;
+  }
+  return html`<section class="panel" aria-labelledby="${`hist-${kind}-h`}">
+    <div class="panel-head"><div class="panel-title"><h2 id="${`hist-${kind}-h`}">${title}</h2>
+      <p class="hint">${isCmp ? 'Two targets in alternating rounds, with a significance test.' : 'Streaming chat benchmarks across concurrency levels.'}</p></div></div>
+    ${body}</section>`;
 }
 
 function statusCell(v) {
@@ -35,37 +91,46 @@ function draw() {
     root.querySelector('[data-retry]').addEventListener('click', loadHistory);
     return;
   }
-  const body = rows.map((v) => html`<tr class="${pick.A === v.id || pick.B === v.id ? 'sel' : ''}">
-      <td><span class="ab" role="group" aria-label="${`Compare ${v.name || v.target}`}">
-        <label><input type="radio" name="pickA" value="${v.id}" ${pick.A === v.id ? trusted('checked') : ''} aria-label="Use as A"><span>A</span></label>
-        <label><input type="radio" name="pickB" value="${v.id}" ${pick.B === v.id ? trusted('checked') : ''} aria-label="Use as B"><span>B</span></label></span></td>
-      <td><div class="t-name">${v.name || v.target}</div>${v.name ? html`<div class="t-url">${v.target}</div>` : ''}</td>
-      <td class="num" style="white-space:nowrap">${fmtWhen(v.createdAt)}</td>
-      <td>${modeName(v.executor)}${v.schema < 2 ? html` <span class="pill pill-warn" title="Saved by an older brench">v1</span>` : ''}</td>
-      <td>${statusCell(v)}${v.assertions ? html` <span class="${v.assertions.passed ? 'pill pill-pass' : 'pill pill-fail'}">${v.assertions.passed ? 'pass' : 'fail'}</span>` : ''}</td>
-      <td class="num r">${fmtRate(v.throughput)}</td>
-      <td class="num r">${fmtMs(v.latency.p99)}</td>
-      <td class="num r">${fmtPct(v.successRate, 1)}</td>
-      <td><div class="row" style="justify-content:flex-end">
+  const body = rows.map((v) => html`<tr class="${[pick.A === v.id ? 'sel-a' : '', pick.B === v.id ? 'sel-b' : ''].join(' ').trim()}">
+      <td class="stk-full"><span class="ab" role="group" aria-label="${`Compare ${v.name || v.target}`}">
+        <label><input type="radio" name="pickA" value="${v.id}" ${pick.A === v.id ? trusted('checked') : ''} aria-label="Set as A"><span>Set A</span></label>
+        <label><input type="radio" name="pickB" value="${v.id}" ${pick.B === v.id ? trusted('checked') : ''} aria-label="Set as B"><span>Set B</span></label></span></td>
+      <td class="stk-head"><div class="t-name">${pick.A === v.id ? html`<span class="ab-tag" title="Set as A">A</span>` : ''}${pick.B === v.id ? html`<span class="ab-tag ab-tag-b" title="Set as B">B</span>` : ''}<span class="kind-tag">run</span> ${v.name || v.target}</div>${v.name ? html`<div class="t-url">${urlTag(v.target)}</div>` : ''}</td>
+      <td class="num stk-row" style="white-space:nowrap" data-label="When">${whenTag(v.createdAt, { short: true })}</td>
+      <td data-label="Mode">${modeName(v.executor)}${v.schema < 2 ? html` <span class="pill pill-warn" title="Saved by an older brench">v1</span>` : ''}</td>
+      <td data-label="Status">${statusCell(v)}${v.assertions ? html` <span class="${v.assertions.passed ? 'pill pill-pass' : 'pill pill-fail'}">${v.assertions.passed ? 'pass' : 'fail'}</span>` : ''}</td>
+      <td class="num r" data-label="Req/s">${fmtRate(v.throughput)}</td>
+      <td class="num r" data-label="p99 ms">${lat(v.latency.p99, { unit: '' })}</td>
+      <td class="num r" data-label="Success">${fmtPct(v.successRate, 1)}</td>
+      <td class="stk-full"><div class="row" style="justify-content:flex-end">
         <button class="btn btn-sm" type="button" data-open="${v.id}">Open</button>
-        <a class="btn btn-sm" href="${`/api/tests/${encodeURIComponent(v.id)}/report.html`}" target="_blank" rel="noopener" aria-label="${`HTML report for ${v.name || v.target}`}">${icon('doc')}<span class="sr-only">HTML report</span></a>
+        <a class="btn btn-sm" href="${`/api/tests/${encodeURIComponent(v.id)}/report.html`}" target="_blank" rel="noopener" aria-label="${`HTML report for ${v.name || v.target}`}">${icon('doc')}HTML report</a>
         <button class="btn btn-sm btn-ghost" type="button" data-del="${v.id}" aria-label="${`Delete ${v.name || v.target}`}">${icon('x')}</button></div></td>
     </tr>`);
   const pages = total > LIMIT;
+  const showRuns = filter === 'all' || filter === 'runs';
   render(root, html`
-    <section class="panel" aria-labelledby="hist-h">
-      <div class="panel-head"><div class="panel-title"><h2 id="hist-h">Saved runs</h2><p class="hint">Pick an <strong>A</strong> and a <strong>B</strong> to compare two runs. Compare runs of the same mode, target and setup.</p></div>
-        <button class="btn btn-sm" type="button" data-refresh>Refresh</button></div>
-      ${rows.length ? html`<div class="tbl-scroll"><table class="tbl hist-tbl">
+    <div class="hist-bar">${chipsMarkup()}<button class="btn btn-sm" type="button" data-refresh>Refresh</button></div>
+    ${showRuns ? html`<section class="panel" aria-labelledby="hist-h">
+      <div class="panel-head"><div class="panel-title"><h2 id="hist-h">Saved runs</h2><p class="hint">Use <strong>Set A</strong> and <strong>Set B</strong> on two runs to compare them. Compare runs of the same mode, target and setup.</p></div></div>
+      ${rows.length ? html`<div class="tbl-scroll"><table class="tbl hist-tbl tbl-stack">
           <thead><tr><th scope="col">Compare</th><th scope="col">Run</th><th scope="col">When</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col" class="r">Req/s</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Success</th><th scope="col" class="r"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>${body}</tbody></table></div>
           ${pages ? html`<div class="pager"><span class="num">${offset + 1}–${Math.min(offset + LIMIT, total)} of ${total}</span>
             <button class="btn btn-sm" type="button" data-page="-1" ${offset === 0 ? trusted('disabled') : ''}>Newer</button>
             <button class="btn btn-sm" type="button" data-page="1" ${offset + LIMIT >= total ? trusted('disabled') : ''}>Older</button></div>` : ''}`
         : html`<div class="empty" style="padding:var(--s-6) 0"><h3>No saved runs yet</h3><p class="empty-lede">Every finished, stopped or failed run is saved here with its full report. Start one from the Run tab.</p></div>`}
-    </section>
-    <div id="cmp"></div>`);
+    </section>` : ''}
+    ${showRuns ? html`<div id="cmp"></div>` : ''}
+    ${filter === 'all' || filter === 'compare' ? otherPanel('compare') : ''}
+    ${filter === 'all' || filter === 'llm' ? otherPanel('llm') : ''}`);
   root.querySelector('[data-refresh]').addEventListener('click', loadHistory);
+  root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+    filter = b.dataset.filter; draw();
+    const f = root.querySelector(`[data-filter="${filter}"]`); if (f) f.focus();
+  }));
+  root.querySelectorAll('[data-open-compare]').forEach((b) => b.addEventListener('click', () => openCompare(b.dataset.openCompare)));
+  root.querySelectorAll('[data-open-llm]').forEach((b) => b.addEventListener('click', () => openLlm(b.dataset.openLlm)));
   root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openRun(b.dataset.open)));
   root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(b.dataset.del)));
   root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => { offset = Math.max(0, offset + Number(b.dataset.page) * LIMIT); loadHistory(); }));
@@ -73,7 +138,7 @@ function draw() {
     pick[i.name === 'pickA' ? 'A' : 'B'] = i.value; draw();
     const f = root.querySelector(`input[name="${i.name}"][value="${CSS.escape(i.value)}"]`); if (f) f.focus();
   }));
-  compare();
+  if (showRuns) compare();
 }
 
 async function fetchRun(id) {
@@ -95,15 +160,22 @@ async function del(id) {
   } catch (e) { toast(`Delete failed: ${e.message}`, true); }
 }
 
-function deltaCell(a, b, worseWhenUp) {
-  if (!isNum(a) || !isNum(b)) return html`<td class="num r delta-same">—</td><td class="num r delta-same"></td>`;
+// B relative to A. Comparable runs get a word: worse in the fail tone, better in plain
+// ink with the word spelled out (never green: no assertion said it passed). When a
+// blocking warning fired the numbers measure different things, so only the raw delta
+// is shown, neutral, with no verdict word.
+function deltaCell(a, b, worseWhenUp, unit, comparable) {
+  const none = html`<td class="num r delta-same" data-label="Change">—</td><td class="num r delta-same" data-label="%"></td>`;
+  if (!isNum(a) || !isNum(b)) return none;
+  if (unit === 'ms' && (a === 0 || b === 0)) return none; // a recorded 0 latency is n/a
   const d = b - a; const pct = a ? d / a * 100 : 0;
   const same = Math.abs(pct) < 2;
-  const worse = !same && (worseWhenUp ? d > 0 : d < 0);
-  const cls = same ? 'delta-same' : worse ? 'delta-up' : '';
-  const word = same ? 'about the same' : worse ? 'worse' : 'better';
-  const mag = Math.abs(a) >= 100 || Math.abs(b) >= 100 ? fmtInt(Math.abs(d)) : Math.abs(d).toFixed(2);
-  return html`<td class="num r ${cls}">${d > 0 ? '+' : d < 0 ? '\u2212' : ''}${mag}</td><td class="num r ${cls}">${a ? `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%` : ''} <span class="hint" style="display:inline">${word}</span></td>`;
+  const worse = comparable && !same && (worseWhenUp ? d > 0 : d < 0);
+  const cls = !comparable || same ? 'delta-same' : worse ? 'delta-up' : 'delta-better';
+  const word = !comparable ? '' : same ? 'about the same' : worse ? 'worse' : 'better';
+  const ad = Math.abs(d);
+  const mag = unit === 'ms' ? fmtMs(ad) : unit === 'req/s' ? fmtRate(ad) : unit === '%' ? fmtPct(ad).replace('%', '') : fmtInt(ad);
+  return html`<td class="num r ${cls}" data-label="Change">${d > 0 ? '+' : d < 0 ? '\u2212' : ''}${mag}</td><td class="num r ${cls}" data-label="%">${a ? `${pct > 0 ? '+' : ''}${Math.round(pct)}%` : ''}${word ? html` <span class="delta-word">${word}</span>` : ''}</td>`;
 }
 
 async function compare() {
@@ -118,7 +190,9 @@ async function compare() {
   if (a.executor !== b.executor) warn.push('These runs used different load models, so their latencies measure different things.');
   if (a.schema < 2 || b.schema < 2) warn.push(`Run ${a.schema < 2 ? 'A' : 'B'} was saved by an older brench: its percentiles came from a sample.`);
   if (a.target !== b.target) warn.push('The targets differ.');
-  warn.push('One run against one run says little: differences under run-to-run noise are not real. Repeat each at least 3 times.');
+  // every warning above means the runs measure different things: deltas only, no verdict
+  const comparable = warn.length === 0;
+  const noise = 'One run against one run says little: differences under run-to-run noise are not real. Repeat each at least 3 times, or use brench vs.';
   const metrics = [
     ['Throughput', 'req/s', a.throughput, b.throughput, false],
     ['p50', 'ms', a.latency.p50, b.latency.p50, true],
@@ -130,26 +204,29 @@ async function compare() {
     ['Failed', 'requests', a.failed, b.failed, true],
     ['Dropped', 'requests', a.dropped, b.dropped, true],
   ];
-  const fmt = (u, x) => (u === 'ms' ? fmtMs(x) : u === '%' ? fmtPct(x) : u === 'req/s' ? fmtRate(x) : fmtInt(x));
+  const fmt = (u, x) => (u === 'ms' ? lat(x, { unit: '' }) : u === '%' ? fmtPct(x) : u === 'req/s' ? fmtRate(x) : fmtInt(x));
   render(box, html`<section class="panel" aria-labelledby="cmp-h">
-    <div class="panel-head"><div class="panel-title"><h2 id="cmp-h">A vs B</h2><p class="hint">Change is B relative to A. Raw numbers always shown next to the change.</p></div></div>
-    <div class="stack" style="margin-bottom:var(--s-4)">${warn.map((w, i) => html`<div class="${i < warn.length - 1 ? 'banner banner-warn' : 'banner'}">${icon(i < warn.length - 1 ? 'alert' : 'info')}<p>${w}</p></div>`)}</div>
-    <div class="tbl-scroll"><table class="tbl">
+    <div class="panel-head"><div class="panel-title"><h2 id="cmp-h">A vs B</h2><p class="hint">${comparable ? 'Change is B relative to A. Raw numbers always shown next to the change.' : html`<strong>Not comparable: deltas only.</strong> Change is B minus A, with no better or worse, because of the warning below.`}</p></div></div>
+    <div class="banner banner-warn hist-callout" style="margin-bottom:var(--s-4)">${icon('alert')}<div><p><strong>Read this with care</strong></p>
+      <ul>${[...warn, noise].map((w) => html`<li>${w}</li>`)}</ul></div></div>
+    ${comparable ? '' : trusted('<details class="cmp-anyway"><summary class="btn btn-sm">Show deltas anyway</summary>')}
+    <div class="tbl-scroll"><table class="tbl tbl-stack">
       <thead><tr><th scope="col">Metric</th><th scope="col" class="r">A · ${a.name || a.id.slice(0, 8)}</th><th scope="col" class="r">B · ${b.name || b.id.slice(0, 8)}</th><th scope="col" class="r">Change</th><th scope="col" class="r">%</th></tr></thead>
-      <tbody>${metrics.map(([n, u, x, y, wu]) => html`<tr><td>${n} <span class="muted">${u}</span></td><td class="num r">${fmt(u, x)}</td><td class="num r">${fmt(u, y)}</td>${deltaCell(x, y, wu)}</tr>`)}</tbody>
+      <tbody>${metrics.map(([n, u, x, y, wu]) => html`<tr><td class="stk-head">${n} <span class="muted">${u}</span></td><td class="num r" data-label="A">${fmt(u, x)}</td><td class="num r" data-label="B">${fmt(u, y)}</td>${deltaCell(x, y, wu, u, comparable)}</tr>`)}</tbody>
     </table></div>
     ${a.series.length && b.series.length ? html`<div class="chart-grid2" style="margin-top:var(--s-5)">
-      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">p99 per second, ms${a.cumulative || b.cumulative ? ' (v1: running value)' : ''}</span><span class="legend"><span style="color:var(--ink)"><i></i>A</span><span style="color:var(--accent)"><i></i>B</span></span></div><div class="chart-wrap"><canvas class="chart" id="cmp-lat"></canvas></div></div>
-      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Throughput per second${a.cumulative || b.cumulative ? ' (v1: running average)' : ''}</span><span class="legend"><span style="color:var(--ink)"><i></i>A</span><span style="color:var(--accent)"><i></i>B</span></span></div><div class="chart-wrap"><canvas class="chart" id="cmp-rps"></canvas></div></div>
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">p99 per second, ms${a.cumulative || b.cumulative ? ' (v1: running value)' : ''}</span><span class="legend"><span><i style="color:var(--ink)"></i>A</span><span><i style="color:var(--accent)"></i>B</span></span></div><div class="chart-wrap"><canvas class="chart" id="cmp-lat"></canvas></div></div>
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Throughput per second${a.cumulative || b.cumulative ? ' (v1: running average)' : ''}</span><span class="legend"><span><i style="color:var(--ink)"></i>A</span><span><i style="color:var(--accent)"></i>B</span></span></div><div class="chart-wrap"><canvas class="chart" id="cmp-rps"></canvas></div></div>
     </div>` : html`<p class="hint" style="margin-top:var(--s-4)">One of the runs has no time series, so there is no overlay chart.</p>`}
+    ${comparable ? '' : trusted('</details>')}
   </section>`);
   if (a.series.length && b.series.length) {
     const merged = new Map();
     const put = (s, k, src) => { for (const p of s) { const t = Math.round(p.t); const m = merged.get(t) || { t }; m[k] = p[src]; merged.set(t, m); } };
     put(a.series, 'aP99', 'p99Ms'); put(b.series, 'bP99', 'p99Ms'); put(a.series, 'aRps', 'rps'); put(b.series, 'bRps', 'rps');
     const data = [...merged.values()].sort((x, y) => x.t - y.t);
-    const lat = new TimeChart(box.querySelector('#cmp-lat'), [{ key: 'aP99', label: 'A p99', color: '--ink' }, { key: 'bP99', label: 'B p99', color: '--accent' }], { yFmt: fmtMs, unit: ' ms', label: 'p99 per second, A versus B' });
-    const rps = new TimeChart(box.querySelector('#cmp-rps'), [{ key: 'aRps', label: 'A', color: '--ink' }, { key: 'bRps', label: 'B', color: '--accent' }], { yFmt: fmtRate, unit: ' req/s', label: 'Throughput per second, A versus B' });
+    const lat = new TimeChart(box.querySelector('#cmp-lat'), [{ key: 'aP99', label: 'A p99', color: '--ink' }, { key: 'bP99', label: 'B p99', color: '--accent' }], { yFmt: fmtMs, unit: '\u202Fms', label: 'p99 per second, A versus B' });
+    const rps = new TimeChart(box.querySelector('#cmp-rps'), [{ key: 'aRps', label: 'A', color: '--ink' }, { key: 'bRps', label: 'B', color: '--accent' }], { yFmt: fmtRate, unit: '\u202Freq/s', label: 'Throughput per second, A versus B' });
     lat.update(data); rps.update(data); cmpCharts.push(lat, rps);
   }
 }

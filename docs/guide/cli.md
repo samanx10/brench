@@ -1,0 +1,281 @@
+# CLI reference
+
+Every brench command, every flag with its default, exit codes and environment variables.
+
+## Commands
+
+```text
+brench <URL> [flags]          benchmark a URL (same as brench run)
+brench run [URL] [flags]      benchmark a URL or a config file
+brench serve [flags]          start the local web UI and HTTP API
+brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
+brench report <file> [flags]  turn a saved JSON report into HTML, posters, a badge or Markdown
+brench gate [flags]           fail CI on a statistically real regression
+brench llm [flags]            benchmark an OpenAI-compatible streaming endpoint
+brench mcp [flags]            MCP server over stdio, for coding agents
+brench agent [flags]          worker for distributed runs
+brench version                print version, commit, build date, Go version and platform
+brench help [command]         help for a command
+```
+
+Running `brench` with no arguments prints help. `brench --version` and `brench -v` work like `brench version`. A first argument that contains `://` or starts with `-` is treated as `brench run`. A bare host such as `brench example.com` is an error (exit 2) with a hint to add the scheme.
+
+## brench run
+
+```text
+brench run [URL] [flags]
+brench <URL> [flags]
+```
+
+Flags and the URL can come in any order. Give either a URL or a config file with `-f`; flags override values from the file.
+
+### Load
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-c, --concurrency N` | 10 | Closed loop: number of connections. Fixed rate: the default in-flight limit. |
+| `-d, --duration D` | 10s | How long to measure. `10s`, `2m`, `1m30s` or plain seconds. Fractions round up to whole seconds, with a note. |
+| `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
+| `--executor E` | auto | `closed` or `constant-rate`. Auto means constant-rate when a rate is set, otherwise closed. `--executor closed --rate N` throttles the connections instead. |
+| `--max-in-flight N` | see note | Constant rate: most requests open at once. More arrivals are counted as dropped. |
+| `--warmup D` | 0 | Send load for D first and leave it out of every number. |
+| `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration. |
+| `--timeout D` | 10s | Per-request timeout, 1 to 60 seconds. |
+
+`--max-in-flight` default: with `--rate` and neither `-c` nor `--max-in-flight`, brench allows 1,000 requests in flight (or `MAX_WORKERS` if that is lower). With `-c N` it allows N. `--executor constant-rate` without a rate is a usage error.
+
+### Request
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-m, --method M` | GET | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. |
+| `-H, --header "K: V"` | | Request header. Repeat for more. |
+| `-b, --body S` | | Request body. |
+| `--body-file PATH` | | Read the request body from a file. Use either this or `--body`. |
+| `-f, --config PATH` | | YAML or JSON config file. See [Config files](config.md). |
+| `--name S` | | Label for the run in reports and history. |
+
+`Host`, `Content-Length` and `Connection` headers are dropped, because Go's HTTP client sets them.
+
+### Output
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--json PATH` | | Write the full report (schema v2) as JSON. |
+| `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion fails. |
+| `--md PATH` | | Write a Markdown summary for a PR comment or a CI job summary. |
+| `--share-dir DIR` | | Write the HTML report, posters, badge and JSON into DIR. See [Share](share.md). |
+| `-q, --quiet` | | Print one summary line instead of the full report. |
+| `--no-color` | | No ANSI colours. Also off with `NO_COLOR`, `TERM=dumb`, or when output is not a terminal. |
+
+### Safety and distribution
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--allow-private` | off | Allow loopback, private and link-local targets. Only ones you own. |
+| `--agents LIST` | | Run the load from brench agents: `ssh://user@host` (preferred) or `host:port`, comma-separated. See [Distributed load](distributed.md). |
+| `--agent-token T` | `BRENCH_AGENT_TOKEN` | Shared token for `host:port` agents. |
+| `--agent-cmd CMD` | `brench agent --stdio` | Remote command for `ssh://` agents, if `brench` is not on the remote `PATH`. |
+
+Older flag names still work as hidden aliases: `--workers` (`-c`), `--rps` (`-r`), `--url`, `--ramp-up` (`--ramp`), `-X` (`-m`) and `--markdown` (`--md`).
+
+### Writing to stdout
+
+Use `-` as the path for `--json`, `--junit` or `--md` to write that output to stdout. The human report then goes to stderr, so the two never mix:
+
+```bash
+brench run -f bench.yaml --json - | jq '.latency.p99'
+brench run -f bench.yaml --md - >> "$GITHUB_STEP_SUMMARY"
+```
+
+Written reports never contain secret-looking header values or request bodies. Headers named `Authorization` or `Cookie`, or with `token`, `key`, `secret`, `password`, `auth` or `session` in the name, are replaced with `[redacted]`.
+
+### Live output and Ctrl-C
+
+On a terminal, one line on stderr is redrawn four times a second: requests per second and p99 for the last second, errors, requests in flight and dropped requests. When stderr is not a terminal, brench prints one plain line every 5 seconds. `--quiet` prints nothing live.
+
+Press Ctrl-C once to stop early. brench waits for the requests already in flight, then prints and writes the partial report, and exits with 130. Press it twice to quit immediately.
+
+## brench serve
+
+Starts the local web UI and HTTP API. See [Web UI](web-ui.md).
+
+| Flag | Env var | Default | Meaning |
+|---|---|---|---|
+| `--host H` | `HOST` | 127.0.0.1 | Listen address. |
+| `--port P` | `PORT` | 8080 | Listen port. |
+| `--allow-private` | `ALLOW_PRIVATE` | false | Allow loopback and private targets. |
+| `--store-path PATH` | `STORE_PATH` | data/runs.json | History file. `--store-path ""` keeps history in memory only; an empty `STORE_PATH` falls back to the default. |
+| `--max-history N` | `MAX_HISTORY` | 1000 | Runs kept in history. |
+| `--max-workers N` | `MAX_WORKERS` | 1000 | Safety cap on workers. |
+| `--max-duration N` | `MAX_DURATION_SECONDS` | 3600 | Safety cap on duration, in seconds. |
+| `--max-rps N` | `MAX_REQUESTS_PER_SECOND` | 10000 | Safety cap on requests per second. |
+| `--cors ORIGINS` | `CORS_ALLOW_ORIGINS` | * | CORS allow list. |
+| `--pprof` | `ENABLE_PPROF` | false | Expose `/debug/pprof`. |
+| `--shutdown-timeout D` | `SHUTDOWN_TIMEOUT` | 10s | Graceful shutdown timeout. |
+
+A flag beats its environment variable. brench warns if you listen on a non-loopback address with private targets allowed.
+
+## brench vs
+
+```text
+brench vs A B [flags]
+```
+
+Benchmarks two targets in interleaved rounds and prints a verdict with a confidence interval and a p-value. It takes every `brench run` flag as the shared base config (`-d` is ignored: each round lasts `--round`; `--junit` is refused), plus:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--rounds N` | 6 | Rounds per side. 4 is the minimum that can reach p < 0.05. |
+| `--round D` | 10s | Load per side in one round: `10s`, `1m` or plain seconds. |
+| `--label-a S`, `--label-b S` | A, B | Names for the two sides in reports. |
+| `--alpha X` | 0.05 | Significance level for the Mann–Whitney U test. |
+| `--min-change X` | 5% | Smallest median change that counts as a difference: `0.05` or `5%`. |
+| `--json PATH`, `--md PATH` | | Comparison as JSON or Markdown. `-` writes to stdout. |
+| `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` for the comparison into DIR. |
+| `-q, --quiet` | | Print only the verdict line. |
+
+`--warmup` runs once per side before its first round. Exit codes: 0 whenever the comparison ran, whatever the verdict; 2 usage error; 3 a round failed or an output could not be written; 130 interrupted (finished rounds are reported). Use `brench gate` for pass or fail. Guide: [Compare two targets](compare.md).
+
+## brench report
+
+```text
+brench report <result.json> [--html out] [--svg out] [--og out] [--badge out] [--md out] [--share-dir DIR]
+```
+
+Reads a saved JSON file (`brench run --json`, `brench vs --json` or `brench llm --json`; `-` reads stdin) and detects whether it is a run, a comparison or an LLM run. With no output flags it prints the summary to the terminal. At most one output can use `-` (stdout).
+
+| Flag | Writes |
+|---|---|
+| `--html PATH` | Self-contained HTML report (no external requests). |
+| `--svg PATH` | Tall poster, 1080×1350. |
+| `--og PATH` | Social card, 1200×630. |
+| `--badge PATH` | Small badge, for example `p99 12ms @ 5k rps`. |
+| `--md PATH` | Markdown summary. |
+| `--share-dir DIR` | All of the above plus `result.json` into DIR. |
+| `--theme T` | Poster theme: `dark` (default) or `light`. |
+
+Guide: [Share and badges](share.md).
+
+## brench gate
+
+```text
+brench gate --baseline base.json --current cur.json [flags]
+brench gate --baseline base.json [--runs N] <run flags: URL or -f config ...>
+brench gate --baseline-url URL   [--runs N] <run flags ...>
+brench gate --save-baseline out.json [--runs N] <run flags ...>
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--baseline PATH` | | Baseline file. Repeatable; `brench run --json` files also work. |
+| `--baseline-url URL` | | Download the baseline over HTTP(S). |
+| `--current PATH` | | Current runs from files instead of running. Repeatable. |
+| `--runs N` | 5 | Runs to make when benchmarking. 4 is the minimum that can ever be significant at alpha 0.05. |
+| `--save-baseline PATH` | | Run N times and write a baseline file, no comparison. |
+| `--max-regression F` | 10% | Relative change that fails: `0.1` or `10%`. A regression must be significant **and** larger than this. |
+| `--max-error-increase F` | 1 | Error-rate increase, in percentage points, that fails. |
+| `--alpha F` | 0.05 | Significance level. |
+| `--md PATH`, `--json PATH` | | PR-comment Markdown or JSON. `-` writes to stdout. |
+| `--ref S` | | Label stored in a saved baseline, for example a commit. |
+
+Every other flag is a `brench run` flag (`-f bench.yaml`, `-c`, `--rate`, ...) and applies to each of the N runs. Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. Guide: [CI gate](ci.md).
+
+## brench llm
+
+```text
+brench llm --base-url URL --model NAME [flags]
+```
+
+Benchmarks an OpenAI-compatible streaming chat endpoint (`POST {base}/chat/completions`, `stream: true`): time to first token, inter-token latency and tokens per second, across a concurrency sweep.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--base-url URL` | required | API base, for example `http://127.0.0.1:11434/v1`. |
+| `--model NAME` | required | Model name sent in the request. |
+| `-c, --concurrency LIST` | 1 | Concurrency levels to sweep, for example `1,4,16`. |
+| `-d, --duration D` | 30s | Time per level. |
+| `-n, --requests N` | | Requests per level, instead of a duration. |
+| `--max-tokens N` | 256 | `max_tokens` per request. |
+| `--prompt TEXT` | medium built-in prompt | Prompt text. |
+| `--prompt-file PATH` | | Read the prompt from a file. |
+| `--prompt-set NAME` | | Built-in prompt: `short`, `medium` or `long`. |
+| `--temperature F` | 0 | Sampling temperature. |
+| `--timeout D` | 120s | Per-request timeout, including the stream. |
+| `--api-key-env NAME` | | Read the API key from environment variable NAME. Never stored or printed. |
+| `--no-usage` | | Do not ask for `stream_options.include_usage`, for servers that reject it. |
+| `--allow-private` | | Needed for a model server on your own machine, such as Ollama. |
+| `--json PATH`, `--md PATH` | | Report as JSON or Markdown. `-` writes to stdout. |
+| `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` into DIR. |
+| `--name S` | | Label stored with the result. |
+
+```bash
+brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
+```
+
+Guide: [LLM endpoints](llm.md).
+
+## brench mcp
+
+```bash
+brench mcp
+brench mcp --allow-private
+```
+
+Runs a Model Context Protocol server over stdin and stdout so coding agents can run and read benchmarks. Private targets need `--allow-private` here **and** `allowPrivate` in the tool call.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--allow-private` | off (env `ALLOW_PRIVATE`) | First of the two keys for private and loopback targets. |
+| `--store-path P` | env `STORE_PATH`, else `<user config dir>/brench/runs.json` | Run history, shareable with `brench serve --store-path`. |
+| `--report-dir D` | `<dir of store>/reports` | Where full JSON reports are written. `""` turns it off. |
+| `--max-duration N` | 300 | Longest single benchmark, in seconds. |
+| `--log-level L` | warn | `debug`, `info`, `warn` or `error`, on stderr. |
+
+Guide: [MCP and agents](mcp.md).
+
+## brench agent
+
+```bash
+brench agent --listen 127.0.0.1:PORT --token T   # listen on a port
+brench agent --stdio                             # talk over stdin/stdout (used by ssh://)
+```
+
+A worker that takes part of a distributed run.
+
+| Flag | Meaning |
+|---|---|
+| `--stdio` | Speak the agent protocol on stdin and stdout (used over ssh; no token). |
+| `--listen ADDR` | Accept controllers on TCP ADDR, one session at a time. |
+| `--token T` | Shared secret a TCP controller must send (or `BRENCH_AGENT_TOKEN`). Required with `--listen`. |
+| `--listen-public` | Allow a non-loopback `--listen` address. The protocol is not encrypted; prefer ssh. |
+| `--allow-private` | Let this agent load private and loopback targets. |
+
+The agent applies its own `MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND` and `MAX_DURATION_SECONDS`; a controller cannot raise them. Guide: [Distributed load](distributed.md).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The run finished and every assertion passed, or there were none. |
+| 1 | The run finished and at least one assertion failed. `brench gate`: a regression was found. |
+| 2 | Usage or config error, including a target the safety rules block. |
+| 3 | The run could not start or failed, or an output file could not be written. A distributed run where some agents did not report also exits 3. |
+| 130 | Stopped with Ctrl-C. The partial report is still printed and written. |
+
+## Environment variables
+
+`brench run` and `brench serve` share these safety limits. Values that do not parse are ignored and the default is kept.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ALLOW_PRIVATE` | false | Same as `--allow-private`. |
+| `MAX_WORKERS` | 1000 | Highest allowed concurrency. |
+| `MAX_DURATION_SECONDS` | 3600 | Longest allowed run, also the longest warmup. |
+| `MAX_REQUESTS_PER_SECOND` | 10000 | Highest allowed rate. |
+| `MAX_BODY_BYTES` | 1048576 | Largest request body (1 MiB). |
+| `MAX_RESPONSE_BODY_BYTES` | 1048576 | Response bytes read per request (1 MiB). |
+| `DEFAULT_TIMEOUT_SECONDS` | 10 | Timeout when none is given. |
+| `NO_COLOR` | | Any value turns colours off. |
+
+`brench serve` also reads `HOST`, `PORT`, `STORE_PATH`, `MAX_HISTORY`, `CORS_ALLOW_ORIGINS`, `ENABLE_PPROF` and `SHUTDOWN_TIMEOUT` (table above).

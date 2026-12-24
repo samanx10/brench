@@ -1,0 +1,215 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/samanx10/brench/internal/llm"
+	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
+)
+
+const llmHelp = `Usage: brench llm --base-url URL --model NAME [flags]
+
+Benchmarks an OpenAI-compatible streaming chat endpoint (POST {base}/chat/completions,
+stream=true): vLLM, Ollama, llama.cpp server, LM Studio, OpenRouter, Groq, OpenAI.
+
+Measures per concurrency level:
+  TTFT        request sent to the first content token (role-only chunks do not count)
+  ITL         gap between consecutive content tokens
+  E2E         request sent to the end of the stream
+  tok/s       all output tokens / level wall time, and per stream tokens / (E2E - TTFT)
+
+Flags:
+      --base-url URL       API base, e.g. http://127.0.0.1:11434/v1 (required)
+      --model NAME         model name sent in the request (required)
+  -c, --concurrency LIST   concurrency sweep, e.g. 1,4,16 (default 1)
+  -d, --duration D         time per level, e.g. 30s (default 30s)
+  -n, --requests N         requests per level instead of a duration
+      --max-tokens N       max_tokens per request (default 256)
+      --prompt TEXT        prompt to send (default: the medium built-in prompt)
+      --prompt-file FILE   read the prompt from a file
+      --prompt-set NAME    built-in prompt: short, medium or long
+      --temperature F      sampling temperature (default 0)
+      --timeout D          per-request timeout including the stream (default 120s)
+      --api-key-env NAME   read the API key from this environment variable (never stored or printed)
+      --no-usage           do not ask for stream_options.include_usage (for servers that reject it)
+      --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
+      --json FILE          write the LLMRun JSON (- for stdout)
+      --md FILE            write a Markdown summary (- for stdout)
+      --share-dir DIR      write report.html, poster.svg, og.svg, badge.svg, summary.md
+                           and result.json into DIR (see brench help report)
+      --name NAME          a label stored with the result
+
+Examples:
+  brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
+  brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY -c 1,4 -d 20s
+`
+
+func parseConcurrency(s string) ([]int, error) {
+	var out []int
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("bad concurrency %q (want a list like 1,4,16)", p)
+		}
+		out = append(out, n)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("empty concurrency list")
+	}
+	return out, nil
+}
+
+func (a *App) llm(args []string) int {
+	fs := flag.NewFlagSet("llm", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		cfg                                      models.LLMConfig
+		conc, promptFile, keyEnv, jsonOut, mdOut string
+		shareDir                                 string
+		dur, timeout                             time.Duration
+		allowPrivate, noUsage, help              bool
+	)
+	fs.StringVar(&cfg.BaseURL, "base-url", "", "")
+	fs.StringVar(&cfg.Model, "model", "", "")
+	fs.StringVar(&conc, "concurrency", "1", "")
+	fs.StringVar(&conc, "c", "1", "")
+	fs.DurationVar(&dur, "duration", 30*time.Second, "")
+	fs.DurationVar(&dur, "d", 30*time.Second, "")
+	fs.IntVar(&cfg.RequestsPerLevel, "requests", 0, "")
+	fs.IntVar(&cfg.RequestsPerLevel, "n", 0, "")
+	fs.IntVar(&cfg.MaxTokens, "max-tokens", 256, "")
+	fs.StringVar(&cfg.Prompt, "prompt", "", "")
+	fs.StringVar(&promptFile, "prompt-file", "", "")
+	fs.StringVar(&cfg.PromptSet, "prompt-set", "", "")
+	fs.Float64Var(&cfg.Temperature, "temperature", 0, "")
+	fs.DurationVar(&timeout, "timeout", 120*time.Second, "")
+	fs.StringVar(&keyEnv, "api-key-env", "", "")
+	fs.BoolVar(&noUsage, "no-usage", false, "")
+	fs.BoolVar(&allowPrivate, "allow-private", false, "")
+	fs.StringVar(&jsonOut, "json", "", "")
+	fs.StringVar(&mdOut, "md", "", "")
+	fs.StringVar(&shareDir, "share-dir", "", "")
+	fs.StringVar(&cfg.Model, "m", "", "")
+	name := fs.String("name", "", "")
+	fs.BoolVar(&help, "help", false, "")
+	fs.BoolVar(&help, "h", false, "")
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintf(a.stderr, "brench llm: %v\nRun 'brench help llm' for usage.\n", err)
+		return ExitUsage
+	}
+	if help {
+		fmt.Fprint(a.stdout, llmHelp)
+		return ExitOK
+	}
+	if fs.NArg() > 0 && cfg.BaseURL == "" {
+		cfg.BaseURL = fs.Arg(0)
+	}
+	var err error
+	if cfg.Concurrency, err = parseConcurrency(conc); err != nil {
+		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+		return ExitUsage
+	}
+	cfg.DurationSeconds = int((dur + time.Second - 1) / time.Second)
+	cfg.TimeoutSeconds = int((timeout + time.Second - 1) / time.Second)
+	if promptFile != "" {
+		b, err := os.ReadFile(promptFile)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			return ExitUsage
+		}
+		cfg.Prompt = string(b)
+	}
+	allowPrivate = allowPrivate || strings.EqualFold(a.getenv("ALLOW_PRIVATE"), "true")
+	opt := llm.Options{AllowPrivate: allowPrivate, NoUsage: noUsage}
+	if keyEnv != "" {
+		opt.APIKey = a.getenv(keyEnv)
+		if opt.APIKey == "" {
+			fmt.Fprintf(a.stderr, "brench llm: environment variable %s is empty or not set\n", keyEnv)
+			return ExitUsage
+		}
+	}
+	if err := llm.Validate(&cfg, allowPrivate); err != nil {
+		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+		if msg := strings.ToLower(err.Error()); !allowPrivate && (strings.Contains(msg, "private") || strings.Contains(msg, "localhost")) {
+			fmt.Fprintln(a.stderr, "If this is a server you own (for example Ollama on your laptop), add --allow-private.")
+		}
+		return ExitUsage
+	}
+	if jsonOut == "-" && mdOut == "-" {
+		fmt.Fprintln(a.stderr, "brench llm: only one of --json and --md can be - (stdout)")
+		return ExitUsage
+	}
+	human := a.stdout
+	if jsonOut == "-" || mdOut == "-" {
+		human = a.stderr
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sig := make(chan os.Signal, 1)
+	a.notify(sig)
+	defer a.stop(sig)
+	go func() {
+		select {
+		case <-sig:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	if a.isTTY(human) {
+		opt.Progress = func(level, done, c int) {
+			fmt.Fprintf(human, "\r  level %d/%d (concurrency %d): %d requests done", level+1, len(cfg.Concurrency), c, done)
+		}
+	}
+	run := llm.Run(ctx, cfg, opt)
+	run.Name = *name
+	run.ID = fmt.Sprintf("llm-%d", run.CreatedAt.UnixNano())
+	if opt.Progress != nil {
+		fmt.Fprint(human, "\r\033[K")
+	}
+	llm.WriteText(human, run)
+
+	code := ExitOK
+	if run.Status == "failed" {
+		code = ExitRunFailed
+	} else if run.Status == "cancelled" {
+		code = ExitInterrupted
+	}
+	if jsonOut != "" {
+		if err := a.writeOutput(jsonOut, func(w io.Writer) error {
+			enc := json.NewEncoder(w)
+			enc.SetIndent("", "  ")
+			return enc.Encode(run)
+		}); err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			return ExitRunFailed
+		}
+	}
+	if mdOut != "" {
+		if err := a.writeOutput(mdOut, func(w io.Writer) error { llm.WriteMarkdown(w, run); return nil }); err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
+			return ExitRunFailed
+		}
+	}
+	if shareDir != "" {
+		if _, err := WriteShareDir(shareDir, share.Doc{Kind: share.KindLLM, LLM: &run}); err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: --share-dir %s: %v\n", shareDir, err)
+			return ExitRunFailed
+		}
+	}
+	return code
+}

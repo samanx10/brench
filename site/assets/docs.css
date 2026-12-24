@@ -1,0 +1,149 @@
+/* brench docs layout: sidebar, "On this page" list, prev/next, callouts.
+ * Tokens, typography, code blocks and tables come from base.css. */
+
+.docs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-6);
+  padding-top: var(--s-6);
+  padding-bottom: var(--s-8);
+}
+
+/* ---------- page list: <details> menu on small screens, sidebar on large ---------- */
+.docs-side { display: none; }
+.docs-menu {
+  border: var(--hair); border-radius: var(--r-3); background: var(--surface);
+}
+.docs-menu > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  min-height: 44px; padding: var(--s-2) var(--s-4); cursor: pointer; list-style: none;
+  font-size: var(--t-14); font-weight: 600;
+}
+.docs-menu > summary::-webkit-details-marker { display: none; }
+.docs-menu > summary::after {
+  content: ""; width: 8px; height: 8px; flex: none; margin-left: auto;
+  border-right: 1.5px solid var(--ink-muted); border-bottom: 1.5px solid var(--ink-muted);
+  transform: rotate(45deg) translateY(-2px); transition: transform var(--dur-fast) var(--ease-out);
+}
+.docs-menu[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+.docs-menu-current { color: var(--ink-muted); font-weight: 400; }
+.docs-menu nav { border-top: var(--hair); padding: var(--s-2); }
+
+.docs-menu ul, .docs-side ul, .toc ul { list-style: none; margin: 0; padding: 0; }
+.docs-menu li + li, .docs-side li + li { margin-top: 1px; }
+.docs-menu a, .docs-side a {
+  display: block; padding: var(--s-2) var(--s-3); border-radius: var(--r-2);
+  color: var(--ink-muted); text-decoration: none; font-size: var(--t-14); line-height: 1.35;
+}
+.docs-menu a:hover, .docs-side a:hover { color: var(--ink); background: var(--surface-sunk); }
+.docs-menu a[aria-current="page"], .docs-side a[aria-current="page"] {
+  color: var(--ink); font-weight: 600; background: var(--accent-subtle);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.docs-side .label, .toc .label { margin: 0 0 var(--s-2); padding: 0 var(--s-3); }
+
+/* ---------- main column ---------- */
+.docs-main {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "head" "toc" "body" "pager";
+  align-content: start;
+}
+.doc-head { grid-area: head; }
+.doc-head h1 { margin-bottom: var(--s-3); }
+.doc-head .lede { margin-bottom: var(--s-6); }
+
+.toc {
+  grid-area: toc; margin-bottom: var(--s-8);
+  border: var(--hair); border-radius: var(--r-3); background: var(--surface);
+  padding: var(--s-3) 0 var(--s-2);
+}
+.toc a {
+  display: block; padding: 3px var(--s-3) 3px calc(var(--s-3) - 2px); border-left: 2px solid transparent;
+  color: var(--ink-muted); text-decoration: none; font-size: var(--t-13); line-height: 1.4;
+}
+.toc a:hover { color: var(--ink); }
+.toc a[aria-current="true"] { color: var(--ink); border-left-color: var(--accent); }
+
+/* ---------- article content ---------- */
+.doc { grid-area: body; max-width: 74ch; min-width: 0; }
+.doc h2 {
+  margin-top: var(--s-10); padding-top: var(--s-4); border-top: var(--hair);
+  font-size: clamp(1.3rem, 1.15rem + 0.6vw, 1.6rem);
+}
+.doc > h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.doc h3 { margin-top: var(--s-8); font-size: var(--t-16); }
+.doc h4 { margin-top: var(--s-6); font-size: var(--t-14); }
+.doc h2, .doc h3 { scroll-margin-top: calc(var(--header-h) + var(--s-4)); }
+.doc p, .doc li { line-height: 1.65; }
+.doc li > code, .doc p > code { overflow-wrap: anywhere; }
+.doc .table-wrap { margin-bottom: var(--s-5); }
+.doc td code { white-space: normal; overflow-wrap: anywhere; }
+.doc td:first-child code { white-space: nowrap; }
+.doc pre { margin-bottom: var(--s-5); }
+
+/* callouts */
+.doc .note, .doc .warn {
+  margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4);
+  border: var(--hair); border-left: 3px solid var(--accent); border-radius: var(--r-2);
+  background: var(--accent-subtle);
+}
+.doc .warn { border-left-color: var(--warn-strong); background: var(--warn-subtle); }
+.doc .note > :last-child, .doc .warn > :last-child { margin-bottom: 0; }
+.doc .note::before, .doc .warn::before {
+  display: block; margin-bottom: var(--s-1);
+  font-size: var(--t-11); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+}
+.doc .note::before { content: "Note"; color: var(--accent); }
+.doc .warn::before { content: "Warning"; color: var(--warn); }
+
+/* ---------- prev / next ---------- */
+.pager {
+  grid-area: pager; max-width: 74ch;
+  display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3);
+  margin-top: var(--s-10); padding-top: var(--s-6); border-top: var(--hair);
+}
+.pager a {
+  display: flex; flex-direction: column; gap: 2px; padding: var(--s-3) var(--s-4);
+  border: var(--hair); border-radius: var(--r-3); background: var(--surface); text-decoration: none;
+}
+.pager a:hover { border-color: var(--line-strong); background: var(--surface-sunk); }
+.pager-next { grid-column: 2; text-align: right; }
+.pager-dir { font-size: var(--t-12); color: var(--ink-muted); }
+.pager-title { font-weight: 600; color: var(--ink); }
+
+@media (max-width: 480px) {
+  .pager { grid-template-columns: 1fr; }
+  .pager-next { grid-column: 1; }
+}
+
+/* ---------- wide layouts ---------- */
+@media (min-width: 900px) {
+  .docs { grid-template-columns: 210px minmax(0, 1fr); gap: var(--s-10); padding-top: var(--s-8); }
+  .docs-menu { display: none; }
+  .docs-side { display: block; }
+  .docs-side nav {
+    position: sticky; top: calc(var(--header-h) + var(--s-4));
+    max-height: calc(100vh - var(--header-h) - var(--s-8)); overflow-y: auto;
+  }
+}
+
+@media (min-width: 1240px) {
+  .docs-main {
+    grid-template-columns: minmax(0, 1fr) 200px;
+    grid-template-areas: "head toc" "body toc" "pager toc";
+    column-gap: var(--s-10);
+  }
+  .toc {
+    align-self: start; position: sticky; top: calc(var(--header-h) + var(--s-4));
+    margin-bottom: 0; border: 0; background: none; padding: 0;
+    max-height: calc(100vh - var(--header-h) - var(--s-8)); overflow-y: auto;
+  }
+  .toc .label { padding-left: var(--s-3); }
+}
+
+@media print {
+  .docs-menu, .docs-side, .toc, .pager { display: none !important; }
+  .docs { display: block; }
+}

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM endpoints · brench docs</title>
+<meta name="description" content="brench llm benchmarks an OpenAI-compatible streaming chat endpoint, such as vLLM, Ollama, a llama.cpp server or a hosted API, and reports time to first token, inter-token latency and tokens per second across a concurrency sweep.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="brench">
+<meta property="og:title" content="LLM endpoints · brench docs">
+<meta property="og:description" content="brench llm benchmarks an OpenAI-compatible streaming chat endpoint, such as vLLM, Ollama, a llama.cpp server or a hosted API, and reports time to first token, inter-token latency and tokens per second across a concurrency sweep.">
+<meta property="og:url" content="https://samanx10.github.io/brench/docs/llm.html">
+<meta property="og:image" content="https://samanx10.github.io/brench/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg">
+<script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/base.css"><link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/site.js" defer></script>
+<script src="../assets/docs.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html"><img src="../favicon.svg" alt="" width="20" height="20"> brench</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="../docs/index.html" aria-current="page">Docs</a><a href="../docs/concepts.html">Concepts</a><a href="../gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme"></button>
+</div></header>
+<div class="wrap docs">
+<details class="docs-menu">
+<summary>Docs menu <span class="docs-menu-current">LLM endpoints</span></summary>
+<nav aria-label="Docs pages (menu)"><ul>
+<li><a href="index.html">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html">CI gate</a></li>
+<li><a href="llm.html" aria-current="page">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</details>
+<aside class="docs-side">
+<nav aria-label="Docs pages"><p class="label">Docs</p><ul>
+<li><a href="index.html">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html">CI gate</a></li>
+<li><a href="llm.html" aria-current="page">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</aside>
+<main id="main" class="docs-main">
+<header class="doc-head">
+<h1>LLM endpoints</h1>
+<p class="lede"><code>brench llm</code> benchmarks an OpenAI-compatible streaming chat endpoint, such as vLLM, Ollama, a llama.cpp server or a hosted API, and reports time to first token, inter-token latency and tokens per second across a concurrency sweep.</p>
+</header>
+<nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
+<li><a href="#what-it-measures">What it measures</a></li>
+<li><a href="#the-concurrency-sweep">The concurrency sweep</a></li>
+<li><a href="#flags">Flags</a></li>
+<li><a href="#api-keys">API keys</a></li>
+<li><a href="#ollama-and-other-local-servers">Ollama and other local servers</a></li>
+<li><a href="#json-output">JSON output</a></li>
+</ul></nav>
+<article class="doc">
+<h2 id="what-it-measures">What it measures</h2>
+<p>brench sends <code>POST {base}/chat/completions</code> with <code>stream: true</code> and reads the server-sent events as they arrive. For every request it records:</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Metric</th>
+<th>Read it as</th>
+</tr></thead><tbody>
+<tr><td><strong>TTFT</strong>, time to first token</td><td>From sending the request to the first content token. What a chat user feels as "thinking time".</td></tr>
+<tr><td><strong>ITL</strong>, inter-token latency</td><td>The gap between two consecutive tokens. Smooth streaming means a low and steady ITL.</td></tr>
+<tr><td><strong>E2E</strong></td><td>From sending the request to the end of the stream.</td></tr>
+<tr><td><strong>Output tokens/s</strong> (aggregate)</td><td>All output tokens from all streams, per second. The server's total capacity.</td></tr>
+<tr><td><strong>Tokens/s per stream</strong></td><td>A distribution over requests: how fast one user's answer streams.</td></tr>
+</tbody></table></div>
+<p>TTFT, ITL and E2E come from HDR histograms over every request, as in <code>brench run</code>, so p50 and p99 are real percentiles.</p>
+<p><strong>Token counts.</strong> When the server sends usage numbers (the OpenAI <code>stream_options.include_usage</code> field), brench uses them. Otherwise it estimates tokens by counting streamed content chunks and marks the result as estimated (<code>tokensEstimated: true</code> in JSON).</p>
+<h2 id="the-concurrency-sweep">The concurrency sweep</h2>
+<p>An LLM server behaves very differently with 1 user and with 16. <code>--concurrency 1,4,16</code> runs one level after another, each with that many streams open at once, for <code>--duration</code> or <code>--requests</code> per level.</p>
+<p>The terminal report shows, for each level, TTFT p50 and p99, ITL p50 and p99, and tokens per second. The verdict points out the <strong>knee</strong>: the level after which throughput stops growing, for example "throughput stops scaling after concurrency 8". Past the knee, more users only make everyone wait longer.</p>
+<h2 id="flags">Flags</h2>
+<pre><code class="language-text">brench llm --base-url URL --model NAME [flags]</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--base-url URL</code></td><td>required</td><td>API base, for example <code>http://127.0.0.1:11434/v1</code>. brench appends <code>/chat/completions</code>.</td></tr>
+<tr><td><code>--model NAME</code></td><td>required</td><td>Model name sent in the request.</td></tr>
+<tr><td><code>-c, --concurrency LIST</code></td><td>1</td><td>Levels to sweep, for example <code>1,4,16</code>.</td></tr>
+<tr><td><code>-d, --duration D</code></td><td>30s</td><td>Time per level.</td></tr>
+<tr><td><code>-n, --requests N</code></td><td></td><td>Requests per level, instead of a duration.</td></tr>
+<tr><td><code>--max-tokens N</code></td><td>256</td><td><code>max_tokens</code> per request.</td></tr>
+<tr><td><code>--prompt TEXT</code></td><td></td><td>The prompt to send.</td></tr>
+<tr><td><code>--prompt-file PATH</code></td><td></td><td>Read the prompt from a file.</td></tr>
+<tr><td><code>--prompt-set NAME</code></td><td>medium</td><td>Built-in prompt: <code>short</code>, <code>medium</code> or <code>long</code>.</td></tr>
+<tr><td><code>--temperature F</code></td><td>0</td><td>Sampling temperature.</td></tr>
+<tr><td><code>--timeout D</code></td><td>120s</td><td>Per-request timeout, including the stream.</td></tr>
+<tr><td><code>--api-key-env NAME</code></td><td></td><td>Read the API key from environment variable NAME.</td></tr>
+<tr><td><code>--no-usage</code></td><td></td><td>Do not ask for <code>stream_options.include_usage</code>, for servers that reject it.</td></tr>
+<tr><td><code>--allow-private</code></td><td></td><td>Allow a server on loopback or a private network.</td></tr>
+<tr><td><code>--json PATH</code></td><td></td><td>Full result as JSON. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--md PATH</code></td><td></td><td>Markdown summary. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--share-dir DIR</code></td><td></td><td>Write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR. See <a href="share.html">Share</a>.</td></tr>
+<tr><td><code>--name S</code></td><td></td><td>A label stored with the result.</td></tr>
+</tbody></table></div>
+<p>Without <code>--prompt</code> or <code>--prompt-file</code>, brench uses the medium built-in prompt (or the one named by <code>--prompt-set</code>). Prompt length changes TTFT a lot, so keep it the same when you compare servers.</p>
+<h2 id="api-keys">API keys</h2>
+<pre><code class="language-bash">export OPENAI_API_KEY=...            # set it in your shell or CI secret store
+brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini \
+  --api-key-env OPENAI_API_KEY -c 1,4 -d 20s</code></pre>
+<p>You pass the <strong>name</strong> of an environment variable, never the key itself, so the key does not end up in your shell history or process list. brench reads it at start, sends it to the endpoint, and never stores or prints it. Reports do not contain it.</p>
+<h2 id="ollama-and-other-local-servers">Ollama and other local servers</h2>
+<p>A model server on your own machine is a loopback address, which brench blocks by default. Add <code>--allow-private</code>:</p>
+<pre><code class="language-bash">ollama serve &amp;                       # listens on 127.0.0.1:11434
+brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 \
+  --allow-private -c 1,2,4 -n 20</code></pre>
+<p>The same safety rules as <code>brench run</code> apply: private, loopback and link-local addresses need <code>--allow-private</code>, and limits on duration and concurrency stay.</p>
+<div class="note" role="note"><p>Benchmarking a hosted API costs money and counts against your rate limits. Start with low concurrency and <code>--requests</code>, and check the provider's terms for load testing.</p></div>
+<h2 id="json-output">JSON output</h2>
+<p><code>--json</code> writes an <code>LLMRun</code>:</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>config</code></td><td><code>baseUrl</code>, <code>model</code>, <code>prompt</code> or <code>promptSet</code>, <code>maxTokens</code>, <code>concurrency</code>, <code>durationSeconds</code> or <code>requestsPerLevel</code>, <code>timeoutSeconds</code>, <code>temperature</code>. No API key.</td></tr>
+<tr><td><code>levels</code></td><td>One per concurrency level: <code>concurrency</code>, <code>requests</code>, <code>failed</code>, <code>ttft</code>, <code>itl</code>, <code>e2e</code> (latency stats in ms), <code>outputTokensPerSec</code>, <code>perStreamTokensPerSec</code>, <code>promptTokens</code>, <code>outputTokens</code>, <code>tokensEstimated</code>, <code>statusCodes</code>, <code>errors</code>.</td></tr>
+<tr><td><code>verdict</code></td><td>One sentence, including the knee if there is one.</td></tr>
+<tr><td><code>environment</code></td><td>brench and Go version, OS, architecture, CPUs.</td></tr>
+</tbody></table></div>
+<p>The web UI shows LLM runs with TTFT, ITL and tokens per second plotted against concurrency. The API is <code>POST /api/llm</code>, <code>GET /api/llm</code>, <code>GET /api/llm/{id}</code> and <code>POST /api/llm/{id}/stop</code>; <code>/api/llm/{id}/poster.svg</code>, <code>og.svg</code> and <code>badge.svg</code> render share images. <code>--share-dir</code>, or <code>brench report llm.json --share-dir share/</code> on a saved <code>--json</code>, writes the same files locally.</p>
+</article>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="ci.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CI gate</span></a><a class="pager-next" href="mcp.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">MCP and agents</span></a></nav>
+</main>
+</div>
+<footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../gallery/index.html">Gallery</a></div></footer>
+</body>
+</html>

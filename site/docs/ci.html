@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI gate · brench docs</title>
+<meta name="description" content="Fail a pull request when performance really got worse, not when the CI machine had a noisy minute. Two approaches: plain assertions on one run, or brench gate against a baseline.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="brench">
+<meta property="og:title" content="CI gate · brench docs">
+<meta property="og:description" content="Fail a pull request when performance really got worse, not when the CI machine had a noisy minute. Two approaches: plain assertions on one run, or brench gate against a baseline.">
+<meta property="og:url" content="https://samanx10.github.io/brench/docs/ci.html">
+<meta property="og:image" content="https://samanx10.github.io/brench/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg">
+<script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/base.css"><link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/site.js" defer></script>
+<script src="../assets/docs.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html"><img src="../favicon.svg" alt="" width="20" height="20"> brench</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="../docs/index.html" aria-current="page">Docs</a><a href="../docs/concepts.html">Concepts</a><a href="../gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme"></button>
+</div></header>
+<div class="wrap docs">
+<details class="docs-menu">
+<summary>Docs menu <span class="docs-menu-current">CI gate</span></summary>
+<nav aria-label="Docs pages (menu)"><ul>
+<li><a href="index.html">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html" aria-current="page">CI gate</a></li>
+<li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</details>
+<aside class="docs-side">
+<nav aria-label="Docs pages"><p class="label">Docs</p><ul>
+<li><a href="index.html">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html" aria-current="page">CI gate</a></li>
+<li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</aside>
+<main id="main" class="docs-main">
+<header class="doc-head">
+<h1>CI gate</h1>
+<p class="lede">Fail a pull request when performance really got worse, not when the CI machine had a noisy minute. Two approaches: plain assertions on one run, or <code>brench gate</code> against a baseline.</p>
+</header>
+<nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
+<li><a href="#two-approaches">Two approaches</a></li>
+<li><a href="#assertions-junit-and-markdown">Assertions, JUnit and Markdown</a></li>
+<li><a href="#brench-gate">brench gate</a></li>
+<li><a href="#github-action">GitHub Action</a></li>
+<li><a href="#keeping-ci-numbers-honest">Keeping CI numbers honest</a></li>
+</ul></nav>
+<article class="doc">
+<h2 id="two-approaches">Two approaches</h2>
+<ul><li><strong>Assertions.</strong> Put limits such as <code>maxP99Ms: 250</code> in a config and let the exit code fail the job. Simple, and good for hard limits ("never above 250 ms"). On shared CI machines a tight limit will flake.</li><li><strong><code>brench gate</code>.</strong> Run the benchmark several times, compare those runs with a saved baseline using a statistical test, and fail only on a significant regression larger than <code>--max-regression</code>. Good for "did this pull request make it slower?".</li></ul>
+<h2 id="assertions-junit-and-markdown">Assertions, JUnit and Markdown</h2>
+<p>Start the service in the job, benchmark it, and let the exit code gate the build:</p>
+<pre><code class="language-yaml"># .github/workflows/bench.yml
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go install github.com/samanx10/brench@latest
+      - run: ./start-my-service.sh &amp;        # your service on 127.0.0.1:8080
+      - name: benchmark
+        run: |
+          brench run -f bench.yaml --allow-private \
+            --junit brench.xml --json brench.json --md - &gt;&gt; "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: brench, path: "brench.*" }</code></pre>
+<ul><li>The step fails with exit code 1 when an assertion fails, 2 on a config mistake and 3 when the run itself failed.</li><li><code>--md -</code> writes a Markdown summary (headline table, coordinated-omission note, assertions, folded details) to stdout for the job summary or a PR comment. The full terminal report still appears in the log, on stderr.</li><li><code>--junit</code> gives test-report tools one test case per run.</li><li><code>--json</code> keeps the full schema v2 report for later.</li></ul>
+<p>The service runs on loopback inside the job, so <code>--allow-private</code> is needed.</p>
+<h2 id="brench-gate">brench gate</h2>
+<pre><code class="language-bash"># On the default branch: run 5 times and save a baseline.
+brench gate -f bench.yaml --runs 5 --save-baseline base.json
+
+# On a pull request: run 5 times and compare with the baseline.
+brench gate --baseline base.json -f bench.yaml --runs 5 --md comment.md
+brench gate --baseline-url "$BASELINE_URL" -f bench.yaml --runs 5 --md comment.md
+
+# Or compare two files you already have.
+brench gate -f bench.yaml --runs 5 --save-baseline cur.json
+brench gate --baseline base.json --current cur.json</code></pre>
+<p>For each metric (p50, p95, p99, throughput and error rate) brench takes one value per run on each side and compares the two sets with <code>stats.Compare</code>: a Mann–Whitney U test plus a bootstrap confidence interval of the median ratio, as in <a href="compare.html#reading-the-verdict"><code>brench vs</code></a>. A metric is a <strong>regression</strong> only when the difference is significant <strong>and</strong> worse by more than <code>--max-regression</code> (default 10%). Error rate is judged in percentage points instead (<code>--max-error-increase</code>, default 1).</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--baseline PATH</code></td><td></td><td>Baseline file on disk. Repeatable; a <code>brench run --json</code> result counts as one run.</td></tr>
+<tr><td><code>--baseline-url URL</code></td><td></td><td>Download the baseline over HTTP(S).</td></tr>
+<tr><td><code>--current PATH</code></td><td></td><td>Results to check, instead of running. Repeatable.</td></tr>
+<tr><td><code>--runs N</code></td><td>5</td><td>How many runs to make.</td></tr>
+<tr><td><code>--save-baseline PATH</code></td><td></td><td>Run N times and write a baseline file.</td></tr>
+<tr><td><code>--max-regression X</code></td><td>10%</td><td>Largest worsening that is tolerated even when significant: <code>0.1</code> or <code>10%</code>.</td></tr>
+<tr><td><code>--max-error-increase X</code></td><td>1</td><td>Error-rate increase, in percentage points, that fails.</td></tr>
+<tr><td><code>--alpha X</code></td><td>0.05</td><td>Significance level.</td></tr>
+<tr><td><code>--md PATH</code></td><td></td><td>PR comment: a table with ratio, CI, p and verdict per metric. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--json PATH</code></td><td></td><td>The same as JSON.</td></tr>
+<tr><td><code>--ref S</code></td><td></td><td>Label stored in a saved baseline, for example a commit.</td></tr>
+</tbody></table></div>
+<p>Every other flag is a <code>brench run</code> flag (<code>-f bench.yaml</code>, a URL, <code>-c</code>, <code>--rate</code>, <code>--allow-private</code>, ...) and applies to each run.</p>
+<p>Exit codes: <strong>0</strong> no regression, <strong>1</strong> regression, <strong>2</strong> usage error (bad flags, missing baseline), <strong>3</strong> a run failed.</p>
+<h3 id="baseline-file">Baseline file</h3>
+<p>A baseline is plain JSON: the baseline format version, when and for which ref it was made, and the full report of each run.</p>
+<pre><code class="language-json">{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-23T10:00:00Z",
+  "ref": "3f2c1ab",
+  "runs": [ { "...": "a FinalResult (report schema v2), as written by --json" } ]
+}</code></pre>
+<h3 id="how-many-runs">How many runs?</h3>
+<p>With fewer than 3 runs per side there is not enough data and brench cannot call anything a regression. With 3 per side the smallest possible p-value is 0.1, so brench warns. Use at least 4, ideally 5 to 7 runs per side; each run can be short (10 to 20 seconds).</p>
+<h2 id="github-action">GitHub Action</h2>
+<p>The repository root is a composite action (<code>action.yml</code>). It builds brench from the action's own ref (or <code>go install</code>s the <code>version</code> you give), saves a baseline in the Actions cache on pushes to the default branch, and on pull requests restores the newest baseline, runs the same benchmark, writes the result to the job summary, posts or updates one PR comment (using the <code>gh</code> CLI) and fails the job on a regression.</p>
+<pre><code class="language-yaml"># .github/workflows/brench-gate.yml
+name: brench gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write      # to post the PR comment
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./start-my-service.sh &amp;
+      - uses: samanx10/brench@main   # pin a release tag or commit SHA in real use
+        with:
+          command: http://127.0.0.1:8080/api -c 10 -d 10s --warmup 2s --allow-private
+          runs: "5"
+          max-regression: 10%</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Input</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>command</code></td><td>required</td><td><code>brench run</code> flags: a URL or <code>-f config.yaml</code> plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file.</td></tr>
+<tr><td><code>runs</code></td><td><code>5</code></td><td>Runs per side.</td></tr>
+<tr><td><code>max-regression</code></td><td><code>10%</code></td><td>Relative change that fails: <code>0.1</code> or <code>10%</code>.</td></tr>
+<tr><td><code>max-error-increase</code></td><td><code>1</code></td><td>Error-rate increase, in percentage points, that fails.</td></tr>
+<tr><td><code>alpha</code></td><td><code>0.05</code></td><td>Significance level.</td></tr>
+<tr><td><code>mode</code></td><td><code>auto</code></td><td><code>auto</code> saves a baseline on pushes to the default branch and gates everything else; or force <code>save</code> or <code>gate</code>.</td></tr>
+<tr><td><code>cache-key</code></td><td><code>default</code></td><td>Name of this benchmark, so several gates in one repo keep separate baselines.</td></tr>
+<tr><td><code>comment</code></td><td><code>true</code></td><td>Post or update one PR comment (needs <code>pull-requests: write</code>).</td></tr>
+<tr><td><code>fail-on-regression</code></td><td><code>true</code></td><td>Fail the job on a regression.</td></tr>
+<tr><td><code>github-token</code></td><td><code>github.token</code></td><td>Token for the PR comment.</td></tr>
+<tr><td><code>version</code></td><td>empty</td><td>brench version to <code>go install</code>. Empty builds brench from the action's checkout, exactly the ref in <code>uses:</code>.</td></tr>
+<tr><td><code>go-version</code></td><td>empty</td><td>Go version for the build; empty uses brench's <code>go.mod</code>.</td></tr>
+<tr><td><code>setup-go</code></td><td><code>true</code></td><td>Set <code>false</code> if the job already installed Go.</td></tr>
+</tbody></table></div>
+<p>Outputs: <code>regressed</code>, <code>exit-code</code> (0, 1, 2 or 3), <code>report-md</code>, <code>report-json</code> (gate mode only) and <code>mode</code> (<code>save</code> or <code>gate</code>). Baselines are cached under <code>brench-baseline-&lt;os&gt;-&lt;cache-key&gt;-&lt;sha&gt;</code>. A full example lives in <code>.github/workflows/brench-gate-example.yml</code>; <a href="https://github.com/samanx10/brench/blob/main/docs/ci.md">docs/ci.md</a> has more notes (first run, forks, comment author). Pin the action to a tag or commit SHA, not <code>main</code>, so a new brench release cannot change your gate without a pull request.</p>
+<h3 id="without-the-action">Without the action</h3>
+<p>The same flow with only brench and standard actions:</p>
+<pre><code class="language-yaml">name: brench gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go install github.com/samanx10/brench@latest
+      - run: ./start-my-service.sh &amp;        # your service on 127.0.0.1:8080
+
+      - name: restore baseline
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: base.json
+          key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: brench-baseline-${{ github.event.repository.default_branch }}-
+
+      - name: save a new baseline (default branch)
+        if: github.event_name == 'push'
+        run: ALLOW_PRIVATE=true brench gate -f bench.yaml --runs 5 --save-baseline base.json
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: base.json
+          key: brench-baseline-${{ github.event.repository.default_branch }}-${{ github.sha }}
+
+      - name: gate (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          ALLOW_PRIVATE=true brench gate -f bench.yaml --runs 5 --save-baseline cur.json || exit 3
+          brench gate --baseline base.json --current cur.json --md comment.md
+          code=$?
+          gh pr comment ${{ github.event.pull_request.number }} --edit-last --body-file comment.md \
+            || gh pr comment ${{ github.event.pull_request.number }} --body-file comment.md
+          exit $code</code></pre>
+<p><code>ALLOW_PRIVATE=true</code> is the environment form of <code>--allow-private</code>, needed because the service runs on loopback in the job.</p>
+<h2 id="keeping-ci-numbers-honest">Keeping CI numbers honest</h2>
+<ul><li><strong>Same machine for both sides.</strong> A baseline from a fast runner against a PR on a slow one is a hardware comparison. Rebuild the baseline when runner types change.</li><li><strong>Repeat, do not tighten.</strong> Five short runs and a statistical test beat one long run against a tight threshold.</li><li><strong>Benchmark on loopback</strong> inside the job, so internet latency does not join the measurement.</li><li><strong>Look at the comment, not only the exit code.</strong> The table shows the ratio and its interval; a wide interval means the runner was noisy.</li></ul>
+</article>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="compare.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Compare two targets</span></a><a class="pager-next" href="llm.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">LLM endpoints</span></a></nav>
+</main>
+</div>
+<footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../gallery/index.html">Gallery</a></div></footer>
+</body>
+</html>

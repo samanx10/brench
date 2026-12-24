@@ -132,6 +132,13 @@ loop:
 		}
 	}
 
+	if opts.shareDir != "" {
+		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
+			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
+			code = ExitRunFailed
+		}
+	}
+
 	if opts.quiet {
 		fmt.Fprintln(human, quietLine(res))
 	} else {

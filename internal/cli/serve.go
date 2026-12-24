@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/server"
 	"github.com/samanx10/brench/web"
 )
@@ -32,6 +33,7 @@ func (a *App) serve(args []string) int {
 		fmt.Fprintf(a.stderr, "warning: listening on %s with private targets allowed: anyone who can reach this port can send load into your network\n", cfg.Host)
 	}
 
+	stampEngineVersion(a.build.Version)
 	srv := server.NewWithConfig(cfg, web.FS)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Start(cfg.Host, cfg.Port) }()
@@ -60,6 +62,15 @@ func (a *App) serve(args []string) int {
 	}
 	slog.Info("server stopped")
 	return ExitOK
+}
+
+// stampEngineVersion makes every result the engine, compare and llm packages
+// produce in this process (serve, mcp) carry the binary's version, like the
+// CLI stamps run and vs results.
+func stampEngineVersion(v string) {
+	if v != "" && v != "dev" {
+		loadtest.Version = v
+	}
 }
 
 func isLoopbackHost(h string) bool {

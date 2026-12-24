@@ -14,9 +14,11 @@ Replace `https://example.com` with a service you own or have permission to test.
 - **Two load models, clearly labelled.** Fixed concurrency (closed loop) answers "how fast can 50 clients go?". Fixed rate (`--rate`, open model) answers "what do users wait at 500 requests per second?" and measures latency from when each request was *due*.
 - **Percentiles you can trust.** p50 to p99.9 and the exact max come from an HDR histogram of every request, not a sample. Warmup is run and then left out.
 - **Made for CI.** Assertions on p95, p99, p99.9, error rate and throughput; exit codes; JUnit XML; a Markdown summary for pull requests; a versioned JSON report.
+- **Compare, gate and share.** `brench vs` decides "is B really faster?" with interleaved rounds and a statistical test; `brench gate` fails a pull request only on a significant regression; `brench report` turns any result into posters, badges and an HTML report.
+- **Beyond one URL.** `brench llm` for streaming LLM endpoints, `brench mcp` for coding agents, `brench agent` for load from several machines.
 - **Local and safe by default.** One binary, no account, nothing leaves your machine. Private and loopback addresses are blocked unless you say they are yours.
 
-> brench is new. The report format (schema v2) and the features below are what this branch implements; see [docs/ROADMAP.md](docs/ROADMAP.md) for what is coming.
+> brench is new. The report format (schema v2) and the features below are what this branch implements; see [docs/ROADMAP.md](docs/ROADMAP.md) for what is coming. The full user guide is in [docs/guide/](docs/guide/README.md).
 
 ## Contents
 
@@ -25,7 +27,12 @@ Replace `https://example.com` with a service you own or have permission to test.
 - [Reading the report](#reading-the-report)
 - [CLI reference](#cli-reference)
 - [Config files](#config-files)
+- [Compare two targets: brench vs](#compare-two-targets-brench-vs)
+- [Share: brench report and --share-dir](#share-brench-report-and---share-dir)
 - [Using brench in CI](#using-brench-in-ci)
+- [LLM endpoints: brench llm](#llm-endpoints-brench-llm)
+- [Coding agents: brench mcp](#coding-agents-brench-mcp)
+- [Distributed load: brench agent](#distributed-load-brench-agent)
 - [Web UI and HTTP API](#web-ui-and-http-api)
 - [Safety model](#safety-model)
 - [How brench compares](#how-brench-compares)
@@ -125,9 +132,15 @@ The JSON report is documented field by field in [docs/report-schema.md](docs/rep
 ```text
 brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
+brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
+brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
+brench gate [flags]           fail CI on a significant performance regression
+brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
+brench mcp [flags]            MCP server on stdio for coding agents
+brench agent [flags]          load agent for distributed runs (run --agents)
 brench serve [flags]          start the local web UI
 brench version                print version, commit, build date, Go version and platform
-brench help [command]         help for run, serve or version
+brench help [command]         help for a command
 ```
 
 Running `brench` with no arguments prints help. Flags and the URL can come in any order.
@@ -140,7 +153,7 @@ Running `brench` with no arguments prints help. Flags and the URL can come in an
 | `-d, --duration D` | 10s | How long to measure. `10s`, `2m`, `1m30s` or plain seconds. Rounded up to whole seconds. |
 | `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
 | `--executor E` | auto | `closed` or `constant-rate`. Auto: constant-rate when a rate is set, otherwise closed. `closed` with `--rate` throttles the connections instead. |
-| `--max-in-flight N` | `-c` if given, else 1000 | Constant rate: most requests open at once. More arrivals are counted as dropped. |
+| `--max-in-flight N` | `-c` if given, else 1000 (or `MAX_WORKERS` if lower) | Constant rate: most requests open at once. More arrivals are counted as dropped. |
 | `--warmup D` | 0 | Send load for D first and leave it out of every number. |
 | `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. |
 | `--timeout D` | 10s | Per-request timeout (1 to 60 s). |
@@ -153,9 +166,13 @@ Running `brench` with no arguments prints help. Flags and the URL can come in an
 | `--json PATH` | | Write the full report (schema v2) as JSON. |
 | `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion fails. |
 | `--md PATH` | | Write a Markdown summary for a PR comment or a CI job summary. |
+| `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` into DIR. |
 | `-q, --quiet` | | Print one summary line instead of the full report. |
 | `--no-color` | | No ANSI colours. Also off with `NO_COLOR`, `TERM=dumb`, or when output is not a terminal. |
 | `--allow-private` | | Allow loopback, private and link-local targets. See [Safety model](#safety-model). |
+| `--agents LIST` | | Run the load from brench agents: `ssh://[user@]host[:port]` or `host:port`, comma-separated. See [Distributed load](#distributed-load-brench-agent). |
+| `--agent-token T` | | Token for `host:port` agents (or `BRENCH_AGENT_TOKEN`). |
+| `--agent-cmd CMD` | `brench agent --stdio` | Remote command for `ssh://` agents. |
 
 Use `-` as the path for `--json`, `--junit` or `--md` to write it to stdout; the human report then goes to stderr so the two never mix. Older flag names from api-benchmark still work: `--workers` (`-c`), `--rps` (`-r`), `--url`.
 
@@ -168,8 +185,10 @@ Written reports never contain secret-looking header values (`Authorization`, `Co
 | 0 | The run finished and every assertion passed (or there were none). |
 | 1 | The run finished and at least one assertion failed. |
 | 2 | Usage or config error, including a target the safety rules block. |
-| 3 | The run could not start or failed, or an output file could not be written. |
+| 3 | The run could not start or failed, or an output file could not be written. A distributed run where some agents did not report also exits 3. |
 | 130 | Stopped with Ctrl-C. The partial report is still printed and written. |
+
+`brench vs` exits 0 whatever the verdict; `brench gate` exits 1 on a regression. Each command's codes are in `brench help <command>`.
 
 ### Environment variables
 
@@ -267,6 +286,30 @@ scenario:
 
 Step fields: `name` (defaults to `METHOD path`), `method`, `url`, `headers`, `body`, `weight`, `extract`, `thinkTimeMs`. URLs, headers and bodies are Go templates with `{{.RandInt}}`, `{{.Vars.<name>}}` and the functions `randInt min max`, `upper` and `lower`. The older single-value `extractor` field and `{{.Prev.<field>}}` still work. The report shows latency, failures and status codes per step.
 
+## Compare two targets: brench vs
+
+Two runs of the same benchmark never give the same p99, so "B was 5% faster" after one run each means little. `brench vs` runs short rounds in alternating order (A, B, then B, A, ...) so drift on the machine hits both sides, merges each side's histograms exactly, and compares every metric (p50, p95, p99, p99.9, throughput, error rate) across rounds with a Mann–Whitney U test and a bootstrap 95% confidence interval of the median ratio.
+
+```bash
+brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
+  --label-a node --label-b rust --rate 2000 --round 10s --rounds 6 --json vs.json
+```
+
+It prints one verdict such as `rust is 2.9x faster than node at p99 (95% CI 2.7x–3.1x, p = 0.002)`, or says there is no significant difference. Every run flag sets the shared load; `--rounds N` (default 6, at least 4 to ever reach p < 0.05), `--round D` (default 10s; `-d` is ignored), `--label-a`/`--label-b`, `--alpha` (0.05), `--min-change` (`0.05` or `5%`, default 5%) and `--share-dir DIR` control the comparison. It exits 0 whatever the verdict. Guide: [docs/guide/compare.md](docs/guide/compare.md).
+
+## Share: brench report and --share-dir
+
+`brench report` turns a saved result (from `brench run`, `brench vs` or `brench llm` with `--json`; the type is detected) into shareable files. Everything is rendered locally, with no external requests; targets are shown without credentials or query strings.
+
+```bash
+brench run https://api.example.com --rate 200 -d 30s --json run.json
+brench report run.json --og og.svg --badge badge.svg     # 1200x630 card, README badge
+brench report vs.json --share-dir share/                 # all files at once
+brench report run.json --md - >> "$GITHUB_STEP_SUMMARY"
+```
+
+Outputs: `--html` (self-contained report), `--svg` (1080x1350 poster), `--og` (1200x630 card), `--badge`, `--md`, and `--share-dir DIR` for all of them plus `result.json`; `--theme dark|light`. `brench run`, `brench vs` and `brench llm` take `--share-dir DIR` and write the same set right after they finish (not yet for distributed runs). Guide: [docs/guide/share.md](docs/guide/share.md).
+
 ## Using brench in CI
 
 Start the service in the job, benchmark it, and let the exit code gate the build:
@@ -296,7 +339,61 @@ jobs:
 - `--junit` gives test-report tools one test case per run.
 - `--json` keeps the full schema v2 report for later comparison.
 
-CI machines are noisy. A single run against a tight threshold will flake; leave headroom, or compare against a baseline run on the same machine. Built-in repeated runs with a statistical comparison are on the [roadmap](docs/ROADMAP.md).
+CI machines are noisy. A single run against a tight threshold will flake; leave headroom, or use `brench gate`.
+
+### brench gate and the GitHub Action
+
+`brench gate` runs the benchmark N times and compares per-run p50, p95, p99, throughput and error rate with a baseline using a Mann–Whitney U test and a bootstrap CI. A metric regresses only when the change is significant **and** bigger than `--max-regression` (`0.1` or `10%`, default 10%); error rate uses `--max-error-increase` in percentage points (default 1).
+
+```bash
+brench gate --save-baseline base.json --runs 5 http://127.0.0.1:8080/api -c 10 -d 10s --allow-private
+brench gate --baseline base.json --runs 5 --md comment.md http://127.0.0.1:8080/api -c 10 -d 10s --allow-private
+brench gate --baseline base.json --current cur.json     # compare files you already have
+```
+
+Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. The repository root is also a composite GitHub Action that caches a baseline on the default branch, gates pull requests and keeps one PR comment up to date:
+
+```yaml
+      - uses: samanx10/brench@main   # pin a tag or commit SHA in real use
+        with:
+          command: http://127.0.0.1:8080/api -c 10 -d 10s --warmup 2s --allow-private
+          runs: "5"
+          max-regression: 10%
+```
+
+Inputs: `command` (required), `runs`, `max-regression`, `max-error-increase`, `alpha`, `mode` (`auto`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `exit-code`, `report-md`, `report-json`, `mode`. Details: [docs/ci.md](docs/ci.md).
+
+## LLM endpoints: brench llm
+
+Benchmarks an OpenAI-compatible streaming chat endpoint (`POST {base}/chat/completions` with `stream: true`: vLLM, Ollama, llama.cpp server, LM Studio, hosted APIs) across a concurrency sweep. Per level it reports time to first token, inter-token latency and end-to-end latency from HDR histograms, plus aggregate and per-stream tokens per second, and names the level where throughput stops scaling.
+
+```bash
+brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
+brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY -c 1,4 -d 20s
+```
+
+`--api-key-env` takes the **name** of an environment variable; the key is never stored or printed. Defaults: `-c 1`, `-d 30s` per level, `--max-tokens 256`, `--timeout 120s`. Guide: [docs/guide/llm.md](docs/guide/llm.md).
+
+## Coding agents: brench mcp
+
+`brench mcp` is a Model Context Protocol server over stdio (JSON-RPC 2.0, protocol 2025-06-18) with seven tools: `run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs` and `get_run`.
+
+```bash
+claude mcp add brench -- brench mcp
+```
+
+Private targets need **both** `brench mcp --allow-private` and `"allowPrivate": true` on the tool call. History is shared with `brench serve` when both use the same `--store-path`. Setup for Claude Code, Claude Desktop, Cursor and Codex, plus CLI recipes: [docs/agents.md](docs/agents.md).
+
+## Distributed load: brench agent
+
+When one machine runs out of CPU or sockets, `brench run --agents` splits the rate or connections across several machines, starts them at one corrected start time, and merges their exact HDR histograms into one report.
+
+```bash
+brench run https://api.example.com/health --rate 6000 -d 60s \
+  --agents ssh://ubuntu@load1,ssh://ubuntu@load2,ssh://ubuntu@load3
+```
+
+`ssh://` agents run `brench agent --stdio` over ssh (no open ports, no token). TCP agents use `brench agent --listen 127.0.0.1:7070 --token T` and `--agent-token T` on the controller; a non-loopback listen address needs `--listen-public` and is not encrypted. Each agent enforces its own safety limits. A run where some agents did not report is labelled partial and exits 3. Details: [docs/distributed.md](docs/distributed.md).
 
 ## Web UI and HTTP API
 
@@ -305,9 +402,9 @@ brench serve                  # http://127.0.0.1:8080
 brench serve --port 9000 --allow-private
 ```
 
-The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print.
+The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print. Comparisons from `brench vs` and LLM runs are kept too (`compares.json` and `llm-runs.json` next to the history file). Guide: [docs/guide/web-ui.md](docs/guide/web-ui.md).
 
-`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`, empty keeps history in memory), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, `*`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
+`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, `*`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
 
 The UI talks to a small JSON API you can script against:
 
@@ -320,10 +417,17 @@ The UI talks to a small JSON API you can script against:
 | `GET /api/tests/{id}/results` | The report (schema v2 JSON). |
 | `GET /api/tests/{id}/report.html` | Self-contained HTML report. |
 | `DELETE /api/tests/{id}` | Delete a run from history. |
+| `GET /api/tests/{id}/poster.svg`, `og.svg`, `badge.svg` | Share images (`?theme=light`, `?download=1`). |
+| `POST /api/compare`, `GET /api/compare`, `GET /api/compare/{id}` | Start, list and get `brench vs` comparisons. |
+| `POST /api/compare/{id}/stop`, `DELETE /api/compare/{id}` | Stop or delete a comparison. |
+| `GET /api/compare/{id}/poster.svg`, `og.svg`, `badge.svg` | Comparison share images. |
+| `POST /api/llm`, `GET /api/llm`, `GET /api/llm/{id}`, `POST /api/llm/{id}/stop` | Start, list, get and stop LLM runs. |
+| `GET /api/llm/{id}/poster.svg`, `og.svg`, `badge.svg` | LLM run share images. |
 | `GET, POST /api/profiles`, `GET, DELETE /api/profiles/{name}` | Saved configs. |
 | `GET /ws/tests/{id}` | WebSocket of live snapshots (about every 500 ms). |
-| `GET /health`, `GET /readyz` | Liveness and readiness. |
-| `GET /metrics` | Prometheus metrics for the current run. |
+| `GET /ws/compare/{id}` | WebSocket of comparison progress. |
+| `GET /health`, `GET /readyz` | Liveness (`{"status":"ok","service":"brench"}`) and readiness. |
+| `GET /metrics` | Prometheus metrics for the current run, named `brench_*`. |
 
 ## Safety model
 
@@ -347,12 +451,12 @@ All of these are good tools. This is how they differ as of December 2026, as far
 | Coordinated omission | constant-rate latency from scheduled time, service time beside it, CO section in the report | arrival-rate executors keep sending while the target is slow | optional `--latency-correction` | open model by design | latency corrected from the schedule |
 | Scenarios | YAML: weighted or ordered steps, JSON extraction | JavaScript | single URL | targets list | Lua scripts |
 | Live view | terminal line, local web UI | terminal; web dashboard | terminal UI | periodic text reports; `vegeta plot` after the run | none |
-| CI gates | assertions, exit codes, JUnit, Markdown | thresholds with a failing exit code | none built in | none built in | none built in |
+| CI gates | assertions, exit codes, JUnit, Markdown, `brench gate` (statistical, against a baseline) | thresholds with a failing exit code | none built in | none built in | none built in |
 | Protocols | HTTP/1.1, HTTP/2 | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
 
 When to pick something else:
 
-- **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, or run large distributed tests. It is far more mature than brench.
+- **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, or run large managed distributed tests. It is far more mature than brench.
 - **oha** for a quick, pretty look at an endpoint from the terminal.
 - **vegeta** when you want a Go library or to compose attacks and reports with Unix pipes.
 - **wrk2** for very high request rates from a small C binary with Lua hooks.

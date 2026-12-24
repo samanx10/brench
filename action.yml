@@ -1,0 +1,175 @@
+name: brench gate
+description: >-
+  Fail a pull request on a statistically significant HTTP performance
+  regression. Runs brench N times, compares against a baseline cached from the
+  default branch and keeps one PR comment up to date.
+author: samanx10
+branding:
+  icon: activity
+  color: blue
+
+inputs:
+  command:
+    description: >-
+      brench run flags: a URL (or -f config.yaml) plus load flags, for example
+      "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private". Split on
+      whitespace (no shell quoting): put headers and bodies in a config file.
+      Start the server under test in an earlier step.
+    required: true
+  runs:
+    description: Runs per side. 4 is the minimum that can ever be significant at alpha 0.05; 5-7 is a good default.
+    default: "5"
+  max-regression:
+    description: Relative change that fails the gate, as a fraction (0.1) or percentage (10%).
+    default: "10%"
+  max-error-increase:
+    description: Error-rate increase, in percentage points, that fails the gate.
+    default: "1"
+  alpha:
+    description: Significance level of the Mann-Whitney U test.
+    default: "0.05"
+  mode:
+    description: >-
+      auto (save a baseline on pushes to the default branch, gate everything
+      else), save, or gate.
+    default: auto
+  cache-key:
+    description: Name of this benchmark, so several gates in one repo keep separate baselines.
+    default: default
+  comment:
+    description: Post or update one PR comment with the result (needs pull-requests write permission).
+    default: "true"
+  fail-on-regression:
+    description: Fail the job when the gate finds a regression.
+    default: "true"
+  github-token:
+    description: Token for the PR comment.
+    default: ${{ github.token }}
+  version:
+    description: >-
+      brench version to go install (for example v0.3.0). Empty builds brench
+      from the action's own checkout, i.e. exactly the ref in `uses:`.
+    default: ""
+  go-version:
+    description: Go version for building brench. Empty uses the version in brench's go.mod.
+    default: ""
+  setup-go:
+    description: Run actions/setup-go. Set to "false" if the job already installed Go.
+    default: "true"
+
+outputs:
+  regressed:
+    description: '"true" when the gate found a regression.'
+    value: ${{ steps.run.outputs.regressed }}
+  exit-code:
+    description: brench gate exit code (0 pass, 1 regression, 2 usage error, 3 run failed).
+    value: ${{ steps.run.outputs.exit-code }}
+  report-md:
+    description: Path of the Markdown report (also added to the job summary).
+    value: ${{ steps.run.outputs.report-md }}
+  report-json:
+    description: Path of the JSON report (gate mode only).
+    value: ${{ steps.run.outputs.report-json }}
+  mode:
+    description: The mode that ran (save or gate).
+    value: ${{ steps.mode.outputs.mode }}
+
+runs:
+  using: composite
+  steps:
+    - name: Choose mode
+      id: mode
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        EVENT: ${{ github.event_name }}
+        REF_NAME: ${{ github.ref_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        mode="$INPUT_MODE"
+        if [ "$mode" = auto ]; then
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != pull_request_target ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            mode=save
+          else
+            mode=gate
+          fi
+        fi
+        case "$mode" in save|gate) ;; *) echo "::error::mode must be auto, save or gate"; exit 2 ;; esac
+        echo "mode=$mode" >>"$GITHUB_OUTPUT"
+        echo "brench gate mode: $mode"
+
+    - name: Set up Go
+      if: inputs.setup-go == 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Install brench
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        bin="$RUNNER_TEMP/brench-bin"
+        mkdir -p "$bin"
+        if [ -n "$VERSION" ]; then
+          GOBIN="$bin" go install "github.com/samanx10/brench@$VERSION"
+        else
+          (cd "$GITHUB_ACTION_PATH" && go build -trimpath -ldflags "-s -w -X main.version=${ACTION_REF:-action}" -o "$bin/brench" .)
+        fi
+        "$bin/brench" version
+        echo "BRENCH=$bin/brench" >>"$GITHUB_ENV"
+
+    - name: Restore baseline
+      if: steps.mode.outputs.mode == 'gate'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/brench-baseline
+        key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}
+        restore-keys: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-
+
+    - name: Run brench gate
+      id: run
+      shell: bash
+      env:
+        MODE: ${{ steps.mode.outputs.mode }}
+        BENCH_ARGS: ${{ inputs.command }}
+        RUNS: ${{ inputs.runs }}
+        MAX_REGRESSION: ${{ inputs.max-regression }}
+        MAX_ERROR_INCREASE: ${{ inputs.max-error-increase }}
+        ALPHA: ${{ inputs.alpha }}
+        BASELINE_FILE: ${{ runner.temp }}/brench-baseline/baseline.json
+        OUT_DIR: ${{ runner.temp }}/brench-gate
+        REF: ${{ github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/gate/run.sh"
+
+    - name: Save baseline
+      if: steps.mode.outputs.mode == 'save' && steps.run.outputs.saved == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/brench-baseline
+        key: brench-baseline-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.sha }}
+
+    - name: Comment on the pull request
+      if: >-
+        always() && inputs.comment == 'true' && steps.mode.outputs.mode == 'gate'
+        && github.event.pull_request.number && steps.run.outputs.report-md
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BODY_FILE: ${{ steps.run.outputs.report-md }}
+      run: |
+        [ -s "$BODY_FILE" ] || { echo "no report to post"; exit 0; }
+        if ! bash "$GITHUB_ACTION_PATH/scripts/gate/comment.sh"; then
+          echo "::warning title=brench gate::could not post the PR comment (pull requests from forks get a read-only token; add 'permissions: pull-requests: write' otherwise). The result is in the job summary."
+        fi
+
+    - name: Fail on regression
+      if: steps.run.outputs.regressed == 'true' && inputs.fail-on-regression == 'true'
+      shell: bash
+      run: |
+        echo "::error title=brench gate::performance regression; see the job summary or the PR comment"
+        exit 1

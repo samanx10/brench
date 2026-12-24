@@ -20,7 +20,9 @@ export const HINT = {
   latencyOpen: 'Measured from when each request was due on the schedule, so waiting in line counts.',
   latencyClosed: 'Measured from when each request was actually sent (service time).',
   serviceTime: 'From actually sending to the full response: what a closed-loop tool reports.',
-  lateStarts: 'Requests that left later than their slot because earlier ones were still open.',
+  lateStarts: 'Requests that left more than 1 ms after their slot: senders were busy, or the load generator woke late.',
+  jitter: 'No request waited for a free sender, so this gap is the load generator starting late (timer jitter), not the target.',
+  precision: 'HDR histogram over every request: 1 µs unit, under 0.1% error. Values show 4 significant digits.',
   maxQueue: 'The longest any request waited past its slot before it could be sent.',
   hidden: 'Latency that only exists for users: the queueing a closed-loop tool would not see.',
   dns: 'Looking up the host name. Only for new connections.',
@@ -33,6 +35,22 @@ export const HINT = {
   scatter: 'Each dot is one request: when it was due (x) and how long it took (y). Up to 5,000 picked at random.',
   perSecond: 'One point per second of the run, for that second only. Not a running average.',
   warmup: 'Load sent first to warm connections and caches. Never counted in any number.',
+};
+
+// Summary tiles carry a hint of six words or fewer. The full plain-English meaning of each
+// percentile lives once, in the percentile table.
+export const TILE = {
+  p99: 'Slowest 1 in 100 requests.',
+  p99Due: 'Slowest 1 in 100, from due time.',
+  p99Live: 'Slowest 1 in 100, this second.',
+  throughput: 'Finished per second, on average.',
+  throughputLive: 'Finished in the last closed second.',
+  success: 'Got a 2xx or 3xx.',
+  requests: 'Measured window only, no warmup.',
+  dropped: 'Not sent: in-flight cap was full.',
+  droppedClosed: 'Only fixed-rate runs drop requests.',
+  failedLive: 'Failed in the last closed second.',
+  inFlight: 'Sent, still waiting for a reply.',
 };
 
 export const MODE_EXPLAIN = {

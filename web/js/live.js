@@ -1,12 +1,13 @@
 // Live run view: start/stop, WebSocket snapshots, per-second charts from `interval`.
-import { html, render, fmtMs, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon } from './util.js';
-import { HINT } from './hints.js';
+import { html, render, fmtLat, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon } from './util.js';
+import { HINT, TILE } from './hints.js';
 import { perSecondMarkup, mountPerSecond, destroyCharts, readout, modeName } from './report.js';
 
 export class LiveRun {
   constructor(root, cfg, { onFinal, announce }) {
     this.root = root; this.cfg = cfg; this.onFinal = onFinal; this.announce = announce;
     this.series = []; this.lastT = -1; this.phase = ''; this.derived = false; this.prev = null; this.done = false;
+    this.sawInterval = false; this.phaseStart = 0;
     this.executor = cfg.executor || (cfg.requestsPerSecond > 0 ? 'constant-rate' : 'closed');
     this.build();
   }
@@ -18,21 +19,23 @@ export class LiveRun {
     render(this.root, html`
       <header class="rhead">
         <div class="rhead-top"><span class="pill pill-live" id="lv-phase">starting</span><span class="pill">${modeName(this.executor)}</span>
-          <span class="rhead-meta" style="margin-left:auto"><span class="num" id="lv-clock">0 s of ${fmtSec(c.durationSeconds)}</span></span></div>
+          <span class="rhead-meta" style="margin-left:auto"><span class="num" id="lv-clock">0\u202Fs of ${fmtSec(c.durationSeconds)}</span></span></div>
         <h2>${c.name || target}</h2>
         ${c.name ? html`<p class="target">${target}</p>` : ''}
         <div class="progress" id="lv-prog"><i></i></div>
-        <p class="hint" id="lv-note">${c.warmupSeconds ? `${c.warmupSeconds} s warmup first. ${HINT.warmup}` : 'Connecting…'}</p>
+        <p class="hint" id="lv-note">${c.warmupSeconds ? `${c.warmupSeconds}\u202Fs warmup first. ${HINT.warmup}` : 'Connecting…'}</p>
       </header>
       <div class="readouts" role="group" aria-label="Live readings">
-        ${readout('p99 this second', '—', 'ms', '', HINT.p99, 'is-key lv-p99')}
-        ${readout('Throughput', '—', 'req/s', this.executor === 'constant-rate' ? `target ${fmtRate(c.requestsPerSecond)}` : `${fmtInt(c.workers)} workers`, 'Requests finished in the last full second.', 'lv-rps')}
-        ${readout('Failed', '—', '/s', '', HINT.errors, 'lv-err')}
-        ${readout('In flight', '—', '', this.executor === 'constant-rate' ? `cap ${fmtInt(c.maxInFlight || c.workers)}` : '', HINT.inFlight, 'lv-inf')}
-        ${readout('Dropped', '0', '', 'total so far', this.executor === 'constant-rate' ? HINT.dropped : 'Only fixed-rate runs can drop requests.', 'lv-drop')}
+        ${readout('p99, latest second', '—', 'ms', 'no second closed yet', TILE.p99Live, 'is-key lv-p99')}
+        ${readout('Throughput', '—', 'req/s', this.executor === 'constant-rate' ? `target ${fmtRate(c.requestsPerSecond)}` : `${fmtInt(c.workers)} workers`, TILE.throughputLive, 'lv-rps')}
+        ${readout('Failed', '—', '/s', '0 so far', TILE.failedLive, 'lv-err')}
+        ${readout('In flight', '—', '', this.executor === 'constant-rate' ? `cap ${fmtInt(c.maxInFlight || c.workers)}` : '', TILE.inFlight, 'lv-inf')}
+        ${this.executor === 'constant-rate'
+          ? readout('Dropped', '—', '', '', 'Counted when the run ends.', 'lv-drop')
+          : readout('Dropped', 'n/a', '', '', TILE.droppedClosed, 'lv-drop')}
       </div>
       <p class="hint" id="lv-total"></p>
-      ${perSecondMarkup('live', { live: true })}
+      ${perSecondMarkup('live', { live: true, open: this.executor === 'constant-rate' })}
     `);
     this.charts = mountPerSecond('live', { targetRps: this.executor === 'constant-rate' ? c.requestsPerSecond : 0, xMax: c.durationSeconds });
     this.charts.update([]);
@@ -49,35 +52,55 @@ export class LiveRun {
     const c = this.cfg;
     const phase = s.phase || 'measure';
     if (phase !== this.phase) {
-      this.phase = phase;
+      this.phase = phase; this.phaseStart = performance.now();
       const p = this.root.querySelector('#lv-phase'); p.textContent = phase === 'warmup' ? 'warming up' : 'measuring';
       this.root.querySelector('#lv-prog').classList.toggle('warm', phase === 'warmup');
-      this.root.querySelector('#lv-note').textContent = phase === 'warmup' ? HINT.warmup : 'Measuring. Readings below are for the last full second; the report follows when the run ends.';
+      this.root.querySelector('#lv-note').textContent = phase === 'warmup' ? HINT.warmup : 'Measuring. Charts show closed seconds only; the first one arrives about two seconds in. The full report follows when the run ends.';
       this.announce(phase === 'warmup' ? 'Warmup started. Not counted.' : 'Measuring.');
     }
     if (s.status === 'stopping') this.root.querySelector('#lv-phase').textContent = 'stopping';
     const total = phase === 'warmup' ? (c.warmupSeconds || 1) : (c.durationSeconds || 1);
-    const el = Math.max(0, s.elapsedSeconds || 0);
+    // the engine does not advance elapsedSeconds during warmup: use the browser clock there
+    const wall = (performance.now() - this.phaseStart) / 1000;
+    const el = Math.max(0, phase === 'warmup' && !(s.elapsedSeconds > 0) ? Math.min(wall, total) : (s.elapsedSeconds || 0));
     this.root.querySelector('#lv-prog > i').style.width = `${Math.min(100, (el / total) * 100).toFixed(1)}%`;
     this.root.querySelector('#lv-clock').textContent = phase === 'warmup' ? `warmup ${fmtSec(Math.round(el))} of ${fmtSec(total)}` : `${fmtSec(Math.round(el))} of ${fmtSec(total)}`;
     if (phase === 'warmup') return;
 
     let iv = s.interval;
-    if (!iv) iv = this.derive(s); // older engine: no per-second window
+    if (iv && !this.sawInterval) {
+      // real windows arrived: throw away anything derived before the first one closed
+      this.sawInterval = true;
+      if (this.derived) { this.series = []; this.lastT = -1; this.derived = false; }
+    }
+    // older engines send no per-second window at all. The first real window closes
+    // about 2 s into measuring, so only fall back after that.
+    if (!iv && !this.sawInterval && (s.elapsedSeconds || 0) >= 3) iv = this.derive(s);
     if (iv && iv.t > this.lastT) {
       this.lastT = iv.t;
       this.series.push(iv);
       if (this.series.length > 3600) this.series.shift();
       this.charts.update(this.series);
-      this.setVal('lv-p99', fmtMs(iv.p99Ms));
+      this.setVal('lv-p99', iv.requests === 0 ? '—' : fmtLat(iv.p99Ms));
       this.setVal('lv-rps', fmtRate(iv.rps));
       this.setVal('lv-err', fmtInt(iv.failed));
     }
+    // Say how far the charts trail the clock, measured, not assumed. A second is only
+    // published once no request due in it can still change it, and never the second that
+    // has just ended, so the gap is 1 to 2 s and longer while slow requests are open.
+    if (this.lastT >= 0) {
+      const behind = Math.max(0, Math.floor(el - this.lastT));
+      const sub = this.root.querySelector('.lv-p99 .sub');
+      if (sub) sub.textContent = `second ${fmtInt(this.lastT)}`;
+      this.root.querySelector('#lv-note').textContent = `Charts show closed seconds; latest: ${fmtSec(Math.round(this.lastT))}, ${behind ? `${fmtSec(behind)} behind the clock` : 'level with the clock'}. A second closes once every request due in it has finished. The full report follows when the run ends.`;
+    }
+    // the tile shows this second; the running total sits under it so the two never disagree
+    if (isNum(s.failedRequests)) { const el = this.root.querySelector('.lv-err .sub'); if (el) el.textContent = `${fmtInt(s.failedRequests)} so far`; }
     this.setVal('lv-inf', fmtInt(isNum(s.inFlight) ? s.inFlight : s.activeWorkers));
-    this.setVal('lv-drop', fmtInt(s.droppedIterations || 0));
+    if (s.droppedIterations > 0) this.setVal('lv-drop', fmtInt(s.droppedIterations), 'so far');
     const ok = s.totalRequests ? s.successfulRequests / s.totalRequests * 100 : 0;
-    this.root.querySelector('#lv-total').textContent = `So far: ${fmtInt(s.totalRequests)} requests · ${fmtPct(ok)} succeeded · p99 ${fmtMs(s.p99LatencyMs)} ms over the whole window.`
-      + (this.derived ? ' This engine sends no per-second windows: throughput is derived, latency lines are running values.' : '');
+    this.root.querySelector('#lv-total').textContent = (s.totalRequests ? `So far: ${fmtInt(s.totalRequests)} requests · ${fmtPct(ok)} succeeded · p99 ${fmtLat(s.p99LatencyMs)}\u202Fms over the whole window.` : 'No request has finished in the measured window yet.')
+      + (this.derived ? ' This engine sends no per-second windows: throughput is derived from totals and latency lines are running values.' : (this.sawInterval ? '' : ' The first one-second window appears about two seconds in.'));
   }
 
   // Fallback for engines without `interval`: per-second throughput from the change in

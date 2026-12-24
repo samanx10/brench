@@ -124,6 +124,11 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if busy := s.activeCompareLocked(); busy != "" {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a comparison is running", "activeCompareId": busy})
+		return
+	}
 	s.mu.Unlock()
 
 	if err := loadtest.ValidateConfig(cfg, s.limits); err != nil {
@@ -318,7 +323,7 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "api-benchmark"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "brench"})
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
@@ -331,20 +336,20 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	current := s.current
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	fmt.Fprintln(w, "# HELP api_benchmark_requests_total Total requests by test")
-	fmt.Fprintln(w, "# TYPE api_benchmark_requests_total counter")
+	fmt.Fprintln(w, "# HELP brench_requests_total Total requests by test")
+	fmt.Fprintln(w, "# TYPE brench_requests_total counter")
 	if current != nil {
 		snap := current.MetricsSnapshot()
-		fmt.Fprintf(w, "api_benchmark_requests_total{test_id=\"%s\",status=\"success\"} %d\n", current.ID(), snap.SuccessfulRequests)
-		fmt.Fprintf(w, "api_benchmark_requests_total{test_id=\"%s\",status=\"failed\"} %d\n", current.ID(), snap.FailedRequests)
-		fmt.Fprintf(w, "# HELP api_benchmark_rps Current RPS\n")
-		fmt.Fprintln(w, "# TYPE api_benchmark_rps gauge")
-		fmt.Fprintf(w, "api_benchmark_rps{test_id=\"%s\"} %f\n", current.ID(), snap.RequestsPerSecond)
-		fmt.Fprintf(w, "# HELP api_benchmark_latency_ms Latency\n")
-		fmt.Fprintln(w, "# TYPE api_benchmark_latency_ms gauge")
-		fmt.Fprintf(w, "api_benchmark_latency_ms{test_id=\"%s\",quantile=\"0.5\"} %f\n", current.ID(), snap.P50LatencyMs)
-		fmt.Fprintf(w, "api_benchmark_latency_ms{test_id=\"%s\",quantile=\"0.95\"} %f\n", current.ID(), snap.P95LatencyMs)
-		fmt.Fprintf(w, "api_benchmark_latency_ms{test_id=\"%s\",quantile=\"0.99\"} %f\n", current.ID(), snap.P99LatencyMs)
+		fmt.Fprintf(w, "brench_requests_total{test_id=\"%s\",status=\"success\"} %d\n", current.ID(), snap.SuccessfulRequests)
+		fmt.Fprintf(w, "brench_requests_total{test_id=\"%s\",status=\"failed\"} %d\n", current.ID(), snap.FailedRequests)
+		fmt.Fprintf(w, "# HELP brench_rps Current RPS\n")
+		fmt.Fprintln(w, "# TYPE brench_rps gauge")
+		fmt.Fprintf(w, "brench_rps{test_id=\"%s\"} %f\n", current.ID(), snap.RequestsPerSecond)
+		fmt.Fprintf(w, "# HELP brench_latency_ms Latency\n")
+		fmt.Fprintln(w, "# TYPE brench_latency_ms gauge")
+		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.5\"} %f\n", current.ID(), snap.P50LatencyMs)
+		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.95\"} %f\n", current.ID(), snap.P95LatencyMs)
+		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.99\"} %f\n", current.ID(), snap.P99LatencyMs)
 	} else {
 		fmt.Fprintln(w, "# no active test")
 	}

@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 2,
+  "id": "fxllm3c9a51e07d",
+  "name": "llama 3.1 8b on the bench box",
+  "createdAt": "2026-12-23T10:02:00Z",
+  "status": "completed",
+  "config": {
+    "baseUrl": "http://127.0.0.1:8000/v1",
+    "model": "meta-llama/Llama-3.1-8B-Instruct",
+    "promptSet": "medium",
+    "maxTokens": 256,
+    "concurrency": [
+      1,
+      4,
+      16,
+      32
+    ],
+    "durationSeconds": 60,
+    "timeoutSeconds": 120,
+    "temperature": 0
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "requests": 24,
+      "failed": 0,
+      "ttft": {
+        "count": 24,
+        "min": 100.1,
+        "avg": 196.56,
+        "stdDev": 54.6,
+        "p50": 182,
+        "p90": 208.55,
+        "p95": 220.35,
+        "p99": 241,
+        "max": 301.25
+      },
+      "itl": {
+        "count": 2688,
+        "min": 11.77,
+        "avg": 23.11,
+        "stdDev": 6.42,
+        "p50": 21.4,
+        "p90": 25.18,
+        "p95": 26.86,
+        "p99": 29.8,
+        "max": 37.25
+      },
+      "e2e": {
+        "count": 24,
+        "min": 3102,
+        "avg": 6091.2,
+        "stdDev": 1692,
+        "p50": 5640,
+        "p90": 5941.5,
+        "p95": 6075.5,
+        "p99": 6310,
+        "max": 7887.5
+      },
+      "outputTokensPerSec": 44.8,
+      "perStreamTokensPerSec": {
+        "count": 24,
+        "min": 32.3,
+        "avg": 45.3,
+        "p50": 46.2,
+        "p90": 51.7,
+        "p95": 53.6,
+        "p99": 56.4,
+        "max": 60.1
+      },
+      "promptTokens": 3408,
+      "outputTokens": 2688,
+      "tokensEstimated": false,
+      "statusCodes": {
+        "200": 24
+      }
+    },
+    {
+      "concurrency": 4,
+      "requests": 88,
+      "failed": 0,
+      "ttft": {
+        "count": 88,
+        "min": 117.7,
+        "avg": 231.12,
+        "stdDev": 64.2,
+        "p50": 214,
+        "p90": 260.8,
+        "p95": 281.6,
+        "p99": 318,
+        "max": 397.5
+      },
+      "itl": {
+        "count": 9498,
+        "min": 13.26,
+        "avg": 26.03,
+        "stdDev": 7.23,
+        "p50": 24.1,
+        "p90": 30.63,
+        "p95": 33.53,
+        "p99": 38.6,
+        "max": 48.25
+      },
+      "e2e": {
+        "count": 88,
+        "min": 3531,
+        "avg": 6933.6,
+        "stdDev": 1926,
+        "p50": 6420,
+        "p90": 6915,
+        "p95": 7135,
+        "p99": 7520,
+        "max": 9400
+      },
+      "outputTokensPerSec": 158.3,
+      "perStreamTokensPerSec": {
+        "count": 88,
+        "min": 28.7,
+        "avg": 40.2,
+        "p50": 41,
+        "p90": 45.9,
+        "p95": 47.6,
+        "p99": 50,
+        "max": 53.3
+      },
+      "promptTokens": 12496,
+      "outputTokens": 9498,
+      "tokensEstimated": false,
+      "statusCodes": {
+        "200": 88
+      }
+    },
+    {
+      "concurrency": 16,
+      "requests": 248,
+      "failed": 0,
+      "ttft": {
+        "count": 248,
+        "min": 267.3,
+        "avg": 524.88,
+        "stdDev": 145.8,
+        "p50": 486,
+        "p90": 825.3,
+        "p95": 976.1,
+        "p99": 1240,
+        "max": 1550
+      },
+      "itl": {
+        "count": 22290,
+        "min": 21.84,
+        "avg": 42.88,
+        "stdDev": 11.91,
+        "p50": 39.7,
+        "p90": 61.62,
+        "p95": 71.36,
+        "p99": 88.4,
+        "max": 110.5
+      },
+      "e2e": {
+        "count": 248,
+        "min": 5978.5,
+        "avg": 11739.6,
+        "stdDev": 3261,
+        "p50": 10870,
+        "p90": 12683.5,
+        "p95": 13489.5,
+        "p99": 14900,
+        "max": 18625
+      },
+      "outputTokensPerSec": 371.5,
+      "perStreamTokensPerSec": {
+        "count": 248,
+        "min": 17.6,
+        "avg": 24.6,
+        "p50": 25.1,
+        "p90": 28.1,
+        "p95": 29.1,
+        "p99": 30.6,
+        "max": 32.6
+      },
+      "promptTokens": 35216,
+      "outputTokens": 22290,
+      "tokensEstimated": false,
+      "statusCodes": {
+        "200": 248
+      }
+    },
+    {
+      "concurrency": 32,
+      "requests": 262,
+      "failed": 3,
+      "ttft": {
+        "count": 259,
+        "min": 1270.5,
+        "avg": 2494.8,
+        "stdDev": 693,
+        "p50": 2310,
+        "p90": 4411.5,
+        "p95": 5345.5,
+        "p99": 6980,
+        "max": 8725
+      },
+      "itl": {
+        "count": 24156,
+        "min": 33.66,
+        "avg": 66.1,
+        "stdDev": 18.36,
+        "p50": 61.2,
+        "p90": 111.28,
+        "p95": 133.55,
+        "p99": 172.5,
+        "max": 215.63
+      },
+      "e2e": {
+        "count": 259,
+        "min": 10147.5,
+        "avg": 19926,
+        "stdDev": 5535,
+        "p50": 18450,
+        "p90": 22432.5,
+        "p95": 24202.5,
+        "p99": 27300,
+        "max": 34125
+      },
+      "outputTokensPerSec": 402.6,
+      "perStreamTokensPerSec": {
+        "count": 259,
+        "min": 11.4,
+        "avg": 16,
+        "p50": 16.3,
+        "p90": 18.3,
+        "p95": 18.9,
+        "p99": 19.9,
+        "max": 21.2
+      },
+      "promptTokens": 36778,
+      "outputTokens": 24156,
+      "tokensEstimated": false,
+      "statusCodes": {
+        "200": 259,
+        "503": 3
+      },
+      "errors": {
+        "http 503": 3
+      }
+    }
+  ],
+  "verdict": "Throughput levels off after 16 concurrent streams (372 → 403 tok/s, +8%) while p99 time to first token grows 5.6x to 6,980 ms. Run at about 16.",
+  "environment": {
+    "brenchVersion": "v0.3.0-dev",
+    "goVersion": "go1.27.2",
+    "os": "linux",
+    "arch": "amd64",
+    "cpus": 16,
+    "gomaxprocs": 16
+  }
+}

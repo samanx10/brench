@@ -51,6 +51,7 @@ type runOptions struct {
 	jsonOut  string
 	junitOut string
 	mdOut    string
+	shareDir string
 
 	allowPrivate bool
 	quiet        bool
@@ -174,6 +175,7 @@ func parseRunArgs(args []string) (runOptions, error) {
 	strVar(&o.jsonOut, "json")
 	strVar(&o.junitOut, "junit")
 	strVar(&o.mdOut, "md", "markdown")
+	strVar(&o.shareDir, "share-dir")
 	boolVar(&o.allowPrivate, "allow-private")
 	boolVar(&o.quiet, "quiet", "q")
 	boolVar(&o.noColor, "no-color")

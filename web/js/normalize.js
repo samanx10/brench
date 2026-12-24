@@ -51,7 +51,7 @@ export function normalize(r) {
     raw: r, schema, id: test.id || '', status: test.status || m.status || '', error: test.error || '',
     createdAt: test.createdAt, startedAt: test.startedAt, endedAt: test.endedAt,
     cfg, name, target, executor, corrected: !!(r.omission && r.omission.corrected),
-    durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0,
+    durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0, plannedSec: cfg.durationSeconds || 0,
     total, ok, failed, successRate: isNum(r.successRate) ? r.successRate : (total ? ok / total * 100 : 0),
     throughput: r.throughput || m.requestsPerSecond || 0,
     targetRps: r.targetRps || (executor === 'constant-rate' ? cfg.requestsPerSecond : 0) || 0,

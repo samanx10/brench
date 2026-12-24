@@ -1,0 +1,52 @@
+# Example: gate every pull request on HTTP performance with brench.
+#
+# Pushes to the default branch save a baseline (5 runs) in the Actions cache;
+# pull requests run the same benchmark 5 times, compare, update one PR comment
+# and fail on a significant regression bigger than 10%.
+#
+# This copy benchmarks brench's own test server (scripts/target). In your repo,
+# replace the "Start the server" step with your app and use
+#   uses: samanx10/brench@main   (or a release tag)
+# instead of "uses: ./". See docs/ci.md.
+name: brench gate (example)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # the PR comment
+
+concurrency:
+  group: brench-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Start the server under test
+        run: |
+          go build -o "$RUNNER_TEMP/target" ./scripts/target
+          "$RUNNER_TEMP/target" -addr 127.0.0.1:18090 &
+          for i in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:18090/ >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "server did not start"; exit 1
+
+      - name: brench gate
+        uses: ./
+        with:
+          command: http://127.0.0.1:18090/sleep?ms=5 -c 10 -d 10s --warmup 2s --allow-private
+          runs: "5"
+          max-regression: 10%
+          setup-go: "false"

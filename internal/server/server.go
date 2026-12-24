@@ -31,6 +31,7 @@ type Server struct {
 	engines    map[string]*loadtest.Engine // history
 	webFS      fs.FS
 	store      store.Store
+	cmp        compareState // brench vs comparisons (api_compare.go)
 	// inbound rate limiter for POST /api/tests
 	rlMu   sync.Mutex
 	rlHits map[string][]time.Time
@@ -195,11 +196,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/tests", s.handleCreateTest)
 	s.mux.HandleFunc("/api/tests/", s.handleTestSubroutes)
 	s.mux.HandleFunc("/api/profiles", s.handleProfiles)
+	s.registerLLM()
 	s.mux.HandleFunc("/api/profiles/", s.handleProfileByName)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readyz", s.handleReadyz)
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/ws/tests/", s.handleWebSocket)
+	s.shareRoutes()
+	s.registerCompareRoutes()
 	s.mux.HandleFunc("/", s.handleWeb)
 	// pprof via default mux if enabled — explicitly handle
 	if true {

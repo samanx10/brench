@@ -1,8 +1,9 @@
 // Final report view for one run (schema 2, with graceful fallbacks for schema 1).
-import { html, render, trusted, icon, fmtMs, fmtDur, fmtInt, fmtRate, fmtPct, fmtSec, fmtWhen, isNum, statusClass, statusLabel, download, safeFileName, toast } from './util.js';
-import { HINT } from './hints.js';
+import { html, render, trusted, icon, fmtMs, fmtSecExact, fmtDur, fmtInt, fmtRate, fmtPct, fmtSec, whenTag, fmtLat, lat, NNBSP, isNum, statusClass, statusLabel, download, safeFileName, toast } from './util.js';
+import { HINT, TILE } from './hints.js';
 import { normalize, intervalsCsv } from './normalize.js';
 import { TimeChart, ScatterChart, HistChart } from './charts.js';
+import { tipMarkup } from './config.js';
 
 let charts = [];
 export function destroyCharts() { charts.forEach((c) => c.destroy()); charts = []; }
@@ -27,14 +28,14 @@ export const modeName = (ex) => (ex === 'constant-rate' ? 'Fixed rate' : 'Concur
 export function readout(label, value, unit, sub, hint, extra = '') {
   return html`<div class="readout ${extra}">
     <span class="label">${label}</span>
-    <span class="val num">${value}${unit ? html`<small>${unit}</small>` : ''}</span>
+    <span class="val num">${value}${unit ? html`<small>${NNBSP}${unit}</small>` : ''}</span>
     ${sub ? html`<span class="sub">${sub}</span>` : ''}
     ${hint ? html`<span class="hint">${hint}</span>` : ''}
   </div>`;
 }
 
 // ---------- per-second charts (shared with the live view) ----------
-export function perSecondMarkup(prefix, { cumulative = false, live = false } = {}) {
+export function perSecondMarkup(prefix, { cumulative = false, live = false, open = true } = {}) {
   const note = cumulative
     ? html`<div class="banner banner-warn" style="margin-bottom:var(--s-4)">${icon('alert')}<p>This run was saved by an older brench: these lines are <strong>running averages since the start</strong>, not per-second values, so slowdowns look smaller than they were.</p></div>`
     : '';
@@ -43,69 +44,106 @@ export function perSecondMarkup(prefix, { cumulative = false, live = false } = {
     ${note}
     <div class="chart-grid2">
       <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Throughput, req/s</span>
-        <span class="legend"><span style="color:var(--accent)"><i></i>achieved</span><span style="color:var(--d-target)"><i class="dash"></i>target</span><span style="color:var(--warn-strong)"><i class="dot"></i>dropped (right axis)</span></span></div>
+        <span class="legend"><span><i style="color:var(--accent)"></i>achieved</span>${open ? html`<span><i class="dash" style="color:var(--d-target)"></i>target</span><span data-leg="${`${prefix}-dropped`}" style="display:none"><i class="sq" style="color:var(--warn-strong)"></i>dropped (right axis)</span>` : ''}</span></div>
         <div class="chart-wrap"><canvas class="chart" id="${prefix}-rps"></canvas></div></div>
       <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Latency, ms</span>
-        <span class="legend"><span style="color:var(--d-p50)"><i></i>p50</span><span style="color:var(--d-p95)"><i></i>p95</span><span style="color:var(--d-p99)"><i></i>p99</span><span style="color:var(--d-max)"><i class="dash"></i>max</span></span></div>
+        <span class="legend"><span><i style="color:var(--d-p50)"></i>p50</span><span><i style="color:var(--d-p95)"></i>p95</span><span><i style="color:var(--d-p99)"></i>p99</span><span><i class="dash" style="color:var(--d-max)"></i>max</span></span></div>
         <div class="chart-wrap"><canvas class="chart" id="${prefix}-lat"></canvas></div></div>
     </div>
-    <div style="margin-top:var(--s-5)"><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Failed requests and in-flight</span>
-      <span class="legend"><span style="color:var(--d-5xx)"><i class="dot"></i>failed / s</span><span style="color:var(--ink-subtle)"><i></i>in flight (right axis)</span></span></div>
-      <div class="chart-wrap"><canvas class="chart short" id="${prefix}-err"></canvas></div></div>
+    <div class="chart-grid2" style="margin-top:var(--s-5)">
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Failed per second</span>
+        <span class="legend" data-leg="${`${prefix}-failed`}"><span><i class="sq" style="color:var(--d-5xx)"></i>${cumulative ? 'failed, running total' : 'failed'}</span></span></div>
+        <p class="chart-zero" id="${`${prefix}-err-zero`}" hidden>${live ? '0 failed in every second so far.' : '0 failed in every second.'}</p>
+        <div class="chart-wrap" id="${`${prefix}-err-wrap`}"><canvas class="chart short" id="${prefix}-err"></canvas></div></div>
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">In flight</span>
+        <span class="legend"><span><i style="color:var(--d-inflight)"></i>requests waiting for a response</span></span></div>
+        <div class="chart-wrap"><canvas class="chart short" id="${prefix}-inf"></canvas></div></div>
+    </div>
   </section>`;
 }
 
 export function mountPerSecond(prefix, { targetRps, xMax, cumulative }) {
   const rps = track(new TimeChart(document.getElementById(`${prefix}-rps`), [
-    { key: 'rps', label: 'achieved', color: '--accent', kind: 'area', unit: ' req/s' },
-    { key: 'dropped', label: 'dropped', color: '--warn-strong', kind: 'bar', axis: 'right' },
+    { key: 'rps', label: 'achieved', color: '--accent', kind: 'area', unit: '\u202Freq/s' },
+    { key: 'dropped', label: 'dropped', color: '--warn-strong', kind: 'bar', axis: 'right', ghost: true },
   ], { xMax, target: targetRps ? { value: targetRps, label: `target ${fmtRate(targetRps)}` } : null, label: 'Throughput per second', yFmt: fmtRate }));
   const lat = track(new TimeChart(document.getElementById(`${prefix}-lat`), [
-    { key: 'p50Ms', label: 'p50', color: '--d-p50', unit: ' ms' },
-    { key: 'p95Ms', label: 'p95', color: '--d-p95', unit: ' ms' },
-    { key: 'p99Ms', label: 'p99', color: '--d-p99', width: 2, unit: ' ms' },
-    { key: 'maxMs', label: 'max', color: '--d-max', dash: [3, 3], width: 1.25, unit: ' ms' },
+    { key: 'p50Ms', label: 'p50', color: '--d-p50', unit: '\u202Fms' },
+    { key: 'p95Ms', label: 'p95', color: '--d-p95', unit: '\u202Fms' },
+    { key: 'p99Ms', label: 'p99', color: '--d-p99', width: 2, unit: '\u202Fms' },
+    { key: 'maxMs', label: 'max', color: '--d-max', dash: [3, 3], width: 1.25, unit: '\u202Fms' },
   ], { xMax, yFmt: fmtMs, label: 'Latency percentiles per second' }));
   const err = track(new TimeChart(document.getElementById(`${prefix}-err`), [
     { key: 'failed', label: cumulative ? 'failed (total)' : 'failed', color: '--d-5xx', kind: cumulative ? 'line' : 'bar' },
-    { key: 'inFlight', label: 'in flight', color: '--ink-subtle', axis: 'right', width: 1.25 },
-  ], { xMax, yFmt: fmtInt, integer: true, label: 'Failed requests and in-flight requests per second', emptyText: 'No per-second data' }));
+  ], { xMax, yFmt: fmtInt, integer: true, label: 'Failed requests per second', emptyText: 'No per-second data' }));
+  const inf = track(new TimeChart(document.getElementById(`${prefix}-inf`), [
+    { key: 'inFlight', label: 'in flight', color: '--d-inflight', width: 1.5 },
+  ], { xMax, yFmt: fmtInt, integer: true, label: 'Requests in flight at the end of each second', emptyText: 'No per-second data' }));
+  const zero = document.getElementById(`${prefix}-err-zero`), errWrap = document.getElementById(`${prefix}-err-wrap`);
+  const failLeg = document.querySelector(`[data-leg="${prefix}-failed"]`);
   return {
     update(series) {
-      rps.update(series); lat.update(series); err.update(series);
+      // no failure in any second: one plain line instead of an empty chart that reads as data
+      const anyFail = series.some((s) => s.failed > 0);
+      const showZero = series.length > 0 && !anyFail;
+      if (zero) zero.hidden = !showZero;
+      if (errWrap) errWrap.hidden = showZero;
+      if (failLeg) failLeg.hidden = showZero;
+      rps.update(series); lat.update(series); if (!showZero) err.update(series); inf.update(series);
+      // the dropped legend (and its right axis) only exist once something was dropped
+      const leg = document.querySelector(`[data-leg="${prefix}-dropped"]`);
+      if (leg) leg.style.display = series.some((s) => s.dropped > 0) ? '' : 'none';
       const last = series[series.length - 1];
       if (last) {
         rps.canvas.setAttribute('aria-label', `Throughput per second. Latest ${fmtRate(last.rps)} requests per second${targetRps ? `, target ${fmtRate(targetRps)}` : ''}.`);
         const p99s = series.map((s) => s.p99Ms).filter(isNum);
-        lat.canvas.setAttribute('aria-label', `Latency per second. Worst p99 in any second ${fmtMs(Math.max(...p99s, 0))} ms.`);
+        lat.canvas.setAttribute('aria-label', `Latency per second. Worst p99 in any second ${fmtMs(Math.max(...p99s, 0))}\u202Fms.`);
       }
     },
   };
 }
 
 // ---------- coordinated omission ----------
+// One honest line under "Late starts": did leaving late actually move p99? Amber only when
+// many requests left late (> 5%) and the hidden p99 is real (> 10% of service p99 and > 0.5 ms).
+function lateLine(o, hidden, svc, jitter) {
+  const pct = o.lateStartsPct || 0;
+  const wait = `${fmtMs(o.maxQueueDelayMs)}\u202Fms`;
+  const moved = !jitter && hidden > svc * 0.1 && hidden > 0.5;
+  if (pct <= 0) return { warn: false, text: 'Every request left on its slot.' };
+  if (jitter) return { warn: false, text: `Some requests left late (longest wait ${wait}): timer jitter, not queueing at the target.` };
+  if (moved) return { warn: pct > 5, text: `Requests left late (longest wait ${wait}), enough to add ${fmtMs(hidden)}\u202Fms at p99.` };
+  return { warn: false, text: `Some requests left late (longest wait ${wait}), not enough to move p99.` };
+}
 function omissionMarkup(v) {
   const o = v.omission;
   if (v.executor === 'constant-rate' && o && o.corrected) {
     const svc = o.serviceP99Ms, usr = o.correctedP99Ms;
     const hidden = isNum(o.hiddenP99Ms) ? o.hiddenP99Ms : usr - svc;
-    const bad = hidden > Math.max(1, svc * 0.1);
+    // Until the contract has backloggedPct, the engine's verdict is the only place that says
+    // whether the gap came from queueing or from the load generator's own timer jitter.
+    const jitter = /no request had to wait/i.test(o.verdict || '');
+    const bad = !jitter && hidden > Math.max(1, svc * 0.1);
+    // Nothing worth a headline: the two p99s are within 10%, or the gap is a fraction of a ms.
+    const same = !bad && (Math.abs(usr - svc) <= svc * 0.1 || hidden < 0.5);
     const scale = Math.max(svc, usr, 0.001) * 1.04;
     const w = (x) => `${Math.max(0.4, (x / scale) * 100).toFixed(2)}%`;
+    const late = lateLine(o, hidden, svc, jitter);
     return html`<section class="omission ${bad ? 'is-bad' : ''}" aria-labelledby="om-h">
       <div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h3 id="om-h">Coordinated omission check</h3><span class="label">p99, measured two ways</span></div>
-      <p class="quote">A closed-loop tool would report p99 = <span class="num">${fmtMs(svc)} ms</span>. Your users waited <span class="num ${bad ? 'hot' : ''}">${fmtMs(usr)} ms</span>.</p>
-      <div class="truth" role="img" aria-label="${`Service time p99 ${fmtMs(svc)} ms versus user-felt p99 ${fmtMs(usr)} ms; ${fmtMs(Math.max(0, hidden))} ms hidden by queueing.`}">
-        <span class="t-label"><b>${fmtMs(svc)} ms</b>server's own time</span>
+      ${same
+        ? html`<p class="quote">No hidden queueing: p99 ${lat(usr)} ${fmtMs(usr) === fmtMs(svc) ? 'either way' : html`either way (service time ${lat(svc)})`}.</p>`
+        : html`<p class="quote">A closed-loop tool would report p99 = ${lat(svc)}. Your users waited <span class="${bad ? 'hot' : ''}">${lat(usr)}</span>.</p>`}
+      <div class="truth" role="img" aria-label="${`Service time p99 ${fmtLat(svc)}\u202Fms versus user-felt p99 ${fmtLat(usr)}\u202Fms; ${fmtMs(Math.max(0, hidden))}\u202Fms hidden by queueing.`}">
+        <span class="t-label"><b>${lat(svc)}</b>server's own time</span>
         <div class="t-track"><div class="t-bar" style="${trusted(`width:${w(svc)}`)}"></div></div>
-        <span class="t-label"><b>${fmtMs(usr)} ms</b>what users waited</span>
-        <div class="t-track"><div class="t-bar users" style="${trusted(`width:${w(svc)}`)}"></div>${hidden > 0 ? html`<div class="t-hidden" style="${trusted(`left:${w(svc)};width:${w(Math.max(0, hidden))}`)}" title="hidden queueing"></div>` : ''}</div>
+        <span class="t-label"><b>${lat(usr)}</b>what users waited</span>
+        <div class="t-track t-stack"><div class="t-bar users" style="${trusted(`width:${w(svc)}`)}"></div>${hidden > 0 ? html`<div class="t-hidden" style="${trusted(`width:max(6px, ${w(Math.max(0, hidden))})`)}" title="hidden queueing"></div><span class="t-delta num">+${fmtMs(hidden)}${NNBSP}ms</span>` : ''}</div>
       </div>
-      ${o.verdict ? html`<p>${o.verdict}</p>` : ''}
       <div class="omission-facts">
-        <div class="fact"><span class="label">Hidden at p99</span><div class="v">${fmtMs(Math.max(0, hidden))} ms</div><p class="hint">${HINT.hidden}</p></div>
-        <div class="fact"><span class="label">Longest queue wait</span><div class="v">${fmtMs(o.maxQueueDelayMs)} ms</div><p class="hint">${HINT.maxQueue}</p></div>
-        <div class="fact"><span class="label">Late starts</span><div class="v">${fmtPct(o.lateStartsPct)}</div><p class="hint">${HINT.lateStarts}</p></div>
+        <div class="fact"><span class="label">${jitter ? 'Gap at p99' : 'Hidden at p99'}</span><div class="v">${fmtMs(Math.max(0, hidden))}\u202Fms</div><p class="hint">${jitter ? HINT.jitter : HINT.hidden}</p></div>
+        <div class="fact"><span class="label">Longest queue wait</span><div class="v">${fmtMs(o.maxQueueDelayMs)}\u202Fms</div><p class="hint">${HINT.maxQueue}</p></div>
+        <div class="fact"><span class="label">Late starts</span><div class="v">${fmtPct(o.lateStartsPct)}</div><p class="${late.warn ? 'fact-line is-warn' : 'fact-line'}">${late.text}</p><p class="hint">${HINT.lateStarts}</p></div>
         <div class="fact"><span class="label">Dropped</span><div class="v">${fmtInt(o.droppedIterations)}</div><p class="hint">${HINT.dropped}</p></div>
       </div>
     </section>`;
@@ -129,20 +167,21 @@ function percentileTable(v) {
     const val = L[k];
     const isThin = k === 'p999' && thin;
     return html`<tr class="${k === 'p99' ? 'hl' : ''}">
-      <td>${lbl}</td>
-      <td class="v">${isNum(val) && (val > 0 || k !== 'p999') ? fmtMs(val) : html`<span class="muted">not recorded</span>`}</td>
-      ${S ? html`<td class="svc">${fmtMs(S[k])}</td>` : ''}
+      <td class="pct-k">${lbl}</td>
+      <td class="v">${isNum(val) && (val > 0 || k !== 'p999') ? lat(val, { exact: true, unit: '' }) : html`<span class="muted">not recorded</span>`}${isThin && isNum(val) && val > 0 ? html`<span class="flag" title="fewer than 1,000 requests">low n</span>` : ''}</td>
+      ${S ? html`<td class="svc">${lat(S[k], { exact: true, unit: '' })}</td>` : ''}
       <td class="bar-cell"><div class="mini-bar"><i style="${trusted(`width:${isNum(val) ? Math.max(0.5, Math.log1p(val) / Math.log1p(top) * 100).toFixed(1) : 0}%;${k === 'p99' ? 'background:var(--d-p99)' : ''}`)}"></i></div>
-        <span class="hint">${isThin ? `Only ${fmtInt(v.total)} requests: p99.9 is close to the max and not reliable.` : HINT[k]}</span></td>
+        <span class="hint">${isThin ? `Only ${fmtInt(v.total)} requests: below 1,000, p99.9 is the max or close to it and not reliable.` : HINT[k]}</span></td>
     </tr>`;
   });
   return html`<section class="panel" aria-labelledby="pct-h">
     <div class="panel-head"><div class="panel-title"><h3 id="pct-h">Latency percentiles</h3><p class="hint">${v.corrected ? HINT.latencyOpen : HINT.latencyClosed}${v.schema < 2 ? ' Older runs computed these from a sample.' : ' From every request, via an HDR histogram.'}</p></div></div>
-    <div class="tbl-scroll"><table class="tbl pct-tbl">
-      <thead><tr><th scope="col">Pct</th><th scope="col" class="r">${v.corrected ? 'Users felt' : 'Latency'}</th>${S ? html`<th scope="col" class="r">Service</th>` : ''}<th scope="col">Meaning</th></tr></thead>
+    <div class="tbl-scroll"><table class="${S ? 'tbl pct-tbl has-svc' : 'tbl pct-tbl'}">
+      <thead><tr><th scope="col">Pct</th><th scope="col" class="r">${v.corrected ? 'Users felt, ms' : 'Latency, ms'}</th>${S ? html`<th scope="col" class="r">Service, ms</th>` : ''}<th scope="col" class="th-mean">Meaning</th></tr></thead>
       <tbody>${body}</tbody>
     </table></div>
-    <p class="hint" style="margin-top:var(--s-3)">avg <span class="num">${fmtMs(L.avg)} ms</span>${isNum(L.stdDev) ? html` · std dev <span class="num">${fmtMs(L.stdDev)} ms</span>` : ''} · min <span class="num">${fmtMs(L.min)} ms</span>. ${HINT.avg}</p>
+    <p class="hint" style="margin-top:var(--s-3)">avg ${lat(L.avg, { exact: true })}${isNum(L.stdDev) ? html` · std dev ${lat(L.stdDev, { exact: true })}` : ''} · min ${lat(L.min, { exact: true })} · <span class="num">${fmtInt(L.count || v.total)}</span> requests. ${HINT.avg}</p>
+    <p class="hint" style="margin-top:var(--s-1)">${v.schema < 2 ? 'Precision unknown: older runs sampled latencies.' : HINT.precision}</p>
   </section>`;
 }
 
@@ -150,21 +189,26 @@ function statusTable(v) {
   const entries = Object.entries(v.statusCodes).map(([c, n]) => [Number(c), n]).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((a, [, n]) => a + n, 0) || 1;
   const rows = entries.length ? entries.map(([code, n]) => html`<tr>
-      <td><span class="code-dot" style="${trusted(`background:var(${STATUS_VAR[statusClass(code)]})`)}"></span><span class="num">${statusLabel(code)}</span></td>
-      <td>${code === 0 ? 'Network error, see below' : (STATUS_NAMES[code] || '')}</td>
-      <td class="num r">${fmtInt(n)}</td><td class="num r">${fmtPct(n / total * 100)}</td></tr>`)
+      <td class="c-head"><span class="code-dot" style="${trusted(`background:var(${STATUS_VAR[statusClass(code)]})`)}"></span><span class="num">${statusLabel(code)}</span></td>
+      <td data-label="Meaning">${code === 0 ? 'Network error, see below' : (STATUS_NAMES[code] || '')}</td>
+      <td class="num r" data-label="Count">${fmtInt(n)}</td><td class="num r" data-label="Share">${fmtPct(n / total * 100)}</td></tr>`)
     : html`<tr><td colspan="4" class="muted">No responses recorded.</td></tr>`;
   const errs = Object.entries(v.errors).sort((a, b) => b[1] - a[1]);
-  const erows = errs.length ? errs.map(([k, n]) => html`<tr><td><span class="mono">${k}</span><span class="hint">${ERROR_HINTS[k] || ''}</span></td><td class="num r">${fmtInt(n)}</td><td class="num r">${fmtPct(n / (v.total || 1) * 100, 3)}</td></tr>`)
+  const erows = errs.length ? errs.map(([k, n]) => html`<tr><td class="c-head"><span class="mono">${k}</span><span class="hint">${ERROR_HINTS[k] || ''}</span></td><td class="num r" data-label="Count">${fmtInt(n)}</td><td class="num r" data-label="Of all">${fmtPct(n / (v.total || 1) * 100, 3)}</td></tr>`)
     : html`<tr><td colspan="3" class="muted">No network errors.</td></tr>`;
   return html`<div class="two-col">
     <section class="panel" aria-labelledby="sc-h"><div class="panel-head"><div class="panel-title"><h3 id="sc-h">Status codes</h3><p class="hint">${HINT.successRate}</p></div></div>
-      <div class="tbl-scroll"><table class="tbl"><thead><tr><th scope="col">Code</th><th scope="col">Meaning</th><th scope="col" class="r">Count</th><th scope="col" class="r">Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Code</th><th scope="col">Meaning</th><th scope="col" class="r">Count</th><th scope="col" class="r">Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>
     <section class="panel" aria-labelledby="er-h"><div class="panel-head"><div class="panel-title"><h3 id="er-h">Network errors</h3><p class="hint">Requests that got no HTTP response at all.</p></div></div>
-      <div class="tbl-scroll"><table class="tbl"><thead><tr><th scope="col">Error</th><th scope="col" class="r">Count</th><th scope="col" class="r">Of all</th></tr></thead><tbody>${erows}</tbody></table></div></section>
+      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Error</th><th scope="col" class="r">Count</th><th scope="col" class="r">Of all</th></tr></thead><tbody>${erows}</tbody></table></div></section>
   </div>`;
 }
 
+const PHASE_SKIP = {
+  dns: 'No lookup happened: the target is an IP address, or every connection was reused.',
+  connect: 'No new connection was opened during the measured window.',
+  tls: 'No TLS handshake: the target is plain http, or every connection was reused.',
+};
 const PHASES = [['dns', 'DNS', '--d-max'], ['connect', 'Connect', '--d-p50'], ['tls', 'TLS', '--neterr'], ['ttfb', 'Waiting (TTFB)', '--accent'], ['transfer', 'Download', '--d-p99']];
 function phasesMarkup(v) {
   const p = v.phases;
@@ -174,14 +218,17 @@ function phasesMarkup(v) {
   const parts = PHASES.map(([k, lbl, c]) => { const s = p[k] || {}; const share = (s.count || 0) / n; return { k, lbl, c, s, avg: (s.avg || 0) * Math.min(1, share || (k === 'ttfb' || k === 'transfer' ? 1 : 0)) }; });
   const sum = parts.reduce((a, x) => a + x.avg, 0) || 1;
   return html`<section class="panel" aria-labelledby="ph-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="ph-h">Where the time went</h3><p class="hint">An average request, split by phase. DNS, connect and TLS only count for the ${fmtInt(p.newConns)} new connections; ${fmtPct(p.connReusePct, 1)} of requests reused one.</p></div></div>
-    <div class="phasebar" role="img" aria-label="${parts.map((x) => `${x.lbl} ${fmtMs(x.avg)} ms`).join(', ')}">
-      ${parts.map((x) => html`<div style="${trusted(`flex:${Math.max(0.002, x.avg / sum).toFixed(4)};background:var(${x.c})`)}" title="${`${x.lbl}: ${fmtMs(x.avg)} ms`}"></div>`)}
+    <div class="panel-head"><div class="panel-title"><h3 id="ph-h">Where the time went</h3><p class="hint">An average request, split by phase. ${p.newConns ? `DNS, connect and TLS only count for the ${fmtInt(p.newConns)} new connection${p.newConns === 1 ? '' : 's'}; ${fmtPct(p.connReusePct, 1)} of requests reused one.` : 'Every request reused a connection opened before the measured window (during warmup), so no request paid for DNS, connect or TLS.'}</p></div></div>
+    <span class="label phasebar-label">share of an average request</span>
+    <div class="phasebar" role="img" aria-label="${`Share of an average request: ${parts.map((x) => `${x.lbl} ${fmtMs(x.avg)}\u202Fms`).join(', ')}`}">
+      ${parts.filter((x) => x.avg > 0).map((x) => html`<div style="${trusted(`flex:${(x.avg / sum).toFixed(4)} 1 0;background:var(${x.c})`)}" title="${`${x.lbl}: ${fmtMs(x.avg)}\u202Fms`}"></div>`)}
     </div>
     <div class="phase-list">
       ${parts.map((x) => html`<div class="ph"><span class="label"><span class="sw" style="${trusted(`background:var(${x.c})`)}"></span>${x.lbl}</span>
-        <span class="v">${fmtMs(x.s.p50)} <small class="muted">p50</small> · ${fmtMs(x.s.p99)} <small class="muted">p99</small></span>
-        <span class="hint">${HINT[x.k]}${x.k !== 'ttfb' && x.k !== 'transfer' ? ` ${fmtInt(x.s.count)} requests.` : ''}</span></div>`)}
+        ${x.k !== 'ttfb' && x.k !== 'transfer' && !x.s.count
+          ? html`<span class="v muted">not needed</span><span class="hint">${PHASE_SKIP[x.k]}</span></div>`
+          : html`<span class="v">${lat(x.s.p50)} <small class="muted">p50</small> · ${lat(x.s.p99)} <small class="muted">p99</small></span>
+        <span class="hint">${HINT[x.k]}${x.k !== 'ttfb' && x.k !== 'transfer' ? ` ${fmtInt(x.s.count)} request${x.s.count === 1 ? '' : 's'}.` : ''}</span></div>`}`)}
     </div>
   </section>`;
 }
@@ -192,13 +239,13 @@ function stepsMarkup(v) {
   const rows = v.steps.map((s, i) => {
     const L = s.latency || {};
     const codes = Object.entries(s.statusCodes || {}).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${statusLabel(c)} ×${fmtInt(n)}`).join(', ');
-    return html`<tr><td><span class="num muted">${i + 1}</span> <b>${s.name}</b></td><td class="num r">${fmtInt(s.requests)}</td>
-      <td class="num r ${s.failed ? 'delta-up' : ''}">${fmtInt(s.failed)}</td><td class="num r">${fmtMs(L.p50)}</td><td class="num r">${fmtMs(L.p95)}</td><td class="num r"><b>${fmtMs(L.p99)}</b></td><td class="num r">${fmtMs(L.max)}</td>
-      <td class="mono" style="font-size:var(--t-12)">${codes}</td></tr>`;
+    return html`<tr><td class="c-head"><span class="num muted">${i + 1}</span> <b>${s.name}</b></td><td class="num r" data-label="Requests">${fmtInt(s.requests)}</td>
+      <td class="num r ${s.failed ? 'delta-up' : ''}" data-label="Failed">${fmtInt(s.failed)}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td><td class="num r" data-label="Max ms">${lat(L.max, { unit: '' })}</td>
+      <td class="mono c-wide" style="font-size:var(--t-12)" data-label="Statuses">${codes}</td></tr>`;
   });
   return html`<section class="panel" aria-labelledby="st-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'} Latency in ms.</p></div></div>
-    <div class="tbl-scroll"><table class="tbl"><thead><tr><th scope="col">Step</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Failed</th><th scope="col" class="r">p50</th><th scope="col" class="r">p95</th><th scope="col" class="r">p99</th><th scope="col" class="r">Max</th><th scope="col">Statuses</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'}</p></div></div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Step</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Failed</th><th scope="col" class="r">p50 ms</th><th scope="col" class="r">p95 ms</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Max ms</th><th scope="col">Statuses</th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
 }
 
@@ -209,18 +256,43 @@ function envMarkup(v) {
   return html`<section class="panel" aria-labelledby="env-h">
     <div class="panel-head"><div class="panel-title"><h3 id="env-h">Setup</h3><p class="hint">Compare runs only when these match. brench never records host names, user names or IPs.</p></div></div>
     <dl class="env" style="margin:0">
-      ${item('Mode', modeName(v.executor))}
-      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)} req/s`) : item('Workers', fmtInt(c.workers))}
-      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)} req/s` : 'none')}
-      ${item('Measured', fmtSec(v.durationSec))}
+      ${item('Executor', v.executor === 'constant-rate' ? 'constant-rate (open model)' : 'closed (fixed workers)')}
+      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202Freq/s`) : item('Workers', fmtInt(c.workers))}
+      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202Freq/s` : 'none')}
+      ${item('Measured', v.plannedSec && Math.abs(v.durationSec - v.plannedSec) > 0.05 ? `${fmtSecExact(v.durationSec)} of ${fmtSec(v.plannedSec)} planned` : fmtSecExact(v.durationSec))}
       ${item('Warmup', v.warmupSec ? fmtSec(v.warmupSec) + ' (excluded)' : 'none')}
       ${item('Ramp-up', c.rampUpSeconds ? fmtSec(c.rampUpSeconds) : 'none')}
       ${item('Timeout', c.timeoutSeconds ? fmtSec(c.timeoutSeconds) : '—')}
       ${item('Headers sent', hdrs.length ? hdrs.join(', ') : 'none')}
+      ${item('Requests in latency', v.latency.count ? fmtInt(v.latency.count) : '—')}
+      ${item('Scatter samples', v.samples.length ? `${fmtInt(v.samples.length)} of ${fmtInt(v.total)}` : 'none')}
+      ${item('Histogram', v.schema < 2 ? 'sampled (schema 1)' : `HDR, 1 µs unit, < 0.1% error · ${fmtInt(v.histogram.length)} bars`)}
       ${e ? [item('brench', e.brenchVersion), item('Go', e.goVersion), item('OS / arch', `${e.os}/${e.arch}`), item('CPUs · GOMAXPROCS', `${e.cpus} · ${e.gomaxprocs}`)] : item('Environment', v.schema < 2 ? 'not recorded (schema 1)' : 'not recorded')}
       ${item('Run id', v.id)}
     </dl>
   </section>`;
+}
+
+export function envLine(e) {
+  return `brench ${e.brenchVersion} · ${e.goVersion} · ${e.os}/${e.arch} · ${e.cpus} CPUs`;
+}
+export function samplesNote(v) {
+  const n = v.samples.length;
+  if (n >= v.total) return `All ${fmtInt(v.total)} requests shown. Latency axis is logarithmic.`;
+  return `${fmtInt(n)} of ${fmtInt(v.total)} requests, picked uniformly at random, so the single slowest request (${fmtDur(v.latency.max)}) may not be among them. Latency axis is logarithmic.`;
+}
+function runBanners(v) {
+  const out = [];
+  if (v.status === 'cancelled') {
+    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>Stopped early.</strong> The measured window ran <span class="num">${fmtSecExact(v.durationSec)}</span>${v.plannedSec ? html` of the planned <span class="num">${fmtSec(v.plannedSec)}</span>` : ''}. Every number below covers only that part.</p></div>`);
+  }
+  if (v.total && v.failed === v.total) {
+    const codes = Object.keys(v.statusCodes).map(statusLabel).join(', ');
+    out.push(html`<div class="banner banner-fail">${icon('alert')}<p><strong>Every request failed</strong>${codes ? html` (${codes})` : ''}. The latencies below describe error responses, not your service working.</p></div>`);
+  } else if (v.total && v.failed / v.total > 0.01) {
+    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>${fmtPct(v.failed / v.total * 100)} of requests failed.</strong> Fast errors pull percentiles down, so check status codes before trusting the latency.</p></div>`);
+  }
+  return out;
 }
 
 // ---------- main entry ----------
@@ -253,12 +325,13 @@ export function renderReport(root, raw, ctx = {}) {
       <h2>${v.name || v.target}</h2>
       ${v.name ? html`<p class="target">${v.target}</p>` : ''}
       <p class="rhead-meta">
-        <span>${fmtWhen(v.startedAt || v.createdAt)}</span>
-        <span>measured <span class="num">${fmtSec(v.durationSec)}</span>${v.warmupSec ? html` after <span class="num">${fmtSec(v.warmupSec)}</span> warmup` : ''}</span>
-        ${v.environment ? html`<span>brench ${v.environment.brenchVersion} · ${v.environment.os}/${v.environment.arch}</span>` : ''}
+        ${whenTag(v.startedAt || v.createdAt)}
+        <span>measured <span class="num">${fmtSecExact(v.durationSec)}</span>${v.warmupSec ? html` after <span class="num">${fmtSecExact(v.warmupSec)}</span> warmup (excluded)` : ''}</span>
+        ${v.environment ? html`<span>${envLine(v.environment)}</span>` : ''}
       </p>
       ${v.error ? html`<div class="banner banner-warn">${icon('alert')}<p>${v.error}</p></div>` : ''}
     </header>
+    ${runBanners(v)}
 
     ${v.schema < 2 ? html`<div class="banner banner-warn">${icon('alert')}<p>Saved by an older brench (schema 1). Its percentiles came from a sample and its time series is cumulative. Histogram, scatter, phases and the omission check were not recorded. Re-run to get the full report.</p></div>` : ''}
 
@@ -267,28 +340,29 @@ export function renderReport(root, raw, ctx = {}) {
       ${!a.passed && a.failures && a.failures.length ? html`<ul>${a.failures.map((f) => html`<li>${f}</li>`)}</ul>` : ''}
     </div>` : ''}
 
+    ${ctx.banner ? '' : tipMarkup('first-report', html`<strong>Reading a report:</strong> start with the big p99, the first number in the summary below, then the omission check under it, which says whether that p99 includes the time requests spent waiting in line. Every number has a one-line explanation under it.`)}
     <div class="readouts" role="group" aria-label="Summary">
-      ${readout(keyLabel, fmtMs(p99), 'ms', html`p50 ${fmtMs(v.latency.p50)} · max ${fmtDur(v.latency.max)}`, isOpen && v.corrected ? HINT.p99 + ' Counted from when each request was due.' : HINT.p99, 'is-key')}
-      ${readout('Throughput', fmtRate(v.throughput), 'req/s', tputSub, HINT.throughput)}
-      ${readout('Success', fmtPct(v.successRate), '', `${fmtInt(v.failed)} failed`, HINT.successRate)}
-      ${readout('Requests', fmtInt(v.total), '', v.warmupSec ? 'warmup excluded' : '', HINT.requests)}
-      ${readout('Dropped', fmtInt(v.dropped), '', isOpen ? `of ${fmtInt(v.total + v.dropped)} scheduled` : 'n/a in this mode', isOpen ? HINT.dropped : 'Only fixed-rate runs can drop requests.')}
+      ${readout(keyLabel, fmtLat(p99), p99 === 0 ? '' : 'ms', html`p50 ${lat(v.latency.p50)} · max ${lat(v.latency.max)}`, isOpen && v.corrected ? TILE.p99Due : TILE.p99, 'is-key')}
+      ${readout('Throughput', fmtRate(v.throughput), 'req/s', tputSub, TILE.throughput)}
+      ${readout('Success', fmtPct(v.successRate), '', `${fmtInt(v.failed)} failed`, TILE.success, v.total && v.successRate < 99 ? 'is-bad' : '')}
+      ${readout('Requests', fmtInt(v.total), '', v.warmupSec ? 'warmup excluded' : '', TILE.requests)}
+      ${readout('Dropped', isOpen ? fmtInt(v.dropped) : 'n/a', '', isOpen ? `of ${fmtInt(v.total + v.dropped)} scheduled` : '', isOpen ? TILE.dropped : TILE.droppedClosed)}
     </div>
 
     ${omissionMarkup(v)}
 
-    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
+    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative, open: isOpen }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
 
     <section class="panel" aria-labelledby="sc-plot-h">
       <div class="panel-head"><div class="panel-title"><h3 id="sc-plot-h">Every request, over time</h3><p class="hint">${HINT.scatter}</p></div>
-        <span class="legend"><span style="color:var(--d-ok)"><i class="dot"></i>2xx/3xx</span><span style="color:var(--d-4xx)"><i class="dot"></i>4xx</span><span style="color:var(--d-5xx)"><i class="dot"></i>5xx</span><span style="color:var(--d-net)"><i class="dot"></i>no response</span><span style="color:var(--d-p99)"><i class="dash"></i>p99</span></span></div>
-      ${v.samples.length ? html`<div class="chart-wrap"><canvas class="chart tall" id="rep-scatter"></canvas></div><p class="hint" style="margin-top:var(--s-2)">${fmtInt(v.samples.length)} of ${fmtInt(v.total)} requests shown, so the single slowest request (${fmtDur(v.latency.max)}) may not be among them. Latency axis is logarithmic.</p>`
+        <span class="legend"><span><i class="dot" style="color:var(--d-ok)"></i>2xx/3xx</span><span><i class="dot" style="color:var(--d-4xx)"></i>4xx</span><span><i class="dot" style="color:var(--d-5xx)"></i>5xx</span><span><i class="dot" style="color:var(--d-net)"></i>no response</span><span><i class="dash" style="color:var(--d-p99)"></i>p99</span></span></div>
+      ${v.samples.length ? html`<div class="chart-wrap"><canvas class="chart tall" id="rep-scatter"></canvas></div><p class="hint" style="margin-top:var(--s-2)">${samplesNote(v)}</p>`
         : html`<p class="chart-empty">${v.schema < 2 ? 'Per-request samples are not recorded in schema-1 runs.' : 'No samples in this run.'}</p>`}
     </section>
 
     <div class="two-col">
       ${percentileTable(v)}
-      <section class="panel" aria-labelledby="hist-h">
+      <section class="panel dist-panel" aria-labelledby="hist-h">
         <div class="panel-head"><div class="panel-title"><h3 id="hist-h">Distribution</h3><p class="hint">${HINT.histogram}</p></div></div>
         ${v.histogram.length ? html`<div class="chart-wrap"><canvas class="chart" id="rep-hist"></canvas></div><p class="hint" style="margin-top:var(--s-2)">Latency axis is logarithmic, so each bar covers a wider range than the one before.</p>`
           : html`<p class="chart-empty">${v.schema < 2 ? 'No histogram in schema-1 runs.' : 'No histogram in this run.'}</p>`}
@@ -305,11 +379,11 @@ export function renderReport(root, raw, ctx = {}) {
   const xMax = Math.max(v.durationSec || 0, v.series.length ? v.series[v.series.length - 1].t : 0);
   if (v.series.length) mountPerSecond('rep', { targetRps: v.targetRps, xMax, cumulative: v.cumulative }).update(v.series);
   if (v.samples.length) {
-    track(new ScatterChart(document.getElementById('rep-scatter'), { xMax, label: `Scatter of ${v.samples.length} sampled requests by time and latency. p99 line at ${fmtMs(p99)} ms.`, lines: [{ value: p99, label: `p99 ${fmtMs(p99)} ms`, color: '--d-p99' }] })).update(v.samples);
+    track(new ScatterChart(document.getElementById('rep-scatter'), { xMax, label: `Scatter of ${v.samples.length} sampled requests by time and latency. p99 line at ${fmtMs(p99)}\u202Fms.`, lines: [{ value: p99, label: `p99 ${fmtMs(p99)}\u202Fms`, color: '--d-p99' }] })).update(v.samples);
   }
   if (v.histogram.length) {
     track(new HistChart(document.getElementById('rep-hist'), {
-      label: `Latency histogram. p50 ${fmtMs(v.latency.p50)} ms, p99 ${fmtMs(p99)} ms.`,
+      label: `Latency histogram. p50 ${fmtMs(v.latency.p50)}\u202Fms, p99 ${fmtMs(p99)}\u202Fms.`,
       markers: [{ v: v.latency.p50, label: 'p50', color: '--d-p50' }, { v: p99, label: 'p99', color: '--d-p99' }, ...(v.latency.p999 ? [{ v: v.latency.p999, label: 'p99.9', color: '--ink' }] : [])],
     })).update(v.histogram);
   }

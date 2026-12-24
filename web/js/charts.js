@@ -1,6 +1,6 @@
 // Hand-rolled canvas charts: per-second time series, request scatter, latency histogram.
 // Colours come from CSS custom properties at draw time, so theme changes just redraw.
-import { cssVar, fmtMs, fmtRate, fmtInt, escapeHtml, statusClass, statusLabel, isNum } from './util.js';
+import { cssVar, fmtMs, fmtAxisMs, fmtRate, fmtInt, escapeHtml, statusClass, statusLabel, isNum } from './util.js';
 
 const registry = new Set();
 export function redrawAll() { registry.forEach((c) => c.draw()); }
@@ -25,6 +25,21 @@ function axis(v, n = 4) {
   const max = Math.ceil(v / st - 1e-9) * st;
   const ticks = []; for (let x = 0; x <= max + st / 2; x += st) ticks.push(x);
   return { max, ticks };
+}
+/** integer axis (counts): whole-number steps of at least 1; nothing to count gives 0–1 */
+function axisInt(v, n = 4) {
+  if (!(v > 1)) return { max: 1, ticks: [0, 1] };
+  const st = Math.max(1, Math.round(niceStep(v, n)));
+  const max = Math.ceil(v / st - 1e-9) * st;
+  const ticks = []; for (let x = 0; x <= max; x += st) ticks.push(x);
+  return { max, ticks };
+}
+/** time axis in whole seconds; a label that rounds to one already shown is dropped */
+function secondTicks(xMax, pw, X) {
+  const step = Math.max(1, Math.round(niceStep(xMax || 1, Math.max(2, Math.floor(pw / 70)))));
+  const out = [], seen = new Set();
+  for (let t = 0; t <= xMax + 1e-9; t += step) { const lbl = Math.round(t); if (seen.has(lbl)) continue; seen.add(lbl); out.push({ v: lbl, x: X(lbl) }); }
+  return out;
 }
 const col = (c) => (c && c.startsWith('--') ? cssVar(c) : c);
 
@@ -99,25 +114,26 @@ export class TimeChart extends Base {
     const c = this.setup();
     const o = this.opts, d = this.data;
     const hasRight = this.series.some((s) => s.axis === 'right');
-    const P = { l: 46, r: hasRight ? 40 : 12, t: 10, b: 22 };
-    const pw = this.W - P.l - P.r, ph = this.H - P.t - P.b;
-    const xMax = Math.max(o.xMax || 0, d.length ? d[d.length - 1].t : 0, 5);
     let lmax = 0, rmax = 0;
     for (const p of d) for (const s of this.series) {
       const v = p[s.key]; if (!isNum(v)) continue;
       if (s.axis === 'right') rmax = Math.max(rmax, v); else lmax = Math.max(lmax, v);
     }
     if (o.target && isNum(o.target.value)) lmax = Math.max(lmax, o.target.value * 1.08);
-    const rightData = rmax > 0; const LA = axis(Math.max(lmax * 1.03, o.integer ? 4 : 0), 4), RA = axis(Math.max(rmax * 1.05, 2), 2); lmax = LA.max; rmax = RA.max;
+    // an empty secondary axis (nothing dropped) is not drawn and takes no room
+    const rightData = rmax > 0;
+    const P = { l: 46, r: hasRight && rightData ? 40 : 12, t: 10, b: 22 };
+    const pw = this.W - P.l - P.r, ph = this.H - P.t - P.b;
+    const xMax = Math.max(o.xMax || 0, d.length ? d[d.length - 1].t : 0, 5);
+    const LA = o.integer ? axisInt(lmax, 4) : axis(lmax * 1.03, 4), RA = axisInt(rmax, 2); lmax = LA.max; rmax = RA.max;
     const X = (t) => P.l + (t / xMax) * pw;
     const Y = (v) => P.t + ph - (v / lmax) * ph;
     const YR = (v) => P.t + ph - (v / rmax) * ph;
     this.geom = { P, X, xMax, pw };
     const yt = LA.ticks.map((v) => ({ v, y: Y(v) }));
     const rt = hasRight && rightData ? RA.ticks.map((v) => ({ v, y: YR(v) })) : null;
-    const step = niceStep(xMax, Math.max(2, Math.floor(pw / 70)));
-    const xt = []; for (let t = 0; t <= xMax + 1e-9; t += step) xt.push({ v: t, x: X(t) });
-    this.frame(c, P, yt, o.yFmt || fmtRate, xt, (v) => `${Math.round(v)}s`, rt, o.rightFmt || fmtInt);
+    const xt = secondTicks(xMax, pw, X);
+    this.frame(c, P, yt, o.tickFmt || (o.yFmt === fmtMs ? fmtAxisMs : (o.yFmt || fmtRate)), xt, (v) => `${v}s`, rt, o.rightFmt || fmtInt);
 
     if (!d.length) {
       c.fillStyle = cssVar('--ink-muted'); c.textAlign = 'center'; c.font = `12px ${cssVar('--font-sans')}`;
@@ -128,17 +144,24 @@ export class TimeChart extends Base {
       c.save(); c.strokeStyle = col('--d-target'); c.setLineDash([5, 4]); c.lineWidth = 1.25;
       const y = Math.round(Y(o.target.value)) + 0.5;
       c.beginPath(); c.moveTo(P.l, y); c.lineTo(this.W - P.r, y); c.stroke(); c.restore();
-      c.fillStyle = col('--ink-muted'); c.textAlign = 'right'; c.fillText(o.target.label || 'target', this.W - P.r - 4, y - 8);
+      // label at the left end, above the line, where no bar or data label sits
+      c.fillStyle = col('--ink-muted'); c.textAlign = 'left'; c.textBaseline = 'bottom';
+      c.fillText(o.target.label || 'target', P.l + 4, Math.max(P.t + 12, y - 3)); c.textBaseline = 'middle';
     }
-    const bw = Math.max(1.5, (pw / xMax) * 0.62);
+    const slot = pw / xMax;
+    // bars first, so lines always draw on top of them
+    for (const s of this.series) {
+      if (s.kind !== 'bar') continue;
+      const sy = s.axis === 'right' ? YR : Y;
+      const bw = s.ghost ? Math.max(1.5, Math.min(4, slot * 0.3)) : Math.max(1.5, slot * 0.62);
+      c.save(); c.fillStyle = col(s.color); if (s.ghost) c.globalAlpha = 0.4;
+      for (const p of d) { const v = p[s.key]; if (!(v > 0)) continue; const x = X(p.t - 0.5); const y = sy(v); c.fillRect(x - bw / 2, y, bw, P.t + ph - y); }
+      c.restore();
+    }
     for (const s of this.series) {
       const sy = s.axis === 'right' ? YR : Y;
       const color = col(s.color);
-      if (s.kind === 'bar') {
-        c.fillStyle = color;
-        for (const p of d) { const v = p[s.key]; if (!(v > 0)) continue; const x = X(p.t - 0.5); const y = sy(v); c.fillRect(x - bw / 2, y, bw, P.t + ph - y); }
-        continue;
-      }
+      if (s.kind === 'bar') continue;
       c.save(); c.strokeStyle = color; c.lineWidth = s.width || 1.75; c.lineJoin = 'round';
       if (s.dash) c.setLineDash(s.dash);
       c.beginPath(); let started = false;
@@ -183,9 +206,8 @@ export class ScatterChart extends Base {
     const Y = (v) => P.t + ph - ((Math.log10(Math.max(v, 0.01)) - l0) / (l1 - l0)) * ph;
     this.geom = { X, Y };
     const yt = []; for (let e = l0; e <= l1; e++) yt.push({ v: Math.pow(10, e), y: Y(Math.pow(10, e)) });
-    const step = niceStep(tmax || 1, Math.max(2, Math.floor(pw / 70)));
-    const xt = []; for (let t = 0; t <= tmax + 1e-9; t += step) xt.push({ v: t, x: X(t) });
-    this.frame(c, P, yt, (v) => (v >= 1000 ? `${v / 1000}s` : `${v}ms`), xt, (v) => `${Math.round(v)}s`);
+    const xt = secondTicks(Math.max(tmax, 1), pw, X).filter((t) => t.v <= tmax + 1e-9 || t.v === 0);
+    this.frame(c, P, yt, (v) => (v >= 1000 ? `${v / 1000}s` : `${v}ms`), xt, (v) => `${v}s`);
     if (!s.length) return;
     const groups = ['ok', '4xx', '5xx', 'net'];
     for (const g of groups) {
@@ -207,7 +229,7 @@ export class ScatterChart extends Base {
     if (this.hp) {
       const p = this.hp;
       c.strokeStyle = cssVar('--ink'); c.lineWidth = 1.5; c.beginPath(); c.arc(X(p.t), Y(p.latencyMs), 5, 0, Math.PI * 2); c.stroke();
-      this.showTip(`<div><i style="background:${col(statusColor(p.status))}"></i><b>${escapeHtml(fmtMs(p.latencyMs))} ms</b></div><div class="muted">${escapeHtml(statusLabel(p.status))}${p.step ? ' · ' + escapeHtml(p.step) : ''}</div><div class="muted">due at ${escapeHtml(p.t.toFixed(2))} s</div>`, X(p.t), Y(p.latencyMs));
+      this.showTip(`<div><i style="background:${col(statusColor(p.status))}"></i><b>${escapeHtml(fmtMs(p.latencyMs))}\u202Fms</b></div><div class="muted">${escapeHtml(statusLabel(p.status))}${p.step ? ' · ' + escapeHtml(p.step) : ''}</div><div class="muted">due at ${escapeHtml(p.t.toFixed(2))}\u202Fs</div>`, X(p.t), Y(p.latencyMs));
     }
   }
   hover(e) {
@@ -236,7 +258,7 @@ export class HistChart extends Base {
     const L0 = Math.log10(lo), L1 = Math.log10(hi);
     const X = (v) => P.l + ((Math.log10(v) - L0) / (L1 - L0 || 1)) * pw;
     let cmax = 0; for (let i = i0; i <= i1; i++) cmax = Math.max(cmax, b[i].count);
-    const CA = axis(cmax, 2); cmax = CA.max;
+    const CA = axisInt(cmax, 2); cmax = CA.max;
     const Y = (v) => P.t + ph - (v / cmax) * ph;
     const yt = CA.ticks.map((v) => ({ v, y: Y(v) }));
     const xt = []; for (let e = Math.ceil(L0); e <= Math.floor(L1); e++) xt.push({ v: Math.pow(10, e), x: X(Math.pow(10, e)) });
@@ -251,18 +273,36 @@ export class HistChart extends Base {
       c.fillStyle = col(this.hi === i ? '--accent' : '--d-ok');
       if (b[i].count > 0) c.fillRect(x0, Math.min(y, P.t + ph - 1), Math.max(1, x1 - x0), P.t + ph - Math.min(y, P.t + ph - 1));
     }
-    (o.markers || []).forEach((m, k) => {
-      if (!isNum(m.v) || m.v < lo || m.v > hi) return;
-      const x = Math.round(X(m.v)) + 0.5;
+    // percentile markers: labels stay inside the plot, flip to the left of their line near
+    // the right edge, and move down a row when they would collide with one already placed
+    const marks = (o.markers || []).filter((m) => isNum(m.v) && m.v >= lo && m.v <= hi)
+      .map((m) => ({ ...m, x: Math.round(X(m.v)) + 0.5 })).sort((a, z) => a.x - z.x);
+    // Lines first, labels after, so no dashed line runs through a label. A label drops a row
+    // when its box would touch one already in that row, or when its marker sits within a
+    // label width of another marker's (p99 and p99.9 are often a few px apart).
+    const placed = [];
+    for (const m of marks) {
       c.save(); c.strokeStyle = col(m.color); c.lineWidth = 1.25; c.setLineDash([3, 3]);
-      c.beginPath(); c.moveTo(x, P.t - 2); c.lineTo(x, P.t + ph); c.stroke(); c.restore();
-      c.fillStyle = col(m.color); c.textAlign = x > this.W - 70 ? 'right' : 'left';
-      c.fillText(m.label, x + (c.textAlign === 'right' ? -4 : 4), P.t + 2 + (k % 2) * 12);
-    });
+      c.beginPath(); c.moveTo(m.x, P.t - 2); c.lineTo(m.x, P.t + ph); c.stroke(); c.restore();
+      const w = c.measureText(m.label).width;
+      let x0 = m.x + 4;
+      if (x0 + w > this.W - P.r) x0 = m.x - 4 - w;
+      x0 = Math.max(P.l + 2, Math.min(x0, this.W - P.r - w));
+      let row = 0;
+      while (placed.some((p) => p.row === row && ((x0 < p.x1 + 6 && x0 + w > p.x0 - 6) || Math.abs(m.x - p.mx) < Math.max(w, p.x1 - p.x0) + 8))) row++;
+      placed.push({ m, x0, x1: x0 + w, mx: m.x, row });
+    }
+    c.save(); c.textAlign = 'left'; c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = col('--surface');
+    for (const p of placed) {
+      const y = P.t + 2 + p.row * 14;
+      c.strokeText(p.m.label, p.x0, y);
+      c.fillStyle = col(p.m.color); c.fillText(p.m.label, p.x0, y);
+    }
+    c.restore();
     if (this.hi != null) {
       const i = this.hi; let cum = 0; for (let k = 0; k <= i; k++) cum += b[k].count;
       const left = i === 0 ? lo : b[i - 1].leMs;
-      this.showTip(`<div><b>${escapeHtml(fmtMs(left))}–${escapeHtml(fmtMs(b[i].leMs))} ms</b></div><div>${escapeHtml(fmtInt(b[i].count))} requests</div><div class="muted">${escapeHtml((cum / total * 100).toFixed(2))}% at or below</div>`, X(b[i].leMs), P.t + ph / 2);
+      this.showTip(`<div><b>${escapeHtml(fmtMs(left))}–${escapeHtml(fmtMs(b[i].leMs))}\u202Fms</b></div><div>${escapeHtml(fmtInt(b[i].count))} requests</div><div class="muted">${escapeHtml((cum / total * 100).toFixed(2))}% at or below</div>`, X(b[i].leMs), P.t + ph / 2);
     }
   }
   hover(e) {

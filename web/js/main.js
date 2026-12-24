@@ -1,10 +1,14 @@
 // brench web UI entry point.
 import { $, html, render, icon, toast } from './util.js';
 import { redrawAll } from './charts.js';
-import { initConfig, collectConfig, validate, setRunning, applyConfig } from './config.js';
+import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty } from './config.js';
 import { renderReport, destroyCharts } from './report.js';
 import { LiveRun, errorView } from './live.js';
 import { initHistory, loadHistory } from './history.js';
+import './keys.js'; // shortcuts, help dialog and command palette (self-contained)
+import { initCompare, enterCompare, openComparison, showComparison } from './compare.js';
+import { initLlm, enterLlm, openLlm, showLlm } from './llm.js';
+import { mountShare } from './share.js';
 
 const main = $('main');
 let live = null;
@@ -31,7 +35,7 @@ $('themeBtn').addEventListener('click', () => {
 syncThemeBtn();
 
 // ---------- tabs ----------
-const tabs = [$('tab-run'), $('tab-history')];
+const tabs = [$('tab-run'), $('tab-compare'), $('tab-llm'), $('tab-history')];
 function selectTab(tab, focus = false) {
   tabs.forEach((t) => {
     const on = t === tab;
@@ -40,6 +44,8 @@ function selectTab(tab, focus = false) {
   });
   if (focus) tab.focus();
   if (tab.id === 'tab-history') loadHistory();
+  else if (tab.id === 'tab-compare') enterCompare();
+  else if (tab.id === 'tab-llm') enterLlm();
   else requestAnimationFrame(redrawAll);
 }
 tabs.forEach((t, i) => {
@@ -52,22 +58,19 @@ tabs.forEach((t, i) => {
 // ---------- empty state ----------
 function emptyState() {
   destroyCharts();
-  render(main, html`<section class="panel empty" aria-labelledby="empty-h">
-    <div class="stack" style="gap:var(--s-2)"><span class="label">No run yet</span>
-      <h2 id="empty-h">Point brench at an endpoint you own and press Start.</h2>
-      <p class="empty-lede">You will see every second of the run live, then a full report: what your users waited at p50, p99 and p99.9, where the time went, and whether a slow moment was hidden by the way load was generated.</p></div>
-    <div class="principles">
-      <div><h3>Every request counts</h3><p>Percentiles come from a histogram of all requests, not a sample. The max is the real max.</p></div>
-      <div><h3>Measured from when it was due</h3><p>In fixed-rate mode, time spent waiting in line counts, because your users would have waited too.</p></div>
-      <div><h3>Per second, not averaged</h3><p>Charts show each second on its own, so a stall looks like a stall instead of a dip in a running mean.</p></div>
-    </div>
-  </section>`);
+  renderEmpty(main);
 }
 
 function showReport(result, ctx = {}) {
   live = null;
   currentId = result && result.test ? result.test.id : null;
   renderReport(main, result, ctx);
+  mountShareBar(result, ctx);
+}
+// share buttons join the report header's action row
+function mountShareBar(result, ctx) {
+  const slot = main.querySelector('.rhead-actions');
+  if (slot) mountShare(slot, result, 'run', { fixture: ctx.reportLink === false });
 }
 
 // ---------- run lifecycle ----------
@@ -112,7 +115,12 @@ initHistory($('history'), (result) => {
   if (result.test && result.test.config) applyConfig(result.test.config);
   main.focus({ preventScroll: true });
   window.scrollTo({ top: 0 });
+}, {
+  openCompare: (id) => { selectTab($('tab-compare')); openComparison(id); window.scrollTo({ top: 0 }); },
+  openLlm: (id) => { selectTab($('tab-llm')); openLlm(id); window.scrollTo({ top: 0 }); },
 });
+initCompare($('compare'), { announce });
+initLlm($('llm'));
 
 // ---------- dev fixtures: ?fixture=report-v2 (add &live=1 to replay it live) ----------
 const params = new URLSearchParams(location.search);
@@ -120,6 +128,9 @@ const fx = params.get('fixture');
 if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
   const banner = html`<div class="banner no-print">${icon('info')}<p><strong>Fixture data.</strong> A hand-made sample report (<code>web/fixtures/${fx}.json</code>), not a real run. Remove <code>?fixture</code> from the address to leave.</p></div>`;
   fetch(`fixtures/${fx}.json`).then((r) => { if (!r.ok) throw new Error(`no fixture named "${fx}"`); return r.json(); }).then((d) => {
+    // comparison and llm fixtures open in their own views
+    if (Array.isArray(d.metrics) && d.a && d.b) { emptyState(); selectTab($('tab-compare')); showComparison(d, { banner, fixture: true }); return; }
+    if (Array.isArray(d.levels)) { emptyState(); selectTab($('tab-llm')); showLlm(d, { banner, fixture: true }); return; }
     applyConfig(d.test && d.test.config);
     if (params.get('live') === '1') {
       live = new LiveRun(main, d.test.config, { onFinal: (res) => { showReport(res, { banner, reportLink: false }); }, announce });
@@ -128,4 +139,9 @@ if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
   }).catch((e) => errorView(main, 'Fixture not loaded.', e.message));
 } else {
   emptyState();
+  // deep links: ?view=compare|llm|history, with &id= for one comparison or llm run
+  const view = params.get('view'), vid = params.get('id');
+  if (view === 'compare') { selectTab($('tab-compare')); if (vid) openComparison(vid); }
+  else if (view === 'llm') { selectTab($('tab-llm')); if (vid) openLlm(vid); }
+  else if (view === 'history') selectTab($('tab-history'));
 }

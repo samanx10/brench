@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"syscall"
 )
 
 func isSuccess(code int) bool { return code >= 200 && code < 400 }
@@ -30,9 +29,9 @@ func categorizeError(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
 		return "timeout"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isConnRefused(err):
 		return "connection refused"
-	case errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE):
+	case isConnReset(err):
 		return "connection reset"
 	case errors.As(err, &dnsErr):
 		return "DNS failure"

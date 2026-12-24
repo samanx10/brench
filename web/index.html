@@ -7,6 +7,7 @@
 <title>brench — honest HTTP benchmarks</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 18h4l3-12 4 12 3-6h4' fill='none' stroke='%233451c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="views.css">
 <script>try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}</script>
 </head>
 <body>
@@ -39,6 +40,8 @@
     </a>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button class="tab" role="tab" id="tab-run" aria-controls="view-run" aria-selected="true">Run</button>
+      <button class="tab" role="tab" id="tab-compare" aria-controls="view-compare" aria-selected="false" tabindex="-1">Compare</button>
+      <button class="tab" role="tab" id="tab-llm" aria-controls="view-llm" aria-selected="false" tabindex="-1">LLM</button>
       <button class="tab" role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1">History</button>
     </nav>
     <div class="topbar-actions">
@@ -170,6 +173,14 @@
 
       <main class="results" id="main" tabindex="-1" aria-live="off"></main>
     </div>
+  </section>
+
+  <section id="view-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+    <div class="history" id="compare"></div>
+  </section>
+
+  <section id="view-llm" role="tabpanel" aria-labelledby="tab-llm" hidden>
+    <div class="history" id="llm"></div>
   </section>
 
   <section id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>

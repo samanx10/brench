@@ -265,6 +265,25 @@ type Environment struct {
 	Arch          string `json:"arch"`
 	CPUs          int    `json:"cpus"`
 	GOMAXPROCS    int    `json:"gomaxprocs"`
+	// Agents describes each load generator of a distributed run (brench run
+	// --agents); the fields above then describe the controller. Never hostnames.
+	Agents []AgentEnv `json:"agents,omitempty"`
+}
+
+// AgentEnv is one agent of a distributed run.
+type AgentEnv struct {
+	Label         string  `json:"label"` // "agent 1", "agent 2", ... (never a host name)
+	BrenchVersion string  `json:"brenchVersion,omitempty"`
+	OS            string  `json:"os,omitempty"`
+	Arch          string  `json:"arch,omitempty"`
+	CPUs          int     `json:"cpus,omitempty"`
+	ClockOffsetMs float64 `json:"clockOffsetMs"`     // agent clock minus controller clock
+	RTTMs         float64 `json:"rttMs"`             // controller <-> agent round trip
+	Rate          int     `json:"rate,omitempty"`    // this agent's share of requestsPerSecond
+	Workers       int     `json:"workers,omitempty"` // this agent's share of workers
+	Requests      int64   `json:"requests"`          // requests this agent measured
+	Status        string  `json:"status"`            // the agent's run status, or "failed"
+	Error         string  `json:"error,omitempty"`
 }
 
 // FinalResult complete summary for export
@@ -292,4 +311,7 @@ type FinalResult struct {
 	Intervals   []IntervalStat    `json:"intervals,omitempty"`
 	Environment *Environment      `json:"environment,omitempty"`
 	Assertions  *AssertionResult  `json:"assertions,omitempty"`
+	// Partial is true when a distributed run is missing one or more agents:
+	// totals, throughput and percentiles cover only the agents that reported.
+	Partial bool `json:"partial,omitempty"`
 }

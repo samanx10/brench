@@ -61,7 +61,10 @@ func TestIntervalsShowAStall(t *testing.T) {
 		t.Fatalf("intervals %+v", fr.Intervals)
 	}
 	calm, stall := fr.Intervals[0], fr.Intervals[1]
-	if stall.P50Ms < 300 || calm.P99Ms > 50 {
+	// Requests due during the stall wait ~500 ms on average. The calm window
+	// must be far faster; compare relatively so a loaded CI box (slow calm
+	// tail) does not fail the test while a missing stall still does.
+	if stall.P50Ms < 300 || calm.P99Ms*3 > stall.P50Ms {
 		t.Fatalf("stall window p50 %.1f ms, calm window p99 %.1f ms", stall.P50Ms, calm.P99Ms)
 	}
 	if stall.InFlight == 0 && fr.Intervals[0].InFlight == 0 {

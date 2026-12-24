@@ -1,0 +1,315 @@
+package loadtest
+
+// Exported API for distributed runs (internal/dist). An agent runs a normal
+// engine, then ships a Partial: its totals with every histogram serialised
+// exactly. The controller decodes the partials and merges them into one
+// FinalResult. Histograms merge bucket by bucket, so the merged percentiles
+// are the percentiles of every request from every agent, never an average of
+// per-agent percentiles.
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/samanx10/brench/internal/models"
+)
+
+// EncodedHistogram is a sparse, lossless serialisation of a Histogram.
+type EncodedHistogram struct {
+	// Buckets holds [counter index, count] pairs for every non-empty counter.
+	Buckets [][2]int64 `json:"b,omitempty"`
+	Count   int64      `json:"n"`
+	MinNs   int64      `json:"min,omitempty"`
+	MaxNs   int64      `json:"max,omitempty"`
+	SumNs   float64    `json:"sum,omitempty"`
+	SumSq   float64    `json:"sumSq,omitempty"`
+}
+
+// Encode returns a lossless copy of h.
+func (h *Histogram) Encode() EncodedHistogram {
+	e := EncodedHistogram{Count: h.count, MinNs: h.minNs, MaxNs: h.maxNs, SumNs: h.sumNs, SumSq: h.sumSq}
+	for s, seg := range h.segs {
+		if seg == nil {
+			continue
+		}
+		for i, c := range seg {
+			if c != 0 {
+				e.Buckets = append(e.Buckets, [2]int64{int64(s<<histSubBucketHalfMag + i), c})
+			}
+		}
+	}
+	return e
+}
+
+// DecodeHistogram rebuilds a Histogram, rejecting anything that could not have
+// come from Encode (bad index, negative count, counts that do not add up).
+func DecodeHistogram(e EncodedHistogram) (*Histogram, error) {
+	h := &Histogram{}
+	var sum int64
+	for _, b := range e.Buckets {
+		idx, c := b[0], b[1]
+		if idx < 0 || idx >= int64(histSegments*histSubBucketHalf) || c < 0 {
+			return nil, fmt.Errorf("histogram: bad bucket [%d,%d]", idx, c)
+		}
+		seg := h.segs[idx>>histSubBucketHalfMag]
+		if seg == nil {
+			seg = new([histSubBucketHalf]int64)
+			h.segs[idx>>histSubBucketHalfMag] = seg
+		}
+		seg[idx&(histSubBucketHalf-1)] += c
+		sum += c
+	}
+	if sum != e.Count || e.Count < 0 {
+		return nil, fmt.Errorf("histogram: buckets hold %d values but count is %d", sum, e.Count)
+	}
+	if e.Count > 0 {
+		h.count, h.minNs, h.maxNs, h.sumNs, h.sumSq = e.Count, e.MinNs, e.MaxNs, e.SumNs, e.SumSq
+	}
+	return h, nil
+}
+
+// PartialStep is one scenario step's totals inside a Partial.
+type PartialStep struct {
+	Name        string           `json:"name"`
+	OK          int64            `json:"ok"`
+	Failed      int64            `json:"failed"`
+	Latency     EncodedHistogram `json:"latency"`
+	StatusCodes map[int]int64    `json:"statusCodes,omitempty"`
+	Errors      map[string]int64 `json:"errors,omitempty"`
+}
+
+// Partial is everything one engine measured, in a form that merges exactly.
+type Partial struct {
+	Status          string                `json:"status"`
+	Error           string                `json:"error,omitempty"`
+	DurationSec     float64               `json:"durationSec"`
+	WarmupSec       float64               `json:"warmupSec,omitempty"`
+	OK              int64                 `json:"ok"`
+	Failed          int64                 `json:"failed"`
+	StatusCodes     map[int]int64         `json:"statusCodes,omitempty"`
+	Errors          map[string]int64      `json:"errors,omitempty"`
+	Latency         EncodedHistogram      `json:"latency"`
+	Service         EncodedHistogram      `json:"service"`
+	Phases          []EncodedHistogram    `json:"phases,omitempty"`
+	NewConns        int64                 `json:"newConns,omitempty"`
+	ReusedConns     int64                 `json:"reusedConns,omitempty"`
+	LateStarts      int64                 `json:"lateStarts,omitempty"`
+	Backlogged      int64                 `json:"backlogged,omitempty"`
+	MaxQueueDelayNs int64                 `json:"maxQueueDelayNs,omitempty"`
+	Dropped         int64                 `json:"dropped,omitempty"`
+	Steps           []PartialStep         `json:"steps,omitempty"`
+	Samples         []models.Sample       `json:"samples,omitempty"`
+	Intervals       []models.IntervalStat `json:"intervals,omitempty"`
+	Environment     *models.Environment   `json:"environment,omitempty"`
+}
+
+// Partial returns the engine's mergeable totals. Call it after Wait.
+func (e *Engine) Partial() *Partial {
+	fr := e.FinalResult()
+	p := &Partial{
+		Status: fr.Test.Status, Error: fr.Test.Error,
+		DurationSec: fr.DurationSec, WarmupSec: fr.WarmupSec,
+		Dropped: fr.Metrics.DroppedIterations, Samples: fr.Samples,
+		Intervals: fr.Intervals, Environment: fr.Environment,
+	}
+	if e.rec == nil {
+		return p
+	}
+	t := e.rec.totals()
+	p.OK, p.Failed = t.ok, t.failed
+	p.StatusCodes, p.Errors = t.status, t.errors
+	p.Latency, p.Service = t.latency.Encode(), t.service.Encode()
+	for i := range t.phases.h {
+		p.Phases = append(p.Phases, t.phases.h[i].Encode())
+	}
+	p.NewConns, p.ReusedConns = t.phases.newConns, t.phases.reusedConns
+	p.LateStarts, p.Backlogged = t.lateStarts, t.backlogged
+	p.MaxQueueDelayNs = int64(t.maxQueueDelay)
+	for i := range t.steps {
+		s := &t.steps[i]
+		p.Steps = append(p.Steps, PartialStep{
+			Name: e.rec.stepNames[i], OK: s.ok, Failed: s.failed,
+			Latency: s.latency.Encode(), StatusCodes: s.status, Errors: s.errors,
+		})
+	}
+	return p
+}
+
+// MergePartials merges the partials of one distributed run into a report.
+// test carries the controller's id, total config, status and timestamps.
+//
+// Exact: every count, the latency and service-time histograms (so every
+// percentile, min, max, mean), phases, steps and status codes. The measured
+// duration is the longest agent window (agents run at the same time).
+// Per-second intervals add counts; their percentiles are the worst agent's
+// value for that second (an upper bound), because agents do not ship
+// per-window histograms. Samples keep each agent's share of a 5000 cap.
+func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, error) {
+	if len(parts) == 0 {
+		return models.FinalResult{}, errors.New("merge: no agent results")
+	}
+	if test.Config.Executor == "" { // same default as the engine
+		test.Config.Executor = models.ExecutorClosed
+		if test.Config.RequestsPerSecond > 0 {
+			test.Config.Executor = models.ExecutorConstantRate
+		}
+	}
+	t := &totals{counts: counts{status: map[int]int64{}, errors: map[string]int64{}}}
+	var durSec, warmSec float64
+	var dropped int64
+	stepIdx := map[string]int{}
+	var stepNames []string
+	for _, p := range parts {
+		for _, add := range []struct {
+			dst *Histogram
+			src EncodedHistogram
+		}{{&t.latency, p.Latency}, {&t.service, p.Service}} {
+			h, err := DecodeHistogram(add.src)
+			if err != nil {
+				return models.FinalResult{}, err
+			}
+			add.dst.Merge(h)
+		}
+		for i, ph := range p.Phases {
+			if i >= numPhases {
+				break
+			}
+			h, err := DecodeHistogram(ph)
+			if err != nil {
+				return models.FinalResult{}, err
+			}
+			t.phases.h[i].Merge(h)
+		}
+		t.ok += p.OK
+		t.failed += p.Failed
+		for k, v := range p.StatusCodes {
+			t.status[k] += v
+		}
+		for k, v := range p.Errors {
+			t.errors[k] += v
+		}
+		t.phases.newConns += p.NewConns
+		t.phases.reusedConns += p.ReusedConns
+		t.lateStarts += p.LateStarts
+		t.backlogged += p.Backlogged
+		t.maxQueueDelay = max(t.maxQueueDelay, time.Duration(p.MaxQueueDelayNs))
+		dropped += p.Dropped
+		durSec = max(durSec, p.DurationSec)
+		warmSec = max(warmSec, p.WarmupSec)
+		for _, s := range p.Steps {
+			i, ok := stepIdx[s.Name]
+			if !ok {
+				i = len(stepNames)
+				stepIdx[s.Name] = i
+				stepNames = append(stepNames, s.Name)
+				t.steps = append(t.steps, stepAcc{status: map[int]int64{}, errors: map[string]int64{}})
+			}
+			h, err := DecodeHistogram(s.Latency)
+			if err != nil {
+				return models.FinalResult{}, err
+			}
+			acc := &t.steps[i]
+			acc.latency.Merge(h)
+			acc.ok += s.OK
+			acc.failed += s.Failed
+			for k, v := range s.StatusCodes {
+				acc.status[k] += v
+			}
+			for k, v := range s.Errors {
+				acc.errors[k] += v
+			}
+		}
+	}
+
+	fr := models.FinalResult{
+		SchemaVersion: models.SchemaVersion,
+		Environment:   environment(),
+		Test:          test,
+		DurationSec:   roundTo(durSec, 3),
+		WarmupSec:     roundTo(warmSec, 3),
+		StatusCodes:   t.status,
+		Errors:        t.errors,
+	}
+	lat := t.latency.Stats()
+	total := t.total()
+	m := &fr.Metrics
+	*m = models.MetricsSnapshot{
+		TestID: test.ID, Status: test.Status, Phase: "measure", ElapsedSeconds: fr.DurationSec,
+		TotalRequests: total, SuccessfulRequests: t.ok, FailedRequests: t.failed,
+		AvgLatencyMs: lat.Avg, P50LatencyMs: lat.P50, P90LatencyMs: lat.P90, P95LatencyMs: lat.P95,
+		P99LatencyMs: lat.P99, P999LatencyMs: lat.P999, MinLatencyMs: lat.Min, MaxLatencyMs: lat.Max,
+		DroppedIterations: dropped, StatusCodes: t.status, Errors: t.errors, Timestamp: time.Now(),
+	}
+	if total > 0 {
+		fr.SuccessRate = roundTo(float64(t.ok)/float64(total)*100, 3)
+		if durSec > 0 {
+			fr.Throughput = roundTo(float64(total)/durSec, 2)
+			m.RequestsPerSecond = fr.Throughput
+		}
+	}
+	fr.Latency = lat
+	fr.Histogram = t.latency.Buckets(histogramBars)
+	if test.Config.Executor == models.ExecutorConstantRate {
+		svc := t.service.Stats()
+		fr.ServiceTime = &svc
+		fr.TargetRPS = float64(test.Config.RequestsPerSecond)
+	}
+	fr.Omission = buildOmission(test.Config.Executor, t, dropped)
+	fr.Phases = t.phases.stats()
+	fr.Steps = t.stepStats(stepNames)
+	fr.Intervals = mergeIntervals(parts)
+	if n := len(fr.Intervals); n > 0 {
+		last := fr.Intervals[n-1]
+		m.Interval = &last
+	}
+	fr.Samples = mergePartialSamples(parts, total)
+	fr.Assertions = EvaluateAssertions(test.Config.Assertions, fr.Metrics, fr.Latency, fr.SuccessRate)
+	return fr, nil
+}
+
+func mergeIntervals(parts []*Partial) []models.IntervalStat {
+	var out []models.IntervalStat
+	for _, p := range parts {
+		for i, iv := range p.Intervals {
+			if i >= len(out) {
+				out = append(out, models.IntervalStat{T: iv.T})
+			}
+			o := &out[i]
+			o.Requests += iv.Requests
+			o.RPS = roundTo(o.RPS+iv.RPS, 2)
+			o.OK += iv.OK
+			o.Failed += iv.Failed
+			o.InFlight += iv.InFlight
+			o.Dropped += iv.Dropped
+			o.P50Ms = max(o.P50Ms, iv.P50Ms)
+			o.P95Ms = max(o.P95Ms, iv.P95Ms)
+			o.P99Ms = max(o.P99Ms, iv.P99Ms)
+			o.MaxMs = max(o.MaxMs, iv.MaxMs)
+			o.T = max(o.T, iv.T)
+		}
+	}
+	return out
+}
+
+// mergePartialSamples keeps each agent's samples in proportion to the
+// requests it measured, so the merged sample stays uniform over all requests.
+func mergePartialSamples(parts []*Partial, total int64) []models.Sample {
+	var out []models.Sample
+	for _, p := range parts {
+		n := len(p.Samples)
+		if total > 0 {
+			n = min(n, int(int64(maxSamples)*(p.OK+p.Failed)/total))
+		}
+		if n <= 0 {
+			continue
+		}
+		stride := float64(len(p.Samples)) / float64(n)
+		for i := 0; i < n; i++ {
+			out = append(out, p.Samples[int(float64(i)*stride)])
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out
+}

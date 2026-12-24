@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started · brench docs</title>
+<meta name="description" content="Install brench, run your first benchmark and read the report. It takes about five minutes.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="brench">
+<meta property="og:title" content="Getting started · brench docs">
+<meta property="og:description" content="Install brench, run your first benchmark and read the report. It takes about five minutes.">
+<meta property="og:url" content="https://samanx10.github.io/brench/docs/index.html">
+<meta property="og:image" content="https://samanx10.github.io/brench/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg">
+<script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="../assets/base.css"><link rel="stylesheet" href="../assets/docs.css">
+<script src="../assets/site.js" defer></script>
+<script src="../assets/docs.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="../index.html"><img src="../favicon.svg" alt="" width="20" height="20"> brench</a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="../docs/index.html" aria-current="page">Docs</a><a href="../docs/concepts.html">Concepts</a><a href="../gallery/index.html">Gallery</a><a href="https://github.com/samanx10/brench">GitHub</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme"></button>
+</div></header>
+<div class="wrap docs">
+<details class="docs-menu">
+<summary>Docs menu <span class="docs-menu-current">Getting started</span></summary>
+<nav aria-label="Docs pages (menu)"><ul>
+<li><a href="index.html" aria-current="page">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html">CI gate</a></li>
+<li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</details>
+<aside class="docs-side">
+<nav aria-label="Docs pages"><p class="label">Docs</p><ul>
+<li><a href="index.html" aria-current="page">Getting started</a></li>
+<li><a href="concepts.html">Concepts</a></li>
+<li><a href="cli.html">CLI reference</a></li>
+<li><a href="config.html">Config files</a></li>
+<li><a href="web-ui.html">Web UI and API</a></li>
+<li><a href="compare.html">Compare two targets</a></li>
+<li><a href="ci.html">CI gate</a></li>
+<li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="distributed.html">Distributed load</a></li>
+<li><a href="share.html">Share and badges</a></li>
+<li><a href="faq.html">FAQ and troubleshooting</a></li>
+</ul></nav>
+</aside>
+<main id="main" class="docs-main">
+<header class="doc-head">
+<h1>Getting started</h1>
+<p class="lede">Install brench, run your first benchmark and read the report. It takes about five minutes.</p>
+</header>
+<nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
+<li><a href="#install">Install</a></li>
+<li><a href="#your-first-run">Your first run</a></li>
+<li><a href="#try-it-on-your-own-machine">Try it on your own machine</a></li>
+<li><a href="#fixed-concurrency-or-fixed-rate">Fixed concurrency or fixed rate</a></li>
+<li><a href="#reading-the-report">Reading the report</a></li>
+<li><a href="#save-the-report">Save the report</a></li>
+<li><a href="#next-steps">Next steps</a></li>
+</ul></nav>
+<article class="doc">
+<h2 id="install">Install</h2>
+<p>brench is one Go binary. You need Go 1.24 or newer.</p>
+<pre><code class="language-bash">go install github.com/samanx10/brench@latest
+brench version</code></pre>
+<p><code>go install</code> puts the binary in <code>$(go env GOPATH)/bin</code>. If your shell cannot find <code>brench</code>, add that folder to your <code>PATH</code>.</p>
+<p>Other ways to get it:</p>
+<ul><li><strong>Release binaries.</strong> Tagged versions are built for Linux, macOS and Windows on amd64 and arm64 and attached to the GitHub release with checksums.</li><li><strong>From source.</strong> <code>git clone https://github.com/samanx10/brench &amp;&amp; cd brench &amp;&amp; make build</code> gives you <code>./brench</code> with the version stamped in.</li><li><strong>Docker.</strong> The image runs the web UI. Publish the port on loopback only: <code>docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench</code> after <code>docker build -t brench .</code>.</li></ul>
+<h2 id="your-first-run">Your first run</h2>
+<pre><code class="language-bash">brench https://example.com -c 50 -d 10s</code></pre>
+<p>This opens 50 connections and keeps them busy for 10 seconds. Each connection sends its next request as soon as the previous one returns. Replace <code>https://example.com</code> with a service you own or have permission to test.</p>
+<p>While the run is going you see one live line: requests per second and p99 for the last second, errors, and requests in flight. Press Ctrl-C once to stop early. brench finishes the requests already in flight and still prints the report. Press Ctrl-C twice to quit at once.</p>
+<p><code>brench &lt;URL&gt;</code> is a shortcut for <code>brench run &lt;URL&gt;</code>. Flags and the URL can come in any order.</p>
+<h2 id="try-it-on-your-own-machine">Try it on your own machine</h2>
+<p>brench blocks loopback and private addresses unless you say they are yours. This stops a typo or a copied command from sending load into a network you did not mean to hit. For a service on your own machine, add <code>--allow-private</code>:</p>
+<pre><code class="language-bash">brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s</code></pre>
+<p>Without the flag, brench exits with code 2 and tells you which flag to add.</p>
+<p>The repository has a small test server you can practise on. It listens on <code>127.0.0.1:18090</code>:</p>
+<pre><code class="language-bash">git clone https://github.com/samanx10/brench &amp;&amp; cd brench
+go run ./scripts/target &amp;
+brench http://127.0.0.1:18090/ --allow-private -c 20 -d 5s</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Route</th>
+<th>What it does</th>
+</tr></thead><tbody>
+<tr><td><code>/</code></td><td>Answers at once with a 12-byte body.</td></tr>
+<tr><td><code>/sleep?ms=N</code></td><td>Waits N ms, then answers.</td></tr>
+<tr><td><code>/stall?every=S&amp;for=MS</code></td><td>Answers at once, except for MS ms every S seconds, when every request stalls. Like a garbage-collection pause or a database lock.</td></tr>
+<tr><td><code>/status?code=N</code></td><td>Answers with status N.</td></tr>
+<tr><td><code>/json</code></td><td>Returns <code>{"id": n, "token": "t-n"}</code>, for scenario tests.</td></tr>
+<tr><td><code>/big?kb=N</code></td><td>Returns an N KB body.</td></tr>
+</tbody></table></div>
+<h2 id="fixed-concurrency-or-fixed-rate">Fixed concurrency or fixed rate</h2>
+<p>brench has two ways to send load. Pick the one that matches your question.</p>
+<ul><li><strong>Fixed concurrency</strong> (<code>-c 50</code>, the default). 50 clients, each waiting for its answer before asking again. Answers "how fast can 50 clients go?".</li><li><strong>Fixed rate</strong> (<code>--rate 200</code>). 200 requests every second on a fixed schedule, whether or not earlier ones came back. Answers "what do users wait at 200 requests per second?".</li></ul>
+<pre><code class="language-bash">brench "http://127.0.0.1:18090/stall?every=2&amp;for=500" --allow-private -c 10 -d 10s
+brench "http://127.0.0.1:18090/stall?every=2&amp;for=500" --allow-private --rate 1000 -d 10s</code></pre>
+<p>Run both against the stalling route and compare the p99 lines. The first run reports a small p99 because its 10 clients wait out each stall instead of sending. The second keeps sending on schedule, so the queue behind each stall shows up in the numbers. <a href="concepts.html#coordinated-omission">Concepts</a> explains why.</p>
+<h2 id="reading-the-report">Reading the report</h2>
+<p>The report is printed when the run ends. Sections with no data are left out. This one is from a fixed-rate run against a server that stalls for 500 ms every 2 seconds (abridged):</p>
+<pre><code class="language-text">  brench  checkout API  GET http://127.0.0.1:18090/stall?every=2&amp;for=500
+          fixed rate 1,000 req/s (open model) · max 1,000 in flight
+          10 s measured · 2 s warmup not counted
+
+  Result    completed
+  Requests  10,000 in 10 s  ·  999.6 req/s
+  Success   99.85%  ·  15 failed
+  Dropped   4  scheduled requests not sent: max in flight was full
+
+  Latency                            from each request's scheduled send time
+    p50        1.12 ms   half of requests were faster than this
+    p90        2.31 ms   9 in 10 were faster
+    p95        3.90 ms   19 in 20 were faster
+    p99         471 ms   99 in 100 were faster: the slow end people notice
+    p99.9       508 ms   999 in 1,000 were faster
+    max         512 ms   the single slowest request
+    mean       24.3 ms   ± 88.1 ms · averages hide the slow tail
+    service    3.20 ms   p99 from actual send; the gap above is queueing
+
+  Coordinated omission                            queueing the server caused
+    A closed-loop tool would report p99 = 3.20 ms (service time). Measured
+    from when each request was due, people waited p99 = 471 ms.
+    468 ms of that p99 was waiting in line behind slow requests.</code></pre>
+<p>Read it top to bottom:</p>
+<ul><li><strong>Header.</strong> What was tested, the load model, how long was measured, and how much warmup was left out.</li><li><strong>Requests.</strong> How many requests finished in the measured window, and the achieved throughput.</li><li><strong>Success.</strong> The share of responses with a 2xx or 3xx status.</li><li><strong>Dropped.</strong> Requests the schedule wanted to send while the in-flight limit was full. They are counted, never silently skipped.</li><li><strong>Latency.</strong> Percentiles from every request. p99 = 471 ms means 99 of 100 requests were faster than 471 ms.</li><li><strong>service.</strong> p99 measured from the actual send. The gap between it and p99 above is time spent waiting in line.</li><li><strong>Coordinated omission.</strong> The same story in one paragraph: what a tool that waits for each answer would have shown, and what people waited.</li></ul>
+<p>The full report also has a latency histogram, per-second sparklines, a breakdown of where the time went (DNS, connect, TLS, time to first byte, transfer), per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. <code>--no-color</code> or <code>NO_COLOR=1</code> turns them off. Green is used only for assertions that passed.</p>
+<h2 id="save-the-report">Save the report</h2>
+<pre><code class="language-bash">brench run http://127.0.0.1:18090/ --allow-private -c 20 -d 5s \
+  --json out.json --md summary.md --junit out.xml</code></pre>
+<ul><li><code>--json</code> writes the full report, schema v2, field by field in <a href="https://github.com/samanx10/brench/blob/main/docs/report-schema.md">report-schema.md</a>.</li><li><code>--md</code> writes a Markdown summary for a pull request comment or a CI job summary.</li><li><code>--junit</code> writes JUnit XML with one test case that fails when an assertion fails.</li></ul>
+<p>Use <code>-</code> as the path to write to stdout. The human report then moves to stderr, so the two never mix: <code>brench run -f bench.yaml --json - | jq .latency.p99</code>.</p>
+<h2 id="next-steps">Next steps</h2>
+<ul><li><a href="concepts.html">Concepts</a>: percentiles, coordinated omission and open versus closed load, explained from zero.</li><li><a href="cli.html">CLI reference</a>: every command and flag.</li><li><a href="config.html">Config files</a>: put a run in YAML, add assertions and multi-step scenarios.</li><li><a href="web-ui.html">Web UI</a>: <code>brench serve</code> for a local dashboard.</li><li><a href="compare.html">Compare two targets</a>: <code>brench vs A B</code> with a statistical verdict.</li><li><a href="ci.html">CI gate</a>: fail a pull request on a real regression, not on noise.</li><li><a href="../gallery/index.html">Gallery</a>: real reports produced by brench.</li><li><a href="faq.html">FAQ</a>: blocked targets, exit codes, noisy CI and more.</li></ul>
+</article>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-next" href="concepts.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Concepts</span></a></nav>
+</main>
+</div>
+<footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../gallery/index.html">Gallery</a></div></footer>
+</body>
+</html>

@@ -1,0 +1,324 @@
+// Package gate decides whether a set of benchmark runs regressed against a
+// baseline set of runs. It is what `brench gate` and the GitHub Action use.
+//
+// The decision is per metric: the per-run values of the baseline and of the
+// current build are compared with a Mann–Whitney U test and a bootstrap CI of
+// the median ratio (internal/stats). A metric regresses only when the
+// difference is statistically significant AND bigger than MaxRegression, so
+// one noisy run cannot fail a pull request and a tiny but "significant"
+// change on a quiet machine does not either.
+package gate
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"time"
+
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/stats"
+)
+
+// BaselineSchemaVersion is the version of the baseline file format.
+const BaselineSchemaVersion = 1
+
+// Baseline is the file written by `brench gate --save-baseline` and read by
+// `--baseline` / `--current`: several complete runs of the same benchmark.
+type Baseline struct {
+	SchemaVersion int                  `json:"schemaVersion"`
+	CreatedAt     time.Time            `json:"createdAt"`
+	Ref           string               `json:"ref,omitempty"` // git ref or free label, informational
+	Runs          []models.FinalResult `json:"runs"`
+}
+
+// Decode reads either a baseline file ({schemaVersion, runs: [...]}) or a
+// single FinalResult as written by `brench run --json` (one run).
+func Decode(r io.Reader) (Baseline, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return Baseline{}, err
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return Baseline{}, fmt.Errorf("not a JSON object: %w", err)
+	}
+	if _, ok := probe["runs"]; ok {
+		var b Baseline
+		if err := json.Unmarshal(data, &b); err != nil {
+			return Baseline{}, err
+		}
+		if b.SchemaVersion > BaselineSchemaVersion {
+			return Baseline{}, fmt.Errorf("baseline schemaVersion %d is newer than this brench understands (%d)", b.SchemaVersion, BaselineSchemaVersion)
+		}
+		return b, nil
+	}
+	if _, ok := probe["latency"]; ok {
+		var fr models.FinalResult
+		if err := json.Unmarshal(data, &fr); err != nil {
+			return Baseline{}, err
+		}
+		return Baseline{SchemaVersion: BaselineSchemaVersion, Runs: []models.FinalResult{fr}}, nil
+	}
+	return Baseline{}, errors.New("neither a baseline file (no \"runs\") nor a brench run result (no \"latency\")")
+}
+
+// Encode writes b as indented JSON.
+func Encode(w io.Writer, b Baseline) error {
+	if b.SchemaVersion == 0 {
+		b.SchemaVersion = BaselineSchemaVersion
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(b)
+}
+
+// Options tune the decision.
+type Options struct {
+	Alpha            float64 // significance level for Mann–Whitney (default 0.05)
+	MaxRegression    float64 // relative change that counts as a regression (default 0.10 = 10%)
+	MaxErrorIncrease float64 // error rate: percentage points that count as a regression (default 1)
+}
+
+// DefaultOptions returns the documented defaults.
+func DefaultOptions() Options {
+	return Options{Alpha: 0.05, MaxRegression: 0.10, MaxErrorIncrease: 1}
+}
+
+// Status of one metric.
+const (
+	StatusRegression  = "regression"
+	StatusImprovement = "improvement"
+	StatusUnchanged   = "unchanged"
+	StatusTooFewRuns  = "too-few-runs"
+)
+
+// Metric is the comparison of one metric between baseline and current.
+type Metric struct {
+	Name          string    `json:"name"` // p50, p95, p99, throughput, errorRate
+	Unit          string    `json:"unit"`
+	LowerIsBetter bool      `json:"lowerIsBetter"`
+	Baseline      float64   `json:"baseline"` // median of baseline runs
+	Current       float64   `json:"current"`  // median of current runs
+	Ratio         float64   `json:"ratio"`    // current / baseline (NaN-free: 0 when undefined)
+	CILow         float64   `json:"ciLow"`
+	CIHigh        float64   `json:"ciHigh"`
+	Delta         float64   `json:"delta"` // current - baseline (used for errorRate)
+	P             float64   `json:"p"`
+	Significant   bool      `json:"significant"`
+	Status        string    `json:"status"`
+	BaselineRuns  []float64 `json:"baselineRuns"`
+	CurrentRuns   []float64 `json:"currentRuns"`
+}
+
+// Report is the outcome of a gate.
+type Report struct {
+	Options      Options  `json:"options"`
+	BaselineRuns int      `json:"baselineRuns"`
+	CurrentRuns  int      `json:"currentRuns"`
+	Target       string   `json:"target,omitempty"`
+	Metrics      []Metric `json:"metrics"`
+	Regressed    bool     `json:"regressed"`
+	Verdict      string   `json:"verdict"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+type extractor struct {
+	name, unit    string
+	lowerIsBetter bool
+	get           func(models.FinalResult) float64
+}
+
+var extractors = []extractor{
+	{"p50", "ms", true, func(r models.FinalResult) float64 { return r.Latency.P50 }},
+	{"p95", "ms", true, func(r models.FinalResult) float64 { return r.Latency.P95 }},
+	{"p99", "ms", true, func(r models.FinalResult) float64 { return r.Latency.P99 }},
+	{"throughput", "req/s", false, func(r models.FinalResult) float64 { return r.Throughput }},
+	{"errorRate", "%", true, errorRate},
+}
+
+func errorRate(r models.FinalResult) float64 {
+	if r.Metrics.TotalRequests == 0 && r.SuccessRate == 0 {
+		return 0
+	}
+	return math.Max(0, 100-r.SuccessRate)
+}
+
+// MinRunsForSignificance is the smallest number of runs per side for which a
+// two-sided Mann–Whitney test can reach p < alpha at all.
+func MinRunsForSignificance(alpha float64) int {
+	for n := 3; n < 50; n++ {
+		if stats.MannWhitney(seq(0, n), seq(n, n)).P < alpha {
+			return n
+		}
+	}
+	return 50
+}
+
+func seq(start, n int) []float64 {
+	s := make([]float64, n)
+	for i := range s {
+		s[i] = float64(start + i)
+	}
+	return s
+}
+
+// Evaluate compares current runs against baseline runs.
+func Evaluate(base, cur []models.FinalResult, o Options) Report {
+	if o.Alpha <= 0 {
+		o.Alpha = 0.05
+	}
+	if o.MaxRegression <= 0 {
+		o.MaxRegression = 0.10
+	}
+	if o.MaxErrorIncrease <= 0 {
+		o.MaxErrorIncrease = 1
+	}
+	rep := Report{Options: o, BaselineRuns: len(base), CurrentRuns: len(cur)}
+	if len(cur) > 0 {
+		rep.Target = cur[0].Test.Config.URL
+	}
+	rep.Warnings = append(rep.Warnings, configWarnings(base, cur)...)
+	if need := MinRunsForSignificance(o.Alpha); len(base) < need || len(cur) < need {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf(
+			"with %d baseline and %d current runs no difference can be significant at alpha %.2g; use at least %d runs on each side",
+			len(base), len(cur), o.Alpha, need))
+	}
+
+	var regressed, improved []string
+	for _, ex := range extractors {
+		m := Metric{Name: ex.name, Unit: ex.unit, LowerIsBetter: ex.lowerIsBetter}
+		for _, r := range base {
+			m.BaselineRuns = append(m.BaselineRuns, ex.get(r))
+		}
+		for _, r := range cur {
+			m.CurrentRuns = append(m.CurrentRuns, ex.get(r))
+		}
+		evalMetric(&m, o)
+		switch m.Status {
+		case StatusRegression:
+			regressed = append(regressed, describe(m))
+		case StatusImprovement:
+			improved = append(improved, describe(m))
+		}
+		rep.Metrics = append(rep.Metrics, m)
+	}
+	rep.Regressed = len(regressed) > 0
+	switch {
+	case rep.Regressed:
+		rep.Verdict = "Regression: " + join(regressed) + "."
+	case len(improved) > 0:
+		rep.Verdict = "No regression. Improved: " + join(improved) + "."
+	default:
+		rep.Verdict = fmt.Sprintf("No regression: no metric changed by more than %s with p < %.2g.", pct(o.MaxRegression), o.Alpha)
+	}
+	return rep
+}
+
+func evalMetric(m *Metric, o Options) {
+	m.Baseline = stats.Median(m.BaselineRuns)
+	m.Current = stats.Median(m.CurrentRuns)
+	m.Delta = m.Current - m.Baseline
+	if len(m.BaselineRuns) < 3 || len(m.CurrentRuns) < 3 {
+		m.Status = StatusTooFewRuns
+		m.P = 1
+		if m.Baseline != 0 {
+			m.Ratio = m.Current / m.Baseline
+		}
+		return
+	}
+	mw := stats.MannWhitney(m.BaselineRuns, m.CurrentRuns)
+	m.P = mw.P
+	m.Significant = mw.P < o.Alpha
+	m.Status = StatusUnchanged
+
+	if m.Name == "errorRate" {
+		// Error rates are often 0 on both sides, where a ratio means nothing:
+		// judge them by the change in percentage points instead.
+		if m.Baseline > 0 {
+			m.Ratio = m.Current / m.Baseline
+		}
+		if m.Significant && m.Delta > o.MaxErrorIncrease {
+			m.Status = StatusRegression
+		} else if m.Significant && m.Delta < -o.MaxErrorIncrease {
+			m.Status = StatusImprovement
+		}
+		return
+	}
+	if m.Baseline <= 0 {
+		return
+	}
+	ci := stats.BootstrapMedianRatio(m.BaselineRuns, m.CurrentRuns, 0.95, 2000, 1)
+	m.Ratio, m.CILow, m.CIHigh = sanitize(ci.Ratio), sanitize(ci.Low), sanitize(ci.High)
+	if !m.Significant || math.Abs(m.Ratio-1) <= o.MaxRegression {
+		return
+	}
+	worse := m.Ratio > 1
+	if !m.LowerIsBetter {
+		worse = m.Ratio < 1
+	}
+	if worse {
+		m.Status = StatusRegression
+	} else {
+		m.Status = StatusImprovement
+	}
+}
+
+func sanitize(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func describe(m Metric) string {
+	if m.Name == "errorRate" {
+		return fmt.Sprintf("error rate %.2f%% -> %.2f%% (p=%s)", m.Baseline, m.Current, FormatP(m.P))
+	}
+	return fmt.Sprintf("%s %s (%.2fx, 95%% CI %.2fx-%.2fx, p=%s)", m.Name, change(m.Ratio), m.Ratio, m.CILow, m.CIHigh, FormatP(m.P))
+}
+
+func change(ratio float64) string {
+	if ratio >= 1 {
+		return fmt.Sprintf("+%.1f%%", (ratio-1)*100)
+	}
+	return fmt.Sprintf("-%.1f%%", (1-ratio)*100)
+}
+
+// FormatP renders a p-value compactly.
+func FormatP(p float64) string {
+	if p < 0.001 {
+		return "<0.001"
+	}
+	return fmt.Sprintf("%.3f", p)
+}
+
+func pct(f float64) string { return fmt.Sprintf("%g%%", math.Round(f*1000)/10) }
+
+func join(s []string) string {
+	out := ""
+	for i, v := range s {
+		if i > 0 {
+			out += "; "
+		}
+		out += v
+	}
+	return out
+}
+
+// configWarnings flags baseline/current runs that did not measure the same thing.
+func configWarnings(base, cur []models.FinalResult) []string {
+	if len(base) == 0 || len(cur) == 0 {
+		return nil
+	}
+	key := func(r models.FinalResult) string {
+		c := r.Test.Config
+		return fmt.Sprintf("%s %s executor=%s workers=%d rate=%d duration=%ds", c.Method, c.URL, c.Executor, c.Workers, c.RequestsPerSecond, c.DurationSeconds)
+	}
+	b, c := key(base[0]), key(cur[0])
+	if b != c {
+		return []string{fmt.Sprintf("baseline and current runs use different load: baseline %q, current %q", b, c)}
+	}
+	return nil
+}

@@ -1,0 +1,51 @@
+name: pages
+
+# Publishes the static site in site/ to GitHub Pages. No build step: the
+# folder is uploaded as it is. Enable Pages with "Source: GitHub Actions"
+# in the repository settings once.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: check internal links
+        run: |
+          # Every relative href/src in site/ must point at a file that exists.
+          status=0
+          while IFS= read -r file; do
+            dir=$(dirname "$file")
+            for ref in $(grep -oE '(href|src)="[^"#?]+' "$file" | sed -E 's/^(href|src)="//' | grep -vE '^(https?:|mailto:|data:|/)' | sort -u); do
+              if [ ! -e "$dir/$ref" ]; then
+                echo "::error file=$file::broken link $ref"
+                status=1
+              fi
+            done
+          done < <(find site -name '*.html')
+          exit $status
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

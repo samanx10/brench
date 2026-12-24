@@ -2,7 +2,7 @@
 
 The fastest way for a new developer or agent session to pick up brench. Read [AGENTS.md](AGENTS.md) first (rules, ownership, checks), then this file, then `.agents/board.md` for the live sprint.
 
-Last updated: 2026-12-22. Repo: `git@github.com:samanx10/brench.git`. Canonical clone: `~/inCoding/nextgen/brench` on the maintainer's Mac.
+Last updated: 2026-12-24. Repo: `git@github.com:samanx10/brench.git`. Canonical clone: `~/inCoding/nextgen/brench` on the maintainer's Mac.
 
 ## 1. What brench is
 
@@ -14,24 +14,46 @@ The bet: most quick load tools hide queueing (coordinated omission), compute per
 
 | When | What |
 |---|---|
-| 2026-09/10 | Original `api-benchmark` code: closed-loop engine, UI, history, assertions, YAML scenarios, JUnit. Several README claims never existed (`cmd/bench`, `helm/`, HDR, LICENSE). |
-| 2026-12-22 | Review found: under-reported tail latency (closed loop only), biased non-random sampling, 10k-downsampled percentiles, sampled max, cumulative "RPS" series, finished runs marked `cancelled`, weighted-random scenarios (no ordered flows), a global lock per request, broken CI. Generator itself is fast: 141k req/s vs oha 179k on an M-series Mac. |
-| 2026-12-22 | `chore/foundation`: module renamed to `github.com/samanx10/brench`, report contract v2 (`internal/models`, `docs/report-schema.md`), report HTML split into `internal/server/report.go`, this agent workspace. |
-| Sprint 1 | Three parallel workstreams (engine, cli, ui). See `.agents/board.md` and `.agents/handoff/*.md`. |
+| 2026-09/10 | Original `api-benchmark` code: closed-loop engine, UI, history, assertions, YAML scenarios, JUnit. |
+| 2026-12-22 | Review found under-reported tail latency, sampled percentiles, cumulative "RPS", broken CI. `chore/foundation`: module `github.com/samanx10/brench`, report schema v2, this agent workspace. |
+| Sprint 1 | Honest engine (HDR, constant-rate, dropped, warmup, per-second windows, phases, sequence scenarios), CLI (`run`, `serve`, `version`, JSON/JUnit/Markdown, exit codes), honest report UI. |
+| Sprint 2: vs | `brench vs URL_A URL_B`: interleaved rounds, Mann–Whitney U + bootstrap CI, `/api/compare` + `/ws/compare/{id}`, `compares.json`. |
+| Sprint 2: share | `brench report` (HTML, poster, OG card, badge, Markdown, `--share-dir`), `run --share-dir`, `/api/{tests,compare,llm}/{id}/{poster,og,badge}.svg`. |
+| Sprint 2: gate | `brench gate` (baseline files, `--runs`, `--max-regression`), composite GitHub Action in `action.yml`, docs/ci.md. |
+| Sprint 2: llm | `brench llm --base-url URL --model NAME`: TTFT, ITL, E2E, tokens/s over a concurrency sweep, `/api/llm`, `llm-runs.json`. |
+| Sprint 2: mcp | `brench mcp`: 7 tools over stdio, two-key private targets, docs/agents.md. |
+| Sprint 2: dist | `brench agent --stdio/--listen`, `run --agents`, clock-offset start, exact histogram merge, partial = exit 3. |
+| Sprint 2: site | `site/`: landing, 12 docs pages (generated from `docs/guide/*.md`), gallery, Pages workflow with link check. |
+| Sprint 2: web app v2 | Compare view, LLM view, unified history (tests, comparisons, LLM runs), share bar, keyboard shortcuts and command palette, collapsible edit panel, HTML report matching the web report. Merged 2026-12-24; Sprint 2 is done. |
+
+Known gaps at this commit: distributed runs (`run --agents`) do not write `--share-dir` (use `--json` + `brench report`). `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
 
 ## 3. Roadmap
 
-1. **Weeks 1–2 (Sprint 1):** honest engine, truthful repo and CLI, honest report UI.
-2. **Weeks 3–4:** `brench vs A B` (interleaved A/B with a one-image comparison poster) and `brench share` (self-contained report, short link, README badge). Launch.
-3. Then: PR regression bot (GitHub Action, baseline from main, Mann–Whitney on repeated runs), `brench llm` (TTFT, inter-token latency, tokens/s for OpenAI-compatible endpoints), `--agents` over SSH and `brench cloud` (ephemeral spot instances in the user's own AWS account), MCP server, and a public reproducible leaderboard.
+1. Interleaved gate: build base and head in one job and interleave their runs like `brench vs`.
+2. PNG export of posters and cards without an external converter.
+3. TLS for TCP agents; per-window histograms from agents (exact per-second percentiles); `--share-dir` for distributed runs.
+4. `brench cloud` (ephemeral spot agents in the user's own AWS account) and a public reproducible leaderboard.
+
+Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## 4. Run it
 
+Same commands on Windows (Git Bash or PowerShell, add `.exe`) and macOS (`export PATH=/opt/homebrew/bin:$HOME/go/bin:$PATH` over SSH):
+
 ```bash
-export PATH=/opt/homebrew/bin:$HOME/go/bin:$PATH
-go build -o /tmp/brench . && /tmp/brench help
+go build -o brench . && ./brench help
+go run ./scripts/target &                                  # test target on 127.0.0.1:18090
+./brench http://127.0.0.1:18090/ --allow-private -c 20 -d 5s
+./brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000 -d 10s --json run.json
+./brench report run.json --share-dir share/
+./brench vs http://127.0.0.1:18090/ "http://127.0.0.1:18090/sleep?ms=2" --allow-private --rate 200 --round 5s --rounds 4
+./brench gate --save-baseline base.json --runs 4 http://127.0.0.1:18090/ --allow-private -d 3s
+./brench serve --allow-private                             # http://127.0.0.1:8080
+go test ./... -count=1
 ```
-Exact commands change during Sprint 1; the README is the source of truth once the `cli` workstream lands.
+
+Stop the target afterwards (`kill %1`, or `Stop-Process` by PID on Windows). User docs: [docs/guide/](docs/guide/README.md); site pages in `site/docs/` mirror them.
 
 ## 5. Gotchas
 
