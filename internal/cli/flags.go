@@ -56,6 +56,8 @@ type runOptions struct {
 	allowPrivate bool
 	quiet        bool
 	noColor      bool
+	live         bool // --live: draw the live dashboard (live.go)
+	noLive       bool // --no-live: never draw it
 
 	// set holds the canonical names of flags given explicitly (aliases resolved).
 	set map[string]bool
@@ -179,6 +181,8 @@ func parseRunArgs(args []string) (runOptions, error) {
 	boolVar(&o.allowPrivate, "allow-private")
 	boolVar(&o.quiet, "quiet", "q")
 	boolVar(&o.noColor, "no-color")
+	boolVar(&o.live, "live")
+	boolVar(&o.noLive, "no-live")
 
 	var positional []string
 	for {

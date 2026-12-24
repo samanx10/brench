@@ -1,22 +1,47 @@
 # brench
 
-**Honest HTTP benchmarks from one Go binary: in your terminal, in CI, and in a local web UI.**
+**Load testing that measures what users wait, not just what the load tool saw. One Go binary: terminal, CI and a local web UI.**
 
-brench sends load to an HTTP service you own and tells you how long people would wait, including the queueing most quick load tools leave out. Every number comes with a one-line explanation, so you can read the report on your first day and still defend it in a design review.
+![brench card for an open-model run against a server that stalls 500 ms every 2 s: p99 511 ms](docs/samples/stall-open/og.svg)
+
+*A real run against a local server that freezes for 500 ms every 2 seconds. At 1,000 requests per second on a fixed schedule, p99 is 511 ms. A closed-loop run of the same server with 10 connections reports p99 = 22.5 ms. [Why the two differ](docs/case-studies/p99-your-load-tester-is-hiding.md).*
+
+## 30-second quickstart
 
 ```bash
-go install github.com/samanx10/brench@latest
-brench https://example.com -c 50 -d 10s
+go install github.com/samanx10/brench@latest           # Go 1.27.5 or newer
+
+brench https://your-service.example/health --rate 200 -d 30s --share-dir out/
 ```
 
-Replace `https://example.com` with a service you own or have permission to test.
+That sends 200 requests per second for 30 seconds, measures each one from when it was due, prints the report, and writes an HTML report, posters, a badge, a Markdown summary and the JSON into `out/`. Use a service you own or may test. Testing on your own machine? Add `--allow-private`; loopback and private addresses are blocked by default.
 
-- **Two load models, clearly labelled.** Fixed concurrency (closed loop) answers "how fast can 50 clients go?". Fixed rate (`--rate`, open model) answers "what do users wait at 500 requests per second?" and measures latency from when each request was *due*.
-- **Percentiles you can trust.** p50 to p99.9 and the exact max come from an HDR histogram of every request, not a sample. Warmup is run and then left out.
-- **Made for CI.** Assertions on p95, p99, p99.9, error rate and throughput; exit codes; JUnit XML; a Markdown summary for pull requests; a versioned JSON report.
-- **Compare, gate and share.** `brench vs` decides "is B really faster?" with interleaved rounds and a statistical test; `brench gate` fails a pull request only on a significant regression; `brench report` turns any result into posters, badges and an HTML report.
-- **Beyond one URL.** `brench llm` for streaming LLM endpoints, `brench mcp` for coding agents, `brench agent` for load from several machines.
-- **Local and safe by default.** One binary, no account, nothing leaves your machine. Private and loopback addresses are blocked unless you say they are yours.
+## Why it is different
+
+- **Latency from the intended send time.** With `--rate`, request *k* is due at `start + k/rate` and is measured from then, so queueing behind a slow server counts. Service time is shown beside it, and requests the tool could not send are counted as dropped, never silently skipped. A run without a rate says that its numbers are service time only.
+- **Every request in an HDR histogram.** p50 to p99.9 and the exact max, never from samples or averaged windows. Per-second windows are independent. Warmup is excluded.
+- **"Is B faster?" with statistics.** `brench vs` interleaves rounds and gives a Mann–Whitney p-value and a bootstrap 95% CI, or says there is no significant difference. `brench gate` fails a pull request only on a significant regression above a threshold, and ships as a GitHub Action.
+- **Results you can share.** `brench report` turns any result into an HTML report, SVG posters, a README badge and a PR-ready Markdown summary, rendered locally.
+- **Beyond one URL.** `brench llm` (time to first token, inter-token latency, tokens/s, where throughput stops scaling), `brench mcp` for coding agents, `brench agent` for load from several machines over ssh.
+- **Local and safe by default.** No account, nothing leaves your machine, private targets blocked unless you say they are yours, reports never hold auth headers or bodies.
+
+| | brench | [k6](https://github.com/grafana/k6) | [oha](https://github.com/hatoo/oha) | [vegeta](https://github.com/tsenart/vegeta) | [wrk2](https://github.com/giltene/wrk2) |
+|---|---|---|---|---|---|
+| Written in | Go | Go | Rust | Go | C |
+| Load model | closed (`-c`) or constant rate (`--rate`) | closed and open (arrival-rate executors) | closed; `-q` sets a rate | constant rate | constant rate (`-R` is required) |
+| Coordinated omission | latency from scheduled time, service time beside it, dropped count | arrival-rate executors keep sending while the target is slow | optional `--latency-correction` | open model by design | latency corrected from the schedule |
+| Scenarios | YAML: weighted or ordered steps, JSON extraction | JavaScript | single URL | targets list | Lua scripts |
+| A/B comparison | `brench vs`: interleaved rounds, significance test | not built in | not built in | not built in | not built in |
+| CI gates | assertions, exit codes, JUnit, Markdown, `brench gate` | thresholds with a failing exit code | none built in | none built in | none built in |
+| Protocols | HTTP/1.1, HTTP/2 | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
+
+All of these are good tools; this is how they differ as of December 2026, as far as we know. Pick **k6** for JavaScript scripting, more protocols or large managed tests (it is far more mature), **oha** for a quick terminal look, **vegeta** as a Go library or with Unix pipes, **wrk2** for very high rates from a small C binary. More in [How brench compares](#how-brench-compares).
+
+## See it on real numbers
+
+- **[Case studies](docs/case-studies/README.md)**, run on a laptop with exact commands, raw JSON and caveats: [the p99 your load tester is hiding](docs/case-studies/p99-your-load-tester-is-hiding.md) (22.5 ms vs 511 ms), [is it actually faster?](docs/case-studies/is-it-actually-faster.md) (`vs` on identical and 10%-slower servers), [finding the knee of an LLM server](docs/case-studies/llm-streaming-knee.md).
+- **[Cookbook](examples/README.md)**: ready-to-run configs and scripts for a REST smoke test, a login-and-token flow, an SLO check, `vs` of two versions, a CI gate, an LLM sweep, distributed runs and MCP setup.
+- **[Your first honest benchmark in 10 minutes](docs/launch/tutorial-first-benchmark.md)** if you are new to load testing, and the [reviewer brief](docs/launch/reviewer-brief.md) (what to check, known limitations) if you are not.
 
 > brench is new. The report format (schema v2) and the features below are what this branch implements; see [docs/ROADMAP.md](docs/ROADMAP.md) for what is coming. The full user guide is in [docs/guide/](docs/guide/README.md).
 
@@ -41,11 +66,15 @@ Replace `https://example.com` with a service you own or have permission to test.
 
 ## Quickstart
 
-You need Go 1.24 or newer.
+Install with Go 1.27.5 or newer:
 
 ```bash
 go install github.com/samanx10/brench@latest   # puts brench in $(go env GOPATH)/bin
+```
 
+From the first tagged release (v0.2.0) there are also prebuilt binaries: an install script that checks the SHA-256 (`curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh`, or `scripts/install.ps1` on Windows), archives for Linux, macOS and Windows on amd64 and arm64, and the image `ghcr.io/samanx10/brench`. See [docs/install.md](docs/install.md) for every option.
+
+```bash
 brench https://example.com -c 50 -d 10s        # 50 connections for 10 seconds
 brench https://example.com --rate 200 -d 30s   # 200 requests per second, on a schedule
 brench serve                                   # web UI on http://127.0.0.1:8080
@@ -57,7 +86,7 @@ Testing something on your own machine? Loopback is blocked by default, so say so
 brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s
 ```
 
-While a run is going you see one live line (requests per second and p99 for the last second, errors, requests in flight). Press Ctrl-C once to stop early: brench finishes the requests already in flight and still prints and writes the report. Press it twice to quit immediately.
+While a run is going, an interactive terminal shows a live dashboard on stderr: progress, completed vs target rate, requests in flight, the backlog of requests due but not yet sent, corrected and service-time p50/p99/p99.9, per-second p99 and req/s sparklines, a latency distribution strip and errors by class (`--no-live` for a single progress line; pipes and CI logs get plain lines). See [docs/guide/cli.md](docs/guide/cli.md#live-dashboard---live). Press Ctrl-C once to stop early: brench finishes the requests already in flight and still prints and writes the report. Press it twice to quit immediately.
 
 ## Why "honest" numbers
 
@@ -70,49 +99,50 @@ A small example. A server answers in 1 ms, but once during a 10-second test it f
 
 Same server, same freeze; the first number is off by nearly 1000x.
 
+Measured for real on a laptop, with a server that freezes for 500 ms every 2 seconds: 10 closed-loop connections reported p99 = 22.5 ms, 1,000 requests per second on a schedule reported p99 = 511 ms ([case study](docs/case-studies/p99-your-load-tester-is-hiding.md)).
+
 brench handles this in two ways:
 
-1. **`--rate N` (constant-rate executor).** Requests are scheduled at fixed times (`start + k/rate`), whether or not earlier ones came back, up to `--max-in-flight`. Latency is measured from the scheduled time, so waiting in line counts. If too many requests are already open, the extra ones are counted as **dropped**, never silently skipped. Service time (from the actual send) is reported next to it; the gap between the two is the queueing the server caused.
+1. **`--rate N` (constant-rate executor).** Requests are scheduled at fixed times (`start + k/rate`), whether or not earlier ones came back, up to `--max-in-flight`. Latency is measured from the scheduled time, so waiting in line counts. If too many requests are already open, the extra ones are counted as **dropped**, never silently skipped. Service time (from the actual send) is reported next to it; the gap between the two is time requests spent waiting to be sent. Requests the server holds after they were sent count in both, which is why a separate closed-loop run is the fair comparison for a server-side stall.
 2. **Closed-loop runs say what they cannot see.** A `-c N` run without a rate reports service time and prints a note that queueing is not visible in it.
 
 The rules brench follows for every number are written down in [.agents/skills/benchmark-methodology/SKILL.md](.agents/skills/benchmark-methodology/SKILL.md): every request goes into an HDR histogram (3 significant digits), percentiles are never computed from samples or averaged across windows, the time series holds independent 1-second windows instead of running averages, warmup is excluded, and percentiles with too few requests behind them are flagged.
 
 ## Reading the report
 
-The terminal report is built from the same JSON report that `--json` writes. Sections that have no data are left out. An example, from the test fixture of a constant-rate run against a server that stalls for 500 ms every 2 seconds (abridged):
+The terminal report is built from the same JSON report that `--json` writes. Sections that have no data are left out. A real run, from the [case study](docs/case-studies/p99-your-load-tester-is-hiding.md): 1,000 requests per second against a server that stalls for 500 ms every 2 seconds, on a Windows laptop (abridged):
 
 ```text
-  brench  checkout API  GET http://127.0.0.1:18090/stall?every=2&for=500
+  brench  open model, 1000 req/s  GET http://127.0.0.1:18230/stall?every=2&for=500
           fixed rate 1,000 req/s (open model) · max 1,000 in flight
-          10 s measured · 2 s warmup not counted
+          20 s measured · 2 s warmup not counted
 
   Result    completed
-  Requests  10,000 in 10 s  ·  999.6 req/s
-  Success   99.85%  ·  15 failed
-  Dropped   4  scheduled requests not sent: max in flight was full
+  Requests  20,000 in 20 s  ·  1,000.0 req/s
+  Success   100.00%  ·  no failures
 
   Latency                            from each request's scheduled send time
-    p50        1.12 ms   half of requests were faster than this
-    p90        2.31 ms   9 in 10 were faster
-    p95        3.90 ms   19 in 20 were faster
-    p99         471 ms   99 in 100 were faster: the slow end people notice
-    p99.9       508 ms   999 in 1,000 were faster
-    max         512 ms   the single slowest request
-    mean       24.3 ms   ± 88.1 ms · averages hide the slow tail
-    service    3.20 ms   p99 from actual send; the gap above is queueing
+    p50        10.9 ms   half of requests were faster than this
+    p90         345 ms   9 in 10 were faster
+    p95         439 ms   19 in 20 were faster
+    p99         511 ms   99 in 100 were faster: the slow end people notice
+    p99.9       599 ms   999 in 1,000 were faster
+    max         628 ms   the single slowest request
+    mean       83.9 ms   ± 143 ms · averages hide the slow tail
+    service     507 ms   p99 from actual send; the gap above is queueing
 
   Per second                                           one column per second
-    req/s   ██████████  min 1,000.0 · max 1,000.0
-    p99     ▂█▂█▂█▂█▂█  min 3.00 ms · max 480 ms
+    req/s   ████████████████████  min 1,000.0 · max 1,000.0
+    p99     ▆▇▆▇▇▇▆██▇▆▇▆▇▆▇▆▇▇▇  min 471 ms · max 618 ms
 
-  Coordinated omission                            queueing the server caused
-    A closed-loop tool would report p99 = 3.20 ms (service time). Measured
-    from when each request was due, people waited p99 = 471 ms.
-    468 ms of that p99 was waiting in line behind slow requests.
-
-  Assertions  ✗ 1 failed
-    ✗ p99 471.0ms > max 200.0ms
+  Where the time went        p50 / p99, for requests that paid for the phase
+    Connect     1.92 ms / 22.4 ms         ×102  TCP connection setup
+    TTFB        6.12 ms / 504 ms       ×20,000  server work + network
+    Transfer       0 ms / 74.0 ms      ×20,000  reading the response body
+    102 new connections; 99.5% of requests reused one
 ```
+
+The same server measured with 10 closed-loop connections reports p99 = 22.5 ms. The report's "Coordinated omission" section compares latency with service time from the same run; here the stalled requests were already in flight, so service time includes the stall and that section reports little queueing. The case study explains why, and why the separate closed-loop run is the real comparison.
 
 The full report also has a latency histogram, a breakdown of where the time went (DNS, connect, TLS, time to first byte, transfer, connection reuse), per-step numbers for scenarios, and status codes and errors. Colours appear only on a terminal; `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
 
@@ -322,7 +352,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.24" }
+        with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
       - name: benchmark
@@ -343,25 +373,27 @@ CI machines are noisy. A single run against a tight threshold will flake; leave 
 
 ### brench gate and the GitHub Action
 
-`brench gate` runs the benchmark N times and compares per-run p50, p95, p99, throughput and error rate with a baseline using a Mann–Whitney U test and a bootstrap CI. A metric regresses only when the change is significant **and** bigger than `--max-regression` (`0.1` or `10%`, default 10%); error rate uses `--max-error-increase` in percentage points (default 1).
+`brench gate` fails a pull request only on a regression that is statistically significant **and** bigger than `--max-regression`. The recommended mode is **interleaved**: start the base build and the PR build side by side and pass `--baseline-target`; brench measures them in alternating rounds (like `brench vs`), so drift on a shared CI runner hits both sides and cancels, and tests the paired per-round ratios with an exact Wilcoxon signed-rank test (default 6 rounds, threshold 10%). The fallback is **sequential**: compare against runs saved earlier with a Mann–Whitney U test; it cannot tell runner drift from a code change, so it warns and its default threshold is 25%. Error rate uses `--max-error-increase` in percentage points (default 1). When nothing regressed but p50 scatters more than `--max-noise` (default 20%), the result is "too noisy to judge" (exit 0 with a warning, 1 with `--fail-on-noise`).
 
 ```bash
+# interleaved: base build on :8080, PR build on :8081
+brench gate --baseline-target http://127.0.0.1:8080/api --md comment.md http://127.0.0.1:8081/api -c 10 -d 10s --allow-private
+# sequential
 brench gate --save-baseline base.json --runs 5 http://127.0.0.1:8080/api -c 10 -d 10s --allow-private
 brench gate --baseline base.json --runs 5 --md comment.md http://127.0.0.1:8080/api -c 10 -d 10s --allow-private
 brench gate --baseline base.json --current cur.json     # compare files you already have
 ```
 
-Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. The repository root is also a composite GitHub Action that caches a baseline on the default branch, gates pull requests and keeps one PR comment up to date:
+Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. The repository root is also a composite GitHub Action that gates pull requests (interleaved with `baseline-target`, or against a baseline cached on the default branch) and keeps one PR comment up to date:
 
 ```yaml
       - uses: samanx10/brench@main   # pin a tag or commit SHA in real use
         with:
-          command: http://127.0.0.1:8080/api -c 10 -d 10s --warmup 2s --allow-private
-          runs: "5"
-          max-regression: 10%
+          baseline-target: http://127.0.0.1:8080/api   # base build, started in an earlier step
+          command: http://127.0.0.1:8081/api -c 10 -d 10s --warmup 2s --allow-private
 ```
 
-Inputs: `command` (required), `runs`, `max-regression`, `max-error-increase`, `alpha`, `mode` (`auto`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `exit-code`, `report-md`, `report-json`, `mode`. Details: [docs/ci.md](docs/ci.md).
+Inputs: `command` (required), `baseline-target`, `rounds`, `runs`, `max-regression`, `max-noise`, `fail-on-noise`, `max-error-increase`, `alpha`, `mode` (`auto`, `interleaved`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `noisy`, `status`, `exit-code`, `report-md`, `report-json`, `mode`. Details and a copy-paste workflow that builds both: [docs/ci.md](docs/ci.md).
 
 ## LLM endpoints: brench llm
 
@@ -444,15 +476,7 @@ brench is a load generator. Pointed at the wrong place it is a denial-of-service
 
 All of these are good tools. This is how they differ as of December 2026, as far as we know; check each project's docs for the current state.
 
-| | brench | [k6](https://github.com/grafana/k6) | [oha](https://github.com/hatoo/oha) | [vegeta](https://github.com/tsenart/vegeta) | [wrk2](https://github.com/giltene/wrk2) |
-|---|---|---|---|---|---|
-| Written in | Go | Go | Rust | Go | C |
-| Load model | closed (`-c`) or constant rate (`--rate`) | closed and open (arrival-rate executors) | closed; `-q` sets a rate | constant rate | constant rate (`-R` is required) |
-| Coordinated omission | constant-rate latency from scheduled time, service time beside it, CO section in the report | arrival-rate executors keep sending while the target is slow | optional `--latency-correction` | open model by design | latency corrected from the schedule |
-| Scenarios | YAML: weighted or ordered steps, JSON extraction | JavaScript | single URL | targets list | Lua scripts |
-| Live view | terminal line, local web UI | terminal; web dashboard | terminal UI | periodic text reports; `vegeta plot` after the run | none |
-| CI gates | assertions, exit codes, JUnit, Markdown, `brench gate` (statistical, against a baseline) | thresholds with a failing exit code | none built in | none built in | none built in |
-| Protocols | HTTP/1.1, HTTP/2 | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
+The feature table is [at the top](#why-it-is-different).
 
 When to pick something else:
 
@@ -469,6 +493,7 @@ brench aims at the gap between them: honest open-model numbers by default when y
 git clone https://github.com/samanx10/brench && cd brench
 make build          # ./brench with version, commit and date stamped in
 make check          # gofmt check, go vet, go test -race
+make lint vuln      # golangci-lint, govulncheck
 make smoke          # build and run against a throwaway local server
 make help           # every target
 ```
@@ -482,7 +507,7 @@ docker compose up                         # same, via compose.yaml
 docker compose --profile monitoring up    # plus Prometheus and Grafana on 127.0.0.1
 ```
 
-A systemd unit for a long-running UI is in [packaging/brench.service](packaging/brench.service). Tagged versions (`v*`) are built by [goreleaser](.goreleaser.yml) for Linux, macOS and Windows on amd64 and arm64 and attached to the GitHub release with checksums.
+A systemd unit for a long-running UI is in [packaging/brench.service](packaging/brench.service). Tagged versions (`v*`) are built by [goreleaser](.goreleaser.yaml) for Linux, macOS and Windows on amd64 and arm64 and attached to a draft GitHub release with checksums and SBOMs, plus a multi-arch distroless image; `make release-snapshot` is the local dry run. Install options: [docs/install.md](docs/install.md). Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

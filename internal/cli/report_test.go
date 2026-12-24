@@ -46,7 +46,7 @@ func TestReportConstantRateFull(t *testing.T) {
 		"Distribution", "█", "Per second", "▁", "errors",
 		"Where the time went", "DNS", "×12", "99.9% of requests reused one",
 		"Responses", "503", "server error", "none", "timeout",
-		"Coordinated omission", "A closed-loop tool would report p99 = 3.20 ms", "p99 = 471 ms", "468 ms of that p99", "147x worse",
+		"Coordinated omission", "Service time p99 (send to response) = 3.20 ms", "p99 = 471 ms", "468 ms of that p99", "147x worse",
 		"Assertions", "✗ 1 failed", "p99 471.00ms > max 200.00ms",
 		"brench v0.2.0", "darwin/arm64", "10 CPUs",
 	)

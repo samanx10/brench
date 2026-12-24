@@ -22,6 +22,7 @@ var (
 
 func main() {
 	build := cli.BuildInfo{Version: version, Commit: commit, Date: date}.Resolve()
+	cli.StampBuild(build)
 	app := cli.New(build, os.Stdout, os.Stderr)
 	os.Exit(app.Main(os.Args[1:]))
 }

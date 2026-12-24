@@ -68,6 +68,7 @@ A percentile needs enough requests behind it. Below 1,000 requests the p99.9 is 
 - Quote URLs that contain `&` in both PowerShell and cmd: `brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000`.
 - Ctrl-C works as on other systems: once to stop and still get the report, twice to quit.
 - Colours are used only when the output is a terminal; set `NO_COLOR=1` to turn them off.
+- Latency is timed with `QueryPerformanceCounter` (0.1 µs steps), because Go's own clock on Windows moves in 0.3-1 ms steps. Timer wake-ups are still about 0.3-0.6 ms late, so fixed-rate runs show a little more generator lateness than on Linux or macOS. Details in [timing.md](../timing.md).
 
 ## macOS and Linux notes
 

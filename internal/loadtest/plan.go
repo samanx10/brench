@@ -146,6 +146,9 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 			st.header.Set(k, v)
 		}
 	}
+	if st.header.Get("User-Agent") == "" && st.headerTmpls["User-Agent"] == nil {
+		st.header.Set("User-Agent", UserAgent())
+	}
 	if body != "" {
 		st.body = []byte(body)
 		st.bodyTmpl = compileTemplate("body", body)

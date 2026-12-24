@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -15,7 +16,7 @@ func (e *Engine) measured() time.Duration {
 	end := e.windowEnd
 	e.mu.Unlock()
 	if end.IsZero() {
-		end = earliest(time.Now(), e.measureEnd)
+		end = earliest(clock.Now(), e.measureEnd)
 	}
 	return min(max(end.Sub(e.measureStart), 0), e.measureEnd.Sub(e.measureStart))
 }
@@ -36,7 +37,7 @@ func (e *Engine) warmedUp() time.Duration {
 	end := e.windowEnd
 	e.mu.Unlock()
 	if end.IsZero() {
-		end = time.Now()
+		end = clock.Now()
 	}
 	return min(max(end.Sub(e.runStart), 0), e.measureStart.Sub(e.runStart))
 }

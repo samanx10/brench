@@ -1,3 +1,34 @@
+# Sprint board — Sprint 3: harden, release prep, live terminal, launch docs
+
+Status 2026-12-24: **integrated on local branch `sprint3`** (Windows, Go 1.27.5, no `-race`: no gcc). Not pushed, not tagged. Six workstreams merged in this order: `s3/harden`, `s3/release`, `s3/tui`, `s3/launch`, `s3/clock`, `s3/gate`. Handoffs: `.agents/handoff/s3-*.md`.
+
+| Workstream | State | What landed |
+|---|---|---|
+| harden | done (stopped early, leftovers below) | `brench doctor`, error messages with flag/field/fix, strict config files, fuzz targets and fixes (histogram decode, MCP framing), gate/stats epsilon, dist max-in-flight check, `--json/--junit/--md` mkdir, `--no-color` for llm/doctor |
+| release | done (snapshot not seen to finish) | `internal/buildinfo`, `/health` build info, User-Agent, distroless Dockerfile, goreleaser v2, install scripts, CI on three OSes, CHANGELOG/SECURITY/CONTRIBUTING |
+| tui | done | live dashboards for run/vs/llm (`--live`/`--no-live`), report verdict line |
+| launch | done | examples cookbook, three case studies, launch drafts, reviewer brief, README top |
+| clock | done | `internal/clock`: QueryPerformanceCounter measurement clock on Windows, engine and llm timing on it, `docs/timing.md` |
+| gate | done | interleaved gate (paired rounds, Wilcoxon, noise guard), honest coordinated-omission wording, load-generator vs target stall attribution |
+
+Integration fixes on `sprint3` (orchestrator): `--no-color` + `--live` both kept in `llm`; `loadDescription` restored (harden removed it, the dashboard uses it); doctor's build check prints the buildinfo line and its clock check reports `clock.Describe()`; live view reads the measurement clock; web and HTML reports show "No hidden queueing" only when the engine verdict does, and print the verdict otherwise; gate options JSON in camelCase; `docs/report-schema.md` documents the omission rules and the gate JSON; Go 1.27.5 in go.mod, Dockerfile and docs (govulncheck clean); staticcheck and shellcheck clean; load-sensitive tests fixed by root cause (interval stall chosen by arrival order, gate real runs in ABBA order plus a 50% threshold, queueing test checks sender capacity before bounding drops).
+
+Verification (2026-12-24, commit at the end of the integration): `go build ./...`, `go vet ./...` (also GOOS=linux/darwin), `gofmt -l` clean; `staticcheck ./...` clean; `govulncheck ./...` no vulnerabilities; actionlint clean; shellcheck (docker `koalaman/shellcheck:stable`) clean on scripts and workflow/action run steps; cross builds linux/darwin/windows × amd64/arm64 OK; `docker build` with Go 1.27.5 OK; `go test ./...` twice: run 1 all pass, run 2 one load failure (`TestConstantRateCountsQueueing`, since fixed and passing 6/6 alone and 8/8 under parallel load). Smoke with the real binary: serve `/health` and `/`, run, vs, report `--share-dir`, doctor, llm against `scripts/fakellm`, interleaved gate (same route PASS exit 0, 20 ms route exit 1, private target exit 2 with one message).
+
+## Sprint 3 remaining
+
+- [ ] `-race` (needs gcc or the Mac / Linux CI).
+- [ ] `goreleaser release --snapshot --clean` to completion and archive names vs install scripts; Homebrew tap and Scoop bucket repos and tokens; workflows have never run on GitHub.
+- [ ] Interactive check of the live dashboard in Windows Terminal, conhost and a macOS terminal (only piped/non-TTY output was tested).
+- [ ] Re-run docs/performance.md benchmarks and the clock throughput A/B on a quiet machine (ideally Linux, `-count=10`).
+- [ ] Regenerate `site/docs/*.html` from `docs/guide/*.md` (no generator in the repo; site pages do not mention `--live`, doctor's clock check or the interleaved gate yet).
+- [ ] Still load-sensitive, pass alone: `TestKneeFromSaturatedServer` (scripts/fakellm), `TestVsRealDetectsSlowerTarget` (p50 p ≤ 0.01 assertion), `TestReportV2Sections`, `TestLLMCommand`. One unexplained run of `TestConstantRateCountsQueueing` did not finish within 13 s and the test took 111 s; not reproduced in 14 later runs (looks like the whole process was starved).
+- [ ] Gate: four metrics share alpha 0.05 without a multiple-comparison correction, so an unchanged build can fail on a noisy tail percentile; consider Holm or gating on p50 + throughput by default.
+- [ ] Cold 1000 req/s run with connection refused on Windows (harden item 4; listen backlog during the dial storm), `--bogus` flag "did you mean", vs/report/llm error-message review.
+- [ ] Distributed runs: no dashboard, no `--share-dir`, TCP agents unencrypted.
+
+---
+
 # Sprint board — Sprint 2: the complete app (done)
 
 Status 2026-12-24: all eight workstreams merged into `sprint2`; `go build`, `go vet`, `gofmt -l`, `go test ./...` pass on Windows (no `-race`: no gcc). Sprint 3 is assembled on branch `sprint3`.

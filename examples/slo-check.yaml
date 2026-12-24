@@ -1,0 +1,19 @@
+# SLO check at a fixed arrival rate (open model). The question is not "how
+# fast can it go?" but "at the traffic we expect, do users get p99 under 100 ms?".
+# Latency is measured from when each request was due, so queueing counts.
+# Exit code 1 if any assertion fails, so it can gate a deploy script or CI job.
+#   go run ./scripts/target &
+#   brench run -f examples/slo-check.yaml --allow-private --junit slo.xml
+name: slo-200rps-p99-100ms
+url: http://127.0.0.1:18090/sleep?ms=5      # a route that takes about 5 ms
+method: GET
+requestsPerSecond: 200
+maxInFlight: 200          # more open at once than this -> counted as dropped
+warmupSeconds: 3          # connections and caches warm up first, not counted
+durationSeconds: 20
+timeoutSeconds: 5
+assertions:
+  maxP99Ms: 100
+  maxP999Ms: 250
+  maxErrorRate: 0.1       # percent
+  minRps: 195             # we really did offer the load we meant to

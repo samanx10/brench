@@ -28,7 +28,7 @@ For UI work or when asked to use Banger, read .agents/skills/banger-ui/SKILL.md 
 | `internal/store/` | JSON file history | engine |
 | `web/` | Embedded UI (index.html, app.js, style.css) | ui |
 | `docs/` | User docs, schema, roadmap | cli (README, docs/), orchestrator (report-schema.md) |
-| `.github/`, `Makefile`, `Dockerfile`, `.goreleaser.yml`, `compose.yaml` | Build, CI, release | cli |
+| `.github/`, `Makefile`, `Dockerfile`, `.goreleaser.yaml`, `compose.yaml` | Build, CI, release | cli |
 | `examples/` | Runnable configs | cli (engine adds scenario examples) |
 | `.agents/` | Agent skills, sprint board, handoff notes | orchestrator |
 

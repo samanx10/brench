@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/loadtest"
@@ -31,9 +30,6 @@ func (a *App) run(args []string) int {
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		if msg := strings.ToLower(err.Error()); !limits.AllowPrivate && (strings.Contains(msg, "private") || strings.Contains(msg, "localhost")) {
-			fmt.Fprintln(a.stderr, "If this is a server you own (for example on your laptop), add --allow-private.")
-		}
 		return ExitUsage
 	}
 
@@ -74,7 +70,7 @@ func (a *App) run(args []string) int {
 		return ExitRunFailed
 	}
 
-	prog := a.newProgress(cfg, opts.quiet, started)
+	prog := a.newRunDisplay(opts, eng, started)
 	prog.start()
 
 	done := make(chan struct{})
@@ -98,11 +94,13 @@ loop:
 				return ExitInterrupted
 			}
 			interrupted = true
-			prog.clear()
-			fmt.Fprintln(a.stderr, "Stopping… finishing in-flight requests (Ctrl-C again to quit now)")
+			if !prog.interrupt() {
+				prog.clear()
+				fmt.Fprintln(a.stderr, "Stopping… finishing in-flight requests (Ctrl-C again to quit now)")
+			}
 			go eng.Stop()
 		case <-tick.C:
-			prog.update(eng.MetricsSnapshot())
+			prog.tick()
 		}
 	}
 	prog.clear()

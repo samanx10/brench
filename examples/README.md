@@ -1,0 +1,156 @@
+# brench cookbook
+
+Ready-to-run configs and scripts. Each one targets the test servers in this repository, so you can run it before pointing it at your own service. Every config and script here was run against `scripts/target` or `scripts/fakellm` before it was committed, and `go test ./internal/cli` parses and validates every top-level config.
+
+Run everything from the repository root. The configs expect the test server on its default port:
+
+```bash
+go run ./scripts/target &      # http://127.0.0.1:18090, loopback only
+go build -o brench .           # or: go install github.com/samanx10/brench@latest
+```
+
+Loopback is blocked by default, so local runs need `--allow-private`. The scripts build their own copies of `brench`, `target` and `fakellm` into a temp directory and stop them on exit; set `BRENCH=/path/to/brench` to use one you already have. They need bash (Git Bash works on Windows) and curl.
+
+| Recipe | Files | Time |
+|---|---|---|
+| [REST API smoke test](#rest-api-smoke-test) | `rest-smoke.yaml` | 5 s |
+| [Login, extract a token, use it](#login-extract-a-token-use-it) | `sequence-scenario.yaml` | 20 s |
+| [SLO check at a fixed rate](#slo-check-at-a-fixed-rate) | `slo-check.yaml`, `constant-rate.yaml` | 25 s |
+| [Traffic mix](#traffic-mix) | `scenario.yaml` | 30 s |
+| [Authenticated POST](#authenticated-post) | `auth.yaml` | 15 s |
+| [Is v2 slower than v1?](#is-v2-slower-than-v1) | `vs/two-versions.sh` | about 1 min |
+| [CI regression gate](#ci-regression-gate) | `ci/gate-local.sh`, `ci/perf.yml` | about 1.5 min |
+| [LLM sweep (fakellm or Ollama)](#llm-sweep-fakellm-or-ollama) | `llm/sweep.sh` | about 1 min |
+| [Load from several machines over ssh](#load-from-several-machines-over-ssh) | (commands below) | |
+| [brench in Claude Code (MCP)](#brench-in-claude-code-mcp) | `mcp/mcp.json`, `mcp/smoke.sh` | 10 s |
+
+The simplest configs, `simple.yaml` and `simple.json`, are the same 20-connection closed-loop run in two formats.
+
+## REST API smoke test
+
+A few endpoints, five connections, five seconds. Run it after a deploy to catch a route that is up but slow, or returning errors. Each iteration picks one step by weight; the report has a per-step table.
+
+```bash
+brench run -f examples/rest-smoke.yaml --allow-private
+```
+
+Passes when p99 is under 100 ms, no request fails and every response is 200 (`requireStatus`). On the dev laptop used to check it: 13,499 requests, p99 14.2 ms, all three steps listed separately, exit 0.
+
+## Login, extract a token, use it
+
+`mode: sequence` runs every step in order per iteration, like one user. `extract` pulls `id` and `token` out of the first JSON response; the next step uses them as `{{.Vars.id}}` and `{{.Vars.token}}`. `thinkTimeMs` pauses like a person would.
+
+```bash
+brench run -f examples/sequence-scenario.yaml --allow-private
+```
+
+Checked: 3,254 requests (1,627 per step), 0 failures, assertions passed.
+
+## SLO check at a fixed rate
+
+The question for an SLO is not "how fast can it go?" but "at the traffic we expect, is p99 under the limit?". `slo-check.yaml` sends 200 req/s on a fixed schedule (open model), so latency is measured from when each request was due and queueing counts. Warmup is run first and left out.
+
+```bash
+brench run -f examples/slo-check.yaml --allow-private --junit slo.xml
+echo $?    # 0 = SLO met, 1 = an assertion failed
+```
+
+Checked twice on a busy Windows laptop: once p99 77.7 ms (exit 1 against an earlier 50 ms limit), once p99 67.5 ms (exit 0 against the 100 ms limit it has now). The limits are loose on purpose so the example passes on a laptop; set yours from your real SLO.
+
+`constant-rate.yaml` is the opposite: 1,000 req/s against a route that stalls 500 ms every 2 s, with a p99 limit it is **expected to fail** (measured p99 523 ms). Run it next to a closed-loop run of the same URL to see coordinated omission for yourself; the [case study](../docs/case-studies/p99-your-load-tester-is-hiding.md) explains the numbers.
+
+## Traffic mix
+
+`scenario.yaml` is a weighted mix: 3 reads, 1 slow read, 1 write per 5 iterations, at 200 req/s.
+
+```bash
+brench run -f examples/scenario.yaml --allow-private
+```
+
+## Authenticated POST
+
+`auth.yaml` sends a JSON POST with an `Authorization` header and ramps up over 5 s. Pass the real secret on the command line rather than in the file. Written reports replace it with `[redacted]` (checked in the JSON output).
+
+```bash
+brench run -f examples/auth.yaml -H "Authorization: Bearer $TOKEN" --allow-private
+```
+
+Overriding `-d` below its `rampUpSeconds` (5) is rejected with "rampUpSeconds must be between 0 and duration"; add `--ramp 0` if you shorten it.
+
+## Is v2 slower than v1?
+
+Two copies of the test server stand in for two builds: v1 answers in 10 ms, v2 in 11 ms. `brench vs` runs them in interleaved rounds and says whether the difference is real.
+
+```bash
+bash examples/vs/two-versions.sh             # 6 rounds of 5 s per side
+ROUNDS=12 bash examples/vs/two-versions.sh   # more rounds, tighter verdict
+```
+
+It writes `vs-out/vs.json` and a poster, card, badge and Markdown summary in `vs-out/share/`. On a busy laptop, 6 rounds sometimes detect the 10% change at p50 and sometimes do not; 12 rounds did. The [case study](../docs/case-studies/is-it-actually-faster.md) has the numbers. For your own service, start both versions and run only the `brench vs` line with your URLs.
+
+## CI regression gate
+
+`ci/gate-local.sh` is the gate on your laptop: it saves a baseline from 5 runs of the "main" build, then gates a pull request that changed nothing (expect exit 0) and one that made the route 4x slower (expect exit 1). PR comments land in `gate-out/pr1.md` and `gate-out/pr2.md`.
+
+```bash
+bash examples/ci/gate-local.sh
+```
+
+Checked: no-change PR passed (p50 1.13x, p = 0.690), slower PR failed (p50 2.01x, CI 1.29x–9.51x, p = 0.008). The baseline and current runs are measured one after the other, not interleaved, so a machine that gets busier halfway through can fail a no-change PR; an earlier version of this script did exactly that ([details](../docs/case-studies/is-it-actually-faster.md#why-interleaving-matters-two-gate-runs)). Use a quiet or dedicated runner for real gates.
+
+`ci/perf.yml` is a GitHub Actions workflow to copy into `.github/workflows/` of your repository. It uses the composite action at the root of this repository: pushes to the default branch save a baseline in the Actions cache, pull requests are gated against it and get one PR comment that is kept up to date. Change the "Start the app" step and the `command`. All inputs: [docs/ci.md](../docs/ci.md). It was not run from this directory; the same workflow, pointed at `scripts/target`, is `.github/workflows/brench-gate-example.yml`.
+
+## LLM sweep (fakellm or Ollama)
+
+Finds the concurrency where an LLM server stops scaling. By default it starts `scripts/fakellm` with 4 generation slots, so brench should report that throughput stops scaling after concurrency 4.
+
+```bash
+bash examples/llm/sweep.sh                          # fakellm, levels 1,2,4,8,16
+LEVELS=1,4,8 bash examples/llm/sweep.sh             # fewer levels
+OLLAMA_MODEL=llama3.2 bash examples/llm/sweep.sh    # your local Ollama instead
+```
+
+Checked against fakellm: "Throughput stops scaling after concurrency 4 (173 tok/s; 175 tok/s at 8) while TTFT p50 goes to 1667ms". The Ollama branch runs `brench llm --base-url http://127.0.0.1:11434/v1 --model $OLLAMA_MODEL --allow-private -c $LEVELS -n 20 --max-tokens 128`; it was not run here (no Ollama on the test machine). Hosted APIs take `--api-key-env NAME`, the name of an environment variable; the key is never stored or printed. Full walkthrough: [docs/case-studies/llm-streaming-knee.md](../docs/case-studies/llm-streaming-knee.md).
+
+## Load from several machines over ssh
+
+When one machine runs out of CPU or sockets, split the load across machines you can ssh into. Each needs `brench` on its PATH (or pass `--agent-cmd "/path/to/brench agent --stdio"`). The controller starts `brench agent --stdio` over ssh, so no ports are opened and no token is needed.
+
+```bash
+brench run https://staging.example.com/api/health --rate 6000 -d 60s --warmup 5s \
+  --agents ssh://ubuntu@load1,ssh://ubuntu@load2,ssh://ubuntu@load3 \
+  --json dist.json
+brench report dist.json --share-dir dist-share/   # distributed runs do not write --share-dir yet
+```
+
+The rate (or `-c`) is split evenly, the agents start at one clock-corrected time, and their exact HDR histograms are merged. If an agent fails, the report is labelled partial and the exit code is 3. Each agent applies its own safety limits; to load private addresses the agent itself must run with `--allow-private` (`--agent-cmd "brench agent --stdio --allow-private"`).
+
+This recipe is documented, not run in CI here. To rehearse the protocol on one machine, use TCP agents on loopback:
+
+```bash
+brench agent --listen 127.0.0.1:7070 --token demo --allow-private &
+brench agent --listen 127.0.0.1:7071 --token demo --allow-private &
+brench run "http://127.0.0.1:18090/sleep?ms=5" --rate 200 -d 5s --allow-private \
+  --agents 127.0.0.1:7070,127.0.0.1:7071 --agent-token demo
+```
+
+That rehearsal was run (on other ports): both agents completed 500 requests each at 100 req/s. TCP agents are not encrypted; prefer ssh between machines. Details: [docs/distributed.md](../docs/distributed.md).
+
+## brench in Claude Code (MCP)
+
+`brench mcp` is a Model Context Protocol server over stdio. Add it to Claude Code:
+
+```bash
+claude mcp add brench -- brench mcp --allow-private                   # just you
+claude mcp add --scope project brench -- brench mcp --allow-private   # whole team, writes .mcp.json
+```
+
+`mcp/mcp.json` shows the project file; copy it to your repository root as `.mcp.json` if you prefer to write it by hand. Private targets need both the server flag `--allow-private` and `"allowPrivate": true` on each tool call, so an agent cannot reach your network unless you started the server that way. Drop `--allow-private` if you only test public hosts.
+
+To check the server by hand, the way a client talks to it:
+
+```bash
+bash examples/mcp/smoke.sh
+```
+
+It sends `initialize`, `tools/list` and one `run_benchmark` call (100 req/s for 5 s against the test server) over stdin, with a throwaway history file. Checked: it lists the seven tools (`run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs`, `get_run`) and returns a summary with p50/p99, the omission verdict and assertion results. Then ask your agent something like *"benchmark http://localhost:3000/health at 200 req/s for 30 s and tell me if p99 is under 50 ms"*. Setup for Claude Desktop, Cursor and Codex: [docs/agents.md](../docs/agents.md).

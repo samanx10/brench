@@ -4,8 +4,9 @@
 #
 # Env: BRENCH (path to the binary), MODE (save | gate), BENCH_ARGS (run flags,
 #      split on whitespace: no quotes; use -f config.yaml for headers/bodies),
-#      RUNS, MAX_REGRESSION, MAX_ERROR_INCREASE, ALPHA, BASELINE_FILE,
-#      OUT_DIR, REF, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
+#      RUNS, ROUNDS, BASELINE_TARGET, MAX_REGRESSION (empty: brench's default,
+#      10% interleaved / 25% sequential), MAX_NOISE, MAX_ERROR_INCREASE, ALPHA,
+#      BASELINE_FILE, OUT_DIR, REF, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 # Exit: 0 ok or regression (the decision is in the "exit-code" output; the
 #       action fails later so the comment is still posted), 2/3 brench errors.
 set -uo pipefail
@@ -17,8 +18,41 @@ mkdir -p "$OUT_DIR" "$(dirname "$BASELINE_FILE")"
 
 read -r -a args <<<"$BENCH_ARGS"
 common=(--runs "${RUNS:-5}" --quiet)
+judge=(--max-error-increase "${MAX_ERROR_INCREASE:-1}" --alpha "${ALPHA:-0.05}")
+[ -n "${MAX_REGRESSION:-}" ] && judge+=(--max-regression "$MAX_REGRESSION")
+[ -n "${MAX_NOISE:-}" ] && judge+=(--max-noise "$MAX_NOISE")
+
+# report writes the outputs of a gate that ran (gate or interleaved mode).
+report() {
+  local code=$1 regressed=false noisy=false status=""
+  [ "$code" -eq 1 ] && regressed=true
+  if [ -f "$OUT_DIR/gate.json" ]; then
+    grep -q '"noisy": true' "$OUT_DIR/gate.json" && noisy=true
+    status=$(sed -n 's/^  "status": "\([a-z]*\)",*$/\1/p' "$OUT_DIR/gate.json" | head -n 1)
+  fi
+  [ -f "$OUT_DIR/gate.md" ] && cat "$OUT_DIR/gate.md" >>"$GITHUB_STEP_SUMMARY"
+  {
+    echo "exit-code=$code"
+    echo "regressed=$regressed"
+    echo "noisy=$noisy"
+    echo "status=$status"
+    echo "report-md=$OUT_DIR/gate.md"
+    echo "report-json=$OUT_DIR/gate.json"
+  } >>"$GITHUB_OUTPUT"
+  if [ "$code" -gt 1 ]; then
+    echo "::error title=brench gate::brench exited with $code (usage error or failed run); see the log above"
+    exit "$code"
+  fi
+  exit 0
+}
 
 case "$MODE" in
+interleaved)
+  : "${BASELINE_TARGET:?interleaved mode needs BASELINE_TARGET}"
+  "$BRENCH" gate --baseline-target "$BASELINE_TARGET" --rounds "${ROUNDS:-6}" --quiet "${judge[@]}" \
+    --md "$OUT_DIR/gate.md" --json "$OUT_DIR/gate.json" "${args[@]}"
+  report $?
+  ;;
 save)
   "$BRENCH" gate --save-baseline "$BASELINE_FILE" --ref "${REF:-}" "${common[@]}" "${args[@]}"
   code=$?
@@ -47,27 +81,12 @@ gate)
     } >>"$GITHUB_OUTPUT"
     exit 0
   fi
-  "$BRENCH" gate --baseline "$BASELINE_FILE" \
-    --max-regression "${MAX_REGRESSION:-0.10}" --max-error-increase "${MAX_ERROR_INCREASE:-1}" --alpha "${ALPHA:-0.05}" \
+  "$BRENCH" gate --baseline "$BASELINE_FILE" "${judge[@]}" \
     --md "$OUT_DIR/gate.md" --json "$OUT_DIR/gate.json" "${common[@]}" "${args[@]}"
-  code=$?
-  regressed=false
-  [ "$code" -eq 1 ] && regressed=true
-  [ -f "$OUT_DIR/gate.md" ] && cat "$OUT_DIR/gate.md" >>"$GITHUB_STEP_SUMMARY"
-  {
-    echo "exit-code=$code"
-    echo "regressed=$regressed"
-    echo "report-md=$OUT_DIR/gate.md"
-    echo "report-json=$OUT_DIR/gate.json"
-  } >>"$GITHUB_OUTPUT"
-  if [ "$code" -gt 1 ]; then
-    echo "::error title=brench gate::brench exited with $code (usage error or failed run); see the log above"
-    exit "$code"
-  fi
-  exit 0
+  report $?
   ;;
 *)
-  echo "::error::MODE must be save or gate, got '$MODE'"
+  echo "::error::MODE must be interleaved, save or gate, got '$MODE'"
   exit 2
   ;;
 esac

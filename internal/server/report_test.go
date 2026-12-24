@@ -33,8 +33,8 @@ func TestRenderReportV2Fixture(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"A closed-loop tool would report p99 =",
-		"Your users waited",
+		"Service time p99 (send to response) =",
+		"your users waited",
 		"p99.9",
 		"Per step",
 		"create order",
@@ -224,7 +224,7 @@ func TestRenderReportNeutralOmissionWhenNothingHidden(t *testing.T) {
 	fr.Omission.ServiceP99Ms = 480
 	fr.Omission.CorrectedP99Ms = 484
 	fr.Omission.HiddenP99Ms = 4
-	fr.Omission.Verdict = ""
+	fr.Omission.Verdict = "No hidden queueing: p99 from the intended send time (484 ms) is within 10% of service time (480 ms), no request waited for a free sender and the target did not stall."
 	var buf bytes.Buffer
 	if err := RenderReport(&buf, fr); err != nil {
 		t.Fatalf("render: %v", err)
@@ -233,8 +233,23 @@ func TestRenderReportNeutralOmissionWhenNothingHidden(t *testing.T) {
 	if !strings.Contains(out, "No hidden queueing: p99") {
 		t.Error("expected the neutral omission headline")
 	}
-	if strings.Contains(out, "Your users waited") {
-		t.Error("a 1% gap must not get the closed-loop headline")
+	if strings.Contains(out, "your users waited") {
+		t.Error("a 1% gap must not get the queueing headline")
+	}
+
+	// A small gap is not enough: when the engine found a stall, the report
+	// must not say "No hidden queueing" and must show the engine's verdict.
+	fr.Omission.Verdict = "p99 from the intended send time (484 ms) is within 10% of service time (480 ms): requests went out on schedule, so the slow responses are in service time itself. Service p99 is 80x its p50 (6.00 ms): the target stalled, and requests likely queued inside it."
+	buf.Reset()
+	if err := RenderReport(&buf, fr); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	out = buf.String()
+	if strings.Contains(out, "No hidden queueing: p99") {
+		t.Error("a stall must not get the no-hidden-queueing headline")
+	}
+	if !strings.Contains(out, "the target stalled") {
+		t.Error("the stall verdict must be shown")
 	}
 }
 

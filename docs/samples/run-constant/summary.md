@@ -9,7 +9,7 @@
 service-time p99 616 ms
 
 > [!NOTE]
-> **Coordinated omission:** a closed-loop tool would report p99 = 616 ms. Measured from when each request was due, users waited p99 = 694 ms (77.8 ms of queueing). p99 from the intended send time is 694.3 ms against 616.4 ms of service time, but no request had to wait for a free sender: the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.
+> **Coordinated omission:** service time p99 (send to response) = 616 ms. Measured from when each request was due, users waited p99 = 694 ms (77.8 ms of queueing). p99 from the intended send time is 694.3 ms against 616.4 ms of service time, but no request had to wait for a free sender: the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.
 
 <details><summary>Latency distribution</summary>
 

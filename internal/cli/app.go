@@ -70,6 +70,8 @@ func (a *App) Main(args []string) int {
 		return a.report(args[1:])
 	case "vs":
 		return a.vs(args[1:])
+	case "doctor":
+		return a.doctor(args[1:])
 	case "version", "--version", "-version", "-v":
 		fmt.Fprintln(a.stdout, a.build.Line())
 		return ExitOK
@@ -111,10 +113,12 @@ func (a *App) helpTopic(topic string) int {
 		fmt.Fprint(a.stdout, reportHelp)
 	case "vs":
 		fmt.Fprint(a.stdout, vsHelp)
+	case "doctor":
+		fmt.Fprint(a.stdout, doctorHelp)
 	case "version":
 		fmt.Fprintln(a.stdout, "Usage: brench version\n\nPrints the brench version, commit, build date, Go version and platform.")
 	default:
-		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, vs, report, gate, llm, mcp, agent, serve, version)\n", topic)
+		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, vs, report, gate, llm, mcp, agent, serve, doctor, version)\n", topic)
 		return ExitUsage
 	}
 	return ExitOK
@@ -136,6 +140,7 @@ Usage:
   brench agent [flags]          load agent for distributed runs (run --agents)
   brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
   brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
+  brench doctor [URL] [--json]  check this machine (and target) for a trustworthy benchmark
   brench version                print version information
   brench help [command]         show help for a command
 
@@ -182,6 +187,8 @@ Output:
                           and result.json into DIR (see brench help report)
   -q, --quiet             print one summary line instead of the full report
       --no-color          no ANSI colours (also: NO_COLOR=1, or when stdout is not a terminal)
+      --live              live dashboard on stderr (default on an interactive terminal)
+      --no-live           plain progress line instead of the dashboard
 
 Safety:
       --allow-private     allow loopback, private and link-local targets (only ones you own)

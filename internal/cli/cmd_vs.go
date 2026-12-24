@@ -32,7 +32,7 @@ type vsOptions struct {
 
 // runBoolFlags are run flags that take no value, so the argument after them is
 // not their value.
-var runBoolFlags = map[string]bool{"allow-private": true, "quiet": true, "q": true, "no-color": true, "h": true, "help": true}
+var runBoolFlags = map[string]bool{"allow-private": true, "quiet": true, "q": true, "no-color": true, "live": true, "no-live": true, "h": true, "help": true}
 
 // splitVsArgs pulls the vs-only flags and the two target URLs out of args and
 // returns the rest for the run flag parser.
@@ -156,9 +156,6 @@ func (a *App) vs(args []string) int {
 	runner, err := compare.New(id, cfg, limits)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		if msg := strings.ToLower(err.Error()); !limits.AllowPrivate && (strings.Contains(msg, "private") || strings.Contains(msg, "localhost")) {
-			fmt.Fprintln(a.stderr, "If these are servers you own (for example on your laptop), add --allow-private.")
-		}
 		return ExitUsage
 	}
 	cfg = runner.Config()
@@ -187,7 +184,8 @@ func (a *App) vs(args []string) int {
 	a.notify(sig)
 	defer a.stop(sig)
 
-	if !opts.quiet {
+	dash := a.startVsLive(opts, toStdout == 1, runner) // nil unless the live view is on (live_vs.go)
+	if dash == nil && !opts.quiet {
 		fmt.Fprintf(a.stderr, "brench vs: %s (%s) vs %s (%s)\n  %s · about %s · Ctrl-C to stop\n",
 			cfg.LabelA, cfg.TargetA, cfg.LabelB, cfg.TargetB, compare.Method(cfg), humanSeconds(compare.TotalSeconds(cfg)))
 		runner.OnRunEnd(func(side string, round int, fr models.FinalResult) {
@@ -209,14 +207,18 @@ loop:
 			break loop
 		case <-sig:
 			if interrupted {
+				dash.close()
 				fmt.Fprintln(a.stderr, "brench: interrupted twice, exiting without a report")
 				return ExitInterrupted
 			}
 			interrupted = true
-			fmt.Fprintln(a.stderr, "Stopping… the running round is discarded (Ctrl-C again to quit now)")
+			if !dash.interrupt() {
+				fmt.Fprintln(a.stderr, "Stopping… the running round is discarded (Ctrl-C again to quit now)")
+			}
 			go runner.Stop()
 		}
 	}
+	dash.close()
 
 	res := runner.Result()
 	if res.Environment != nil && (res.Environment.BrenchVersion == "" || res.Environment.BrenchVersion == "dev") {
@@ -316,6 +318,7 @@ Output:
                           and result.json into DIR (see brench help report)
   -q, --quiet             print only the verdict line
       --no-color          no ANSI colours
+      --live / --no-live  live dashboard with A/B running medians (default on a terminal)
 
 Exit codes: 0 finished (whatever the verdict), 2 usage error, 3 a round failed or
 an output could not be written, 130 interrupted (finished rounds are reported).

@@ -30,7 +30,6 @@ type FileStore struct {
 	path       string
 	maxHistory int
 	runs       map[string]models.FinalResult
-	order      []string // insertion order sorted by CreatedAt desc after load
 }
 
 // NewFileStore creates or loads existing file. path may be empty for in-memory only.

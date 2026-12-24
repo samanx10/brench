@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
 	"golang.org/x/time/rate"
 )
@@ -131,7 +132,7 @@ func (e *Engine) Start(parent context.Context) error {
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig)
 	e.ctx, e.cancel = context.WithCancel(parent)
 
-	now := time.Now()
+	now := clock.Now()
 	e.runStart = now
 	e.measureStart = now.Add(time.Duration(cfg.WarmupSeconds) * time.Second)
 	e.measureEnd = e.measureStart.Add(time.Duration(cfg.DurationSeconds) * time.Second)
@@ -159,7 +160,7 @@ func (e *Engine) Start(parent context.Context) error {
 	context.AfterFunc(e.ctx, func() {
 		e.mu.Lock()
 		if e.stoppedAt.IsZero() {
-			e.stoppedAt = time.Now()
+			e.stoppedAt = clock.Now()
 		}
 		e.mu.Unlock()
 	})
@@ -222,7 +223,7 @@ func (e *Engine) run() {
 	workersDone := make(chan struct{})
 	go func() { wg.Wait(); close(workersDone) }()
 
-	drain := time.NewTimer(time.Until(e.measureEnd) + e.drainGrace())
+	drain := time.NewTimer(clock.Until(e.measureEnd) + e.drainGrace())
 	defer drain.Stop()
 	select {
 	case <-workersDone:
@@ -238,7 +239,7 @@ func (e *Engine) run() {
 
 // finish decides the final status, builds the result once and releases Wait.
 func (e *Engine) finish() {
-	now := time.Now()
+	now := clock.Now()
 	e.mu.Lock()
 	if e.ctx.Err() != nil && e.stoppedAt.IsZero() {
 		e.stoppedAt = now // the AfterFunc may not have run yet
@@ -298,7 +299,7 @@ func (s *sender) closedLoop(limiter *rate.Limiter) {
 		if limiter != nil && limiter.Wait(s.ctx) != nil {
 			return
 		}
-		now := time.Now()
+		now := clock.Now()
 		if !now.Before(e.measureEnd) {
 			return
 		}
@@ -325,20 +326,43 @@ func earliest(a, b time.Time) time.Time {
 }
 
 // sleepUntil waits for t or for ctx to end; it reports whether t was reached.
+//
+// t is on clock.Now's time line, while timers run on the runtime clock. Where
+// the two differ (Windows, where the runtime clock moves in steps of up to a
+// few ms) a timer can fire up to one step before t (about 1% of 0.2-1 ms
+// waits on a Windows 11 box, by up to 0.8 ms), so the wait continues until
+// clock.Now has really passed t: a request is never sent before its slot. A
+// short remainder is spun off with Gosched (re-arming a timer would overshoot
+// by the timer's own ~0.5 ms floor); a long one re-arms the timer.
 func sleepUntil(ctx context.Context, t time.Time) bool {
-	d := time.Until(t)
+	d := clock.Until(t)
 	if d <= 0 {
 		return ctx.Err() == nil
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return true
-	case <-ctx.Done():
-		return false
+	for {
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return false
+		}
+		for d = clock.Until(t); d > 0 && d <= spinBelow; d = clock.Until(t) {
+			if ctx.Err() != nil {
+				return false
+			}
+			runtime.Gosched()
+		}
+		if d <= 0 {
+			return true
+		}
+		timer.Reset(d)
 	}
 }
+
+// spinBelow: a timer that fired this close before its target is finished by
+// yielding instead of sleeping again.
+const spinBelow = 2 * time.Millisecond
 
 // inFlight counts requests currently on the wire.
 func (e *Engine) inFlight() int64 {
@@ -369,7 +393,7 @@ func (e *Engine) MetricsSnapshot() models.MetricsSnapshot {
 	if e.rec == nil { // not started yet
 		return snap
 	}
-	now := time.Now()
+	now := clock.Now()
 	snap.Phase = "measure"
 	if now.Before(e.measureStart) {
 		snap.Phase = "warmup"

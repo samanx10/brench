@@ -1,12 +1,7 @@
 package loadtest
 
 import (
-	"errors"
-	"fmt"
-	"net"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
@@ -37,27 +32,7 @@ func NewGuardedClient(allowPrivate bool, conns int, timeout time.Duration) *http
 // ValidateTargetURL checks scheme and host and, unless allowPrivate, refuses
 // localhost, literal private IPs and names that resolve to private IPs.
 func ValidateTargetURL(raw string, allowPrivate bool) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return errors.New("URL must start with http:// or https://")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return errors.New("URL has no host")
-	}
-	if allowPrivate {
-		return nil
-	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return fmt.Errorf("target is localhost: %w (use --allow-private for your own machine)", errPrivateAddress)
-	}
-	if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-		return fmt.Errorf("target is a private IP: %w (use --allow-private)", errPrivateAddress)
-	}
-	return checkDNSPrivate(host)
+	return checkTarget(raw, allowPrivate)
 }
 
 // Environment describes the load generator (no hostnames, users or IPs).

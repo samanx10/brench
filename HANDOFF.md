@@ -25,12 +25,13 @@ The bet: most quick load tools hide queueing (coordinated omission), compute per
 | Sprint 2: dist | `brench agent --stdio/--listen`, `run --agents`, clock-offset start, exact histogram merge, partial = exit 3. |
 | Sprint 2: site | `site/`: landing, 12 docs pages (generated from `docs/guide/*.md`), gallery, Pages workflow with link check. |
 | Sprint 2: web app v2 | Compare view, LLM view, unified history (tests, comparisons, LLM runs), share bar, keyboard shortcuts and command palette, collapsible edit panel, HTML report matching the web report. Merged 2026-12-24; Sprint 2 is done. |
+| Sprint 3 (branch `sprint3`, local) | `brench doctor`; live terminal dashboards (`--live`); interleaved `brench gate` (paired rounds, Wilcoxon, noise guard); honest coordinated-omission wording; QueryPerformanceCounter measurement clock on Windows (`docs/timing.md`); version stamping, goreleaser, install scripts, distroless image, CI on three OSes; fuzzing and error-message work; examples cookbook, case studies, launch drafts. Go 1.27.5 minimum. Not pushed or tagged. Status and remaining work: `.agents/board.md`. |
 
-Known gaps at this commit: distributed runs (`run --agents`) do not write `--share-dir` (use `--json` + `brench report`). `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
+Known gaps at this commit: distributed runs (`run --agents`) do not write `--share-dir` (use `--json` + `brench report`) and show no live dashboard. `-race` has not run since Sprint 2 (Windows box without gcc). The site pages in `site/docs/` lag `docs/guide/`. `/health` reports service `brench` and Prometheus metrics are `brench_*` (renamed from `api_benchmark_*`; update old dashboards).
 
 ## 3. Roadmap
 
-1. Interleaved gate: build base and head in one job and interleave their runs like `brench vs`.
+1. First release v0.2.0: finish the goreleaser snapshot, create the tap and bucket, run the workflows on GitHub, run `-race`.
 2. PNG export of posters and cards without an external converter.
 3. TLS for TCP agents; per-window histograms from agents (exact per-second percentiles); `--share-dir` for distributed runs.
 4. `brench cloud` (ephemeral spot agents in the user's own AWS account) and a public reproducible leaderboard.
@@ -48,7 +49,8 @@ go run ./scripts/target &                                  # test target on 127.
 ./brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000 -d 10s --json run.json
 ./brench report run.json --share-dir share/
 ./brench vs http://127.0.0.1:18090/ "http://127.0.0.1:18090/sleep?ms=2" --allow-private --rate 200 --round 5s --rounds 4
-./brench gate --save-baseline base.json --runs 4 http://127.0.0.1:18090/ --allow-private -d 3s
+./brench gate --baseline-target http://127.0.0.1:18090/ "http://127.0.0.1:18090/sleep?ms=2" --allow-private -c 4 -d 2s
+./brench doctor http://127.0.0.1:18090/
 ./brench serve --allow-private                             # http://127.0.0.1:8080
 go test ./... -count=1
 ```

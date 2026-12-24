@@ -9,7 +9,7 @@ fixed rate 300 req/s (open model) · max 10 in flight · 6 s measured
 468 failed requests · service-time p99 6.96 ms
 
 > [!NOTE]
-> **Coordinated omission:** a closed-loop tool would report p99 = 6.96 ms. Measured from when each request was due, users waited p99 = 9.62 ms (2.66 ms of queueing). p99 from the intended send time is 9.62 ms against 6.96 ms of service time, but no request had to wait for a free sender: the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.
+> **Coordinated omission:** service time p99 (send to response) = 6.96 ms. Measured from when each request was due, users waited p99 = 9.62 ms (2.66 ms of queueing). p99 from the intended send time is 9.62 ms against 6.96 ms of service time, but no request had to wait for a free sender: the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.
 
 **Assertions:** ❌ 1 failed
 

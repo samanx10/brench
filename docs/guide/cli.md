@@ -14,6 +14,7 @@ brench gate [flags]           fail CI on a statistically real regression
 brench llm [flags]            benchmark an OpenAI-compatible streaming endpoint
 brench mcp [flags]            MCP server over stdio, for coding agents
 brench agent [flags]          worker for distributed runs
+brench doctor [URL] [--json]  check this machine (and target) for a trustworthy benchmark
 brench version                print version, commit, build date, Go version and platform
 brench help [command]         help for a command
 ```
@@ -67,6 +68,8 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 | `--share-dir DIR` | | Write the HTML report, posters, badge and JSON into DIR. See [Share](share.md). |
 | `-q, --quiet` | | Print one summary line instead of the full report. |
 | `--no-color` | | No ANSI colours. Also off with `NO_COLOR`, `TERM=dumb`, or when output is not a terminal. |
+| `--live` | on at a terminal | Draw the live dashboard on stderr (see below). |
+| `--no-live` | | Use the one-line progress instead of the dashboard. |
 
 ### Safety and distribution
 
@@ -90,9 +93,51 @@ brench run -f bench.yaml --md - >> "$GITHUB_STEP_SUMMARY"
 
 Written reports never contain secret-looking header values or request bodies. Headers named `Authorization` or `Cookie`, or with `token`, `key`, `secret`, `password`, `auth` or `session` in the name, are replaced with `[redacted]`.
 
-### Live output and Ctrl-C
+### Live dashboard (`--live`)
 
-On a terminal, one line on stderr is redrawn four times a second: requests per second and p99 for the last second, errors, requests in flight and dropped requests. When stderr is not a terminal, brench prints one plain line every 5 seconds. `--quiet` prints nothing live.
+When stdout and stderr are both an interactive terminal, `brench run` draws a live dashboard on stderr, redrawn 8 times a second with plain ANSI escapes (it works in Windows Terminal, the classic Windows console, macOS Terminal, iTerm2 and any xterm-like terminal):
+
+```text
+  brench  GET http://127.0.0.1:18220/stall?every=2&for=500                ● live
+  fixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s …
+
+  ███████████████████████████████░░░░░░░░░░░░░░░░░░░░░   59%  5s / 10s · 5s left
+
+  rate      566.2 / 1,000 req/s     in flight  10 / 10     backlog  443 waiting
+  requests  5,513                   errors     0
+
+  latency            p50        p99      p99.9
+  corrected     0.884 ms     474 ms     498 ms   from each scheduled send
+  service           0 ms    21.2 ms     498 ms   from the actual send
+  ▲ queueing adds 453 ms to p99: requests waited for a free sender
+
+  p99 /s  ▁█▁█                                                            491 ms
+  req /s  ████                                                             1,000
+          last 4 s · peak p99 491 ms · peak 1,000 req/s
+
+  spread  ▁   ▁ ▁ ▁ ▁ ▁▁▁▁▁ ▁▁▁▂▂▂▃▄▄▄▄▅▅█▇█▇▆▅▄▅▄▄▄▄▃▅▃▃▃▃▃▄▃▃▃▃▃▃▄▂▂▂▃▃▄▃▄▄▄▅▅
+          0.001 ms                       log scale                        500 ms
+
+  errors  none
+  Ctrl-C stops early and still prints the report
+```
+
+How to read it:
+
+- **Progress**: share of the measured window done, elapsed and remaining. During `--warmup` the bar is yellow and says nothing is recorded yet.
+- **rate**: requests completed over the last second, against the target rate for `--rate` runs. It turns yellow when it falls below 95% of the target.
+- **in flight**: requests on the wire now, out of `--max-in-flight` (or `-c`).
+- **backlog** (`--rate` runs only): requests that are due on the schedule but not sent yet because every sender is busy. A growing backlog is coordinated omission happening live: those requests are still measured from when they were due.
+- **latency**: p50, p99 and p99.9 so far. For `--rate` runs, *corrected* is measured from each scheduled send time (what users wait) and *service* from the actual send (what a closed-loop tool reports). The yellow line explains a gap. For closed-loop runs there is one row and a reminder that queueing is hidden. The sample above was captured on Windows before brench timed latency with `QueryPerformanceCounter`, so its service times below about 0.4 ms read as 0 ms; current builds measure them (see [timing.md](../timing.md)).
+- **p99 /s** and **req /s**: one bar per closed 1 s window (by scheduled send time), newest on the right. A window is shown once nothing can still land in it, so during a backlog they lag a little.
+- **spread**: the latency distribution so far on a log scale from the fastest to the slowest request; in colour, the body (up to p50), p50 to p99 and the tail beyond p99 are tinted differently.
+- **errors**: counts by class (timeout, connection refused, `HTTP 503`, ...).
+
+The dashboard is on by default only when nothing machine-readable goes to stdout (`--json -` and friends turn it off), `--quiet` is off and `NO_COLOR` is unset. `--live` turns it on whenever stderr is a terminal, even when stdout is piped (with `NO_COLOR` it is drawn without colours). `--no-live` always turns it off. When stderr is not a terminal or `TERM=dumb`, brench never draws it: on a terminal it redraws one progress line four times a second, otherwise it prints one plain line every 5 seconds. A captured frame is in [docs/samples/terminal-live.txt](../samples/terminal-live.txt) (`terminal-live.ansi` has the colours: `cat` it in a terminal).
+
+`brench vs` shows the same kind of view: overall progress, the side-round running now with its live req/s and p99, and the running medians of p50, p99 and req/s for each side over the rounds finished so far with the B/A ratio, plus each round's p99 on a shared scale. The verdict (Mann–Whitney U and a bootstrap CI) is computed only at the end. `brench llm` shows one row per concurrency level with its progress, requests, errors, TTFT p50/p99 and output tokens per second (marked ≈ while the level runs; the final report recomputes it exactly).
+
+### Ctrl-C
 
 Press Ctrl-C once to stop early. brench waits for the requests already in flight, then prints and writes the partial report, and exits with 130. Press it twice to quit immediately.
 
@@ -134,6 +179,7 @@ Benchmarks two targets in interleaved rounds and prints a verdict with a confide
 | `--json PATH`, `--md PATH` | | Comparison as JSON or Markdown. `-` writes to stdout. |
 | `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` for the comparison into DIR. |
 | `-q, --quiet` | | Print only the verdict line. |
+| `--live`, `--no-live` | on at a terminal | Live dashboard with running A/B medians, or the plain round lines. |
 
 `--warmup` runs once per side before its first round. Exit codes: 0 whenever the comparison ran, whatever the verdict; 2 usage error; 3 a round failed or an output could not be written; 130 interrupted (finished rounds are reported). Use `brench gate` for pass or fail. Guide: [Compare two targets](compare.md).
 
@@ -208,6 +254,7 @@ Benchmarks an OpenAI-compatible streaming chat endpoint (`POST {base}/chat/compl
 | `--json PATH`, `--md PATH` | | Report as JSON or Markdown. `-` writes to stdout. |
 | `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` into DIR. |
 | `--name S` | | Label stored with the result. |
+| `--live`, `--no-live` | on at a terminal | Live per-level dashboard (TTFT, tok/s), or the plain progress line. |
 
 ```bash
 brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
@@ -252,6 +299,29 @@ A worker that takes part of a distributed run.
 | `--allow-private` | Let this agent load private and loopback targets. |
 
 The agent applies its own `MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND` and `MAX_DURATION_SECONDS`; a controller cannot raise them. Guide: [Distributed load](distributed.md).
+
+## brench doctor
+
+```bash
+brench doctor                          # this machine
+brench doctor http://127.0.0.1:8080/   # also: is the target on this machine?
+brench doctor --json                   # machine-readable
+```
+
+Checks the things that quietly distort a benchmark and says what to do about each. It changes nothing and sends nothing; a URL is only resolved, never requested. Each check is `ok`, `warn` (fix it, or say so next to the number), `info` or `unknown` (could not be checked on this OS). The exit code is 0 unless the arguments are wrong (2).
+
+| Check | What it looks at |
+|---|---|
+| `build` | brench version, commit, build date, Go version and platform (the `brench version` line); warns if the binary was built with `-race` or with optimisations off. |
+| `cpus` | Logical CPUs and `GOMAXPROCS`; warns if a quota caps Go below the CPU count, or on 2 or fewer CPUs. |
+| `open-files` | `ulimit -n` on Linux and macOS (warns below 10000, each connection needs one). Not applicable on Windows. |
+| `ephemeral-ports` | The outgoing port range (`/proc/sys/net/ipv4/ip_local_port_range`, `sysctl`, `netsh`); warns below 16384 ports. |
+| `time-wait` | How many new connections per second the port range sustains if the target closes connections (ports / TIME_WAIT: 60 s Linux, 30 s macOS, 120 s Windows). |
+| `clock` | Linux clock source (warns if not `tsc`); on macOS the measured `time.Now` step. On Windows, the clock brench times latency with: `QueryPerformanceCounter` (0.1 µs steps) instead of Go's runtime clock, which moves in 0.3 to 1 ms steps there; warns if `BRENCH_CLOCK=runtime` forces the coarse clock or the counter is unavailable. See [timing.md](../timing.md). |
+| `power` | Linux CPU governor and turbo, the Windows power plan, macOS Low Power Mode. |
+| `target` | With a URL: loopback targets share CPUs with brench (warn), private targets need `--allow-private`. Resolved addresses are not printed. |
+
+`--json` prints `{schema: "brench.doctor/v1", os, arch, checks: [{name, status, finding, advice}], summary: {ok, warn, info, unknown}, verdict}`. Check names are stable; new checks may be added.
 
 ## Exit codes
 

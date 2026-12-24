@@ -79,3 +79,33 @@ func TestCompare(t *testing.T) {
 		t.Fatalf("got %v", v)
 	}
 }
+
+func TestWilcoxonSignedRank(t *testing.T) {
+	// All 6 differences positive: the most extreme of 2^6 patterns, two-sided.
+	r := WilcoxonSignedRank([]float64{1, 2, 3, 4, 5, 6})
+	if math.Abs(r.P-2.0/64) > 1e-12 || r.W != 21 || r.N != 6 {
+		t.Fatalf("all positive: %+v", r)
+	}
+	// Five pairs can never reach p < 0.05.
+	if r := WilcoxonSignedRank([]float64{1, 2, 3, 4, 5}); r.P < 0.05 {
+		t.Fatalf("n=5 min p = %v", r.P)
+	}
+	// Symmetric differences: no evidence.
+	if r := WilcoxonSignedRank([]float64{-3, -2, -1, 1, 2, 3}); r.P < 0.99 {
+		t.Fatalf("symmetric: %+v", r)
+	}
+	// Zeros are dropped; ties get mid-ranks and still give an exact p in (0,1].
+	r = WilcoxonSignedRank([]float64{0, 0, 1, 1, 1, 1, 1, 1, 1})
+	if r.N != 7 || math.Abs(r.P-2.0/128) > 1e-12 {
+		t.Fatalf("ties: %+v", r)
+	}
+	if r := WilcoxonSignedRank([]float64{0, 1}); r.P != 1 {
+		t.Fatalf("one non-zero: %+v", r)
+	}
+	// Known value: d = 1..8 with the smallest negative, W+ = 35 of 36.
+	// Patterns with W+ >= 35: {35, 36} -> 2 of 256, two-sided 4/256.
+	r = WilcoxonSignedRank([]float64{-1, 2, 3, 4, 5, 6, 7, 8})
+	if math.Abs(r.P-4.0/256) > 1e-12 {
+		t.Fatalf("known: %+v", r)
+	}
+}

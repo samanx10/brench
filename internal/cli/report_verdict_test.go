@@ -1,0 +1,65 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/samanx10/brench/internal/models"
+)
+
+func TestRunVerdict(t *testing.T) {
+	queued := fixtureConstantRate()
+
+	kept := fixtureConstantRate()
+	kept.Latency.P99, kept.Omission.MaxQueueDelayMs, kept.Metrics.DroppedIterations, kept.Omission.DroppedIterations = 3.5, 0.4, 0, 0
+
+	jitter := fixtureConstantRate()
+	jitter.Latency.P99, jitter.ServiceTime.P99, jitter.Omission.MaxQueueDelayMs = 1.6, 0.5, 0.3
+	jitter.Metrics.DroppedIterations, jitter.Omission.DroppedIterations = 0, 0
+
+	behind := fixtureConstantRate()
+	behind.Throughput = 700
+
+	failing := fixtureConstantRate()
+	failing.Metrics.FailedRequests = 900
+
+	none := fixtureConstantRate()
+	none.Metrics.TotalRequests = 0
+
+	small := fixtureClosedScenario()
+	small.Latency.Count = 50
+
+	cases := []struct {
+		name string
+		r    models.FinalResult
+		want []string
+		not  []string
+	}{
+		{"queued", queued, []string{"p99 is 471 ms because requests queued", "service time p99 is 3.20 ms", "4 scheduled requests never went out"}, nil},
+		{"kept up", kept, []string{"p99 is 3.50 ms and service time p99 is 3.20 ms", "kept up"}, []string{"queued"}},
+		{"jitter", jitter, []string{"started late", "load generator"}, []string{"because requests queued"}},
+		{"behind", behind, []string{"fell behind the schedule (700.0 of 1,000 req/s)"}, nil},
+		{"failing", failing, []string{"9.0% of requests failed (mostly HTTP 503)", "before reading the latency"}, []string{"p99 is"}},
+		{"closed", fixtureClosedScenario(), []string{"with 20 connections", "closed loop hides queueing"}, nil},
+		{"small", small, []string{"under 100 requests, so p99 is the max"}, nil},
+	}
+	for _, c := range cases {
+		got := runVerdict(c.r)
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: verdict %q missing %q", c.name, got, w)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(got, w) {
+				t.Errorf("%s: verdict %q must not say %q", c.name, got, w)
+			}
+		}
+	}
+	if v := runVerdict(none); v != "" {
+		t.Errorf("no requests: verdict %q, want none", v)
+	}
+	out := render(queued, ReportOptions{})
+	assertPlain(t, out)
+	assertContains(t, out, "Verdict   p99 is 471 ms because requests queued; service time p99 is 3.20 ms;")
+}

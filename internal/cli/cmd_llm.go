@@ -48,6 +48,8 @@ Flags:
       --share-dir DIR      write report.html, poster.svg, og.svg, badge.svg, summary.md
                            and result.json into DIR (see brench help report)
       --name NAME          a label stored with the result
+      --no-color           no ANSI escapes in the terminal (also: NO_COLOR=1)
+      --live / --no-live   live per-level dashboard on stderr (default on a terminal)
 
 Examples:
   brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
@@ -82,6 +84,8 @@ func (a *App) llm(args []string) int {
 		shareDir                                 string
 		dur, timeout                             time.Duration
 		allowPrivate, noUsage, help              bool
+		noColor                                  bool
+		live, noLive                             bool
 	)
 	fs.StringVar(&cfg.BaseURL, "base-url", "", "")
 	fs.StringVar(&cfg.Model, "model", "", "")
@@ -100,6 +104,9 @@ func (a *App) llm(args []string) int {
 	fs.StringVar(&keyEnv, "api-key-env", "", "")
 	fs.BoolVar(&noUsage, "no-usage", false, "")
 	fs.BoolVar(&allowPrivate, "allow-private", false, "")
+	fs.BoolVar(&noColor, "no-color", false, "")
+	fs.BoolVar(&live, "live", false, "")
+	fs.BoolVar(&noLive, "no-live", false, "")
 	fs.StringVar(&jsonOut, "json", "", "")
 	fs.StringVar(&mdOut, "md", "", "")
 	fs.StringVar(&shareDir, "share-dir", "", "")
@@ -144,9 +151,6 @@ func (a *App) llm(args []string) int {
 	}
 	if err := llm.Validate(&cfg, allowPrivate); err != nil {
 		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
-		if msg := strings.ToLower(err.Error()); !allowPrivate && (strings.Contains(msg, "private") || strings.Contains(msg, "localhost")) {
-			fmt.Fprintln(a.stderr, "If this is a server you own (for example Ollama on your laptop), add --allow-private.")
-		}
 		return ExitUsage
 	}
 	if jsonOut == "-" && mdOut == "-" {
@@ -163,23 +167,32 @@ func (a *App) llm(args []string) int {
 	sig := make(chan os.Signal, 1)
 	a.notify(sig)
 	defer a.stop(sig)
+	dash := a.startLLMLive(live, noLive, noColor, human == a.stderr, cfg) // nil unless the live view is on (live_llm.go)
 	go func() {
 		select {
 		case <-sig:
+			dash.interrupt()
 			cancel()
 		case <-ctx.Done():
 		}
 	}()
-	if a.isTTY(human) {
+	if dash != nil {
+		opt.Observe = dash.observe
+	} else if a.isTTY(human) {
 		opt.Progress = func(level, done, c int) {
 			fmt.Fprintf(human, "\r  level %d/%d (concurrency %d): %d requests done", level+1, len(cfg.Concurrency), c, done)
 		}
 	}
 	run := llm.Run(ctx, cfg, opt)
+	dash.close()
 	run.Name = *name
 	run.ID = fmt.Sprintf("llm-%d", run.CreatedAt.UnixNano())
 	if opt.Progress != nil {
-		fmt.Fprint(human, "\r\033[K")
+		if noColor || a.getenv("NO_COLOR") != "" || a.getenv("TERM") == "dumb" {
+			fmt.Fprintf(human, "\r%-78s\r", "") // clear the progress line without ANSI escapes
+		} else {
+			fmt.Fprint(human, "\r\033[K")
+		}
 	}
 	llm.WriteText(human, run)
 

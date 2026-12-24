@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,21 +48,27 @@ func TestIntervalsClosedSumToTotal(t *testing.T) {
 }
 
 func TestIntervalsShowAStall(t *testing.T) {
-	// The target hangs for the whole second second of the run.
-	var start time.Time
+	// At 100 req/s the slots of the second window are the 100th to 199th
+	// requests. The target holds requests 105 to 199 (in arrival order) for
+	// 600 ms. Choosing them by arrival order, not by a clock, keeps the stall
+	// in the second window however late a loaded machine starts or sends:
+	// a clock-based stall (from a time read before the engine started, or
+	// from the first arrival) slid into the end of the "calm" window when
+	// start-up or sends ran late, which pushed its p99 to about a second.
+	// The 5-request margin absorbs reordering between concurrent senders.
+	var n atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d := time.Since(start); d > time.Second && d < 2*time.Second {
-			time.Sleep(2*time.Second - d)
+		if i := n.Add(1) - 1; i >= 105 && i < 200 {
+			time.Sleep(600 * time.Millisecond)
 		}
 	}))
 	defer srv.Close()
-	start = time.Now()
 	fr := runEngine(t, models.TestConfig{URL: srv.URL, DurationSeconds: 3, RequestsPerSecond: 100, MaxInFlight: 200, TimeoutSeconds: 5})
 	if len(fr.Intervals) != 3 {
 		t.Fatalf("intervals %+v", fr.Intervals)
 	}
 	calm, stall := fr.Intervals[0], fr.Intervals[1]
-	// Requests due during the stall wait ~500 ms on average. The calm window
+	// Requests due during the stall take at least 600 ms. The calm window
 	// must be far faster; compare relatively so a loaded CI box (slow calm
 	// tail) does not fail the test while a missing stall still does.
 	if stall.P50Ms < 300 || calm.P99Ms*3 > stall.P50Ms {

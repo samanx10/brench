@@ -121,3 +121,11 @@ brench run "http://127.0.0.1:18155/sleep?ms=2" --rate 1000 -d 5s --allow-private
 ```
 
 `go test ./internal/dist` runs two in-process agents over `net.Pipe`, a TCP agent on 127.0.0.1:18150, failure and skew cases, and two real `brench agent --stdio` subprocesses built from the repo.
+
+## Service time is measured in the agent, not in the server
+
+Service time runs from the moment an agent's sender calls the HTTP client to the moment it has read the whole response. It therefore also holds connection setup, writing the request and any time the agent process was not running. Time to first byte (TTFB, request written to first response byte) is the closest number to "the server's time". When the service-time tail is far above the TTFB tail, the delay was in the load generator.
+
+We saw exactly this on a loaded Windows machine with two TCP agents, the controller and `scripts/target` on loopback (`--rate 200`, `/sleep?ms=5`, 10 s): TTFB p99 124 ms, service p99 1.10 s, and the transfer phase (first byte to end of a 12-byte body) p99 308 ms, max 1.21 s. 61% of requests started late, and two seconds of the run show about 100 requests in flight at once, against 1 to 4 otherwise. A 12-byte body cannot take a second to read on loopback; the agents were not getting CPU. A single-process run at the same moment showed the same pattern, smaller (TTFB p99 47 ms, service p99 239 ms), and the same distributed run repeated a few minutes later, when the machine was quieter, gave TTFB p99 29 ms and service p99 31 ms. So this is not a merge error: merged counts match the agents' sums and the histograms are added exactly (see `go test ./internal/loadtest -run MergePartials`). Distributed runs on one machine just add processes competing for the same CPU. The omission verdict now says so when it sees a slow service-time tail with a fast TTFB tail, instead of blaming the target.
+
+Agents on one machine are for testing brench. For real numbers, give each agent its own machine and keep an eye on its CPU.

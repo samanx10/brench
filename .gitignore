@@ -6,3 +6,8 @@ data/
 out.json
 out.xml
 out.md
+
+# output dirs of the example scripts
+vs-out/
+gate-out/
+llm-out/

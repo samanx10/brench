@@ -170,6 +170,12 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 
 var errLineTooLong = errors.New("message exceeds 8 MiB")
 
+// tooLongLine marks a line that was dropped for size. It is recognised by
+// identity, not content, so no client bytes can imitate it.
+var tooLongLine = make([]byte, 1)
+
+func isTooLong(line []byte) bool { return len(line) == 1 && &line[0] == &tooLongLine[0] }
+
 func readLine(br *bufio.Reader) ([]byte, error) {
 	var buf []byte
 	for {
@@ -180,7 +186,7 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 			for errors.Is(err, bufio.ErrBufferFull) {
 				_, err = br.ReadSlice('\n')
 			}
-			return []byte("\x00too-long"), err
+			return tooLongLine, err
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -190,11 +196,11 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 }
 
 func (c *conn) handle(ctx context.Context, line []byte) {
-	line = bytes.TrimSpace(line)
-	if bytes.Equal(line, []byte("\x00too-long")) {
+	if isTooLong(line) {
 		c.fail(nil, &rpcError{Code: codeInvalidRequest, Message: errLineTooLong.Error()})
 		return
 	}
+	line = bytes.TrimSpace(line)
 	if len(line) > 0 && line[0] == '[' {
 		// JSON-RPC batching was removed from MCP in 2025-06-18.
 		c.fail(nil, &rpcError{Code: codeInvalidRequest, Message: "batch requests are not supported (MCP 2025-06-18)"})

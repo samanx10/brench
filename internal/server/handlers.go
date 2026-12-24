@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samanx10/brench/internal/buildinfo"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -323,7 +324,15 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "brench"})
+	b := buildinfo.Current()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":    "ok",
+		"service":   "brench",
+		"version":   b.Version,
+		"commit":    b.Commit,
+		"date":      b.Date,
+		"goVersion": b.GoVersion,
+	})
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {

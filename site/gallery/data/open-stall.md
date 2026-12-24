@@ -9,7 +9,7 @@
 service-time p99 481 ms
 
 > [!NOTE]
-> **Coordinated omission:** a closed-loop tool would report p99 = 481 ms. Measured from when each request was due, users waited p99 = 488 ms (7.68 ms of queueing). No hidden queueing: p99 measured from the intended send time (488.4 ms) is within 10% of service time (480.8 ms).
+> **Coordinated omission:** service time p99 (send to response) = 481 ms. Measured from when each request was due, users waited p99 = 488 ms (7.68 ms of queueing). p99 from the intended send time (488.4 ms) is within 10% of service time (480.8 ms): requests went out on schedule, so the slow responses are in service time itself. Service p99 is 844x its p50 (570 µs): the target stalled, and requests likely queued inside it. A closed-loop tool sends fewer requests while the target is slow, so it samples the slow stretch less often and would typically report a lower p99 than either number.
 
 <details><summary>Latency distribution</summary>
 

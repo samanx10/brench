@@ -10,6 +10,7 @@ package loadtest
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -58,11 +59,17 @@ func DecodeHistogram(e EncodedHistogram) (*Histogram, error) {
 			seg = new([histSubBucketHalf]int64)
 			h.segs[idx>>histSubBucketHalfMag] = seg
 		}
+		if sum > math.MaxInt64-c {
+			return nil, fmt.Errorf("histogram: bucket counts overflow")
+		}
 		seg[idx&(histSubBucketHalf-1)] += c
 		sum += c
 	}
 	if sum != e.Count || e.Count < 0 {
 		return nil, fmt.Errorf("histogram: buckets hold %d values but count is %d", sum, e.Count)
+	}
+	if e.Count > 0 && (e.MinNs < 0 || e.MinNs > e.MaxNs) {
+		return nil, fmt.Errorf("histogram: min %d ns and max %d ns are inconsistent", e.MinNs, e.MaxNs)
 	}
 	if e.Count > 0 {
 		h.count, h.minNs, h.maxNs, h.sumNs, h.sumSq = e.Count, e.MinNs, e.MaxNs, e.SumNs, e.SumSq

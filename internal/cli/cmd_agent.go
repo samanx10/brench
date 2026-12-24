@@ -124,6 +124,12 @@ func (a *App) agent(args []string) int {
 		Ready: func(addr net.Addr) { fmt.Fprintf(a.stderr, "brench agent listening on %s\n", addr) },
 	})
 	if err != nil {
+		var oe *net.OpError
+		if errors.As(err, &oe) && oe.Op == "listen" {
+			_, port, _ := net.SplitHostPort(*listen)
+			fmt.Fprintf(a.stderr, "brench agent: cannot listen on %s: %s\n", *listen, listenAdvice(err, port, "--listen 127.0.0.1:PORT"))
+			return ExitRunFailed
+		}
 		fmt.Fprintf(a.stderr, "brench agent: %v\n", err)
 		return ExitRunFailed
 	}

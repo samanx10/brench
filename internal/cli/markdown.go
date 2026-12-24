@@ -126,7 +126,7 @@ func (m *mdWriter) omission(r models.FinalResult) {
 			kind = "WARNING"
 		}
 		m.p("> [!%s]", kind)
-		text := fmt.Sprintf("**Coordinated omission:** a closed-loop tool would report p99 = %s. Measured from when each request was due, users waited p99 = %s",
+		text := fmt.Sprintf("**Coordinated omission:** service time p99 (send to response) = %s. Measured from when each request was due, users waited p99 = %s",
 			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms))
 		if om.HiddenP99Ms > 0 {
 			text += fmt.Sprintf(" (%s of queueing)", fmtMs(om.HiddenP99Ms))

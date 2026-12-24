@@ -1,18 +1,19 @@
 # Example: gate every pull request on HTTP performance with brench.
 #
-# Pushes to the default branch save a baseline (5 runs) in the Actions cache;
-# pull requests run the same benchmark 5 times, compare, update one PR comment
-# and fail on a significant regression bigger than 10%.
+# Interleaved (recommended): the job builds the base branch and the PR side by
+# side, starts both servers, and brench measures them in alternating rounds
+# (baseline, current, then current, baseline, ...). A noisy neighbour on the
+# shared runner slows both sides of a round, so it cancels out. The gate fails
+# on a significant regression bigger than 10% (paired Wilcoxon test on 6
+# rounds) and keeps one PR comment up to date.
 #
-# This copy benchmarks brench's own test server (scripts/target). In your repo,
-# replace the "Start the server" step with your app and use
+# This copy benchmarks brench's own test server (scripts/target) from both
+# checkouts. In your repo, build and start your app twice instead, and use
 #   uses: samanx10/brench@main   (or a release tag)
 # instead of "uses: ./". See docs/ci.md.
 name: brench gate (example)
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -27,26 +28,40 @@ jobs:
   perf:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the PR
+        uses: actions/checkout@v4
+        with:
+          path: pr
+
+      - name: Check out the base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: pr/go.mod
 
-      - name: Start the server under test
+      - name: Build and start both servers
         run: |
-          go build -o "$RUNNER_TEMP/target" ./scripts/target
-          "$RUNNER_TEMP/target" -addr 127.0.0.1:18090 &
-          for i in $(seq 1 50); do
-            curl -fsS http://127.0.0.1:18090/ >/dev/null && exit 0
-            sleep 0.2
+          (cd base && go build -o "$RUNNER_TEMP/server-base" ./scripts/target)
+          (cd pr && go build -o "$RUNNER_TEMP/server-pr" ./scripts/target)
+          "$RUNNER_TEMP/server-base" -addr 127.0.0.1:18090 &
+          "$RUNNER_TEMP/server-pr" -addr 127.0.0.1:18091 &
+          for port in 18090 18091; do
+            ok=
+            for _ in $(seq 1 50); do
+              curl -fsS "http://127.0.0.1:$port/" >/dev/null && { ok=1; break; }
+              sleep 0.2
+            done
+            [ -n "$ok" ] || { echo "server on $port did not start"; exit 1; }
           done
-          echo "server did not start"; exit 1
 
       - name: brench gate
-        uses: ./
+        uses: ./pr
         with:
-          command: http://127.0.0.1:18090/sleep?ms=5 -c 10 -d 10s --warmup 2s --allow-private
-          runs: "5"
-          max-regression: 10%
+          baseline-target: http://127.0.0.1:18090/sleep?ms=5
+          command: http://127.0.0.1:18091/sleep?ms=5 -c 10 -d 10s --warmup 2s --allow-private
+          rounds: "6"
           setup-go: "false"

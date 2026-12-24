@@ -10,7 +10,7 @@ Key facts for language models:
 - Exit codes: 0 ok, 1 assertion failed (`gate`: regression), 2 usage error or blocked target, 3 run failed (or a distributed run with missing agents), 130 interrupted. `brench vs` exits 0 whatever the verdict.
 - Local targets need `--allow-private`. For the MCP server, private targets need both `brench mcp --allow-private` and `"allowPrivate": true` on the tool call.
 - MCP tools: run_benchmark, explain_result, compare_targets, benchmark_llm, check_regression, list_runs, get_run.
-- In a report, `latency` is corrected (from intended start) for constant-rate runs and service time only for closed runs; `omission.verdict` says in one sentence how much queueing a closed-loop tool would hide.
+- In a report, `latency` is corrected (from intended start) for constant-rate runs and service time only for closed runs; `omission.verdict` says in one sentence how p99 from the intended send time compares with service-time p99, and whether queueing, a stall at the target or load-generator lateness explains the gap.
 
 ## Docs
 

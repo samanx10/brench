@@ -6,7 +6,7 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 SMOKE_PORT ?= 18091
 
-.PHONY: help fmt fmt-check vet lint test test-race check build install serve smoke docker clean
+.PHONY: help fmt fmt-check vet lint vuln test test-race check build install serve smoke docker release-check release-snapshot clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -22,6 +22,9 @@ vet: ## go vet
 
 lint: ## golangci-lint v2 (install: https://golangci-lint.run/welcome/install/)
 	golangci-lint run
+
+vuln: ## govulncheck (known vulnerabilities in dependencies and the Go toolchain)
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 test: ## unit tests
 	go test ./... -count=1
@@ -45,8 +48,14 @@ smoke: build ## short real run against a throwaway local server on 127.0.0.1:$(S
 	trap "kill $$pid" EXIT; sleep 1; \
 	./$(BINARY) run http://127.0.0.1:$(SMOKE_PORT)/ -c 4 -d 3s --allow-private --json out.json --junit out.xml --md out.md
 
-docker: ## build the container image
-	docker build --build-arg VERSION=$(VERSION) -t brench:$(VERSION) .
+docker: ## build the container image from source
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) -t brench:$(VERSION) .
+
+release-check: ## validate .goreleaser.yaml (needs goreleaser v2)
+	goreleaser check
+
+release-snapshot: ## local release dry run into dist/, nothing is published (needs goreleaser v2)
+	goreleaser release --snapshot --clean --skip=publish,sbom
 
 clean: ## remove build and run outputs
 	rm -rf $(BINARY) $(BINARY).exe dist out.json out.xml out.md

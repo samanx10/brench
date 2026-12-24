@@ -80,7 +80,7 @@
     service <span class="ok">3.20 ms</span>   <span class="k">p99 from actual send</span>
 
   <span class="k">Coordinated omission</span>
-    A closed-loop tool would report p99 = <span class="ok">3.20 ms</span>.
+    Service time p99 (send to response) = <span class="ok">3.20 ms</span>.
     Measured from when each request was due,
     people waited p99 = <span class="hl">471 ms</span>.
 
@@ -96,7 +96,7 @@
     <div class="section-head">
       <p class="eyebrow">Quickstart</p>
       <h2 id="qs-title">Thirty seconds from install to a report</h2>
-      <p>You need Go 1.24 or newer. Replace <code>https://example.com</code> with a service you own or have permission to test.</p>
+      <p>You need Go 1.27.5 or newer. Replace <code>https://example.com</code> with a service you own or have permission to test.</p>
     </div>
     <ol class="steps">
       <li>
@@ -404,7 +404,7 @@ brench run https://staging.example.com --rate 2000 -d 60s \
     <div class="install">
       <div>
         <h3>With Go</h3>
-        <p>Go 1.24 or newer. The binary lands in <code>$(go env GOPATH)/bin</code>.</p>
+        <p>Go 1.27.5 or newer. The binary lands in <code>$(go env GOPATH)/bin</code>.</p>
         <pre><code>go install github.com/samanx10/brench@latest</code></pre>
       </div>
       <div>

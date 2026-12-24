@@ -1,6 +1,7 @@
 package loadtest
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -10,156 +11,169 @@ import (
 	"github.com/samanx10/brench/internal/models"
 )
 
-// ValidateConfig checks user input and enforces safety limits
+// PrivateHint is how a user allows private targets, appended to every
+// "private target blocked" error so each surface (CLI, web UI, MCP) says what
+// to do next.
+const PrivateHint = "brench blocks private and loopback targets by default so it cannot be aimed at internal networks; " +
+	"if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve)"
+
+// privateTargetError is a target refused by the private-address rule. It
+// unwraps to ErrPrivateAddress.
+type privateTargetError struct {
+	host string
+	ip   string // the private address a name resolved to; empty for literals
+}
+
+func (e *privateTargetError) Error() string {
+	what := fmt.Sprintf("%s is a private or loopback address", e.host)
+	if e.ip != "" {
+		what = fmt.Sprintf("%s resolves to the private address %s", e.host, e.ip)
+	}
+	return what + ": " + PrivateHint
+}
+
+func (e *privateTargetError) Unwrap() error { return errPrivateAddress }
+
+// checkTarget validates one target URL: scheme, host and, unless
+// allowPrivate, the private-address rule (literal IPs, localhost names and
+// names that resolve to private IPs).
+func checkTarget(raw string, allowPrivate bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return errors.New("URL is required: give the full address, for example https://example.com/health")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("invalid URL %q (%v): write it in full, for example https://example.com/path", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		if u.Scheme == "" {
+			return fmt.Errorf("URL %q has no scheme: start it with http:// or https://", raw)
+		}
+		return fmt.Errorf("URL scheme %q is not supported: brench tests HTTP servers, so use http:// or https://", u.Scheme)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return fmt.Errorf("URL %q has no host: write it as %s://HOST[:PORT]/path", raw, u.Scheme)
+	}
+	if allowPrivate {
+		return nil
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
+		return &privateTargetError{host: host}
+	}
+	lower := strings.ToLower(host)
+	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
+		return &privateTargetError{host: host}
+	}
+	// DNS re-check: resolve the name and refuse private answers (catches
+	// names pointing at internal addresses; the dialer re-checks per
+	// connection against rebinding).
+	return checkDNSPrivate(host)
+}
+
+var validMethods = map[string]bool{
+	"GET": true, "POST": true, "PUT": true, "PATCH": true,
+	"DELETE": true, "HEAD": true, "OPTIONS": true,
+}
+
+const methodList = "GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS"
+
+// maxScenarioSteps bounds a scenario.
+const maxScenarioSteps = 20
+
+// ValidateConfig checks user input and enforces safety limits. Every error
+// names the setting both as a CLI flag and as a config-file field and says
+// what to change.
 func ValidateConfig(c models.TestConfig, limits models.Limits) error {
-	// Scenario mode: validate each step; skip single-URL checks
 	if c.Scenario != nil && len(c.Scenario.Steps) > 0 {
-		if len(c.Scenario.Steps) > 20 {
-			return fmt.Errorf("scenario max 20 steps (got %d)", len(c.Scenario.Steps))
+		if n := len(c.Scenario.Steps); n > maxScenarioSteps {
+			return fmt.Errorf("a scenario can have at most %d steps (got %d): split it into separate runs", maxScenarioSteps, n)
 		}
 		for i, st := range c.Scenario.Steps {
-			if strings.TrimSpace(st.URL) == "" {
-				return fmt.Errorf("scenario step %d: URL is required", i)
+			at := fmt.Sprintf("scenario.steps[%d]", i)
+			if err := checkTarget(st.URL, limits.AllowPrivate); err != nil {
+				return fmt.Errorf("%s: %w", at, err)
 			}
-			u, err := url.Parse(st.URL)
-			if err != nil {
-				return fmt.Errorf("scenario step %d: invalid URL: %w", i, err)
-			}
-			if u.Scheme != "http" && u.Scheme != "https" {
-				return fmt.Errorf("scenario step %d: only http/https allowed", i)
-			}
-			if u.Host == "" {
-				return fmt.Errorf("scenario step %d: URL must have host", i)
-			}
-			if !limits.AllowPrivate {
-				host := u.Hostname()
-				if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-					return fmt.Errorf("scenario step %d: private IP blocked", i)
-				}
-				lower := strings.ToLower(host)
-				if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
-					return fmt.Errorf("scenario step %d: localhost blocked", i)
-				}
-				if err := checkDNSPrivate(host); err != nil {
-					return fmt.Errorf("scenario step %d: %w", i, err)
-				}
-			}
-			if strings.TrimSpace(st.Method) != "" {
-				validMethods := map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true, "OPTIONS": true}
-				if !validMethods[strings.ToUpper(st.Method)] {
-					return fmt.Errorf("scenario step %d: unsupported method %q", i, st.Method)
-				}
+			if m := strings.TrimSpace(st.Method); m != "" && !validMethods[strings.ToUpper(m)] {
+				return fmt.Errorf("%s: method %q is not supported: use %s", at, st.Method, methodList)
 			}
 			if st.Weight < 0 {
-				return fmt.Errorf("scenario step %d: weight must be >=0", i)
+				return fmt.Errorf("%s: weight is %d: use 0 or more (weights are relative; 0 means the default, 1)", at, st.Weight)
 			}
 			if len(st.Body) > limits.MaxBodyBytes {
-				return fmt.Errorf("scenario step %d: body too large", i)
+				return fmt.Errorf("%s: body is %d bytes, over the %d-byte limit: send a smaller body or raise MAX_BODY_BYTES", at, len(st.Body), limits.MaxBodyBytes)
 			}
 		}
 	} else {
-		if strings.TrimSpace(c.URL) == "" {
-			return fmt.Errorf("URL is required")
-		}
-		u, err := url.Parse(c.URL)
-		if err != nil {
-			return fmt.Errorf("invalid URL: %w", err)
-		}
-		if u.Scheme != "http" && u.Scheme != "https" {
-			return fmt.Errorf("only http and https schemes are allowed")
-		}
-		if u.Host == "" {
-			return fmt.Errorf("URL must have a host")
-		}
-		// block private IPs by default (SSRF protection) - check literal IP
-		if !limits.AllowPrivate {
-			host := u.Hostname()
-			if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-				return fmt.Errorf("private/internal IP addresses are blocked (set ALLOW_PRIVATE=true to allow)")
-			}
-			// also block obvious localhost names
-			lower := strings.ToLower(host)
-			if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
-				return fmt.Errorf("localhost is blocked (set ALLOW_PRIVATE=true to allow private targets)")
-			}
-			// DNS re-check: resolve hostname and ensure no private IPs (catches DNS rebinding)
-			if err := checkDNSPrivate(host); err != nil {
-				return err
-			}
-		}
-
-		validMethods := map[string]bool{
-			"GET": true, "POST": true, "PUT": true, "PATCH": true,
-			"DELETE": true, "HEAD": true, "OPTIONS": true,
+		if err := checkTarget(c.URL, limits.AllowPrivate); err != nil {
+			return err
 		}
 		if c.Method != "" && !validMethods[strings.ToUpper(c.Method)] {
-			return fmt.Errorf("unsupported method %q (allowed: GET POST PUT PATCH DELETE HEAD OPTIONS)", c.Method)
+			return fmt.Errorf("method %q is not supported (--method/-X, method in a config file): use %s", c.Method, methodList)
 		}
 	}
 	constantRate := c.Executor == models.ExecutorConstantRate || (c.Executor == "" && c.RequestsPerSecond > 0)
 	switch c.Executor {
 	case "", models.ExecutorClosed, models.ExecutorConstantRate:
 	default:
-		return fmt.Errorf("unknown executor %q (use %q or %q)", c.Executor, models.ExecutorClosed, models.ExecutorConstantRate)
+		return fmt.Errorf("unknown executor %q (--executor, executor in a config file): use %q or %q", c.Executor, models.ExecutorClosed, models.ExecutorConstantRate)
 	}
 	if constantRate {
 		// Workers is only the default for maxInFlight here, so 0 is fine.
 		if c.RequestsPerSecond < 1 {
-			return fmt.Errorf("the constant-rate executor needs requestsPerSecond >= 1")
+			return errors.New("the constant-rate executor needs a rate: add --rate N (requestsPerSecond in a config file)")
 		}
 		if c.Workers < 0 || c.Workers > limits.MaxWorkers {
-			return fmt.Errorf("workers must be between 0 and %d", limits.MaxWorkers)
+			return fmt.Errorf("workers is %d but must be between 0 and %d (--concurrency/-c, workers in a config file); MAX_WORKERS raises the cap", c.Workers, limits.MaxWorkers)
 		}
 	} else if c.Workers < 1 || c.Workers > limits.MaxWorkers {
-		return fmt.Errorf("workers must be between 1 and %d", limits.MaxWorkers)
+		return fmt.Errorf("workers is %d but must be between 1 and %d (--concurrency/-c, workers in a config file); MAX_WORKERS raises the cap", c.Workers, limits.MaxWorkers)
 	}
 	if maxIF := maxInFlightLimit(limits); c.MaxInFlight < 0 || c.MaxInFlight > maxIF {
-		return fmt.Errorf("maxInFlight must be between 0 and %d (0 = workers, or 1000)", maxIF)
+		return fmt.Errorf("maxInFlight is %d but must be between 0 and %d (--max-in-flight, maxInFlight in a config file; 0 = workers, or 1000)", c.MaxInFlight, maxIF)
 	}
 	if c.WarmupSeconds < 0 || c.WarmupSeconds > limits.MaxDurationSeconds {
-		return fmt.Errorf("warmupSeconds must be between 0 and %d", limits.MaxDurationSeconds)
+		return fmt.Errorf("warmup is %ds but must be between 0 and %d seconds (--warmup, warmupSeconds in a config file); MAX_DURATION_SECONDS raises the cap", c.WarmupSeconds, limits.MaxDurationSeconds)
 	}
 	if err := validateScenarioShape(c.Scenario); err != nil {
 		return err
 	}
 	if c.DurationSeconds < 1 || c.DurationSeconds > limits.MaxDurationSeconds {
-		return fmt.Errorf("duration must be between 1 and %d seconds", limits.MaxDurationSeconds)
+		return fmt.Errorf("duration is %ds but must be between 1 and %d seconds (--duration/-d, durationSeconds in a config file); MAX_DURATION_SECONDS raises the cap", c.DurationSeconds, limits.MaxDurationSeconds)
 	}
 	if c.RequestsPerSecond < 0 || c.RequestsPerSecond > limits.MaxRPS {
-		return fmt.Errorf("requestsPerSecond must be between 0 and %d (0 = unlimited)", limits.MaxRPS)
+		return fmt.Errorf("rate is %d req/s but must be between 0 and %d (--rate/-r, requestsPerSecond in a config file; 0 = as fast as the workers go); MAX_REQUESTS_PER_SECOND raises the cap, or split the load over machines with --agents", c.RequestsPerSecond, limits.MaxRPS)
 	}
 	if c.RampUpSeconds < 0 || c.RampUpSeconds > c.DurationSeconds {
-		return fmt.Errorf("rampUpSeconds must be between 0 and duration")
+		return fmt.Errorf("ramp-up is %ds but must be between 0 and the duration, %ds (--ramp, rampUpSeconds in a config file)", c.RampUpSeconds, c.DurationSeconds)
 	}
 	if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 60 {
-		return fmt.Errorf("timeoutSeconds must be between 1 and 60")
+		return fmt.Errorf("timeout is %ds but must be between 1 and 60 seconds (--timeout, timeoutSeconds in a config file)", c.TimeoutSeconds)
 	}
 	if len(c.Body) > limits.MaxBodyBytes {
-		return fmt.Errorf("request body too large (max %d bytes)", limits.MaxBodyBytes)
+		return fmt.Errorf("request body is %d bytes, over the %d-byte limit: send a smaller body or raise MAX_BODY_BYTES", len(c.Body), limits.MaxBodyBytes)
 	}
 	for k := range c.Headers {
 		if strings.TrimSpace(k) == "" {
-			return fmt.Errorf("header name cannot be empty")
-		}
-		// block hop-by-hop headers that would break transport
-		lk := strings.ToLower(k)
-		if lk == "content-length" || lk == "host" {
-			// allow but will be overridden; not an error
+			return errors.New(`a header has an empty name: write headers as "Name: value" (-H, headers in a config file)`)
 		}
 	}
-	if c.Assertions != nil {
-		a := c.Assertions
+	if a := c.Assertions; a != nil {
 		if a.MaxP95Ms < 0 || a.MaxP99Ms < 0 || a.MaxP999Ms < 0 || a.MaxAvgMs < 0 {
-			return fmt.Errorf("assertion max latency must be >=0")
+			return errors.New("assertions: latency limits (maxP95Ms, maxP99Ms, maxP999Ms, maxAvgMs) must be 0 or more milliseconds; 0 means no limit")
 		}
 		if a.MaxErrorRate < 0 || a.MaxErrorRate > 100 {
-			return fmt.Errorf("maxErrorRate must be 0..100")
+			return fmt.Errorf("assertions: maxErrorRate is %v but must be a percentage between 0 and 100", a.MaxErrorRate)
 		}
 		if a.MinSuccessRate < 0 || a.MinSuccessRate > 100 {
-			return fmt.Errorf("minSuccessRate must be 0..100")
+			return fmt.Errorf("assertions: minSuccessRate is %v but must be a percentage between 0 and 100", a.MinSuccessRate)
 		}
 		if a.MinRPS < 0 {
-			return fmt.Errorf("minRps must be >= 0")
+			return fmt.Errorf("assertions: minRps is %v but must be 0 or more", a.MinRPS)
 		}
 	}
 	return nil
@@ -175,18 +189,18 @@ func validateScenarioShape(sc *models.Scenario) error {
 	switch sc.Mode {
 	case "", models.ScenarioWeighted, models.ScenarioSequence:
 	default:
-		return fmt.Errorf("unknown scenario mode %q (use %q or %q)", sc.Mode, models.ScenarioWeighted, models.ScenarioSequence)
+		return fmt.Errorf("unknown scenario mode %q: use %q (pick one step per iteration by weight) or %q (run every step in order)", sc.Mode, models.ScenarioWeighted, models.ScenarioSequence)
 	}
 	for i, st := range sc.Steps {
 		if st.ThinkTimeMs < 0 || st.ThinkTimeMs > 60_000 {
-			return fmt.Errorf("scenario step %d: thinkTimeMs must be between 0 and 60000", i)
+			return fmt.Errorf("scenario.steps[%d]: thinkTimeMs is %d but must be between 0 and 60000", i, st.ThinkTimeMs)
 		}
 		for name, path := range st.Extract {
 			if !varName.MatchString(name) {
-				return fmt.Errorf("scenario step %d: extract variable %q must be a plain identifier (letters, digits, _)", i, name)
+				return fmt.Errorf("scenario.steps[%d]: extract variable %q must be a plain identifier (letters, digits, _)", i, name)
 			}
 			if strings.TrimPrefix(strings.TrimSpace(path), ".") == "" {
-				return fmt.Errorf("scenario step %d: extract %q needs a JSON path such as data.token", i, name)
+				return fmt.Errorf("scenario.steps[%d]: extract %q needs a JSON path such as data.token", i, name)
 			}
 		}
 	}
@@ -255,7 +269,7 @@ func checkDNSPrivate(host string) error {
 	}
 	for _, ip := range ips {
 		if isPrivateIP(ip) {
-			return fmt.Errorf("target resolves to private IP %s (set ALLOW_PRIVATE=true to allow)", ip.String())
+			return &privateTargetError{host: host, ip: ip.String()}
 		}
 	}
 	return nil

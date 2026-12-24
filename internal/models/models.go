@@ -237,7 +237,7 @@ type PhaseStats struct {
 type OmissionReport struct {
 	Executor          string  `json:"executor"`
 	Corrected         bool    `json:"corrected"`
-	ServiceP99Ms      float64 `json:"serviceP99Ms"`   // what a closed-loop tool would report
+	ServiceP99Ms      float64 `json:"serviceP99Ms"`   // service time p99, send to response (a closed-loop tool would typically report lower)
 	CorrectedP99Ms    float64 `json:"correctedP99Ms"` // what users actually waited
 	HiddenP99Ms       float64 `json:"hiddenP99Ms"`    // corrected - service
 	MaxQueueDelayMs   float64 `json:"maxQueueDelayMs"`

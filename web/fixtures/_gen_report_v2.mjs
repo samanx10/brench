@@ -113,7 +113,7 @@ const ratio = latency.p99 / serviceTime.p99;
 const omission = { executor: 'constant-rate', corrected: true, serviceP99Ms: serviceTime.p99, correctedP99Ms: latency.p99,
   hiddenP99Ms: round(latency.p99 - serviceTime.p99), maxQueueDelayMs: round(Math.max(...reqs.map(r => (r.start - r.intended) * 1000))),
   lateStartsPct: round(late / total * 100, 2), droppedIterations: dropped,
-  verdict: `Users waited ${ratio.toFixed(1)}x longer at p99 than the server's own response time shows: requests queued while the target stalled.` };
+  verdict: `Users waited ${ratio.toFixed(1)}x longer at p99 than service time (send to response) shows: requests queued while the target stalled.` };
 
 const t0 = new Date('2026-12-21T16:04:11.000Z');
 const ms = x => new Date(t0.getTime() + x * 1000).toISOString();

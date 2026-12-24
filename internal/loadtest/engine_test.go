@@ -125,13 +125,17 @@ func TestEngineInvalidConfigFails(t *testing.T) {
 }
 
 func TestEngineWarmupExcluded(t *testing.T) {
-	// The server is slow for its first 400 ms (a cold cache); warmup covers it.
+	// The server is cold for its first 400 ms, well inside the 1 s warmup.
+	// Cold answers are slow and carry status 299, so a leaked warmup request
+	// is identified by its status code rather than by a latency threshold
+	// that a busy machine can cross on its own.
 	start := time.Now()
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if time.Since(start) < 400*time.Millisecond {
 			time.Sleep(100 * time.Millisecond)
+			w.WriteHeader(299)
 		}
 	}))
 	defer srv.Close()
@@ -142,10 +146,10 @@ func TestEngineWarmupExcluded(t *testing.T) {
 	if fr.WarmupSec != 1 || fr.DurationSec != 1 {
 		t.Fatalf("warmupSec %v durationSec %v", fr.WarmupSec, fr.DurationSec)
 	}
-	if fr.Latency.Max >= 100 {
-		t.Fatalf("a warmup request leaked into the results: max %.1f ms", fr.Latency.Max)
+	if n := fr.StatusCodes[299]; n != 0 {
+		t.Fatalf("%d warmup requests leaked into the results (codes %v)", n, fr.StatusCodes)
 	}
-	if fr.Metrics.TotalRequests >= hits.Load() {
+	if fr.Metrics.TotalRequests == 0 || fr.Metrics.TotalRequests >= hits.Load() {
 		t.Fatalf("recorded %d of %d requests: warmup requests must not be counted", fr.Metrics.TotalRequests, hits.Load())
 	}
 }

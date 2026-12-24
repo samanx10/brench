@@ -97,7 +97,7 @@
     "maxQueueDelayMs": 51.073,
     "lateStartsPct": 32.13,
     "droppedIterations": 0,
-    "verdict": "No hidden queueing: p99 measured from the intended send time (488.4 ms) is within 10% of service time (480.8 ms)."
+    "verdict": "p99 from the intended send time (488.4 ms) is within 10% of service time (480.8 ms): requests went out on schedule, so the slow responses are in service time itself. Service p99 is 844x its p50 (570 µs): the target stalled, and requests likely queued inside it. A closed-loop tool sends fewer requests while the target is slow, so it samples the slow stretch less often and would typically report a lower p99 than either number."
   },
   "phases": {
     "dns": {

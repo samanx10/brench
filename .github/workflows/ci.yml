@@ -8,18 +8,35 @@ on:
 permissions:
   contents: read
 
+# Builds and scans use the newest Go release (stable) so standard-library
+# security fixes are picked up; min-go checks the floor declared in go.mod.
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    name: fmt, vet, test, build, smoke
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
+      # Golden files are compared byte for byte; keep LF on Windows runners.
+      - name: keep line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
       - name: gofmt
+        if: runner.os == 'Linux'
         run: |
-          out=$(gofmt -l $(git ls-files '*.go'))
+          out=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [ -n "$out" ]; then
             echo "::error::these files need gofmt:"
             echo "$out"
@@ -27,8 +44,34 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: go test
+        if: runner.os != 'Linux'
+        run: go test -count=1 ./...
+      # The race detector needs cgo; it runs on Linux only.
       - name: go test -race
+        if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
+
+  # go.mod declares the oldest Go that builds brench; keep that promise true.
+  min-go:
+    name: test (oldest Go in go.mod)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build ./... && go test -count=1 ./...
+
+  smoke:
+    name: build and smoke run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
       - name: build
         run: make build
       - name: smoke run against a local target
@@ -46,15 +89,41 @@ jobs:
           name: smoke-report
           path: out.*
           if-no-files-found: ignore
+      - name: install scripts
+        run: shellcheck scripts/install.sh
 
   lint:
-    name: golangci-lint
+    name: golangci-lint (staticcheck, govet, unused, ...)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
+          check-latest: true
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
+
+  vuln:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  release-config:
+    name: goreleaser check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: check

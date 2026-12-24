@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/samanx10/brench/internal/models"
@@ -94,6 +95,13 @@ func TestHealth(t *testing.T) {
 	s.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("health %d", w.Code)
+	}
+	var h map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil {
+		t.Fatalf("health body %q: %v", w.Body, err)
+	}
+	if h["status"] != "ok" || h["service"] != "brench" || h["version"] == "" || !strings.HasPrefix(h["goVersion"], "go") {
+		t.Fatalf("health %v", h)
 	}
 }
 

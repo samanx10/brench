@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.24" }
+        with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
       - name: benchmark
@@ -154,7 +154,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.24" }
+        with: { go-version: "1.27.5" }
       - run: go install github.com/samanx10/brench@latest
       - run: ./start-my-service.sh &        # your service on 127.0.0.1:8080
 

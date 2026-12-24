@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -33,7 +34,9 @@ type Options struct {
 	NoUsage      bool // do not send stream_options.include_usage
 	// Progress, if set, is called after every finished request.
 	Progress func(level, done int, concurrency int)
-	Client   *http.Client // optional, for tests
+	// Observe, if set, gets every finished request (live dashboards, live.go).
+	Observe func(level int, s Sample)
+	Client  *http.Client // optional, for tests
 }
 
 // Validate normalises cfg and checks it against the limits and safety rules.
@@ -121,10 +124,11 @@ func (q *requester) do(ctx context.Context) result {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("User-Agent", loadtest.UserAgent())
 	if q.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+q.apiKey)
 	}
-	start := time.Now()
+	start := clock.Now()
 	resp, err := q.client.Do(req)
 	if err != nil {
 		r.errKind = classify(ctx, err)
@@ -149,7 +153,7 @@ func (q *requester) do(ctx context.Context) result {
 			r.errKind = classify(ctx, err)
 			return r
 		}
-		now := time.Now()
+		now := clock.Now()
 		if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 			done = true
 			break
@@ -183,7 +187,7 @@ func (q *requester) do(ctx context.Context) result {
 			}
 		}
 	}
-	r.e2e = time.Since(start)
+	r.e2e = clock.Since(start)
 	if !done && !finished {
 		r.errKind = "stream cut" // body ended without [DONE] or a finish_reason
 		return r
@@ -256,7 +260,7 @@ func Run(ctx context.Context, cfg models.LLMConfig, opt Options) models.LLMRun {
 		if ctx.Err() != nil {
 			break
 		}
-		run.Levels = append(run.Levels, runLevel(ctx, q, cfg, c, i, opt.Progress))
+		run.Levels = append(run.Levels, runLevel(ctx, q, cfg, c, i, opt.Progress, opt.Observe))
 	}
 	run.Status = "completed"
 	if ctx.Err() != nil {
@@ -266,7 +270,7 @@ func Run(ctx context.Context, cfg models.LLMConfig, opt Options) models.LLMRun {
 	return run
 }
 
-func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx int, progress func(int, int, int)) models.LLMLevel {
+func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx int, progress func(int, int, int), observe func(int, Sample)) models.LLMLevel {
 	var (
 		mu      sync.Mutex
 		results []result
@@ -275,9 +279,9 @@ func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx
 	)
 	var deadline time.Time
 	if cfg.RequestsPerLevel == 0 {
-		deadline = time.Now().Add(time.Duration(cfg.DurationSeconds) * time.Second)
+		deadline = clock.Now().Add(time.Duration(cfg.DurationSeconds) * time.Second)
 	}
-	start := time.Now()
+	start := clock.Now()
 	for w := 0; w < conc; w++ {
 		wg.Add(1)
 		go func() {
@@ -288,7 +292,7 @@ func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx
 					mu.Unlock()
 					return
 				}
-				if !deadline.IsZero() && !time.Now().Before(deadline) {
+				if !deadline.IsZero() && !clock.Now().Before(deadline) {
 					mu.Unlock()
 					return
 				}
@@ -305,11 +309,14 @@ func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx
 				if progress != nil {
 					progress(idx, n, conc)
 				}
+				if observe != nil {
+					observe(idx, r.sample())
+				}
 			}
 		}()
 	}
 	wg.Wait()
-	return aggregate(conc, results, time.Since(start))
+	return aggregate(conc, results, clock.Since(start))
 }
 
 func aggregate(conc int, results []result, wall time.Duration) models.LLMLevel {

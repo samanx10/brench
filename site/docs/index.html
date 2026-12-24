@@ -77,7 +77,7 @@
 </ul></nav>
 <article class="doc">
 <h2 id="install">Install</h2>
-<p>brench is one Go binary. You need Go 1.24 or newer.</p>
+<p>brench is one Go binary. You need Go 1.27.5 or newer.</p>
 <pre><code class="language-bash">go install github.com/samanx10/brench@latest
 brench version</code></pre>
 <p><code>go install</code> puts the binary in <code>$(go env GOPATH)/bin</code>. If your shell cannot find <code>brench</code>, add that folder to your <code>PATH</code>.</p>
@@ -136,11 +136,11 @@ brench "http://127.0.0.1:18090/stall?every=2&amp;for=500" --allow-private --rate
     service    3.20 ms   p99 from actual send; the gap above is queueing
 
   Coordinated omission                            queueing the server caused
-    A closed-loop tool would report p99 = 3.20 ms (service time). Measured
-    from when each request was due, people waited p99 = 471 ms.
+    Service time p99 (send to response) = 3.20 ms. Measured from when each
+    request was due, people waited p99 = 471 ms.
     468 ms of that p99 was waiting in line behind slow requests.</code></pre>
 <p>Read it top to bottom:</p>
-<ul><li><strong>Header.</strong> What was tested, the load model, how long was measured, and how much warmup was left out.</li><li><strong>Requests.</strong> How many requests finished in the measured window, and the achieved throughput.</li><li><strong>Success.</strong> The share of responses with a 2xx or 3xx status.</li><li><strong>Dropped.</strong> Requests the schedule wanted to send while the in-flight limit was full. They are counted, never silently skipped.</li><li><strong>Latency.</strong> Percentiles from every request. p99 = 471 ms means 99 of 100 requests were faster than 471 ms.</li><li><strong>service.</strong> p99 measured from the actual send. The gap between it and p99 above is time spent waiting in line.</li><li><strong>Coordinated omission.</strong> The same story in one paragraph: what a tool that waits for each answer would have shown, and what people waited.</li></ul>
+<ul><li><strong>Header.</strong> What was tested, the load model, how long was measured, and how much warmup was left out.</li><li><strong>Requests.</strong> How many requests finished in the measured window, and the achieved throughput.</li><li><strong>Success.</strong> The share of responses with a 2xx or 3xx status.</li><li><strong>Dropped.</strong> Requests the schedule wanted to send while the in-flight limit was full. They are counted, never silently skipped.</li><li><strong>Latency.</strong> Percentiles from every request. p99 = 471 ms means 99 of 100 requests were faster than 471 ms.</li><li><strong>service.</strong> p99 measured from the actual send. The gap between it and p99 above is time spent waiting in line.</li><li><strong>Coordinated omission.</strong> The same story in one paragraph: service time (send to response) next to what people waited from when each request was due. A tool that waits for each answer before sending the next would send less during the stall, sample it less often and typically show an even lower p99 than the service time.</li></ul>
 <p>The full report also has a latency histogram, per-second sparklines, a breakdown of where the time went (DNS, connect, TLS, time to first byte, transfer), per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. <code>--no-color</code> or <code>NO_COLOR=1</code> turns them off. Green is used only for assertions that passed.</p>
 <h2 id="save-the-report">Save the report</h2>
 <pre><code class="language-bash">brench run http://127.0.0.1:18090/ --allow-private -c 20 -d 5s \

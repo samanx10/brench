@@ -76,14 +76,15 @@ func Encode(w io.Writer, b Baseline) error {
 
 // Options tune the decision.
 type Options struct {
-	Alpha            float64 // significance level for Mann–Whitney (default 0.05)
-	MaxRegression    float64 // relative change that counts as a regression (default 0.10 = 10%)
-	MaxErrorIncrease float64 // error rate: percentage points that count as a regression (default 1)
+	Alpha            float64 `json:"alpha"`            // significance level (default 0.05)
+	MaxRegression    float64 `json:"maxRegression"`    // relative change that counts as a regression (default 0.10 = 10%)
+	MaxErrorIncrease float64 `json:"maxErrorIncrease"` // error rate: percentage points that count as a regression (default 1)
+	MaxNoise         float64 `json:"maxNoise"`         // noise limit (coefficient of variation of p50) above which a pass is "too noisy to judge" (default 0.20)
 }
 
 // DefaultOptions returns the documented defaults.
 func DefaultOptions() Options {
-	return Options{Alpha: 0.05, MaxRegression: 0.10, MaxErrorIncrease: 1}
+	return Options{Alpha: 0.05, MaxRegression: 0.10, MaxErrorIncrease: 1, MaxNoise: DefaultMaxNoise}
 }
 
 // Status of one metric.
@@ -114,14 +115,22 @@ type Metric struct {
 
 // Report is the outcome of a gate.
 type Report struct {
-	Options      Options  `json:"options"`
-	BaselineRuns int      `json:"baselineRuns"`
-	CurrentRuns  int      `json:"currentRuns"`
-	Target       string   `json:"target,omitempty"`
-	Metrics      []Metric `json:"metrics"`
-	Regressed    bool     `json:"regressed"`
-	Verdict      string   `json:"verdict"`
-	Warnings     []string `json:"warnings,omitempty"`
+	Options        Options  `json:"options"`
+	Mode           string   `json:"mode"` // interleaved or sequential
+	BaselineRuns   int      `json:"baselineRuns"`
+	CurrentRuns    int      `json:"currentRuns"`
+	Target         string   `json:"target,omitempty"`
+	BaselineTarget string   `json:"baselineTarget,omitempty"` // interleaved mode only
+	Metrics        []Metric `json:"metrics"`
+	Regressed      bool     `json:"regressed"`
+	// Noise is the coefficient of variation of p50: of the per-round ratios
+	// current/baseline in interleaved mode, the larger of the two sides'
+	// per-run values in sequential mode.
+	Noise    float64  `json:"noise"`
+	Noisy    bool     `json:"noisy"`  // no regression, but Noise > Options.MaxNoise
+	Status   string   `json:"status"` // pass, fail or noisy
+	Verdict  string   `json:"verdict"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type extractor struct {
@@ -164,18 +173,14 @@ func seq(start, n int) []float64 {
 	return s
 }
 
-// Evaluate compares current runs against baseline runs.
+// Evaluate compares current runs against baseline runs measured at another
+// time (sequential mode). The runs are independent samples, so drift between
+// the two measurement times cannot be told apart from a code change: the
+// report always carries SequentialDriftWarning. Use EvaluatePaired for
+// rounds measured side by side.
 func Evaluate(base, cur []models.FinalResult, o Options) Report {
-	if o.Alpha <= 0 {
-		o.Alpha = 0.05
-	}
-	if o.MaxRegression <= 0 {
-		o.MaxRegression = 0.10
-	}
-	if o.MaxErrorIncrease <= 0 {
-		o.MaxErrorIncrease = 1
-	}
-	rep := Report{Options: o, BaselineRuns: len(base), CurrentRuns: len(cur)}
+	o = withDefaults(o)
+	rep := Report{Options: o, Mode: ModeSequential, BaselineRuns: len(base), CurrentRuns: len(cur)}
 	if len(cur) > 0 {
 		rep.Target = cur[0].Test.Config.URL
 	}
@@ -204,15 +209,10 @@ func Evaluate(base, cur []models.FinalResult, o Options) Report {
 		}
 		rep.Metrics = append(rep.Metrics, m)
 	}
-	rep.Regressed = len(regressed) > 0
-	switch {
-	case rep.Regressed:
-		rep.Verdict = "Regression: " + join(regressed) + "."
-	case len(improved) > 0:
-		rep.Verdict = "No regression. Improved: " + join(improved) + "."
-	default:
-		rep.Verdict = fmt.Sprintf("No regression: no metric changed by more than %s with p < %.2g.", pct(o.MaxRegression), o.Alpha)
-	}
+	p50 := metricByName(rep.Metrics, "p50")
+	rep.Noise = sanitize(math.Max(cv(p50.BaselineRuns), cv(p50.CurrentRuns)))
+	rep.Warnings = append(rep.Warnings, SequentialDriftWarning)
+	finish(&rep, regressed, improved, "runs")
 	return rep
 }
 
@@ -239,9 +239,9 @@ func evalMetric(m *Metric, o Options) {
 		if m.Baseline > 0 {
 			m.Ratio = m.Current / m.Baseline
 		}
-		if m.Significant && m.Delta > o.MaxErrorIncrease {
+		if m.Significant && m.Delta > o.MaxErrorIncrease+thresholdEps {
 			m.Status = StatusRegression
-		} else if m.Significant && m.Delta < -o.MaxErrorIncrease {
+		} else if m.Significant && m.Delta < -o.MaxErrorIncrease-thresholdEps {
 			m.Status = StatusImprovement
 		}
 		return
@@ -251,7 +251,7 @@ func evalMetric(m *Metric, o Options) {
 	}
 	ci := stats.BootstrapMedianRatio(m.BaselineRuns, m.CurrentRuns, 0.95, 2000, 1)
 	m.Ratio, m.CILow, m.CIHigh = sanitize(ci.Ratio), sanitize(ci.Low), sanitize(ci.High)
-	if !m.Significant || math.Abs(m.Ratio-1) <= o.MaxRegression {
+	if !m.Significant || math.Abs(m.Ratio-1) <= o.MaxRegression+thresholdEps {
 		return
 	}
 	worse := m.Ratio > 1
@@ -264,6 +264,11 @@ func evalMetric(m *Metric, o Options) {
 		m.Status = StatusImprovement
 	}
 }
+
+// thresholdEps absorbs float rounding at the threshold: 11/10 - 1 is
+// 0.10000000000000009 in float64, and a change of exactly the allowed 10%
+// must not count as "more than 10%".
+const thresholdEps = 1e-9
 
 func sanitize(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {

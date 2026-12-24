@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "brench": {
+      "type": "stdio",
+      "command": "brench",
+      "args": ["mcp", "--allow-private"],
+      "env": {}
+    }
+  }
+}

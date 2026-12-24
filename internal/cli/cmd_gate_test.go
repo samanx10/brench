@@ -86,7 +86,7 @@ func TestGateFiles(t *testing.T) {
 
 	// Markdown to stdout moves the text report to stderr.
 	a, out, errb = gateApp()
-	a.Main([]string{"gate", "--baseline", base, "--current", slow, "--md", "-"})
+	a.Main([]string{"gate", "--baseline", base, "--current", slow, "--md", "-", "--max-regression", "10%"})
 	if !strings.HasPrefix(out.String(), gate.CommentMarker) || !strings.Contains(errb.String(), "brench gate  FAIL") {
 		t.Fatalf("stdout md:\n%s\nstderr:\n%s", out, errb)
 	}
@@ -158,20 +158,148 @@ func TestGateRealRuns(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	base := filepath.Join(dir, "base.json")
 	run := func(args ...string) (int, string) {
 		a, out, errb := gateApp()
 		code := a.Main(append([]string{"gate"}, args...))
 		return code, out.String() + errb.String()
 	}
-	flags := []string{"-c", "4", "-d", "1s", "--allow-private", "--runs", "4", "--quiet"}
-	if code, s := run(append([]string{"--save-baseline", base, srv.URL + "/fast"}, flags...)...); code != ExitOK {
+	flags := []string{"-c", "4", "-d", "1s", "--allow-private", "--quiet"}
+	// Same reasoning as TestGateInterleavedRealRuns: tail percentiles of 1 s
+	// runs scatter more than 25% under load; 4x slower clears 50% by far.
+	gateFlags := []string{"--max-regression", "50%"}
+
+	// The real-runs path: brench gate runs the benchmark --runs times.
+	runsFile := filepath.Join(dir, "runs.json")
+	if code, s := run(append([]string{"--save-baseline", runsFile, srv.URL + "/fast", "--runs", "2"}, flags...)...); code != ExitOK {
 		t.Fatalf("save: %d %s", code, s)
 	}
-	if code, s := run(append([]string{"--baseline", base, srv.URL + "/fast"}, flags...)...); code != ExitOK {
+	if b, err := readBaselineFile(runsFile); err != nil || len(b.Runs) != 2 {
+		t.Fatalf("saved baseline: %v, %d runs, want 2", err, len(b.Runs))
+	}
+
+	// The verdicts. A sequential gate (all baseline runs, then all current
+	// runs) false-fails when the machine gets busier between the two phases:
+	// that drift, not the gate's statistics, is what made the "same route"
+	// check flaky under a loaded test suite. Measuring the runs in ABBA order
+	// gives both sides the same share of any drift, so only a real
+	// difference between the routes can show up.
+	measure := func(name, route string) string {
+		p := filepath.Join(dir, name+".json")
+		if code, s := run(append([]string{"--save-baseline", p, srv.URL + route, "--runs", "1"}, flags...)...); code != ExitOK {
+			t.Fatalf("save %s: %d %s", name, code, s)
+		}
+		return p
+	}
+	verdict := func(route string) (int, string) {
+		var args []string
+		for i, side := range []string{"b", "c", "c", "b", "b", "c", "c", "b"} {
+			if side == "b" {
+				args = append(args, "--baseline", measure(fmt.Sprintf("%s%d", side, i), "/fast"))
+			} else {
+				args = append(args, "--current", measure(fmt.Sprintf("%s%d", side, i), route))
+			}
+		}
+		return run(append(args, gateFlags...)...)
+	}
+	if code, s := verdict("/fast"); code != ExitOK {
 		t.Fatalf("same route: %d %s", code, s)
 	}
-	if code, s := run(append([]string{"--baseline", base, srv.URL + "/slow"}, flags...)...); code != ExitAssertions {
+	if code, s := verdict("/slow"); code != ExitAssertions {
 		t.Fatalf("slow route: %d %s", code, s)
+	}
+}
+
+func TestGateInterleavedUsage(t *testing.T) {
+	dir := t.TempDir()
+	base := writeGateFile(t, dir, "base.json", 10, 5)
+	u := "http://127.0.0.1:1/"
+	cases := [][]string{
+		{"gate", "--baseline-target", u},
+		{"gate", "--baseline-target", u, "--baseline", base, u},
+		{"gate", "--baseline-target", u, "--current", base},
+		{"gate", "--baseline-target", u, "--save-baseline", "x.json", u},
+		{"gate", "--baseline-target", u, "--runs", "5", u},
+		{"gate", "--baseline-target", u, "--rounds", "5", u},
+		{"gate", "--baseline-target", u, "--current-target", u, u},
+		{"gate", "--baseline", base, "--rounds", "6", u},
+		{"gate", "--baseline", base, "--current-target", u},
+		{"gate", "--baseline-target", u, "--max-noise", "x", u},
+		{"gate", "--baseline-target", u, "--fail-on-noise=maybe", u},
+		// private address without --allow-private
+		{"gate", "--baseline-target", u, u},
+	}
+	for _, c := range cases {
+		a, _, errb := gateApp()
+		if code := a.Main(c); code != ExitUsage {
+			t.Errorf("%v: exit %d, want 2 (%s)", c, code, errb)
+		}
+	}
+	g, err := parseGateArgs([]string{"--baseline-target", u, u})
+	if err != nil || g.rounds != 6 || g.opts.MaxRegression != gate.DefaultInterleavedMaxRegression {
+		t.Fatalf("interleaved defaults: %+v %v", g, err)
+	}
+	g, err = parseGateArgs([]string{"--baseline", base, u})
+	if err != nil || g.opts.MaxRegression != gate.DefaultSequentialMaxRegression {
+		t.Fatalf("sequential default: %v %v", g.opts.MaxRegression, err)
+	}
+	g, _ = parseGateArgs([]string{"--baseline", base, "--max-regression", "5%", "--fail-on-noise", u})
+	if g.opts.MaxRegression != 0.05 || !g.failOnNoise {
+		t.Fatalf("explicit: %+v", g.opts)
+	}
+}
+
+func TestGateSequentialWarnsAboutDrift(t *testing.T) {
+	dir := t.TempDir()
+	base := writeGateFile(t, dir, "base.json", 10, 6)
+	cur := writeGateFile(t, dir, "cur.json", 12, 6) // +20%: under the sequential 25% default
+	a, out, errb := gateApp()
+	if code := a.Main([]string{"gate", "--baseline", base, "--current", cur}); code != ExitOK {
+		t.Fatalf("exit %d\n%s%s", code, out, errb)
+	}
+	if !strings.Contains(out.String(), "different times") || !strings.Contains(out.String(), "sequential") {
+		t.Fatalf("no drift warning:\n%s", out)
+	}
+}
+
+// TestGateInterleavedRealRuns runs two local servers side by side: the same
+// route passes, a 4x slower current build fails.
+func TestGateInterleavedRealRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real runs")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			time.Sleep(20 * time.Millisecond)
+		} else {
+			time.Sleep(5 * time.Millisecond)
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	js := filepath.Join(dir, "g.json")
+	run := func(args ...string) (int, string) {
+		a, out, errb := gateApp()
+		code := a.Main(append([]string{"gate"}, args...))
+		return code, out.String() + errb.String()
+	}
+	// A busy test machine can make the same route "too noisy to judge"
+	// (exit 0 without --fail-on-noise); it must never be a regression.
+	// p95 over ~300 requests per round scatters by 20% or more on a loaded
+	// Windows box, and with 6 pairs four metrics each get a 1-in-32 chance of
+	// six same-sign rounds, so at 10% the same route was flagged in about one
+	// run in three. The 4x slower route clears 50% by far, and a same-route
+	// false alarm then needs a 1.5x shift in all six rounds.
+	flags := []string{"-c", "2", "-d", "1s", "--allow-private", "--quiet", "--max-regression", "50%"}
+	if code, s := run(append([]string{"--baseline-target", srv.URL + "/fast", srv.URL + "/fast", "--json", js}, flags...)...); code != ExitOK {
+		t.Fatalf("same: %d %s", code, s)
+	}
+	var rep gate.Report
+	jb, _ := os.ReadFile(js)
+	if err := json.Unmarshal(jb, &rep); err != nil || rep.Mode != gate.ModeInterleaved || rep.BaselineRuns != 6 || rep.Regressed {
+		t.Fatalf("json: %v %s", err, jb)
+	}
+	if code, s := run(append([]string{"--baseline-target", srv.URL + "/fast", "--current-target", srv.URL + "/slow"}, flags...)...); code != ExitAssertions || !strings.Contains(s, "interleaved") {
+		t.Fatalf("slow: %d %s", code, s)
 	}
 }

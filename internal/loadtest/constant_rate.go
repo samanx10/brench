@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -48,7 +49,7 @@ func (s *sender) openLoop(scheduleEnd time.Duration) {
 	for s.ctx.Err() == nil {
 		// Once the measured window is over, slots still in the backlog stay
 		// unsent and are reported as dropped.
-		if !time.Now().Before(e.measureEnd) {
+		if !clock.Now().Before(e.measureEnd) {
 			break
 		}
 		// Publish a lower bound on the slot about to be claimed before claiming
@@ -63,7 +64,7 @@ func (s *sender) openLoop(scheduleEnd time.Duration) {
 		}
 		intended := e.runStart.Add(due)
 		s.state.sec.Store(e.windowOf(intended))
-		s.backlogged = time.Since(intended) > lateStartThreshold
+		s.backlogged = clock.Since(intended) > lateStartThreshold
 		if !sleepUntil(s.ctx, intended) {
 			break
 		}

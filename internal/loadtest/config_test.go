@@ -1,6 +1,8 @@
 package loadtest
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/samanx10/brench/internal/models"
@@ -28,25 +30,52 @@ func TestValidateConfig(t *testing.T) {
 		mut  func(c *models.TestConfig)
 		want string
 	}{
-		{"empty url", func(c *models.TestConfig) { c.URL = "" }, "URL is required"},
-		{"invalid scheme", func(c *models.TestConfig) { c.URL = "ftp://example.com" }, "only http and https"},
-		{"invalid method", func(c *models.TestConfig) { c.Method = "TRACE" }, "unsupported method"},
-		{"workers 0", func(c *models.TestConfig) { c.Workers = 0 }, "workers must be between"},
-		{"workers over max", func(c *models.TestConfig) { c.Workers = 9999 }, "workers must be between"},
-		{"duration 0", func(c *models.TestConfig) { c.DurationSeconds = 0 }, "duration must be between"},
-		{"rps negative", func(c *models.TestConfig) { c.RequestsPerSecond = -1 }, "requestsPerSecond must be between"},
-		{"ramp over duration", func(c *models.TestConfig) { c.RampUpSeconds = 100 }, "rampUpSeconds must be between"},
-		{"timeout 0", func(c *models.TestConfig) { c.TimeoutSeconds = 0 }, "timeoutSeconds must be between"},
+		{"empty url", func(c *models.TestConfig) { c.URL = "" }, "URL is required: give the full address"},
+		{"invalid scheme", func(c *models.TestConfig) { c.URL = "ftp://example.com" }, `scheme "ftp" is not supported`},
+		{"no scheme", func(c *models.TestConfig) { c.URL = "example.com/x" }, "has no scheme: start it with http://"},
+		{"no host", func(c *models.TestConfig) { c.URL = "http:///x" }, "has no host"},
+		{"bad url", func(c *models.TestConfig) { c.URL = "ht!tp://x" }, "write it in full"},
+		{"invalid method", func(c *models.TestConfig) { c.Method = "TRACE" }, `method "TRACE" is not supported`},
+		{"workers 0", func(c *models.TestConfig) { c.Workers = 0 }, "workers is 0 but must be between 1 and"},
+		{"workers over max", func(c *models.TestConfig) { c.Workers = 9999 }, "MAX_WORKERS raises the cap"},
+		{"duration 0", func(c *models.TestConfig) { c.DurationSeconds = 0 }, "(--duration/-d, durationSeconds in a config file)"},
+		{"rps negative", func(c *models.TestConfig) { c.RequestsPerSecond = -1 }, "(--rate/-r, requestsPerSecond in a config file"},
+		{"ramp over duration", func(c *models.TestConfig) { c.RampUpSeconds = 100 }, "ramp-up is 100s but must be between 0 and the duration, 10s"},
+		{"timeout 0", func(c *models.TestConfig) { c.TimeoutSeconds = 0 }, "timeout is 0s but must be between 1 and 60"},
+		{"empty header", func(c *models.TestConfig) { c.Headers = map[string]string{" ": "x"} }, `write headers as "Name: value"`},
+		{"body too large", func(c *models.TestConfig) { c.Body = string(make([]byte, limits.MaxBodyBytes+1)) }, "raise MAX_BODY_BYTES"},
+		{"too many steps", func(c *models.TestConfig) {
+			c.Scenario = &models.Scenario{Steps: make([]models.Step, maxScenarioSteps+1)}
+		}, "split it into separate runs"},
+		{"step without url", func(c *models.TestConfig) {
+			c.Scenario = &models.Scenario{Steps: []models.Step{{URL: "https://example.com/"}, {}}}
+		}, "scenario.steps[1]: URL is required"},
+		{"private step", func(c *models.TestConfig) {
+			c.Scenario = &models.Scenario{Steps: []models.Step{{URL: "http://10.0.0.1/"}}}
+		}, "scenario.steps[0]: 10.0.0.1 is a private or loopback address"},
+		{"localhost", func(c *models.TestConfig) { c.URL = "http://localhost:8080/" }, "pass --allow-private"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			c := base
 			tc.mut(&c)
-			if err := ValidateConfig(c, limits); err == nil {
-				t.Fatalf("expected error containing %q, got nil", tc.want)
+			err := ValidateConfig(c, limits)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.want)
 			}
 		})
 	}
+
+	t.Run("private errors unwrap to ErrPrivateAddress", func(t *testing.T) {
+		for _, u := range []string{"http://127.0.0.1/", "http://[::1]/", "http://localhost/", "http://192.168.1.1/"} {
+			c := base
+			c.URL = u
+			err := ValidateConfig(c, limits)
+			if !errors.Is(err, ErrPrivateAddress) || !strings.Contains(err.Error(), "--allow-private") {
+				t.Errorf("%s: got %v", u, err)
+			}
+		}
+	})
 
 	// SSRF private IP blocked by default
 	t.Run("private IP blocked", func(t *testing.T) {

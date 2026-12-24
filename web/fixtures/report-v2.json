@@ -148,7 +148,7 @@
   "maxQueueDelayMs": 2061.704,
   "lateStartsPct": 4.24,
   "droppedIterations": 193,
-  "verdict": "Users waited 9.2x longer at p99 than the server's own response time shows: requests queued while the target stalled."
+  "verdict": "Users waited 9.2x longer at p99 than service time (send to response) shows: requests queued while the target stalled."
  },
  "phases": {
   "dns": {

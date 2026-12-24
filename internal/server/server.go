@@ -2,14 +2,11 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	_ "net/http/pprof"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,40 +104,26 @@ func (s *Server) persistEngine(e *loadtest.Engine) {
 	}()
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func parseEnvInt(key string, fallback int) int {
-	if v := os.Getenv(key); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
-	return fallback
-}
-
-func parseEnvBool(key string, fallback bool) bool {
-	if v := os.Getenv(key); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return fallback
-}
-
 // LoadLimitsFromEnv reads env vars per spec — kept for backwards compat (tests)
 func LoadLimitsFromEnv() models.Limits {
 	return config.LoadFromEnv().Limits
 }
 
+// Start listens on host:port and serves until Shutdown.
 func (s *Server) Start(host, port string) error {
-	addr := fmt.Sprintf("%s:%s", host, port)
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return err
+	}
+	return s.Serve(ln)
+}
+
+// Serve serves on ln until Shutdown. Callers that bind the listener
+// themselves (brench serve) can report a busy port before printing the URL.
+func (s *Server) Serve(ln net.Listener) error {
+	addr := ln.Addr().String()
 	s.httpServer.Addr = addr
-	slog.Info("API Benchmark Server", "addr", addr, "host", host, "port", port)
+	slog.Info("brench server listening", "addr", addr)
 	if !s.limits.AllowPrivate {
 		slog.Info("SSRF protection enabled: private IPs blocked", "hint", "set ALLOW_PRIVATE=true to allow")
 	}
@@ -149,7 +132,7 @@ func (s *Server) Start(host, port string) error {
 	if s.config.EnablePprof {
 		slog.Info("pprof enabled at /debug/pprof")
 	}
-	return s.httpServer.ListenAndServe()
+	return s.httpServer.Serve(ln)
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {

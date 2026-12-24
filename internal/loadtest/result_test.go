@@ -81,9 +81,61 @@ func TestOmissionVerdicts(t *testing.T) {
 	if !strings.Contains(o.Verdict, "500.0 ms") || !strings.Contains(o.Verdict, "100x") {
 		t.Fatalf("verdict %q", o.Verdict)
 	}
+	if strings.Contains(o.Verdict, "would have reported") || !strings.Contains(o.Verdict, "typically report a lower p99") {
+		t.Fatalf("closed-loop comparison must say lower, not equal to service time: %q", o.Verdict)
+	}
+	// Backlog or drops: within 10%, but not "no hidden queueing".
 	o = buildOmission(models.ExecutorConstantRate, mk(5*time.Millisecond, 5*time.Millisecond, 100), 7)
-	if !strings.HasPrefix(o.Verdict, "No hidden queueing") || !strings.Contains(o.Verdict, "7 scheduled requests were never sent") {
+	if strings.Contains(o.Verdict, "No hidden queueing") || !strings.Contains(o.Verdict, "within 10%") || !strings.Contains(o.Verdict, "7 scheduled requests were never sent") {
 		t.Fatalf("verdict %q", o.Verdict)
+	}
+	// Clean: on schedule, no backlog, no stall.
+	clean := mk(5*time.Millisecond, 5*time.Millisecond, 100)
+	clean.backlogged = 0
+	if o := buildOmission(models.ExecutorConstantRate, clean, 0); !strings.HasPrefix(o.Verdict, "No hidden queueing") {
+		t.Fatalf("clean verdict %q", o.Verdict)
+	}
+	// A stall at the target: service p99 far above service p50 while requests
+	// went out on schedule. Must not claim "no hidden queueing".
+	stall := &totals{}
+	for i := 0; i < 1000; i++ {
+		d := 2 * time.Millisecond
+		if i%50 == 0 {
+			d = 300 * time.Millisecond
+		}
+		stall.latency.Record(d + 100*time.Microsecond)
+		stall.service.Record(d)
+	}
+	stall.ok = 1000
+	if o := buildOmission(models.ExecutorConstantRate, stall, 0); strings.Contains(o.Verdict, "No hidden queueing") || !strings.Contains(o.Verdict, "the target stalled") {
+		t.Fatalf("stall verdict %q", o.Verdict)
+	}
+	// The same tail with time to first byte to match: still the target.
+	for i := 0; i < 1000; i++ {
+		d := 2 * time.Millisecond
+		if i%50 == 0 {
+			d = 300 * time.Millisecond
+		}
+		stall.phases.record(&phaseTimes{conn: connReused, d: [numPhases]time.Duration{-1, -1, -1, d, 0}})
+	}
+	if o := buildOmission(models.ExecutorConstantRate, stall, 0); !strings.Contains(o.Verdict, "the target stalled") {
+		t.Fatalf("stall with ttfb verdict %q", o.Verdict)
+	}
+	// Slow service time but fast first byte: the load generator, not the
+	// target (seen on a CPU-starved machine in distributed loopback runs).
+	starved := &totals{}
+	for i := 0; i < 1000; i++ {
+		d := 2 * time.Millisecond
+		if i%50 == 0 {
+			d = 300 * time.Millisecond
+		}
+		starved.latency.Record(d + 100*time.Microsecond)
+		starved.service.Record(d)
+		starved.phases.record(&phaseTimes{conn: connReused, d: [numPhases]time.Duration{-1, -1, -1, time.Millisecond, d - time.Millisecond}})
+	}
+	starved.ok = 1000
+	if o := buildOmission(models.ExecutorConstantRate, starved, 0); strings.Contains(o.Verdict, "target stalled") || !strings.Contains(o.Verdict, "load generator") {
+		t.Fatalf("starved verdict %q", o.Verdict)
 	}
 	jitter := mk(3*time.Millisecond, 200*time.Microsecond, 100)
 	jitter.backlogged = 0

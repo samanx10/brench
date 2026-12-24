@@ -10,23 +10,46 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/gate"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
 const gateHelp = `Usage:
+  brench gate --baseline-target URL [--rounds N] <run flags: current URL ...>
   brench gate --baseline base.json --current cur.json [flags]
   brench gate --baseline base.json [--runs N] <run flags: URL or -f config ...>
   brench gate --baseline-url URL   [--runs N] <run flags ...>
   brench gate --save-baseline out.json [--runs N] <run flags ...>
 
-Compares per-run p50, p95, p99, throughput and error rate of the current build
-against a baseline with a Mann-Whitney U test and a bootstrap CI of the median
-ratio. A metric regresses only when the change is significant AND bigger than
---max-regression, so one noisy run does not fail a pull request.
+Interleaved mode (recommended): --baseline-target runs the baseline build and
+the current build side by side in alternating rounds (like brench vs), so
+drift on a shared CI runner slows both sides of a round and cancels out. Each
+metric is tested on the paired per-round ratios current/baseline with an exact
+Wilcoxon signed-rank test. Default --max-regression 10%.
+
+Sequential mode: compares against runs measured at another time (a saved
+baseline or --current files) with a Mann-Whitney U test and a bootstrap CI of
+the median ratio. Drift between the two times cannot be told apart from a code
+change, so the default --max-regression is 25% and the report warns. Drift of
+50% or more (seen on shared runners) still beats any threshold: only
+interleaving fixes that.
+
+Either way a metric regresses only when the change is significant AND bigger
+than --max-regression. If nothing regressed but p50 scatters more than
+--max-noise, the result is "too noisy to judge" (exit 0 with a warning, or 1
+with --fail-on-noise).
+
+Interleaved flags:
+      --baseline-target URL   URL of the baseline build (for example the base
+                              branch, started next to the PR build)
+      --current-target URL    URL of the current build (or give it as the URL)
+      --rounds N              paired rounds (default 6, the minimum that can
+                              reach p < 0.05); each round lasts --duration
 
 Gate flags:
       --baseline PATH         baseline file (repeatable; brench run --json files also work)
@@ -38,6 +61,9 @@ Gate flags:
       --max-regression F      relative change that fails (default 0.10 = 10%; "10%" works)
       --max-error-increase F  error rate increase in percentage points that fails (default 1)
       --alpha F               significance level (default 0.05)
+      --max-noise F           noise limit, coefficient of variation of p50
+                              (default 0.20 = 20%)
+      --fail-on-noise         exit 1 when the result is too noisy to judge
       --json PATH             write the gate report as JSON (- for stdout)
       --md PATH               write a Markdown PR comment (- for stdout)
       --ref S                 label stored in a saved baseline (for example a commit)
@@ -45,7 +71,8 @@ Gate flags:
 Every other flag is a run flag (see 'brench help run'); each of the N runs
 uses the same configuration. Output flags of 'run' (--junit) are not used.
 
-Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed.
+Exit codes: 0 no regression (or too noisy without --fail-on-noise),
+1 regression (or too noisy with --fail-on-noise), 2 usage error, 3 a run failed.
 `
 
 type gateOptions struct {
@@ -59,17 +86,27 @@ type gateOptions struct {
 	ref          string
 	opts         gate.Options
 	runArgs      []string
+
+	baselineTarget string
+	currentTarget  string
+	rounds         int
+	failOnNoise    bool
+	maxRegSet      bool
 }
+
+func (g gateOptions) interleaved() bool { return g.baselineTarget != "" }
 
 var gateValueFlags = map[string]bool{
 	"baseline": true, "baseline-url": true, "current": true, "runs": true, "save-baseline": true,
 	"max-regression": true, "max-error-increase": true, "alpha": true, "json": true, "md": true, "ref": true,
+	"baseline-target": true, "current-target": true, "rounds": true, "max-noise": true,
 }
 
 // parseGateArgs pulls gate flags out of args; everything else is left for
 // parseRunArgs so `brench gate` accepts every run flag unchanged.
 func parseGateArgs(args []string) (gateOptions, error) {
 	g := gateOptions{runs: 5, opts: gate.DefaultOptions()}
+	runsSet, roundsSet := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "-h" || a == "--help" || a == "-help" {
@@ -80,6 +117,17 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			break
 		}
 		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && name == "fail-on-noise" {
+			g.failOnNoise = true
+			if hasVal {
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return g, usagef("invalid value %q for --fail-on-noise", val)
+				}
+				g.failOnNoise = b
+			}
+			continue
+		}
 		if !strings.HasPrefix(a, "-") || !gateValueFlags[name] {
 			g.runArgs = append(g.runArgs, a)
 			continue
@@ -104,10 +152,24 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			if err == nil && (g.runs < 1 || g.runs > 100) {
 				err = errors.New("must be 1-100")
 			}
+			runsSet = true
+		case "rounds":
+			g.rounds, err = strconv.Atoi(val)
+			if err == nil && (g.rounds < 6 || g.rounds > 100) {
+				err = errors.New("must be 6-100 (fewer than 6 paired rounds can never reach p < 0.05)")
+			}
+			roundsSet = true
+		case "baseline-target":
+			g.baselineTarget = val
+		case "current-target":
+			g.currentTarget = val
+		case "max-noise":
+			g.opts.MaxNoise, err = parseFraction(val)
 		case "save-baseline":
 			g.saveBaseline = val
 		case "max-regression":
 			g.opts.MaxRegression, err = parseFraction(val)
+			g.maxRegSet = true
 		case "max-error-increase":
 			g.opts.MaxErrorIncrease, err = strconv.ParseFloat(val, 64)
 		case "alpha":
@@ -130,7 +192,31 @@ func parseGateArgs(args []string) (gateOptions, error) {
 	if g.baselineURL != "" {
 		nb++
 	}
+	if !g.maxRegSet {
+		g.opts.MaxRegression = gate.DefaultSequentialMaxRegression
+		if g.interleaved() {
+			g.opts.MaxRegression = gate.DefaultInterleavedMaxRegression
+		}
+	}
+	if g.interleaved() {
+		switch {
+		case nb > 0 || len(g.currents) > 0 || g.saveBaseline != "":
+			return g, usagef("--baseline-target measures both builds now; it cannot be combined with --baseline, --baseline-url, --current or --save-baseline")
+		case runsSet:
+			return g, usagef("--runs is for sequential mode; use --rounds with --baseline-target")
+		case g.currentTarget == "" && len(g.runArgs) == 0:
+			return g, usagef("give the current build's URL (--current-target URL or as the URL argument)")
+		}
+		if g.rounds == 0 {
+			g.rounds = 6
+		}
+		return g, nil
+	}
 	switch {
+	case roundsSet:
+		return g, usagef("--rounds needs --baseline-target (interleaved mode); sequential mode uses --runs")
+	case g.currentTarget != "":
+		return g, usagef("--current-target needs --baseline-target")
 	case g.saveBaseline != "" && (nb > 0 || len(g.currents) > 0):
 		return g, usagef("--save-baseline cannot be combined with --baseline, --baseline-url or --current")
 	case g.saveBaseline == "" && nb == 0:
@@ -176,6 +262,10 @@ func (a *App) gate(args []string) int {
 	human := a.stdout
 	if g.jsonOut == "-" || g.mdOut == "-" {
 		human = a.stderr
+	}
+
+	if g.interleaved() {
+		return a.gateInterleaved(g, human)
 	}
 
 	// Baseline first: a missing baseline should fail before minutes of load.
@@ -235,6 +325,11 @@ func (a *App) gate(args []string) int {
 	}
 
 	rep := gate.Evaluate(base, cur, g.opts)
+	return a.gateReport(g, rep, human)
+}
+
+// gateReport writes the report outputs and returns the exit code.
+func (a *App) gateReport(g gateOptions, rep gate.Report, human io.Writer) int {
 	code := ExitOK
 	for _, out := range []struct {
 		flag, path string
@@ -255,7 +350,7 @@ func (a *App) gate(args []string) int {
 	if code != ExitOK {
 		return code
 	}
-	if rep.Regressed {
+	if rep.Regressed || (rep.Noisy && g.failOnNoise) {
 		return ExitAssertions
 	}
 	return ExitOK
@@ -308,9 +403,6 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		if msg := strings.ToLower(err.Error()); !limits.AllowPrivate && (strings.Contains(msg, "private") || strings.Contains(msg, "localhost")) {
-			fmt.Fprintln(a.stderr, "If this is a server you own (for example in your CI job), add --allow-private.")
-		}
 		return nil, ExitUsage
 	}
 	for _, n := range notes {
@@ -353,4 +445,118 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 		out = append(out, res)
 	}
 	return out, ExitOK
+}
+
+// gateInterleaved runs the baseline and current targets side by side in
+// alternating rounds with the brench vs runner and gates the paired rounds.
+func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
+	opts, err := parseRunArgs(g.runArgs)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(a.stdout, gateHelp)
+		return ExitUsage
+	}
+	if err == nil && g.currentTarget != "" && opts.url != "" {
+		err = usagef("current URL given twice (%q and --current-target %q)", opts.url, g.currentTarget)
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help gate' for usage.\n", err)
+		return ExitUsage
+	}
+	if g.currentTarget != "" {
+		opts.url = g.currentTarget
+	}
+	if opts.jsonOut != "" || opts.junitOut != "" || opts.mdOut != "" {
+		fmt.Fprintln(a.stderr, "note: run output flags are ignored by gate; use the gate --json/--md")
+	}
+	base, limits, notes, err := opts.testConfig(a.getenv)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if base.URL == "" {
+		fmt.Fprintln(a.stderr, "brench: give the current build's URL (--current-target URL or as the URL argument)")
+		return ExitUsage
+	}
+	roundSec := base.DurationSeconds
+	if roundSec == 0 {
+		roundSec = 10
+	}
+	cfg := models.VsConfig{
+		Base:    base,
+		TargetA: g.baselineTarget, TargetB: base.URL,
+		LabelA: "baseline", LabelB: "current",
+		Rounds: g.rounds, RoundSeconds: roundSec,
+		Alpha: g.opts.Alpha, MinChange: g.opts.MaxRegression,
+	}
+	if cfg.MinChange >= 1 {
+		cfg.MinChange = 0.99 // only the vs verdict uses it; the gate uses its own threshold
+	}
+	runner, err := compare.New(fmt.Sprintf("gate-%d", time.Now().UnixNano()), cfg, limits)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err) // a private-target error already says how to allow it
+		return ExitUsage
+	}
+	cfg = runner.Config()
+	for _, n := range notes {
+		fmt.Fprintf(a.stderr, "note: %s\n", n)
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+	sig := make(chan os.Signal, 2)
+	a.notify(sig)
+	defer a.stop(sig)
+
+	var mu sync.Mutex
+	baseRounds := make([]*models.FinalResult, cfg.Rounds)
+	curRounds := make([]*models.FinalResult, cfg.Rounds)
+	runner.OnRunEnd(func(side string, round int, fr models.FinalResult) {
+		fr = redactResult(fr)
+		mu.Lock()
+		if side == "a" {
+			baseRounds[round-1] = &fr
+		} else {
+			curRounds[round-1] = &fr
+		}
+		mu.Unlock()
+		if !opts.quiet {
+			label := cfg.LabelA
+			if side == "b" {
+				label = cfg.LabelB
+			}
+			fmt.Fprintf(a.stderr, "brench gate: round %d/%d %-8s %s\n", round, cfg.Rounds, label, quietLine(fr))
+		}
+	})
+	if !opts.quiet {
+		fmt.Fprintf(a.stderr, "brench gate: interleaved, baseline %s vs current %s\n  %d rounds x %ds per side, about %s\n",
+			cfg.TargetA, cfg.TargetB, cfg.Rounds, cfg.RoundSeconds, humanSeconds(compare.TotalSeconds(cfg)))
+	}
+	runner.Start(context.Background())
+	select {
+	case <-runner.Done():
+	case <-sig:
+		fmt.Fprintln(a.stderr, "brench: interrupted, stopping the gate")
+		runner.Stop()
+		runner.Wait()
+		return ExitInterrupted
+	}
+	res := runner.Result()
+	if res.Status != models.StatusCompleted {
+		msg := res.Error
+		if msg == "" {
+			msg = res.Status
+		}
+		fmt.Fprintf(a.stderr, "brench: the interleaved gate did not complete: %s\n", msg)
+		return ExitRunFailed
+	}
+	mu.Lock()
+	var bs, cs []models.FinalResult
+	for i := range baseRounds {
+		if baseRounds[i] != nil && curRounds[i] != nil {
+			bs = append(bs, *baseRounds[i])
+			cs = append(cs, *curRounds[i])
+		}
+	}
+	mu.Unlock()
+	rep := gate.EvaluatePaired(bs, cs, g.opts)
+	return a.gateReport(g, rep, human)
 }

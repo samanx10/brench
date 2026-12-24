@@ -1,0 +1,10 @@
+  brench llm  llama3.2  http://127.0.0.1:18223…  ● level 2/3
+
+    conc  state    reqs  err  TTFT p50  TTFT p99    tok/s
+       1  done       20    0    120 ms    181 ms     48.2
+       4   55%       11    1    140 ms    212 ms   ≈170.0
+      16  -           -    -         -         -        -
+
+  tok/s by level  ▃█
+
+  TTFT: sent to first content token · ≈ live estimate, exac…

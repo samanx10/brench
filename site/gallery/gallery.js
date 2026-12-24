@@ -287,7 +287,7 @@
       var scale = Math.max(svc || 0, usr || 0, 0.001) * 1.04;
       var wd = function (x) { return Math.max(0.5, (x / scale) * 100).toFixed(2) + '%'; };
       return '<section class="r-sec co"><h3>Coordinated-omission check</h3>' +
-        '<p class="hint">p99 measured two ways. Service time is what a closed-loop tool would report; from-schedule includes any wait before the request could be sent.</p>' +
+        '<p class="hint">p99 measured two ways. Service time runs from send to response; from-schedule also includes any wait before the request could be sent. A closed-loop tool samples slow stretches less often and usually reports lower than both.</p>' +
         '<div class="co-bars" role="img" aria-label="' + esc('Service time p99 ' + fmtMs(svc) + ' ms, from schedule p99 ' + fmtMs(usr) + ' ms') + '">' +
         '<span class="co-l">Service time p99 <b class="num">' + esc(fmtMs(svc)) + ' ms</b></span><div class="co-track"><i style="width:' + wd(svc) + '"></i></div>' +
         '<span class="co-l">From schedule p99 <b class="num">' + esc(fmtMs(usr)) + ' ms</b></span><div class="co-track"><i class="u" style="width:' + wd(usr) + '"></i></div></div>' +

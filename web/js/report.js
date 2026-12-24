@@ -129,17 +129,21 @@ function omissionMarkup(v) {
     const scale = Math.max(svc, usr, 0.001) * 1.04;
     const w = (x) => `${Math.max(0.4, (x / scale) * 100).toFixed(2)}%`;
     const late = lateLine(o, hidden, svc, jitter);
+    // The engine says "No hidden queueing" only when nothing waited, nothing was dropped and the
+    // target did not stall; otherwise its verdict explains the numbers and is shown under the bars.
+    const clean = same && /^No hidden queueing/i.test(o.verdict || '');
     return html`<section class="omission ${bad ? 'is-bad' : ''}" aria-labelledby="om-h">
       <div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h3 id="om-h">Coordinated omission check</h3><span class="label">p99, measured two ways</span></div>
-      ${same
+      ${clean
         ? html`<p class="quote">No hidden queueing: p99 ${lat(usr)} ${fmtMs(usr) === fmtMs(svc) ? 'either way' : html`either way (service time ${lat(svc)})`}.</p>`
-        : html`<p class="quote">A closed-loop tool would report p99 = ${lat(svc)}. Your users waited <span class="${bad ? 'hot' : ''}">${lat(usr)}</span>.</p>`}
+        : html`<p class="quote">Service time p99 (send to response) = ${lat(svc)}. Measured from when each request was due, your users waited <span class="${bad ? 'hot' : ''}">${lat(usr)}</span>.</p>`}
       <div class="truth" role="img" aria-label="${`Service time p99 ${fmtLat(svc)}\u202Fms versus user-felt p99 ${fmtLat(usr)}\u202Fms; ${fmtMs(Math.max(0, hidden))}\u202Fms hidden by queueing.`}">
-        <span class="t-label"><b>${lat(svc)}</b>server's own time</span>
+        <span class="t-label"><b>${lat(svc)}</b>send to response</span>
         <div class="t-track"><div class="t-bar" style="${trusted(`width:${w(svc)}`)}"></div></div>
         <span class="t-label"><b>${lat(usr)}</b>what users waited</span>
         <div class="t-track t-stack"><div class="t-bar users" style="${trusted(`width:${w(svc)}`)}"></div>${hidden > 0 ? html`<div class="t-hidden" style="${trusted(`width:max(6px, ${w(Math.max(0, hidden))})`)}" title="hidden queueing"></div><span class="t-delta num">+${fmtMs(hidden)}${NNBSP}ms</span>` : ''}</div>
       </div>
+      ${!clean && o.verdict ? html`<p>${o.verdict}</p>` : ''}
       <div class="omission-facts">
         <div class="fact"><span class="label">${jitter ? 'Gap at p99' : 'Hidden at p99'}</span><div class="v">${fmtMs(Math.max(0, hidden))}\u202Fms</div><p class="hint">${jitter ? HINT.jitter : HINT.hidden}</p></div>
         <div class="fact"><span class="label">Longest queue wait</span><div class="v">${fmtMs(o.maxQueueDelayMs)}\u202Fms</div><p class="hint">${HINT.maxQueue}</p></div>

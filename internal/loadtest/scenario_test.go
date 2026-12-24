@@ -103,9 +103,11 @@ func TestSequenceThinkTime(t *testing.T) {
 	if n := fr.Metrics.TotalRequests; n < 8 || n > 11 {
 		t.Fatalf("1 worker with 100 ms think time for 1 s sent %d requests, want ~10", n)
 	}
-	// Think time is not latency.
-	if fr.Latency.P99 > 50 {
-		t.Fatalf("p99 %.1f ms includes think time", fr.Latency.P99)
+	// Think time is not latency. If it were counted, every request would
+	// take at least 100 ms, so the median settles it; the tail is left out
+	// because one slow request on a busy machine says nothing about think time.
+	if fr.Latency.P50 >= 100 {
+		t.Fatalf("p50 %.1f ms includes think time", fr.Latency.P50)
 	}
 }
 

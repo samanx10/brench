@@ -6,15 +6,23 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
 )
 
-// writeOutput writes data to path, or to stdout when path is "-".
+// writeOutput writes data to path, or to stdout when path is "-". Missing
+// parent directories are created, like --share-dir does, so a finished run
+// is not lost to a typo-free but new output path.
 func (a *App) writeOutput(path string, render func(io.Writer) error) error {
 	if path == "-" {
 		return render(a.stdout)
+	}
+	if dir := filepath.Dir(path); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	f, err := os.Create(path)
 	if err != nil {

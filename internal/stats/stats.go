@@ -291,11 +291,92 @@ func Compare(a, b []float64, alpha, minChange float64) (Verdict, MannWhitneyResu
 	}
 	mw := MannWhitney(a, b)
 	ci := BootstrapMedianRatio(a, b, 0.95, 2000, 1)
-	if mw.P >= alpha || math.Abs(ci.Ratio-1) <= minChange {
+	// The 1e-9 absorbs float rounding: a change of exactly minChange (11/10-1
+	// is 0.10000000000000009) is not "more than" minChange.
+	if mw.P >= alpha || math.Abs(ci.Ratio-1) <= minChange+1e-9 {
 		return VerdictSame, mw, ci
 	}
 	if ci.Ratio > 1 {
 		return VerdictBSlower, mw, ci
 	}
 	return VerdictBFaster, mw, ci
+}
+
+// WilcoxonResult is a two-sided Wilcoxon signed-rank test of paired differences.
+type WilcoxonResult struct {
+	W float64 `json:"w"` // sum of ranks of the positive differences
+	N int     `json:"n"` // pairs used (zero differences are dropped)
+	P float64 `json:"p"` // exact two-sided p-value
+}
+
+// WilcoxonSignedRank tests whether paired differences d (for example
+// log(current/baseline) per round) are centred on zero. Pairing is what lets
+// an interleaved benchmark cancel drift: a slow round slows both sides, and
+// only the within-round difference is tested. Zero differences are dropped
+// (Wilcoxon's convention). The p-value is exact, by enumerating the sign
+// patterns over the observed ranks (tied absolute values get mid-ranks), so
+// it is valid for small samples with ties. With fewer than 2 non-zero
+// differences it returns P = 1.
+//
+// The smallest possible two-sided p with n pairs is 2/2^n: n = 5 gives
+// 0.0625, so at least 6 pairs are needed for p < 0.05.
+func WilcoxonSignedRank(d []float64) WilcoxonResult {
+	type obs struct {
+		abs float64
+		pos bool
+	}
+	var xs []obs
+	for _, v := range d {
+		if v == 0 || math.IsNaN(v) {
+			continue
+		}
+		xs = append(xs, obs{math.Abs(v), v > 0})
+	}
+	n := len(xs)
+	if n < 2 {
+		return WilcoxonResult{N: n, P: 1}
+	}
+	sort.Slice(xs, func(i, j int) bool { return xs[i].abs < xs[j].abs })
+	// Doubled ranks are integers even with mid-ranks.
+	r2 := make([]int, n)
+	for i := 0; i < n; {
+		j := i
+		for j+1 < n && xs[j+1].abs == xs[i].abs {
+			j++
+		}
+		for k := i; k <= j; k++ {
+			r2[k] = i + j + 2 // 2 * ((i+1 + j+1) / 2)
+		}
+		i = j + 1
+	}
+	total := 0
+	w2 := 0
+	for i, o := range xs {
+		total += r2[i]
+		if o.pos {
+			w2 += r2[i]
+		}
+	}
+	// dist[s] = number of sign patterns whose positive doubled-rank sum is s.
+	dist := make([]float64, total+1)
+	dist[0] = 1
+	maxS := 0
+	for _, r := range r2 {
+		for s := maxS; s >= 0; s-- {
+			if dist[s] != 0 {
+				dist[s+r] += dist[s]
+			}
+		}
+		maxS += r
+	}
+	mu := float64(total) / 2
+	dev := math.Abs(float64(w2) - mu)
+	var tail, all float64
+	for s, c := range dist {
+		all += c
+		if math.Abs(float64(s)-mu) >= dev-1e-9 {
+			tail += c
+		}
+	}
+	return WilcoxonResult{W: float64(w2) / 2, N: n, P: math.Min(1, tail/all)}
 }

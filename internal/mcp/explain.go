@@ -59,7 +59,7 @@ func Explain(r models.FinalResult) Explanation {
 		if o := r.Omission; o != nil && o.ServiceP99Ms > 0 {
 			ratio := o.CorrectedP99Ms / o.ServiceP99Ms
 			if ratio >= 1.5 {
-				ex.Findings = append(ex.Findings, fmt.Sprintf("Queueing matters: users waited p99 %s, but the server's own service time p99 was %s (%.1fx). A closed-loop tool would have reported the smaller number.", ms(o.CorrectedP99Ms), ms(o.ServiceP99Ms), ratio))
+				ex.Findings = append(ex.Findings, fmt.Sprintf("Queueing matters: users waited p99 %s, but service time p99 (send to response) was %s (%.1fx). A closed-loop tool would not have seen this: it sends less while the server is slow, so it samples the slow stretch less often and typically reports a p99 lower than both.", ms(o.CorrectedP99Ms), ms(o.ServiceP99Ms), ratio))
 			} else {
 				ex.Findings = append(ex.Findings, fmt.Sprintf("Little queueing: corrected p99 %s vs service p99 %s; the target kept up with the schedule.", ms(o.CorrectedP99Ms), ms(o.ServiceP99Ms)))
 			}

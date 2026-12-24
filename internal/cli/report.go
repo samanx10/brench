@@ -31,6 +31,7 @@ func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
 
 	p.header(r, o)
 	p.summary(r, o)
+	p.verdict(r)
 	if r.Metrics.TotalRequests > 0 {
 		p.latency(r)
 		p.histogram(r.Histogram)
@@ -112,11 +113,6 @@ func joinWrapped(parts []string, sep string, n int) []string {
 		lines = append(lines, cur)
 	}
 	return lines
-}
-
-// loadDescription says how load was generated, in words, on one line.
-func loadDescription(r models.FinalResult) string {
-	return strings.Join(loadParts(r), " · ")
 }
 
 func loadParts(r models.FinalResult) []string {
@@ -507,7 +503,7 @@ func (p *printer) omission(r models.FinalResult) {
 	switch {
 	case om != nil && om.Corrected:
 		p.section("Coordinated omission", "queueing the server caused")
-		p.prose(fmt.Sprintf("A closed-loop tool would report p99 = %s (service time). Measured from when each request was due, people waited p99 = %s.",
+		p.prose(fmt.Sprintf("Service time p99 (send to response) = %s. Measured from when each request was due, people waited p99 = %s.",
 			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms)), nil)
 		if om.HiddenP99Ms > 0 {
 			p.prose(fmt.Sprintf("%s of that p99 was waiting in line behind slow requests.", fmtMs(om.HiddenP99Ms)), p.s.yellow)

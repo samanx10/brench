@@ -4,7 +4,7 @@ Install brench, run your first benchmark and read the report. It takes about fiv
 
 ## Install
 
-brench is one Go binary. You need Go 1.24 or newer.
+brench is one Go binary. You need Go 1.27.5 or newer.
 
 ```bash
 go install github.com/samanx10/brench@latest
@@ -97,8 +97,8 @@ The report is printed when the run ends. Sections with no data are left out. Thi
     service    3.20 ms   p99 from actual send; the gap above is queueing
 
   Coordinated omission                            queueing the server caused
-    A closed-loop tool would report p99 = 3.20 ms (service time). Measured
-    from when each request was due, people waited p99 = 471 ms.
+    Service time p99 (send to response) = 3.20 ms. Measured from when each
+    request was due, people waited p99 = 471 ms.
     468 ms of that p99 was waiting in line behind slow requests.
 ```
 
@@ -110,7 +110,7 @@ Read it top to bottom:
 - **Dropped.** Requests the schedule wanted to send while the in-flight limit was full. They are counted, never silently skipped.
 - **Latency.** Percentiles from every request. p99 = 471 ms means 99 of 100 requests were faster than 471 ms.
 - **service.** p99 measured from the actual send. The gap between it and p99 above is time spent waiting in line.
-- **Coordinated omission.** The same story in one paragraph: what a tool that waits for each answer would have shown, and what people waited.
+- **Coordinated omission.** The same story in one paragraph: service time (send to response) next to what people waited from when each request was due. A tool that waits for each answer before sending the next would send less during the stall, sample it less often and typically show an even lower p99 than the service time.
 
 The full report also has a latency histogram, per-second sparklines, a breakdown of where the time went (DNS, connect, TLS, time to first byte, transfer), per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
 

@@ -1,8 +1,10 @@
 name: brench gate
 description: >-
   Fail a pull request on a statistically significant HTTP performance
-  regression. Runs brench N times, compares against a baseline cached from the
-  default branch and keeps one PR comment up to date.
+  regression. Recommended: start the base build and the PR build side by side
+  and set baseline-target, so brench measures both in alternating rounds and
+  runner drift cancels out. Fallback: compare against a baseline cached from
+  the default branch. Keeps one PR comment up to date.
 author: samanx10
 branding:
   icon: activity
@@ -12,16 +14,39 @@ inputs:
   command:
     description: >-
       brench run flags: a URL (or -f config.yaml) plus load flags, for example
-      "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private". Split on
+      "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private". With
+      baseline-target this URL is the PR (current) build and -d is the length
+      of one round per side. Split on
       whitespace (no shell quoting): put headers and bodies in a config file.
       Start the server under test in an earlier step.
     required: true
+  baseline-target:
+    description: >-
+      URL of the baseline build (for example the base branch, started in an
+      earlier step next to the PR build). Setting it selects interleaved mode:
+      both builds are measured in the same job in alternating rounds, and no
+      cached baseline is used. Recommended.
+    default: ""
+  rounds:
+    description: Paired rounds in interleaved mode. 6 is the minimum that can be significant at alpha 0.05.
+    default: "6"
   runs:
-    description: Runs per side. 4 is the minimum that can ever be significant at alpha 0.05; 5-7 is a good default.
+    description: Runs per side in cached-baseline (sequential) mode. 4 is the minimum that can ever be significant at alpha 0.05; 5-7 is a good default.
     default: "5"
   max-regression:
-    description: Relative change that fails the gate, as a fraction (0.1) or percentage (10%).
-    default: "10%"
+    description: >-
+      Relative change that fails the gate, as a fraction (0.1) or percentage
+      (10%). Empty uses brench's default for the mode: 10% interleaved, 25%
+      sequential (a cached baseline also carries runner drift).
+    default: ""
+  max-noise:
+    description: >-
+      Noise limit (coefficient of variation of p50) above which a result with
+      no regression is reported as "too noisy to judge". Empty uses 20%.
+    default: ""
+  fail-on-noise:
+    description: Fail the job when the result is too noisy to judge.
+    default: "false"
   max-error-increase:
     description: Error-rate increase, in percentage points, that fails the gate.
     default: "1"
@@ -30,8 +55,9 @@ inputs:
     default: "0.05"
   mode:
     description: >-
-      auto (save a baseline on pushes to the default branch, gate everything
-      else), save, or gate.
+      auto (interleaved when baseline-target is set; otherwise save a baseline
+      on pushes to the default branch and gate everything else), interleaved,
+      save, or gate.
     default: auto
   cache-key:
     description: Name of this benchmark, so several gates in one repo keep separate baselines.
@@ -61,8 +87,14 @@ outputs:
   regressed:
     description: '"true" when the gate found a regression.'
     value: ${{ steps.run.outputs.regressed }}
+  noisy:
+    description: '"true" when nothing regressed but the result was too noisy to judge.'
+    value: ${{ steps.run.outputs.noisy }}
+  status:
+    description: pass, fail or noisy (empty when no gate ran, for example in save mode).
+    value: ${{ steps.run.outputs.status }}
   exit-code:
-    description: brench gate exit code (0 pass, 1 regression, 2 usage error, 3 run failed).
+    description: brench gate exit code (0 pass or noisy, 1 regression, 2 usage error, 3 run failed).
     value: ${{ steps.run.outputs.exit-code }}
   report-md:
     description: Path of the Markdown report (also added to the job summary).
@@ -71,7 +103,7 @@ outputs:
     description: Path of the JSON report (gate mode only).
     value: ${{ steps.run.outputs.report-json }}
   mode:
-    description: The mode that ran (save or gate).
+    description: The mode that ran (interleaved, save or gate).
     value: ${{ steps.mode.outputs.mode }}
 
 runs:
@@ -85,16 +117,22 @@ runs:
         EVENT: ${{ github.event_name }}
         REF_NAME: ${{ github.ref_name }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        BASELINE_TARGET: ${{ inputs.baseline-target }}
       run: |
         mode="$INPUT_MODE"
-        if [ "$mode" = auto ]; then
+        if [ "$mode" = auto ] && [ -n "$BASELINE_TARGET" ]; then
+          mode=interleaved
+        elif [ "$mode" = auto ]; then
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != pull_request_target ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
             mode=save
           else
             mode=gate
           fi
         fi
-        case "$mode" in save|gate) ;; *) echo "::error::mode must be auto, save or gate"; exit 2 ;; esac
+        case "$mode" in save|gate|interleaved) ;; *) echo "::error::mode must be auto, interleaved, save or gate"; exit 2 ;; esac
+        if [ "$mode" = interleaved ] && [ -z "$BASELINE_TARGET" ]; then
+          echo "::error::mode interleaved needs the baseline-target input"; exit 2
+        fi
         echo "mode=$mode" >>"$GITHUB_OUTPUT"
         echo "brench gate mode: $mode"
 
@@ -137,6 +175,9 @@ runs:
         MODE: ${{ steps.mode.outputs.mode }}
         BENCH_ARGS: ${{ inputs.command }}
         RUNS: ${{ inputs.runs }}
+        ROUNDS: ${{ inputs.rounds }}
+        BASELINE_TARGET: ${{ inputs.baseline-target }}
+        MAX_NOISE: ${{ inputs.max-noise }}
         MAX_REGRESSION: ${{ inputs.max-regression }}
         MAX_ERROR_INCREASE: ${{ inputs.max-error-increase }}
         ALPHA: ${{ inputs.alpha }}
@@ -154,7 +195,7 @@ runs:
 
     - name: Comment on the pull request
       if: >-
-        always() && inputs.comment == 'true' && steps.mode.outputs.mode == 'gate'
+        always() && inputs.comment == 'true' && steps.mode.outputs.mode != 'save'
         && github.event.pull_request.number && steps.run.outputs.report-md
       shell: bash
       env:
@@ -172,4 +213,11 @@ runs:
       shell: bash
       run: |
         echo "::error title=brench gate::performance regression; see the job summary or the PR comment"
+        exit 1
+
+    - name: Fail when too noisy to judge
+      if: steps.run.outputs.noisy == 'true' && inputs.fail-on-noise == 'true'
+      shell: bash
+      run: |
+        echo "::error title=brench gate::too noisy to judge; use longer rounds, more rounds or a quieter runner"
         exit 1

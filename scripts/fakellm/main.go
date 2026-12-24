@@ -28,6 +28,21 @@ type Config struct {
 	CutRate   float64       // fraction of streams cut mid-way (no [DONE])
 	Usage     bool          // send a usage chunk when the client asks for it
 	Slots     int           // streams generated at once; more wait in a queue (0 = unlimited)
+
+	// Observe, when set, is called once per completed stream with the times
+	// the server really wrote each token. Tests compare brench against these
+	// rather than against TTFT/ITL: a busy machine delays timers, and a
+	// measurement tool should report what happened, not what was configured.
+	Observe func(StreamTiming)
+}
+
+// StreamTiming is the server-side ground truth of one stream.
+type StreamTiming struct {
+	Arrived time.Time       // handler entered (request fully received)
+	TTFT    time.Duration   // Arrived to the first content token written
+	Gaps    []time.Duration // between consecutive content tokens
+	Gen     time.Duration   // first content token to [DONE] written
+	Tokens  int
 }
 
 // Handler returns the chat completions handler.
@@ -38,6 +53,7 @@ func Handler(cfg Config) http.Handler {
 		slots = make(chan struct{}, cfg.Slots)
 	}
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		arrived := time.Now()
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
@@ -107,6 +123,7 @@ func Handler(cfg Config) http.Handler {
 		if !sleepUntil(r, t0.Add(cfg.TTFT)) {
 			return
 		}
+		var written []time.Time
 		for i := 0; i < n; i++ {
 			if i > 0 {
 				if i%8 == 0 {
@@ -122,12 +139,22 @@ func Handler(cfg Config) http.Handler {
 			if !send(chunk(fmt.Sprintf("tok%d ", i), "")) {
 				return
 			}
+			if cfg.Observe != nil {
+				written = append(written, time.Now())
+			}
 		}
 		send(chunk("", "length"))
 		if cfg.Usage && req.StreamOptions.IncludeUsage {
 			send(fmt.Sprintf(`data: {"id":"%s","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":%d,"total_tokens":%d}}`+"\n\n", id, n, n+12))
 		}
 		send("data: [DONE]\n\n")
+		if cfg.Observe != nil && len(written) > 0 {
+			st := StreamTiming{Arrived: arrived, TTFT: written[0].Sub(arrived), Gen: time.Since(written[0]), Tokens: len(written)}
+			for i := 1; i < len(written); i++ {
+				st.Gaps = append(st.Gaps, written[i].Sub(written[i-1]))
+			}
+			cfg.Observe(st)
+		}
 	})
 	return mux
 }

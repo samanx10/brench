@@ -1,0 +1,47 @@
+# Copy to .github/workflows/perf.yml in your repository.
+#
+# Pushes to the default branch run the benchmark 5 times and save the result as
+# a baseline in the Actions cache. Pull requests run the same benchmark 5 times,
+# compare with a Mann-Whitney U test and a bootstrap CI, keep one PR comment up
+# to date and fail the job only on a significant regression bigger than 10%.
+#
+# Change the "Start the app" step and the command. Every input: docs/ci.md.
+# Try the same comparison on your laptop first: bash examples/ci/gate-local.sh
+name: perf
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # lets the action post and update its PR comment
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the app
+        run: |
+          # build and start your server in the background, listening on 127.0.0.1
+          ./scripts/start-server.sh &
+          for i in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "server did not start"; exit 1
+
+      - uses: samanx10/brench@main # pin a release tag or commit SHA in real use
+        with:
+          # brench run flags. Split on whitespace without shell quoting, so put
+          # headers and bodies in a config file (-f perf/bench.yaml).
+          command: http://127.0.0.1:8080/api/items --rate 100 -d 10s --warmup 2s --allow-private
+          runs: "5"
+          max-regression: 10%

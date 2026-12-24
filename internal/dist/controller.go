@@ -67,7 +67,11 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		return nil, fmt.Errorf("rate %d/s is lower than the number of agents (%d)", cfg.RequestsPerSecond, n)
 	}
 	if cfg.Workers > 0 && cfg.Workers < n {
-		return nil, fmt.Errorf("%d workers cannot be split across %d agents", cfg.Workers, n)
+		return nil, fmt.Errorf("%d workers cannot be split across %d agents (each needs at least 1): use -c %d or more, or fewer agents", cfg.Workers, n, n)
+	}
+	if cfg.MaxInFlight > 0 && cfg.MaxInFlight < n {
+		// Each agent needs at least 1, so the total cap would be exceeded.
+		return nil, fmt.Errorf("--max-in-flight %d cannot be split across %d agents (each needs at least 1): raise it to %d or more, or use fewer agents", cfg.MaxInFlight, n, n)
 	}
 	part := func(total, i int) int {
 		if total <= 0 {

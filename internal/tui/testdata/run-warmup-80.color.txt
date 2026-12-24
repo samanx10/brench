@@ -1,0 +1,14 @@
+  [1;36mbrench[0m  GET http://127.0.0.1:18220/stall?every=2&for=500              [33m● warmup[0m
+  [2mfixed rate 1,000 req/s (open model) · max 10 in flight · 10 s measured · 2 s …[0m
+
+  [33m██████████████████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░[0m  warmup 1s / 2s · not recorded
+
+  [2mrate[0m      [1m-[0m[2m / [0m1,000 req/s             [2min flight[0m  [1m3[0m[2m / 10[0m             [2mbacklog[0m  [1m0[0m
+  [2mrequests[0m  [1m0[0m                           [2merrors[0m     [1m0[0m
+
+  [2mlatency            p50        p99      p99.9[0m
+  corrected  [1m          -[0m[1m          -[0m[1m          -[0m   [2mfrom each scheduled send[0m
+  service              -          -          -   [2mfrom the actual send[0m
+
+  errors  [2mnone[0m
+  [2mCtrl-C stops early and still prints the report[0m

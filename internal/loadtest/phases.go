@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -59,7 +60,7 @@ type tracer struct {
 }
 
 func newTracer() *tracer {
-	t := &tracer{t0: time.Now()}
+	t := &tracer{t0: clock.Now()}
 	t.trace = &httptrace.ClientTrace{
 		DNSStart:     func(httptrace.DNSStartInfo) { t.mark(&t.dnsStart) },
 		DNSDone:      func(httptrace.DNSDoneInfo) { t.mark(&t.dnsDone) },
@@ -83,7 +84,7 @@ func newTracer() *tracer {
 }
 
 // now is nanoseconds since t0 on the monotonic clock, never 0 for an event.
-func (t *tracer) now() int64 { return int64(time.Since(t.t0)) + 1 }
+func (t *tracer) now() int64 { return int64(clock.Since(t.t0)) + 1 }
 
 func (t *tracer) mark(v *atomic.Int64) { v.Store(t.now()) }
 

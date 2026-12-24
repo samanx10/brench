@@ -63,16 +63,23 @@ func ciCell(m Metric) string {
 // WriteText writes a plain terminal report (no colour, <= 80 columns).
 func WriteText(w io.Writer, r Report) error {
 	var b strings.Builder
-	result := "PASS"
-	if r.Regressed {
-		result = "FAIL"
+	fmt.Fprintf(&b, "brench gate  %s\n", resultWord(r))
+	if r.Mode == ModeInterleaved {
+		if r.BaselineTarget != "" {
+			fmt.Fprintf(&b, "  baseline %s\n", r.BaselineTarget)
+		}
+		if r.Target != "" {
+			fmt.Fprintf(&b, "  current  %s\n", r.Target)
+		}
+		fmt.Fprintf(&b, "  interleaved · %d paired rounds · max regression %s · alpha %.2g\n\n",
+			r.BaselineRuns, pct(r.Options.MaxRegression), r.Options.Alpha)
+	} else {
+		if r.Target != "" {
+			fmt.Fprintf(&b, "  %s\n", r.Target)
+		}
+		fmt.Fprintf(&b, "  sequential · %d baseline vs %d current runs · max regression %s\n  alpha %.2g\n\n",
+			r.BaselineRuns, r.CurrentRuns, pct(r.Options.MaxRegression), r.Options.Alpha)
 	}
-	fmt.Fprintf(&b, "brench gate  %s\n", result)
-	if r.Target != "" {
-		fmt.Fprintf(&b, "  %s\n", r.Target)
-	}
-	fmt.Fprintf(&b, "  %d baseline runs vs %d current runs · max regression %s · alpha %.2g\n\n",
-		r.BaselineRuns, r.CurrentRuns, pct(r.Options.MaxRegression), r.Options.Alpha)
 	fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n", "metric", "baseline", "current", "ratio", "95% CI", "p", "result")
 	for _, m := range r.Metrics {
 		fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n",
@@ -82,8 +89,15 @@ func WriteText(w io.Writer, r Report) error {
 	for _, wn := range r.Warnings {
 		fmt.Fprintf(&b, "  warning: %s\n", wn)
 	}
-	b.WriteString("\n  baseline/current are medians of per-run values; ratio = current/baseline.\n")
-	b.WriteString("  A metric regresses only if Mann-Whitney p < alpha and the change exceeds\n  the threshold (error rate: percentage points).\n")
+	fmt.Fprintf(&b, "  noise: p50 varies %s (limit %s)\n", pct(r.Noise), pct(r.Options.MaxNoise))
+	if r.Mode == ModeInterleaved {
+		b.WriteString("\n  baseline/current are medians of per-round values; ratio = median of the\n")
+		b.WriteString("  per-round ratios current/baseline. A metric regresses only if the paired\n")
+		b.WriteString("  Wilcoxon signed-rank p < alpha and the change exceeds the threshold\n  (error rate: percentage points).\n")
+	} else {
+		b.WriteString("\n  baseline/current are medians of per-run values; ratio = current/baseline.\n")
+		b.WriteString("  A metric regresses only if Mann-Whitney p < alpha and the change exceeds\n  the threshold (error rate: percentage points).\n")
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -97,15 +111,22 @@ func mdCell(s string) string {
 func WriteMarkdown(w io.Writer, r Report) error {
 	var b strings.Builder
 	b.WriteString(CommentMarker + "\n")
-	if r.Regressed {
+	switch {
+	case r.Regressed:
 		b.WriteString("## brench gate: FAIL (performance regression)\n\n")
-	} else {
+	case r.Noisy:
+		b.WriteString("## brench gate: TOO NOISY TO JUDGE\n\n")
+	default:
 		b.WriteString("## brench gate: PASS\n\n")
 	}
 	fmt.Fprintf(&b, "**%s**\n\n", mdCell(r.Verdict))
-	if r.Target != "" {
-		fmt.Fprintf(&b, "Target `%s` · %d baseline runs vs %d current runs · fails on a significant change worse than %s (error rate: +%g pp) at alpha %.2g.\n\n",
-			strings.ReplaceAll(r.Target, "`", ""), r.BaselineRuns, r.CurrentRuns, pct(r.Options.MaxRegression), r.Options.MaxErrorIncrease, r.Options.Alpha)
+	rule := fmt.Sprintf("fails on a significant change worse than %s (error rate: +%g pp) at alpha %.2g", pct(r.Options.MaxRegression), r.Options.MaxErrorIncrease, r.Options.Alpha)
+	if r.Mode == ModeInterleaved {
+		fmt.Fprintf(&b, "Interleaved: baseline `%s` and current `%s` measured side by side in %d paired rounds · %s.\n\n",
+			tick(r.BaselineTarget), tick(r.Target), r.BaselineRuns, rule)
+	} else if r.Target != "" {
+		fmt.Fprintf(&b, "Sequential: target `%s` · %d baseline runs vs %d current runs · %s.\n\n",
+			tick(r.Target), r.BaselineRuns, r.CurrentRuns, rule)
 	}
 	b.WriteString("| Metric | Baseline | Current | Ratio | 95% CI | p | Result |\n")
 	b.WriteString("|---|---:|---:|---:|---:|---:|---|\n")
@@ -121,10 +142,18 @@ func WriteMarkdown(w io.Writer, r Report) error {
 	for _, wn := range r.Warnings {
 		fmt.Fprintf(&b, "> [!WARNING]\n> %s\n\n", mdCell(wn))
 	}
+	fmt.Fprintf(&b, "Noise: p50 varies %s (limit %s).\n\n", pct(r.Noise), pct(r.Options.MaxNoise))
 	b.WriteString("<details><summary>How to read this</summary>\n\n")
-	b.WriteString("Baseline and current are medians of per-run values. Ratio is current / baseline with a bootstrap 95% confidence interval. ")
-	b.WriteString("p is a two-sided Mann-Whitney U test on the per-run values. A metric fails the gate only when the difference is significant and bigger than the threshold, so a single noisy run does not fail a pull request.\n\n")
-	b.WriteString("Per-run values:\n\n")
+	if r.Mode == ModeInterleaved {
+		b.WriteString("Both builds ran in the same job, in alternating rounds (baseline, current, then current, baseline), so drift on the runner slows both sides of a round. Baseline and current are medians of per-round values. Ratio is the median of the per-round ratios current / baseline with a bootstrap 95% confidence interval. ")
+		b.WriteString("p is a two-sided exact Wilcoxon signed-rank test on the paired rounds. A metric fails the gate only when the difference is significant and bigger than the threshold. If nothing regressed but the per-round ratios scatter more than the noise limit, the result is \"too noisy to judge\" instead of a pass.\n\n")
+		b.WriteString("Per-round values:\n\n")
+	} else {
+		b.WriteString("Baseline and current are medians of per-run values. Ratio is current / baseline with a bootstrap 95% confidence interval. ")
+		b.WriteString("p is a two-sided Mann-Whitney U test on the per-run values. A metric fails the gate only when the difference is significant and bigger than the threshold, so a single noisy run does not fail a pull request. ")
+		b.WriteString("The two sides were measured at different times, so machine drift between them is indistinguishable from a code change; an interleaved gate cancels it.\n\n")
+		b.WriteString("Per-run values:\n\n")
+	}
 	for _, m := range r.Metrics {
 		fmt.Fprintf(&b, "- %s: baseline %s · current %s\n", m.Name, list(m.BaselineRuns), list(m.CurrentRuns))
 	}
@@ -139,4 +168,16 @@ func list(v []float64) string {
 		parts[i] = fmt.Sprintf("%.4g", x)
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func tick(s string) string { return strings.ReplaceAll(s, "`", "") }
+
+func resultWord(r Report) string {
+	switch {
+	case r.Regressed:
+		return "FAIL"
+	case r.Noisy:
+		return "TOO NOISY TO JUDGE"
+	}
+	return "PASS"
 }

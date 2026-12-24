@@ -461,7 +461,7 @@ func buildReportView(fr models.FinalResult) reportView {
 		scale := math.Max(math.Max(o.ServiceP99Ms, o.CorrectedP99Ms), 0.001) * 1.04
 		// same stopgap as report.js until the contract has backloggedPct
 		jitter := strings.Contains(strings.ToLower(o.Verdict), "no request had to wait")
-		gapLabel, gapHint := "Hidden at p99", "Latency that only exists for users: the queueing a closed-loop tool would not see."
+		gapLabel, gapHint := "Hidden at p99", "p99 from the due time minus service-time p99: waiting before the request could be sent."
 		if jitter {
 			gapLabel, gapHint = "Gap at p99", "No request waited for a free sender, so this gap is the load generator starting late (timer jitter), not the target."
 		}
@@ -476,7 +476,10 @@ func buildReportView(fr models.FinalResult) reportView {
 			}}
 		v.Om.Facts[2].Line, v.Om.Facts[2].Warn = rptLateLine(o.LateStartsPct, o.MaxQueueDelayMs, hidden, o.ServiceP99Ms, jitter)
 		// No headline when the two p99s are within 10% or the gap is a fraction of a ms.
-		if !v.Om.Bad && (math.Abs(o.CorrectedP99Ms-o.ServiceP99Ms) <= o.ServiceP99Ms*0.1 || hidden < 0.5) {
+		// "No hidden queueing" only when the engine says so too: nothing waited,
+		// nothing was dropped and the target did not stall.
+		if !v.Om.Bad && (math.Abs(o.CorrectedP99Ms-o.ServiceP99Ms) <= o.ServiceP99Ms*0.1 || hidden < 0.5) &&
+			strings.HasPrefix(o.Verdict, "No hidden queueing") {
 			v.Om.Same = true
 			if v.Om.ServiceP99 != v.Om.UsersP99 {
 				v.Om.SameSvc = v.Om.ServiceP99
@@ -1352,9 +1355,10 @@ table.cards td.c-wide{display:grid;gap:2px;text-align:left}.tscroll{overflow-x:v
 
 {{with .Om}}{{if .Corrected}}<section class="om{{if .Bad}} bad{{end}}">
   <h2>Coordinated omission check</h2>
-  {{if .Same}}<p class="quote">No hidden queueing: p99 <span class="num">{{ms .UsersP99}}</span> either way{{if .SameSvc}} (service time <span class="num">{{ms .SameSvc}}</span>){{end}}.</p>{{else}}<p class="quote">A closed-loop tool would report p99 = <span class="num">{{ms .ServiceP99}}</span>. Your users waited <span class="num{{if .Bad}} hot{{end}}">{{ms .UsersP99}}</span>.</p>{{end}}
-  <div class="truth"><span class="hint"><b>{{ms .ServiceP99}}</b>server's own time</span><div class="track"><div class="bar" style="width:{{pct .SvcW}}"></div></div>
+  {{if .Same}}<p class="quote">No hidden queueing: p99 <span class="num">{{ms .UsersP99}}</span> either way{{if .SameSvc}} (service time <span class="num">{{ms .SameSvc}}</span>){{end}}.</p>{{else}}<p class="quote">Service time p99 (send to response) = <span class="num">{{ms .ServiceP99}}</span>. Measured from when each request was due, your users waited <span class="num{{if .Bad}} hot{{end}}">{{ms .UsersP99}}</span>.</p>{{end}}
+  <div class="truth"><span class="hint"><b>{{ms .ServiceP99}}</b>send to response</span><div class="track"><div class="bar" style="width:{{pct .SvcW}}"></div></div>
   <span class="hint"><b>{{ms .UsersP99}}</b>what users waited</span><div class="track stack"><div class="bar u" style="width:{{pct .SvcW}}"></div>{{if .HasHidden}}<div class="hid" style="width:{{pct .HiddenW}}"></div><span class="delta">{{.Delta}}</span>{{end}}</div></div>
+  {{if and .Verdict (not .Same)}}<p>{{.Verdict}}</p>{{end}}
   <div class="facts">{{range .Facts}}<div><span class="label">{{.Label}}</span><div class="v">{{.Value}}</div>{{if .Line}}<p class="fline{{if .Warn}} warn{{end}}">{{.Line}}</p>{{end}}<p class="hint">{{.Hint}}</p></div>{{end}}</div>
 </section>{{else}}<section class="om"><h2>Queueing is not visible in this run</h2><p>{{.Closed}}</p>{{if .Verdict}}<p>{{.Verdict}}</p>{{end}}{{if .Suggest}}<p class="hint">{{.Suggest}}</p>{{end}}</section>{{end}}{{end}}
 

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"text/template"
 	"time"
+
+	"github.com/samanx10/brench/internal/clock"
 )
 
 // idleSec marks a sender that is not working on any iteration.
@@ -92,7 +94,7 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		if s.ctx.Err() != nil {
 			return
 		}
-		if tt := p.steps[i].thinkTime; tt > 0 && !sleepUntil(s.ctx, time.Now().Add(tt)) {
+		if tt := p.steps[i].thinkTime; tt > 0 && !sleepUntil(s.ctx, clock.Now().Add(tt)) {
 			return
 		}
 	}
@@ -104,7 +106,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	req, err := s.newRequest(st)
 	if err != nil {
 		if measured {
-			now := time.Now()
+			now := clock.Now()
 			s.rec.phases = phaseTimes{d: [numPhases]time.Duration{-1, -1, -1, -1, -1}}
 			s.finish(i, intended, now, now, 0, "invalid request")
 		}
@@ -113,7 +115,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 
 	s.tr.reset()
 	s.state.busy.Store(true)
-	start := time.Now()
+	start := clock.Now()
 	if intended.IsZero() {
 		intended = start
 	}
@@ -135,7 +137,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 			errCat = categorizeError(rerr)
 		}
 	}
-	end := time.Now()
+	end := clock.Now()
 	s.state.busy.Store(false)
 
 	if errCat == "" && st.needsBody() {

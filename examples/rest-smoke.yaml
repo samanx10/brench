@@ -1,0 +1,30 @@
+# REST API smoke test: a few endpoints, a handful of connections, a short run.
+# Run it after a deploy to catch "it is up but slow" or "one route returns 500".
+# Every iteration picks one step by weight; the report shows each step on its own.
+#   go run ./scripts/target &          # test server on 127.0.0.1:18090
+#   brench run -f examples/rest-smoke.yaml --allow-private
+name: rest-smoke
+workers: 5
+durationSeconds: 5
+timeoutSeconds: 5
+scenario:
+  name: rest-smoke
+  mode: weighted
+  steps:
+    - name: health
+      method: GET
+      url: http://127.0.0.1:18090/
+      weight: 1
+    - name: get item
+      method: GET
+      url: http://127.0.0.1:18090/json
+      weight: 2
+    - name: list page (4 KB)
+      method: GET
+      url: http://127.0.0.1:18090/big?kb=4
+      weight: 1
+assertions:
+  maxP99Ms: 100
+  maxErrorRate: 0
+  requireStatus:
+    200: true
