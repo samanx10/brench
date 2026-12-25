@@ -1,0 +1,11 @@
+parameters:
+  Limit: {name: limit, in: query, required: true, schema: {type: integer, minimum: 1, maximum: 50}}
+  PetId: {name: petId, in: path, required: true, schema: {type: string, format: uuid}}
+schemas:
+  PageNumber: {type: integer, minimum: 1, maximum: 1}
+  Owner:
+    type: object
+    required: [email]
+    properties:
+      email: {type: string, format: email}
+      since: {type: string, format: date-time}

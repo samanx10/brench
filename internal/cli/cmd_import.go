@@ -5,12 +5,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/importer"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -28,9 +31,14 @@ before the word curl); without -- every argument is read as curl's.
 Read from curl: the URL, -X/--request, -H/--header, -d/--data, --data-raw,
 --data-binary, --data-urlencode (and @file), --json, -u/--user, -A/--user-agent,
 -b/--cookie (name=value), -e/--referer, -G/--get, -I/--head, -m/--max-time,
---oauth2-bearer. Output and transport options (-s, -o, -v, -L, --compressed,
--k ...) do not change the request and are ignored with a note. -F/--form and
--T are refused: they cannot be replayed as a fixed body.
+--oauth2-bearer, -F/--form and --form-string (multipart body with a generated
+boundary; name=value, name=@file uploads, name=<file, ;type= and ;filename=),
+--variable and --expand-<option> (curl 8.3+: {{name}}, {{name:trim|json|url|b64|64dec}},
+%NAME reads the environment), -K/--config FILE (curl config syntax).
+URL globs ([1-10], [01-10], [a-z], [1-10:2], {a,b}) become one weighted
+scenario step per URL, at most 20; -g/--globoff sends brackets as written.
+Output and transport options (-s, -o, -v, -L, --compressed, -k ...) do not
+change the request and are ignored with a note. -T and --next are refused.
 
 Flags:
       --print-config   print the config as YAML instead of running (save it and
@@ -71,15 +79,30 @@ the browser made before the next request as thinkTimeMs.
       --keep-browser-headers  keep sec-ch-*, sec-fetch-* and similar headers
       --no-dedupe             keep repeated identical requests (sequence mode)
       --no-think-time         no pauses between steps
+      --no-correlate          send recorded values as they are; by default a value
+                              a response produced (JSON field, header, Set-Cookie,
+                              hidden input) and a later request sent back becomes
+                              an extract rule and {{.Vars.NAME}}, and cookies go to
+                              a per-user cookie jar (cookies: true)
 
-openapi (3.0 and 3.1): one weighted step per operation.
+openapi (Swagger 2.0, OpenAPI 3.0 and 3.1): one weighted step per operation.
       --methods LIST          operations to import (default GET; e.g. GET,POST)
       --base-url URL          target instead of servers[0]
       --param NAME=VALUE      value for a path, query or header parameter (repeat);
                               beats examples and defaults in the spec
-  Path and required query parameters are filled from --param, example(s),
-  schema example, default or the first enum value; bodies from examples.
-  Operations that cannot be filled are skipped and listed.
+      --seed N                seed for values generated from schemas (default 0;
+                              the same seed gives the same config)
+      --no-generate           never invent values: skip operations whose
+                              parameters or body have no example
+      --allow-remote-refs     fetch $refs to http(s) URLs (off by default; private
+                              and loopback addresses also need --allow-private)
+  Swagger 2.0 is read too (host, basePath, schemes, body/formData parameters,
+  consumes/produces). External $refs to other files resolve relative to the
+  spec. Path and required query parameters are filled from --param, example(s),
+  schema example, default or the first enum value, else generated from the
+  schema (types, formats such as uuid, date-time and email, enums, min/max,
+  required properties). Bodies: JSON, x-www-form-urlencoded and multipart.
+  Operations that still cannot be filled are skipped and listed.
 
 Examples:
   brench import har checkout.har --include-host api.example.com -o checkout.yaml
@@ -316,11 +339,14 @@ func (a *App) importCmd(args []string) int {
 		showSecrets                     bool
 		maxSteps                        int
 		weighted, keepBrowser, noDedupe bool
-		noThink                         bool
+		noThink, noCorrelate            bool
 		excludeStatic                   = true
 		hosts, methods                  listFlag
 		baseURL                         string
 		params                          = paramFlag{}
+		seed                            uint64
+		noGenerate, allowRemote         bool
+		allowPrivate                    bool
 	)
 	fs.StringVar(&out, "output", "", "")
 	fs.StringVar(&out, "o", "", "")
@@ -334,10 +360,15 @@ func (a *App) importCmd(args []string) int {
 		fs.BoolVar(&keepBrowser, "keep-browser-headers", false, "")
 		fs.BoolVar(&noDedupe, "no-dedupe", false, "")
 		fs.BoolVar(&noThink, "no-think-time", false, "")
+		fs.BoolVar(&noCorrelate, "no-correlate", false, "")
 	} else {
 		fs.Var(&methods, "methods", "")
 		fs.StringVar(&baseURL, "base-url", "", "")
 		fs.Var(params, "param", "")
+		fs.Uint64Var(&seed, "seed", 0, "")
+		fs.BoolVar(&noGenerate, "no-generate", false, "")
+		fs.BoolVar(&allowRemote, "allow-remote-refs", false, "")
+		fs.BoolVar(&allowPrivate, "allow-private", false, "")
 	}
 	var positional []string
 	rest := args[1:]
@@ -375,19 +406,28 @@ func (a *App) importCmd(args []string) int {
 		cfg     models.TestConfig
 		skipped []importer.Skipped
 		env     []string
+		corr    []importer.Correlation
 	)
 	base := filepath.Base(file)
 	if kind == "har" {
-		cfg, skipped, err = importer.ImportHAR(data, importer.HAROptions{
+		var res importer.HARResult
+		res, err = importer.ImportHARWith(data, importer.HAROptions{
 			Weighted: weighted, IncludeHosts: hosts, KeepStatic: !excludeStatic, NoDedupe: noDedupe,
-			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser,
+			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser, NoCorrelate: noCorrelate,
 		})
+		cfg, skipped, corr = res.Config, res.Skipped, res.Correlations
+		for _, n := range res.Notes {
+			fmt.Fprintf(a.stderr, "note: %s\n", n)
+		}
 		if cfg.Name == "" {
 			cfg.Name = strings.TrimSuffix(base, filepath.Ext(base))
 		}
 	} else {
 		cfg, env, skipped, err = importer.ImportOpenAPI(data, importer.OpenAPIOptions{
 			Methods: methods, BaseURL: baseURL, Params: params, MaxSteps: maxSteps,
+			Path: file, AllowRemoteRefs: allowRemote, Fetch: refFetcher(allowPrivate),
+			NoGenerate: noGenerate, Seed: seed,
+			OnNote: func(n string) { fmt.Fprintf(a.stderr, "note: %s\n", n) },
 		})
 	}
 	for _, s := range skipped {
@@ -407,6 +447,17 @@ func (a *App) importCmd(args []string) int {
 	if len(skipped) > 0 {
 		header += fmt.Sprintf("\n%d skipped (listed on stderr when imported).", len(skipped))
 	}
+	if len(corr) > 0 {
+		header += fmt.Sprintf("\n\nCorrelated automatically (%d; --no-correlate turns this off):", len(corr))
+		for _, c := range corr {
+			fmt.Fprintf(a.stderr, "correlated %s\n", c)
+			header += "\n  " + c.String()
+		}
+		if cfg.Scenario.Cookies {
+			header += "\ncookies: true gives every virtual user its own cookie jar, emptied each iteration."
+		}
+		header += "\n"
+	}
 	if kind == "openapi" {
 		// Example values in a spec are not secrets, and the placeholders for
 		// its security schemes are final, so no redaction pass here.
@@ -417,4 +468,24 @@ func (a *App) importCmd(args []string) int {
 		return a.writeImported(cfg, header, out, env, note)
 	}
 	return a.printImported(cfg, header, showSecrets, out)
+}
+
+// refFetcher fetches remote $refs with the run's safety rules: http(s)
+// only, private and loopback addresses refused (also after redirects and
+// DNS) unless allowPrivate, 10 s timeout, at most 4 MiB.
+func refFetcher(allowPrivate bool) func(string) ([]byte, error) {
+	return func(u string) ([]byte, error) {
+		if err := loadtest.ValidateTargetURL(u, allowPrivate); err != nil {
+			return nil, err
+		}
+		resp, err := loadtest.NewGuardedClient(allowPrivate, 1, 10*time.Second).Get(u)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+	}
 }

@@ -324,3 +324,14 @@ func TestSplitConfigSplitsDialPacing(t *testing.T) {
 		}
 	}
 }
+
+// An agent never reads a file named by the controller's config.
+func TestAgentRefusesProtosetPath(t *testing.T) {
+	a := pipeAgent(t, "a", AgentOptions{Limits: testLimits(true)})
+	cfg := models.TestConfig{Protocol: models.ProtocolGRPC, URL: "127.0.0.1:1", DurationSeconds: 1, Workers: 1, TimeoutSeconds: 1,
+		GRPC: &models.GRPCConfig{Method: "a.B/C", Plaintext: true, Protoset: "/etc/passwd"}}
+	_, err := Run(context.Background(), "t-protoset", cfg, []Endpoint{a}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "agent refused the config: grpc.protoset") {
+		t.Fatalf("agent ran a config with a protoset path: %v", err)
+	}
+}

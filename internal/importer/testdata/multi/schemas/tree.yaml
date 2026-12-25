@@ -1,0 +1,8 @@
+# A recursive schema: children are Nodes.
+Node:
+  type: object
+  required: [label]
+  properties:
+    label: {type: string}
+    weight: {type: number, minimum: 0, exclusiveMaximum: true, maximum: 1}
+    children: {type: array, items: {$ref: '#/Node'}}

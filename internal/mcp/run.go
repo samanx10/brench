@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
@@ -92,6 +93,17 @@ func (s *Server) runBenchmark(ctx context.Context, call *callContext, raw json.R
 	if s.opts.Prepare != nil {
 		s.opts.Prepare(&cfg)
 	}
+	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
+		return toolResult{}, argErrorf("%v", err)
+	}
+	var shown *envexpand.Text // placeholders to put back into the result
+	if s.opts.EnvLookup != nil && envexpand.Uses(cfg) {
+		t := envexpand.Save(cfg)
+		if err := envexpand.Config(&cfg, s.opts.EnvLookup); err != nil {
+			return toolResult{}, argErrorf("%v", err)
+		}
+		shown = &t
+	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
 		return toolResult{}, s.privateHint(err, a.AllowPrivate)
 	}
@@ -126,6 +138,9 @@ wait:
 	}
 
 	res := eng.FinalResult()
+	if shown != nil {
+		res.Test.Config = shown.Restore(res.Test.Config)
+	}
 	if res.Environment != nil && (res.Environment.BrenchVersion == "" || res.Environment.BrenchVersion == "dev") {
 		res.Environment.BrenchVersion = s.opts.Version
 	}

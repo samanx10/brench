@@ -11,6 +11,7 @@ import (
 
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
 )
 
 func (a *App) run(args []string) int {
@@ -136,6 +137,9 @@ loop:
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
 			code = ExitRunFailed
 		}
+	}
+	if c := a.shareAfterRun(opts.share, share.Doc{Kind: share.KindRun, Run: &safe}); c != ExitOK {
+		code = c
 	}
 
 	if opts.quiet {

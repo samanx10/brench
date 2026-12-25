@@ -1,0 +1,31 @@
+name: Multi-file (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: listPets
+      method: GET
+      url: https://multi.example.com/v1/pets?limit=27
+      weight: 1
+    - name: createPet
+      method: POST
+      url: https://multi.example.com/v1/pets
+      headers:
+        Content-Type: application/json
+      body: '{"name":"hotelxxx","kind":"bird","owner":{"email":"user158@example.com","since":"2026-03-01T08:33:08Z"},"born":"2026-03-28","tags":["echo","charlie"]}'
+      weight: 1
+    - name: getPet
+      method: GET
+      url: https://multi.example.com/v1/pets/97f69a64-4fcb-4e5f-b309-5f7cab38da58
+      weight: 1
+    - name: createTree
+      method: POST
+      url: https://multi.example.com/v1/trees
+      headers:
+        Content-Type: application/json
+      body: '{"label":"charlie","weight":0.73}'
+      weight: 1
+    - name: listOwners
+      method: GET
+      url: https://multi.example.com/v1/owners?page=1
+      weight: 1
+# env: 

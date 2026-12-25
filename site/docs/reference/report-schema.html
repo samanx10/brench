@@ -43,6 +43,8 @@
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
+<li><a href="../websocket.html">WebSocket</a></li>
+<li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
+<li><a href="../websocket.html">WebSocket</a></li>
+<li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
@@ -171,11 +175,14 @@
 <tr><td><code>warmupSeconds</code></td><td>0</td><td>load applied first and excluded from every number</td></tr>
 <tr><td><code>maxDialsPerSec</code></td><td>0</td><td>new connections per second: 0 = the platform default (on Windows a burst of 50, then 500/s; elsewhere no limit), -1 = no limit, N = N/s. The wait counts in latency. A distributed run splits a set value across agents like the rate; unset, each agent uses its own platform default. CLI: <code>--max-dials-per-sec</code>, where 0 means no limit</td></tr>
 <tr><td><code>assertions</code></td><td>—</td><td>SLO checks, below</td></tr>
-<tr><td><code>scenario</code></td><td>—</td><td>several steps, below</td></tr>
+<tr><td><code>scenario</code></td><td>—</td><td>several steps, below (HTTP only)</td></tr>
+<tr><td><code>protocol</code></td><td>""</td><td><code>""</code>/<code>http</code>, <code>websocket</code> (<code>url</code> is <code>ws://</code> or <code>wss://</code>) or <code>grpc</code> (<code>url</code> is <code>host:port</code>)</td></tr>
+<tr><td><code>websocket</code></td><td>—</td><td>WebSocket options, below</td></tr>
+<tr><td><code>grpc</code></td><td>—</td><td>gRPC options, below</td></tr>
 </tbody></table></div>
 <p>Distributed runs split <code>requestsPerSecond</code>, <code>workers</code>, <code>maxInFlight</code> and <code>maxDialsPerSec</code> across agents (the first agents get the remainder).</p>
 <p><strong>Assertions</strong> <code>{maxP95Ms, maxP99Ms, maxP999Ms, maxAvgMs, maxErrorRate, minSuccessRate, minRps, requireStatus}</code>, all optional (0 = no check). Rates are percentages 0–100; latency limits apply to <code>latency</code> (corrected for constant-rate runs); <code>minRps</code> checks achieved throughput; <code>requireStatus</code> <code>{code: true}</code> fails the run when any response has another code or a network error happened. The result is <code>assertions</code> <code>{passed, failures[]}</code> with one plain sentence per failure.</p>
-<p><strong>Scenario</strong> <code>{name?, mode, steps[]}</code>: <code>mode</code> is <code>weighted</code> (default: each iteration picks one step at random by <code>weight</code>) or <code>sequence</code> (each iteration runs every step in order). At most 20 steps. <strong>Step</strong> <code>{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?}</code>:</p>
+<p><strong>Scenario</strong> <code>{name?, mode, cookies?, steps[]}</code>: <code>cookies: true</code> gives each virtual user a cookie jar (emptied every sequence iteration); <code>mode</code> is <code>weighted</code> (default: each iteration picks one step at random by <code>weight</code>) or <code>sequence</code> (each iteration runs every step in order). At most 20 steps. <strong>Step</strong> <code>{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?}</code>:</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Field</th>
@@ -184,10 +191,15 @@
 </tr></thead><tbody>
 <tr><td><code>name</code></td><td>"METHOD path"</td><td>per-step label in <code>steps[]</code></td></tr>
 <tr><td><code>weight</code></td><td>1</td><td>weighted mode: relative weight</td></tr>
-<tr><td><code>extract</code></td><td>{}</td><td><code>{var: "data.token"}</code>: a dot path in the JSON response body, available to later steps of the same iteration as <code>{{.Vars.var}}</code></td></tr>
+<tr><td><code>extract</code></td><td>{}</td><td><code>{var: "data.token"}</code>: a JSON path (<code>items.0.id</code>), <code>header:NAME</code>, <code>cookie:NAME</code> or <code>regex:PATTERN</code>, available to later steps of the same iteration as <code>{{.Vars.var}}</code></td></tr>
 <tr><td><code>extractor</code></td><td>""</td><td>legacy single dot path, stored as <code>{{.Prev.&lt;path&gt;}}</code></td></tr>
 <tr><td><code>thinkTimeMs</code></td><td>0</td><td>pause after the step (sequence mode)</td></tr>
 </tbody></table></div>
+<p><strong>WebSocket</strong> <code>{mode?, message?, binary?, expect?}</code>: <code>mode</code> is <code>echo</code> (default: one connection per sender, each iteration sends <code>message</code> and waits for the next message), <code>connect</code> (each iteration is a full handshake, then close; <code>statusCodes</code> counts <code>101</code>) or <code>subscribe</code> (each of <code>workers</code> connections receives; one record per received message, from the previous message on that connection to this one, so <code>throughput</code> is messages per second and <code>latency</code> is the gap between messages; the first message on a connection is not counted). <code>expect</code> is text every reply must contain. <code>binary</code> sends binary frames.</p>
+<p><strong>GRPC</strong> <code>{method, data?, plaintext?, insecure?, protoset?, connections?}</code>: <code>method</code> is <code>package.Service/Method</code> (unary only), <code>data</code> the request as protobuf JSON, <code>plaintext</code> h2c, <code>insecure</code> skips certificate checks, <code>protoset</code> a FileDescriptorSet file used instead of server reflection, <code>connections</code> HTTP/2 connections shared by the senders (default 1, max 64). <code>headers</code> are sent as metadata.</p>
+<p><strong>Where protocol configs are accepted.</strong> <code>brench run -f</code>, <code>brench ws</code> and <code>brench grpc</code> take every field above. Configs that arrive over the network never name a local file: <code>POST /api/tests</code>, <code>POST /api/compare</code> (<code>base</code>) and a distributed run's agents refuse a config with <code>grpc.protoset</code> (400 / "agent refused the config"), so a remote caller cannot make brench read a file on the machine that runs the load; they accept WebSocket and gRPC with inline data (<code>websocket.message</code>, <code>grpc.data</code>, types by server reflection). The web UI has no WebSocket or gRPC fields yet. The MCP tools take HTTP configs only: <code>protocol</code>, <code>websocket</code> and <code>grpc</code> are unknown arguments there.</p>
+<p><strong>Contract changes in Sprint 6</strong> (all additive, schema stays v2; old reports and configs read the same): <code>Scenario.cookies</code>, the <code>header:</code>/<code>cookie:</code>/<code>regex:</code> extract sources and array indexes in JSON paths; <code>TestConfig.protocol</code>, <code>websocket</code>, <code>grpc</code>; <code>Environment.protocol</code>; new error categories for WebSocket and gRPC below.</p>
+<p>For WebSocket and gRPC runs <code>statusCodes</code> is empty (except <code>connect</code> mode's <code>101</code> and the HTTP status of a refused upgrade), <code>phases</code> is absent, success means "no error", and <code>environment.protocol</code> names the protocol and mode (<code>websocket echo</code>, <code>websocket connect</code>, <code>websocket subscribe</code>, <code>grpc unary</code>).</p>
 <h2 id="error-categories">Error categories</h2>
 <p><code>errors</code> (in a result, a step and a snapshot) counts failed requests by a short, stable category. Categories never contain addresses, ports or host names.</p>
 <div class="table-wrap"><table>
@@ -204,6 +216,11 @@
 <tr><td><code>network error: connection closed by server</code></td><td>the server closed the connection before a full response (EOF)</td></tr>
 <tr><td><code>network error: &lt;cause&gt;</code></td><td>any other transport error, the root cause only (at most 120 characters)</td></tr>
 <tr><td><code>cut off at end of run</code></td><td>the request was still in flight when the drain grace after the measured window ran out; it was sent (late, its slot was backlogged) and is counted as a failure instead of vanishing</td></tr>
+<tr><td><code>grpc &lt;Code&gt;</code></td><td>a gRPC call ended with that status code name, e.g. <code>grpc Unavailable</code>, <code>grpc DeadlineExceeded</code>, <code>grpc ResourceExhausted</code></td></tr>
+<tr><td><code>websocket upgrade refused</code></td><td>the server answered the upgrade with a non-101 status (counted in <code>statusCodes</code>)</td></tr>
+<tr><td><code>connection closed by server (close code N)</code></td><td>the WebSocket peer sent a close frame</td></tr>
+<tr><td><code>message over the size limit</code></td><td>a WebSocket reply was larger than the response size limit (1 MB by default)</td></tr>
+<tr><td><code>unexpected response</code></td><td>a WebSocket reply did not contain <code>websocket.expect</code></td></tr>
 <tr><td><code>invalid request</code></td><td>the request could not be built (for example a template in a scenario step that did not render to a valid URL)</td></tr>
 </tbody></table></div>
 <p>A request that got a response is never in <code>errors</code>, whatever its status code: 4xx and 5xx are failures counted under <code>statusCodes</code> (code <code>0</code> there counts the requests listed here).</p>
@@ -216,7 +233,7 @@
 <p><strong>OmissionReport</strong>: the coordinated-omission explanation; fields and verdict rules are <a href="#omission-omission-in-a-run-result">below</a>.</p>
 <p><strong>StepStats</strong> <code>{name, requests, failed, latency, statusCodes, errors}</code>.</p>
 <p><strong>MetricsSnapshot</strong> (live over <code>WS /ws/tests/{id}</code> every ~500 ms, and <code>metrics</code> in a result) <code>{testId, status, phase?, elapsedSeconds, totalRequests, successfulRequests, failedRequests, requestsPerSecond, avgLatencyMs, p50LatencyMs, p90LatencyMs, p95LatencyMs, p99LatencyMs, p999LatencyMs, minLatencyMs, maxLatencyMs, activeWorkers, inFlight, droppedIterations, statusCodes, errors, interval?, timestamp}</code>. Totals and percentiles are cumulative since the measured window began; <code>requestsPerSecond</code> is the cumulative average (plot <code>interval.rps</code> instead); <code>phase</code> is <code>warmup</code> or <code>measure</code>; <code>interval</code> is the last closed 1 s window.</p>
-<p><strong>Environment</strong> <code>{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, agents?}</code> — the machine that generated the load. <code>brenchVersion</code> is the binary's version in results from <code>run</code>, <code>vs</code>, <code>llm</code>, <code>serve</code> and <code>mcp</code>. In a distributed run the top-level fields describe the controller and <code>agents</code> has one <strong>AgentEnv</strong> per agent: <code>{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}</code>. <code>label</code> is <code>"agent 1"</code>, <code>"agent 2"</code>, … (never a host name; an endpoint name inside <code>error</code> is replaced by the label). <code>clockOffsetMs</code> = agent clock minus controller clock and <code>rttMs</code> = controller to agent round trip, both from the shortest of 5 probes. <code>rate</code> and <code>workers</code> are that agent's share of the load, <code>requests</code> what it measured. <code>status</code> is the agent's run status, or <code>failed</code> when it did not connect or report (<code>error</code> says why, e.g. <code>did not connect</code>). <code>os</code>, <code>arch</code>, <code>cpus</code> are empty for an agent that sent no result.</p>
+<p><strong>Environment</strong> <code>{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, protocol?, agents?}</code> — the machine that generated the load. <code>brenchVersion</code> is the binary's version in results from <code>run</code>, <code>vs</code>, <code>llm</code>, <code>serve</code> and <code>mcp</code>. In a distributed run the top-level fields describe the controller and <code>agents</code> has one <strong>AgentEnv</strong> per agent: <code>{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}</code>. <code>label</code> is <code>"agent 1"</code>, <code>"agent 2"</code>, … (never a host name; an endpoint name inside <code>error</code> is replaced by the label). <code>clockOffsetMs</code> = agent clock minus controller clock and <code>rttMs</code> = controller to agent round trip, both from the shortest of 5 probes. <code>rate</code> and <code>workers</code> are that agent's share of the load, <code>requests</code> what it measured. <code>status</code> is the agent's run status, or <code>failed</code> when it did not connect or report (<code>error</code> says why, e.g. <code>did not connect</code>). <code>os</code>, <code>arch</code>, <code>cpus</code> are empty for an agent that sent no result.</p>
 <h2 id="comparison-brench-vs">Comparison (<code>brench vs</code>)</h2>
 <p>Written by <code>brench vs --json</code> and the MCP tool <code>compare_targets</code>, served at <code>GET /api/compare/{id}</code> (live while running, then stored in <code>compares.json</code> next to the run history). <code>GET /api/compare</code> returns <code>{comparisons, total, limit, offset}</code> with each side's <code>result.histogram</code> removed.</p>
 <div class="table-wrap"><table>

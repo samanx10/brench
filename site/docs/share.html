@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Share and badges · brench docs</title>
-<meta name="description" content="Turn a run or a comparison into an HTML report, a poster, a social card or a README badge. Everything is rendered locally; nothing is uploaded.">
+<meta name="description" content="Turn a run or a comparison into an HTML report, a poster, a social card or a README badge, a static site, or a share link. Everything is rendered locally. Nothing is uploaded unless you run brench share (or pass --share URL) and name a server, which you host yourself.">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="brench">
 <meta property="og:title" content="Share and badges · brench docs">
-<meta property="og:description" content="Turn a run or a comparison into an HTML report, a poster, a social card or a README badge. Everything is rendered locally; nothing is uploaded.">
+<meta property="og:description" content="Turn a run or a comparison into an HTML report, a poster, a social card or a README badge, a static site, or a share link. Everything is rendered locally. Nothing is uploaded unless you run brench share (or pass --share URL) and name a server, which you host yourself.">
 <meta property="og:url" content="https://samanx10.github.io/brench/docs/share.html">
 <meta property="og:image" content="https://samanx10.github.io/brench/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -43,6 +43,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html" aria-current="page">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html" aria-current="page">Share and badges</a></li>
@@ -104,12 +108,14 @@
 <header class="doc-head">
 <p class="eyebrow">Guides</p>
 <h1>Share and badges</h1>
-<p class="lede">Turn a run or a comparison into an HTML report, a poster, a social card or a README badge. Everything is rendered locally; nothing is uploaded.</p>
+<p class="lede">Turn a run or a comparison into an HTML report, a poster, a social card or a README badge, a static site, or a share link. Everything is rendered locally. Nothing is uploaded unless you run <code>brench share</code> (or pass <code>--share URL</code>) and name a server, which you host yourself.</p>
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#what-you-can-make">What you can make</a></li>
 <li><a href="#brench-report">brench report</a></li>
 <li><a href="#--share-dir">--share-dir</a></li>
+<li><a href="#static-site">Static site</a></li>
+<li><a href="#share-links">Share links</a></li>
 <li><a href="#from-the-web-ui-and-api">From the web UI and API</a></li>
 <li><a href="#a-badge-in-your-readme">A badge in your README</a></li>
 <li><a href="#share-honestly">Share honestly</a></li>
@@ -123,8 +129,8 @@
 <th>Good for</th>
 </tr></thead><tbody>
 <tr><td>HTML report</td><td>one file</td><td>Sending the full report. Inline CSS and SVG, no scripts, no external requests.</td></tr>
-<tr><td>Poster</td><td>1080×1350 SVG</td><td>A tall image for a post or a slide.</td></tr>
-<tr><td>Social card</td><td>1200×630 SVG</td><td>Link previews (Open Graph size).</td></tr>
+<tr><td>Poster</td><td>1080×1350 SVG or PNG</td><td>A tall image for a post or a slide.</td></tr>
+<tr><td>Social card</td><td>1200×630 SVG or PNG</td><td>Link previews (Open Graph size).</td></tr>
 <tr><td>Badge</td><td>small SVG</td><td>A README, for example <code>p99 12ms @ 5k rps</code>.</td></tr>
 <tr><td>Markdown</td><td>text</td><td>A pull request or an issue.</td></tr>
 </tbody></table></div>
@@ -140,20 +146,121 @@ brench report run.json --html run.html --svg poster.svg --og og.svg --badge badg
 </tr></thead><tbody>
 <tr><td><code>--html PATH</code></td><td>Self-contained HTML report, the same as the web UI's.</td></tr>
 <tr><td><code>--svg PATH</code></td><td>Poster, 1080×1350.</td></tr>
+<tr><td><code>--png PATH</code></td><td>Poster as PNG.</td></tr>
 <tr><td><code>--og PATH</code></td><td>Social card, 1200×630.</td></tr>
+<tr><td><code>--og-png PATH</code></td><td>Social card as PNG: what X, LinkedIn and Slack accept for previews.</td></tr>
 <tr><td><code>--badge PATH</code></td><td>Badge.</td></tr>
 <tr><td><code>--md PATH</code></td><td>Markdown summary.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td>All of the above plus <code>result.json</code> into DIR.</td></tr>
+<tr><td><code>--site DIR</code></td><td>A static site, see <a href="#static-site">Static site</a>.</td></tr>
+<tr><td><code>--base-url URL</code></td><td>Where <code>--site</code> will be served; makes <code>og:image</code> absolute.</td></tr>
 <tr><td><code>--theme T</code></td><td>Poster and card theme: <code>dark</code> (default) or <code>light</code>.</td></tr>
 </tbody></table></div>
-<p>Social sites want PNG previews. Convert the SVG with a browser or <code>rsvg-convert -w 1200 og.svg &gt; og.png</code>.</p>
+<p>PNGs are drawn in pure Go with the embedded Go fonts (BSD licence): no browser, no <code>rsvg-convert</code>. Letter widths differ slightly from the system fonts a browser uses for the SVG, so the two are close but not pixel-identical.</p>
 <h2 id="--share-dir">--share-dir</h2>
-<p><code>brench run</code>, <code>brench vs</code>, <code>brench llm</code> and <code>brench report</code> take <code>--share-dir DIR</code>. They write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR in one go (the directory is created if needed):</p>
+<p><code>brench run</code>, <code>brench vs</code>, <code>brench llm</code> and <code>brench report</code> take <code>--share-dir DIR</code>. They write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>poster.png</code>, <code>og.png</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR in one go (the directory is created if needed):</p>
 <pre><code class="language-bash">brench run https://staging.example.com/ --rate 500 -d 30s --share-dir share/
 
 brench vs https://old.example.com/ https://new.example.com/ --rate 500 --share-dir share-vs/
 brench report vs.json --share-dir share-vs/        # the same, from a saved --json</code></pre>
-<p>Distributed runs (<code>brench run --agents</code>) do not write <code>--share-dir</code> yet; save <code>--json</code> and use <code>brench report</code>.</p>
+<p>Distributed runs (<code>brench run --agents</code>) write the same files.</p>
+<h2 id="static-site">Static site</h2>
+<p><code>brench report --site DIR</code> writes a folder you can deploy to any static host (GitHub Pages, Netlify, S3, a plain web server):</p>
+<pre><code class="language-bash">brench report run.json --site public --base-url https://you.github.io/bench</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>File</th>
+<th>What</th>
+</tr></thead><tbody>
+<tr><td><code>index.html</code></td><td>The HTML report with Open Graph and Twitter card tags.</td></tr>
+<tr><td><code>og.png</code>, <code>og.svg</code></td><td>The 1200×630 card, used as the link preview.</td></tr>
+<tr><td><code>poster.png</code>, <code>poster.svg</code></td><td>The tall poster.</td></tr>
+<tr><td><code>badge.svg</code></td><td>README badge.</td></tr>
+<tr><td><code>result.json</code>, <code>summary.md</code></td><td>The redacted result and its Markdown summary.</td></tr>
+<tr><td><code>.nojekyll</code></td><td>Tells GitHub Pages to serve the folder as is.</td></tr>
+</tbody></table></div>
+<p>Link previews need an absolute <code>og:image</code> URL, so pass <code>--base-url</code> with the address the folder will be served from. Without it the tags use relative URLs (<code>og.png</code>), which some sites ignore; brench prints a note.</p>
+<h3 id="github-pages-workflow">GitHub Pages workflow</h3>
+<p>Commit <code>run.json</code> (or produce it in the job) and add <code>.github/workflows/bench-site.yml</code>. In the repository settings, set Pages → Source to GitHub Actions.</p>
+<pre><code class="language-yaml">name: bench site
+on:
+  push:
+    branches: [main]
+    paths: [bench/run.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - run: go install github.com/samanx10/brench@latest
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: brench report bench/run.json --site public --base-url "${{ steps.pages.outputs.base_url }}"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4</code></pre>
+<h2 id="share-links">Share links</h2>
+<p><code>brench share</code> uploads a result to a <strong>brench share server</strong> and prints a link whose preview is the social card. There is no public brench service: you run the server, and nothing is uploaded unless you name it.</p>
+<pre><code class="language-bash"># on a server you control (behind a TLS reverse proxy)
+brench share-server --data /var/lib/brench-share --public-url https://bench.example.com --token "$TOKEN"
+
+# anywhere
+export BRENCH_SHARE_SERVER=https://bench.example.com BRENCH_SHARE_TOKEN=...
+brench share run.json --dry-run      # print exactly what would be sent
+brench share run.json
+# shared: https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A
+# delete token (keep it; it is shown once): AjpJ...
+brench share --delete https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A --delete-token AjpJ...
+
+# straight after a benchmark (run, vs, llm); the link goes to stderr
+brench run https://staging.example.com/ --rate 500 -d 30s --share https://bench.example.com</code></pre>
+<p>What is sent is the result JSON after redaction: secret-looking headers (<code>Authorization</code>, <code>Cookie</code>, anything with token, key, secret, auth, session or password in the name), request bodies, WebSocket messages and <code>expect</code> text, gRPC request data (its metadata is headers) and the directory of a <code>--protoset</code> path, user info and secret-looking query values in URLs (<code>api_key=…</code>), and agent error strings, which can name addresses. Fields brench does not know are dropped. The server applies the same redaction again, so an old or modified client cannot store more.</p>
+<h3 id="the-server">The server</h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Route</th>
+<th>Returns</th>
+</tr></thead><tbody>
+<tr><td><code>POST /api/share</code></td><td>Upload a run, vs or llm JSON. <code>201 {"id","url","deleteToken"}</code>.</td></tr>
+<tr><td><code>GET /r/{id}</code></td><td>The HTML report with Open Graph and Twitter tags pointing at the card.</td></tr>
+<tr><td><code>GET /r/{id}/og.png</code>, <code>og.svg</code></td><td>The 1200×630 card.</td></tr>
+<tr><td><code>GET /r/{id}/poster.png</code>, <code>poster.svg</code></td><td>The poster.</td></tr>
+<tr><td><code>GET /r/{id}/badge.svg</code></td><td>The badge.</td></tr>
+<tr><td><code>GET /r/{id}.json</code></td><td>The stored, redacted JSON.</td></tr>
+<tr><td><code>DELETE /api/share/{id}</code></td><td>With header <code>X-Delete-Token</code>; <code>204</code> on success.</td></tr>
+<tr><td><code>GET /health</code></td><td><code>{"status":"ok"}</code>.</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--data DIR</code></td><td>required</td><td>Where reports are stored, one <code>&lt;id&gt;.json</code> each.</td></tr>
+<tr><td><code>--listen ADDR</code></td><td><code>127.0.0.1:8090</code></td><td>Listen address. Loopback by default.</td></tr>
+<tr><td><code>--public-url URL</code></td><td><code>http://&lt;listen&gt;</code></td><td>The address users reach, used in links and <code>og:image</code>.</td></tr>
+<tr><td><code>--token T</code></td><td><code>$BRENCH_SHARE_TOKEN</code></td><td>Require <code>Authorization: Bearer T</code> for uploads. Empty means open uploads.</td></tr>
+<tr><td><code>--max-bytes N</code></td><td>2 MiB</td><td>Largest upload.</td></tr>
+<tr><td><code>--rate N</code></td><td>10</td><td>Upload attempts per minute per client address (failed attempts count too).</td></tr>
+<tr><td><code>--theme T</code></td><td>dark</td><td>Card and poster theme; <code>?theme=light</code> per request.</td></tr>
+</tbody></table></div>
+<p>Security: IDs are 128-bit random, delete tokens 192-bit and stored only as SHA-256 hashes, compared in constant time. HTML pages carry a Content-Security-Policy with <code>default-src 'none'</code> (no scripts at all), plus <code>nosniff</code>, <code>no-referrer</code> and <code>X-Frame-Options: DENY</code>. Uploads are size-limited and must decode as a brench run, comparison or LLM run. The rate limit keys on the connecting address, so behind a reverse proxy all clients share one bucket; size <code>--rate</code> for that. There is no listing endpoint: a link is only known to the people it was given to, but anyone with the link can read it.</p>
 <h2 id="from-the-web-ui-and-api">From the web UI and API</h2>
 <p>Each run and comparison in the web UI has share buttons to download the poster, card and badge, and to copy Markdown. The same images are served by the API:</p>
 <div class="table-wrap"><table>

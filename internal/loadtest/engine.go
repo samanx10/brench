@@ -52,6 +52,7 @@ type Engine struct {
 	// Set by Start before any goroutine runs, read-only afterwards.
 	plan         *plan
 	client       *http.Client
+	proto        protoClient // WebSocket or gRPC; nil for HTTP
 	rec          *recorder
 	runStart     time.Time // warmup begins
 	measureStart time.Time // measured window begins (runStart + warmup)
@@ -137,7 +138,13 @@ func (e *Engine) Start(parent context.Context) error {
 		e.cancel()
 		return e.fail(err)
 	}
-	p, err := newPlan(cfg)
+	planCfg := cfg
+	if protocolName(cfg) != "" {
+		// WebSocket and gRPC send through e.proto; the HTTP plan only names
+		// the (single, unnamed) step.
+		planCfg.URL, planCfg.Body = "http://proto.invalid/", ""
+	}
+	p, err := newPlan(planCfg)
 	if err != nil {
 		e.cancel()
 		return e.fail(err)
@@ -149,6 +156,10 @@ func (e *Engine) Start(parent context.Context) error {
 		dials = cfg.MaxDialsPerSec
 	}
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
+	if e.proto, err = newProtoClient(e, cfg); err != nil {
+		e.cancel()
+		return e.fail(err)
+	}
 
 	now := clock.Now()
 	e.runStart = now
@@ -249,9 +260,12 @@ var drainSlack = time.Second
 func (e *Engine) run() {
 	go e.collect()
 	var wg sync.WaitGroup
-	if e.config.Executor == models.ExecutorConstantRate {
+	switch {
+	case e.config.Protocol == models.ProtocolWebSocket && wsMode(e.config) == models.WSModeSubscribe:
+		e.runSubscribe(&wg)
+	case e.config.Executor == models.ExecutorConstantRate:
 		e.runConstantRate(&wg)
-	} else {
+	default:
 		e.runClosed(&wg)
 	}
 
@@ -299,6 +313,9 @@ func (e *Engine) finish() {
 	e.final = &fr
 	e.mu.Unlock()
 	e.client.CloseIdleConnections()
+	if e.proto != nil {
+		e.proto.close()
+	}
 	close(e.done)
 	slog.Info("test finished", "id", e.id, "status", status, "requests", fr.Metrics.TotalRequests)
 }

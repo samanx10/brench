@@ -1,0 +1,73 @@
+scenario:
+  mode: sequence
+  cookies: true
+  steps:
+    - name: GET /login
+      method: GET
+      url: http://127.0.0.1:18520/login
+      headers:
+        Accept-Language: en
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+      extract:
+        csrf_token: regex:name="csrf_token"[^>]*?value="([^"]*)"
+      thinkTimeMs: 95
+    - name: POST /login
+      method: POST
+      url: http://127.0.0.1:18520/login
+      headers:
+        Accept-Language: en
+        Content-Type: application/x-www-form-urlencoded
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+      body: csrf_token={{.Vars.csrf_token}}&password=${env:PASSWORD}&username=demo
+      extract:
+        access_token: access_token
+        user_id: user.id
+      thinkTimeMs: 95
+    - name: POST /api/items
+      method: POST
+      url: http://127.0.0.1:18520/api/items
+      headers:
+        Accept: application/json
+        Accept-Language: en
+        Authorization: Bearer {{.Vars.access_token}}
+        Content-Type: application/json
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+        X-Csrf-Token: '{{.Vars.csrf_token}}'
+      body: '{"name":"demo item"}'
+      extract:
+        location: header:Location
+      thinkTimeMs: 95
+    - name: GET /{location}
+      method: GET
+      url: http://127.0.0.1:18520/{{slice .Vars.location 1}}
+      headers:
+        Accept: application/json
+        Accept-Language: en
+        Authorization: Bearer {{.Vars.access_token}}
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+      thinkTimeMs: 95
+    - name: GET /api/items
+      method: GET
+      url: http://127.0.0.1:18520/api/items?owner={{.Vars.user_id}}
+      headers:
+        Accept: application/json
+        Accept-Language: en
+        Authorization: Bearer {{.Vars.access_token}}
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+      thinkTimeMs: 95
+    - name: DELETE /{location}
+      method: DELETE
+      url: http://127.0.0.1:18520/{{slice .Vars.location 1}}
+      headers:
+        Accept: application/json
+        Accept-Language: en
+        Authorization: Bearer {{.Vars.access_token}}
+        User-Agent: Mozilla/5.0 (sessionapp recorder)
+        X-Csrf-Token: '{{.Vars.csrf_token}}'
+# env: PASSWORD
+# correlated csrf_token = regex:name="csrf_token"[^>]*?value="([^"]*)" of step 1 -> step 2 body, step 3 header X-Csrf-Token, step 6 header X-Csrf-Token
+# correlated access_token = access_token of step 2 -> step 3 header Authorization, step 4 header Authorization, step 5 header Authorization, step 6 header Authorization
+# correlated user_id = user.id of step 2 -> step 5 URL
+# correlated location = header:Location of step 3 -> step 4 URL, step 6 URL
+# correlated cookie psid: set by step 1, sent back by the cookie jar (step 2, step 3, step 4, step 5, step 6)
+# correlated cookie sid: set by step 2, sent back by the cookie jar (step 3, step 4, step 5, step 6)

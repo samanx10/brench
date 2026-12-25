@@ -1,0 +1,11 @@
+Pet:
+  type: object
+  required: [name, kind]
+  properties:
+    id: {type: string, format: uuid, readOnly: true}
+    name: {type: string, minLength: 8, maxLength: 12}
+    kind: {$ref: '#/Kind'}
+    owner: {$ref: '../common.yaml#/schemas/Owner'}
+    born: {type: string, format: date}
+    tags: {type: array, minItems: 2, items: {type: string}}
+Kind: {type: string, enum: [dog, cat, bird]}

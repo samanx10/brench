@@ -22,6 +22,8 @@ Tools return short, structured JSON: the headline numbers and a path to the full
 
 Each tool enforces the same safety limits as the CLI. A private or loopback target needs **both** `brench mcp --allow-private` when the server starts **and** `"allowPrivate": true` in the tool call. Either one alone is refused, so an agent cannot quietly widen what you allowed.
 
+To let an agent use a token without seeing it, start the server with `brench mcp --expand-env --env-allow TOKEN` and have it send `"headers": {"Authorization": "Bearer ${env:TOKEN}"}` to `run_benchmark`. Only the listed variables are filled; any other name is refused without being read, and results keep the placeholder. Without `--expand-env` the text is sent as written. Details: [Import](import.md#brench-serve-and-brench-mcp).
+
 ## Setup
 
 Make sure `brench` is on your `PATH` (`brench version` works in a new terminal). Then add it to your client.

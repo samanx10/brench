@@ -117,6 +117,47 @@ func runLabel(r models.FinalResult) string {
 		}
 		return fmt.Sprintf("%s (%d steps)", name, len(c.Scenario.Steps))
 	}
+	return methodURL(c)
+}
+
+// protocolNote says what one "request" is in a WebSocket or gRPC run.
+func protocolNote(c models.TestConfig) string {
+	switch c.Protocol {
+	case models.ProtocolWebSocket:
+		mode := models.WSModeEcho
+		if c.WebSocket != nil && c.WebSocket.Mode != "" {
+			mode = c.WebSocket.Mode
+		}
+		switch mode {
+		case models.WSModeConnect:
+			return "Each request is one WebSocket handshake (TCP, TLS, upgrade), then close."
+		case models.WSModeSubscribe:
+			return "Each request is one received message; req/s is messages per second and latency is the gap since the previous message on that connection."
+		}
+		return "Each request is one message round trip on an open WebSocket connection."
+	case models.ProtocolGRPC:
+		return "Each request is one unary gRPC call; errors are counted by gRPC status code."
+	}
+	return ""
+}
+
+// methodURL is "METHOD URL" for HTTP, "WebSocket <mode> URL" or
+// "gRPC package.Service/Method HOST:PORT" for the other protocols.
+func methodURL(c models.TestConfig) string {
+	switch c.Protocol {
+	case models.ProtocolWebSocket:
+		mode := models.WSModeEcho
+		if c.WebSocket != nil && c.WebSocket.Mode != "" {
+			mode = c.WebSocket.Mode
+		}
+		return "WebSocket " + mode + " " + c.URL
+	case models.ProtocolGRPC:
+		m := ""
+		if c.GRPC != nil {
+			m = c.GRPC.Method
+		}
+		return "gRPC " + m + " " + c.URL
+	}
 	m := c.Method
 	if m == "" {
 		m = "GET"
@@ -149,6 +190,7 @@ func redactResult(r models.FinalResult) models.FinalResult {
 	if c.Body != "" {
 		c.Body = fmt.Sprintf("[redacted: %d bytes]", len(c.Body))
 	}
+	c = redactProtocol(c)
 	if c.Scenario != nil {
 		sc := *c.Scenario
 		sc.Steps = make([]models.Step, len(c.Scenario.Steps))
@@ -163,6 +205,33 @@ func redactResult(r models.FinalResult) models.FinalResult {
 	}
 	r.Test.Config = c
 	return r
+}
+
+// redactProtocol hides WebSocket messages and gRPC request data the way
+// bodies are hidden (size only), and keeps only the file name of a protoset
+// (a full path can name the user). gRPC metadata is in Headers.
+func redactProtocol(c models.TestConfig) models.TestConfig {
+	if c.WebSocket != nil {
+		ws := *c.WebSocket
+		if ws.Message != "" {
+			ws.Message = fmt.Sprintf("[redacted: %d bytes]", len(ws.Message))
+		}
+		if ws.Expect != "" {
+			ws.Expect = fmt.Sprintf("[redacted: %d bytes]", len(ws.Expect))
+		}
+		c.WebSocket = &ws
+	}
+	if c.GRPC != nil {
+		g := *c.GRPC
+		if g.Data != "" {
+			g.Data = fmt.Sprintf("[redacted: %d bytes]", len(g.Data))
+		}
+		if g.Protoset != "" {
+			g.Protoset = g.Protoset[strings.LastIndexAny(g.Protoset, `/\`)+1:] // either separator, on any OS
+		}
+		c.GRPC = &g
+	}
+	return c
 }
 
 func redactHeaders(h map[string]string) map[string]string {

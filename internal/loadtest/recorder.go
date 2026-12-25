@@ -26,9 +26,12 @@ type requestRecord struct {
 	// claim it, so it waited because every sender was busy. Lateness without
 	// it is the load generator waking up late, not the target.
 	backlogged bool
+	// proto: a WebSocket or gRPC request; success is errCat == "", and
+	// status is noStatus unless an HTTP status is known (upgrade).
+	proto bool
 }
 
-func (r *requestRecord) ok() bool { return r.errCat == "" && isSuccess(r.status) }
+func (r *requestRecord) ok() bool { return r.errCat == "" && (r.proto || isSuccess(r.status)) }
 
 // recorder collects every measured request.
 //
@@ -150,7 +153,9 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 	} else {
 		sh.failed++
 	}
-	if rec.status >= 0 && rec.status < len(sh.status) {
+	if rec.status == noStatus {
+		// no HTTP status (WebSocket message, gRPC call)
+	} else if rec.status >= 0 && rec.status < len(sh.status) {
 		sh.status[rec.status]++
 	} else {
 		if sh.statusOther == nil {

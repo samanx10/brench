@@ -43,6 +43,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -111,9 +115,13 @@
 <li><a href="#brench-run">brench run</a></li>
 <li><a href="#brench-curl">brench curl</a></li>
 <li><a href="#brench-import">brench import</a></li>
+<li><a href="#brench-ws">brench ws</a></li>
+<li><a href="#brench-grpc">brench grpc</a></li>
 <li><a href="#brench-serve">brench serve</a></li>
 <li><a href="#brench-vs">brench vs</a></li>
 <li><a href="#brench-report">brench report</a></li>
+<li><a href="#brench-share">brench share</a></li>
+<li><a href="#brench-share-server">brench share-server</a></li>
 <li><a href="#brench-gate">brench gate</a></li>
 <li><a href="#brench-llm">brench llm</a></li>
 <li><a href="#brench-mcp">brench mcp</a></li>
@@ -128,9 +136,13 @@
 brench run [URL] [flags]      benchmark a URL or a config file
 brench curl [flags] -- curl … benchmark the request a curl command makes
 brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
+brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
+brench grpc HOST:PORT [flags] benchmark unary gRPC calls
 brench serve [flags]          start the local web UI and HTTP API
 brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
-brench report &lt;file&gt; [flags]  turn a saved JSON report into HTML, posters, a badge or Markdown
+brench report &lt;file&gt; [flags]  turn a saved JSON report into HTML, posters (SVG/PNG), a badge, Markdown or a static site
+brench share &lt;file&gt; [flags]   upload a redacted result to a share server you run, print the link
+brench share-server [flags]   self-hosted share links with link previews
 brench gate [flags]           fail CI on a statistically real regression
 brench llm [flags]            benchmark an OpenAI-compatible streaming endpoint
 brench mcp [flags]            MCP server over stdio, for coding agents
@@ -255,7 +267,7 @@ brench curl [run flags] -- '&lt;pasted command&gt;' | -</code></pre>
 <tr><td><code>--print-config</code></td><td>Print the config as YAML instead of running. Secrets become <code>${env:NAME}</code> placeholders.</td></tr>
 <tr><td><code>--show-secrets</code></td><td>Keep Authorization, Cookie, API-key and token values in the printed config.</td></tr>
 </tbody></table></div>
-<p>Read from curl: the URL, <code>-X</code>, <code>-H</code>, <code>-d</code>/<code>--data</code>, <code>--data-raw</code>, <code>--data-binary</code>, <code>--data-urlencode</code> (and <code>@file</code>), <code>--json</code>, <code>-u</code>, <code>-A</code>, <code>-b name=value</code>, <code>-e</code>, <code>-G</code>, <code>-I</code>, <code>-m</code>, <code>--oauth2-bearer</code>. Output and transport options are ignored with a note; <code>-F</code>, <code>-T</code>, <code>-K</code> and <code>--next</code> are refused. Guide: <a href="import.html#brench-curl">Import</a>.</p>
+<p>Read from curl: the URL, <code>-X</code>, <code>-H</code>, <code>-d</code>/<code>--data</code>, <code>--data-raw</code>, <code>--data-binary</code>, <code>--data-urlencode</code> (and <code>@file</code>), <code>--json</code>, <code>-u</code>, <code>-A</code>, <code>-b name=value</code>, <code>-e</code>, <code>-G</code>, <code>-I</code>, <code>-m</code>, <code>--oauth2-bearer</code>, <code>-F</code>/<code>--form</code> and <code>--form-string</code> (a multipart body with a generated boundary), <code>--variable</code> with <code>--expand-&lt;option&gt;</code> (curl 8.3+ <code>{{name}}</code> syntax and functions), <code>-K</code>/<code>--config FILE</code> (curl config syntax). URL globs (<code>[1-10]</code>, <code>[a-z]</code>, <code>{a,b}</code>) become one weighted step per URL, at most 20; <code>-g</code> turns globbing off. Output and transport options are ignored with a note; <code>-T</code> and <code>--next</code> are refused. Guide: <a href="import.html#brench-curl">Import</a>.</p>
 <h2 id="brench-import">brench import</h2>
 <pre><code class="language-text">brench import har &lt;file.har&gt; [flags]
 brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
@@ -283,9 +295,10 @@ brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
 <tr><td><code>--keep-browser-headers</code></td><td>off</td><td>Keep <code>sec-ch-*</code>, <code>sec-fetch-*</code> and similar headers.</td></tr>
 <tr><td><code>--no-dedupe</code></td><td>off</td><td>Keep repeated identical requests.</td></tr>
 <tr><td><code>--no-think-time</code></td><td>off</td><td>No pauses between steps.</td></tr>
+<tr><td><code>--no-correlate</code></td><td>off</td><td>Replay recorded values as they are: no automatic <code>extract</code> chaining of tokens, ids and CSRF values, and no cookie jar. See <a href="import.html#correlation-tokens-ids-and-cookies">correlation</a>.</td></tr>
 <tr><td><code>--show-secrets</code></td><td>off</td><td>Keep secret values instead of <code>${env:NAME}</code> placeholders.</td></tr>
 </tbody></table></div>
-<p><code>openapi</code> (3.0 and 3.1, weighted scenario, one step per operation):</p>
+<p><code>openapi</code> (OpenAPI 3.0 and 3.1, Swagger 2.0; weighted scenario, one step per operation; external <code>$ref</code>s to files resolved):</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -295,7 +308,45 @@ brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
 <tr><td><code>--methods LIST</code></td><td>GET</td><td>Operations to import, such as <code>GET,POST</code>.</td></tr>
 <tr><td><code>--base-url URL</code></td><td><code>servers[0]</code></td><td>Target base URL. Needed when the spec's server is relative.</td></tr>
 <tr><td><code>--param NAME=VALUE</code></td><td></td><td>Value for a path, query or header parameter; repeat. Beats examples in the spec and adds optional parameters.</td></tr>
+<tr><td><code>--seed N</code></td><td>0</td><td>Seed for values generated from schemas when the spec has no example; the same seed gives the same config.</td></tr>
+<tr><td><code>--no-generate</code></td><td>off</td><td>Never generate values: skip operations whose parameters or body have no example.</td></tr>
+<tr><td><code>--allow-remote-refs</code></td><td>off</td><td>Fetch <code>$ref</code>s to <code>http(s)</code> URLs, with the run's safety rules.</td></tr>
+<tr><td><code>--allow-private</code></td><td>off</td><td>With <code>--allow-remote-refs</code>: allow private and loopback addresses for those fetches.</td></tr>
 </tbody></table></div>
+<h2 id="brench-ws">brench ws</h2>
+<pre><code class="language-text">brench ws ws://HOST/PATH | wss://HOST/PATH [ws flags] [run flags]</code></pre>
+<p><code>brench websocket</code> is the same command. Every <a href="#brench-run">run flag</a> works except <code>-m</code>, <code>-b</code>, <code>--body-file</code>, <code>-f</code> and <code>--agents</code>; <code>-H</code> headers go on the upgrade request. Guide: <a href="websocket.html">WebSocket</a>.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--mode M</code></td><td>echo</td><td><code>echo</code> (send a message, wait for the next one back), <code>connect</code> (handshake, then close) or <code>subscribe</code> (count pushed messages; latency is the gap between them).</td></tr>
+<tr><td><code>--message S</code></td><td></td><td>Text to send: every iteration in echo mode (required there), once after connecting in subscribe mode.</td></tr>
+<tr><td><code>--message-file PATH</code></td><td></td><td>Read the message from a file (at most <code>MAX_BODY_BYTES</code>).</td></tr>
+<tr><td><code>--binary</code></td><td>off</td><td>Send binary frames.</td></tr>
+<tr><td><code>--expect S</code></td><td></td><td>Every reply must contain S, else the error <code>unexpected response</code>.</td></tr>
+<tr><td><code>--rate-per-conn N</code></td><td></td><td>Echo: N messages per second per connection; sets <code>--rate</code> to N × connections and <code>--max-in-flight</code> to the connections (<code>-c</code>, or <code>--max-in-flight</code> if given).</td></tr>
+</tbody></table></div>
+<h2 id="brench-grpc">brench grpc</h2>
+<pre><code class="language-text">brench grpc HOST:PORT --method package.Service/Method [grpc flags] [run flags]</code></pre>
+<p>Unary calls with the request built from JSON, message types from server reflection or <code>--protoset</code>. Every <a href="#brench-run">run flag</a> works except <code>-m</code>, <code>-b</code>, <code>--body-file</code>, <code>-f</code> and <code>--agents</code>; <code>-H "key: value"</code> sends metadata. Errors are counted as <code>grpc &lt;Code&gt;</code>. Guide: <a href="grpc.html">gRPC</a>.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--method M</code></td><td>required</td><td><code>package.Service/Method</code>.</td></tr>
+<tr><td><code>--data JSON</code></td><td>empty message</td><td>Request message as protobuf JSON.</td></tr>
+<tr><td><code>--data-file PATH</code></td><td></td><td>Read the request JSON from a file.</td></tr>
+<tr><td><code>--plaintext</code></td><td>TLS</td><td>HTTP/2 without TLS (h2c).</td></tr>
+<tr><td><code>--insecure</code></td><td>verify</td><td>Skip TLS certificate checks (self-signed servers).</td></tr>
+<tr><td><code>--protoset FILE</code></td><td>reflection</td><td>FileDescriptorSet (<code>protoc --descriptor_set_out=F --include_imports</code>, <code>buf build -o F</code>).</td></tr>
+<tr><td><code>--connections N</code></td><td>1</td><td>HTTP/2 connections the senders share, 1 to 64.</td></tr>
+</tbody></table></div>
+<p><code>brench run -f FILE</code> runs a config with <code>protocol: websocket</code> or <code>protocol: grpc</code> too (<a href="reference/report-schema.html">report schema</a>).</p>
 <h2 id="brench-serve">brench serve</h2>
 <p>Starts the local web UI and HTTP API. See <a href="web-ui.html">Web UI</a>.</p>
 <div class="table-wrap"><table>
@@ -316,6 +367,8 @@ brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
 <tr><td><code>--cors ORIGINS</code></td><td><code>CORS_ALLOW_ORIGINS</code></td><td>*</td><td>CORS allow list.</td></tr>
 <tr><td><code>--pprof</code></td><td><code>ENABLE_PPROF</code></td><td>false</td><td>Expose <code>/debug/pprof</code>.</td></tr>
 <tr><td><code>--shutdown-timeout D</code></td><td><code>SHUTDOWN_TIMEOUT</code></td><td>10s</td><td>Graceful shutdown timeout.</td></tr>
+<tr><td><code>--expand-env</code></td><td></td><td>false</td><td>Fill <code>${env:NAME}</code> placeholders in configs sent to <code>POST /api/tests</code>, for <code>--env-allow</code> names only. Off: placeholders are sent as written.</td></tr>
+<tr><td><code>--env-allow LIST</code></td><td></td><td></td><td>The variables <code>--expand-env</code> may read, such as <code>TOKEN,API_KEY</code>. Required with <code>--expand-env</code>; a config naming any other variable gets HTTP 400.</td></tr>
 </tbody></table></div>
 <p>A flag beats its environment variable. brench warns if you listen on a non-loopback address with private targets allowed.</p>
 <h2 id="brench-vs">brench vs</h2>
@@ -339,7 +392,7 @@ brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
 </tbody></table></div>
 <p><code>--warmup</code> runs once per side before its first round. Exit codes: 0 whenever the comparison ran, whatever the verdict; 2 usage error; 3 a round failed or an output could not be written; 130 interrupted (finished rounds are reported). Use <code>brench gate</code> for pass or fail. Guide: <a href="compare.html">Compare two targets</a>.</p>
 <h2 id="brench-report">brench report</h2>
-<pre><code class="language-text">brench report &lt;result.json&gt; [--html out] [--svg out] [--og out] [--badge out] [--md out] [--share-dir DIR]</code></pre>
+<pre><code class="language-text">brench report &lt;result.json&gt; [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]]</code></pre>
 <p>Reads a saved JSON file (<code>brench run --json</code>, <code>brench vs --json</code> or <code>brench llm --json</code>; <code>-</code> reads stdin) and detects whether it is a run, a comparison or an LLM run. With no output flags it prints the summary to the terminal. At most one output can use <code>-</code> (stdout).</p>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -348,13 +401,24 @@ brench import openapi &lt;spec.yaml|spec.json&gt; [flags]</code></pre>
 </tr></thead><tbody>
 <tr><td><code>--html PATH</code></td><td>Self-contained HTML report (no external requests).</td></tr>
 <tr><td><code>--svg PATH</code></td><td>Tall poster, 1080×1350.</td></tr>
+<tr><td><code>--png PATH</code></td><td>Tall poster as PNG (pure Go, no external tools).</td></tr>
 <tr><td><code>--og PATH</code></td><td>Social card, 1200×630.</td></tr>
+<tr><td><code>--og-png PATH</code></td><td>Social card as PNG.</td></tr>
 <tr><td><code>--badge PATH</code></td><td>Small badge, for example <code>p99 12ms @ 5k rps</code>.</td></tr>
 <tr><td><code>--md PATH</code></td><td>Markdown summary.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td>All of the above plus <code>result.json</code> into DIR.</td></tr>
+<tr><td><code>--site DIR</code></td><td>Static site: <code>index.html</code> with Open Graph tags, PNG/SVG cards, badge, JSON.</td></tr>
+<tr><td><code>--base-url URL</code></td><td>Where <code>--site</code> is served; makes <code>og:image</code> absolute.</td></tr>
 <tr><td><code>--theme T</code></td><td>Poster theme: <code>dark</code> (default) or <code>light</code>.</td></tr>
 </tbody></table></div>
 <p>Guide: <a href="share.html">Share and badges</a>.</p>
+<h2 id="brench-share">brench share</h2>
+<pre><code class="language-text">brench share &lt;result.json&gt; [--server URL] [--token T] [--dry-run]
+brench share --delete URL --delete-token T</code></pre>
+<p>Uploads a redacted result to a <code>brench share-server</code> and prints the link and a delete token. Nothing is uploaded without <code>--server</code> or <code>BRENCH_SHARE_SERVER</code>. <code>--dry-run</code> prints the exact body that would be sent and uploads nothing. <code>brench run</code>, <code>brench vs</code> and <code>brench llm</code> take <code>--share URL</code> to upload straight after the run (the link goes to stderr; <code>BRENCH_SHARE_TOKEN</code> is used). A refused or failed upload exits 3.</p>
+<h2 id="brench-share-server">brench share-server</h2>
+<pre><code class="language-text">brench share-server --data DIR [--listen 127.0.0.1:8090] [--public-url URL] [--token T] [--max-bytes N] [--rate N] [--theme T]</code></pre>
+<p>Self-hosted share service: stores uploads in DIR and serves <code>/r/{id}</code> (report with link-preview tags), <code>/r/{id}/og.png</code>, <code>og.svg</code>, <code>poster.png</code>, <code>poster.svg</code>, <code>badge.svg</code>, <code>/r/{id}.json</code>, and <code>DELETE /api/share/{id}</code> with the delete token. Routes, limits and security: <a href="share.html#share-links">Share links</a>.</p>
 <h2 id="brench-gate">brench gate</h2>
 <pre><code class="language-text">brench gate --baseline-target URL [--rounds N] &lt;run flags: current URL ...&gt;   interleaved
 brench gate --baseline base.json --current cur.json [flags]
@@ -430,6 +494,8 @@ brench mcp --allow-private</code></pre>
 <tr><td><code>--report-dir D</code></td><td><code>&lt;dir of store&gt;/reports</code></td><td>Where full JSON reports are written. <code>""</code> turns it off.</td></tr>
 <tr><td><code>--max-duration N</code></td><td>300</td><td>Longest single benchmark, in seconds.</td></tr>
 <tr><td><code>--log-level L</code></td><td>warn</td><td><code>debug</code>, <code>info</code>, <code>warn</code> or <code>error</code>, on stderr.</td></tr>
+<tr><td><code>--expand-env</code></td><td>off</td><td>Fill <code>${env:NAME}</code> placeholders in <code>run_benchmark</code> arguments, for <code>--env-allow</code> names only.</td></tr>
+<tr><td><code>--env-allow LIST</code></td><td></td><td>The variables <code>--expand-env</code> may read; required with it. Other names are refused.</td></tr>
 </tbody></table></div>
 <p>Guide: <a href="mcp.html">MCP and agents</a>.</p>
 <h2 id="brench-agent">brench agent</h2>
@@ -499,6 +565,8 @@ brench doctor --json                   # machine-readable</code></pre>
 <tr><td><code>MAX_RESPONSE_BODY_BYTES</code></td><td>1048576</td><td>Response bytes read per request (1 MiB).</td></tr>
 <tr><td><code>DEFAULT_TIMEOUT_SECONDS</code></td><td>10</td><td>Timeout when none is given.</td></tr>
 <tr><td><code>NO_COLOR</code></td><td></td><td>Any value turns colours off.</td></tr>
+<tr><td><code>BRENCH_SHARE_SERVER</code></td><td></td><td>Default <code>--server</code> for <code>brench share</code>.</td></tr>
+<tr><td><code>BRENCH_SHARE_TOKEN</code></td><td></td><td>Upload token for <code>brench share</code>, <code>--share</code> and the default <code>--token</code> of <code>brench share-server</code>.</td></tr>
 </tbody></table></div>
 <p><code>brench serve</code> also reads <code>HOST</code>, <code>PORT</code>, <code>STORE_PATH</code>, <code>MAX_HISTORY</code>, <code>CORS_ALLOW_ORIGINS</code>, <code>ENABLE_PPROF</code> and <code>SHUTDOWN_TIMEOUT</code> (table above).</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/cli.md">docs/guide/cli.md</a></p>

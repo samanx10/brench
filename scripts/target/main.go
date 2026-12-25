@@ -14,6 +14,11 @@
 //	/status?code=N          responds with status N
 //	/json                   {"id": <n>, "token": "t-<n>"} with an increasing n
 //	/big?kb=N               N KB body
+//	/ws/echo?delay_ms=N&every=S&for=MS
+//	                        WebSocket: echoes each message after N ms, with
+//	                        optional stalls like /stall
+//	/ws/subscribe?rate=N&size=B
+//	                        WebSocket: pushes N messages/s of B bytes
 //
 // It only listens on loopback addresses: it is a test kit, not a service.
 package main
@@ -40,6 +45,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/samanx10/brench/internal/prototarget"
 )
 
 func main() {
@@ -119,6 +126,7 @@ func newHandler(start time.Time) http.Handler {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/ws/", prototarget.WSHandler(start))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

@@ -43,6 +43,8 @@
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
+<li><a href="../websocket.html">WebSocket</a></li>
+<li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="../compare.html">Compare two targets</a></li>
 <li><a href="../ci.html">CI gate</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
+<li><a href="../websocket.html">WebSocket</a></li>
+<li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
@@ -129,6 +133,8 @@ brench mcp --allow-private      # allowed, but each call must also say "allowPri
 <tr><td><code>--report-dir D</code></td><td><code>&lt;dir of store&gt;/reports</code></td><td>Where <code>run_benchmark</code> writes the full JSON report. <code>--report-dir ""</code> turns it off.</td></tr>
 <tr><td><code>--max-duration N</code></td><td>300</td><td>Longest single benchmark (seconds), on top of <code>MAX_DURATION_SECONDS</code>. Keeps one tool call from tying a session up for an hour.</td></tr>
 <tr><td><code>--log-level L</code></td><td>warn</td><td>Logs on stderr.</td></tr>
+<tr><td><code>--expand-env</code></td><td>off</td><td>Fill <code>${env:NAME}</code> placeholders in <code>run_benchmark</code>'s <code>url</code>, <code>headers</code> and <code>body</code>, so an agent can use a token without seeing it. Needs <code>--env-allow</code>.</td></tr>
+<tr><td><code>--env-allow LIST</code></td><td></td><td>The only variables <code>--expand-env</code> may read, such as <code>TOKEN,API_KEY</code>. A call naming another variable is refused without reading it; results, history and reports keep the placeholders. <code>compare_targets</code> refuses placeholders while this is on.</td></tr>
 </tbody></table></div>
 <p>The worker, rate and body limits come from the same environment variables as <code>brench serve</code> (<code>MAX_WORKERS</code>, <code>MAX_REQUESTS_PER_SECOND</code>, ...).</p>
 <h3 id="claude-code">Claude Code</h3>

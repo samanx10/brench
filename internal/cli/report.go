@@ -84,12 +84,17 @@ func (p *printer) header(r models.FinalResult, o ReportOptions) {
 	p.blank()
 	target := runLabel(r)
 	if cfg.Name != "" && cfg.URL != "" {
-		target = cfg.Name + "  " + p.s.dim(strings.TrimSpace(cfg.Method+" "+cfg.URL))
+		target = cfg.Name + "  " + p.s.dim(methodURL(cfg))
 	}
 	p.line("%s  %s", p.s.bold("brench"), target)
 	pad := strings.Repeat(" ", len("brench")+2)
 	for _, l := range joinWrapped(loadParts(r), " · ", textWidth-len(pad)) {
 		p.line("%s%s", pad, p.s.dim(l))
+	}
+	if n := protocolNote(cfg); n != "" {
+		for _, l := range joinWrapped(strings.Fields(n), " ", textWidth-len(pad)) {
+			p.line("%s%s", pad, p.s.dim(l))
+		}
 	}
 }
 

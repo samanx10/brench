@@ -9,9 +9,13 @@ brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
 brench curl [flags] -- curl … benchmark the request a curl command makes
 brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
+brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
+brench grpc HOST:PORT [flags] benchmark unary gRPC calls
 brench serve [flags]          start the local web UI and HTTP API
 brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
-brench report <file> [flags]  turn a saved JSON report into HTML, posters, a badge or Markdown
+brench report <file> [flags]  turn a saved JSON report into HTML, posters (SVG/PNG), a badge, Markdown or a static site
+brench share <file> [flags]   upload a redacted result to a share server you run, print the link
+brench share-server [flags]   self-hosted share links with link previews
 brench gate [flags]           fail CI on a statistically real regression
 brench llm [flags]            benchmark an OpenAI-compatible streaming endpoint
 brench mcp [flags]            MCP server over stdio, for coding agents
@@ -161,7 +165,7 @@ Benchmarks the request a curl command describes. Run flags go before `--` (or be
 | `--print-config` | Print the config as YAML instead of running. Secrets become `${env:NAME}` placeholders. |
 | `--show-secrets` | Keep Authorization, Cookie, API-key and token values in the printed config. |
 
-Read from curl: the URL, `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode` (and `@file`), `--json`, `-u`, `-A`, `-b name=value`, `-e`, `-G`, `-I`, `-m`, `--oauth2-bearer`. Output and transport options are ignored with a note; `-F`, `-T`, `-K` and `--next` are refused. Guide: [Import](import.md#brench-curl).
+Read from curl: the URL, `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary`, `--data-urlencode` (and `@file`), `--json`, `-u`, `-A`, `-b name=value`, `-e`, `-G`, `-I`, `-m`, `--oauth2-bearer`, `-F`/`--form` and `--form-string` (a multipart body with a generated boundary), `--variable` with `--expand-<option>` (curl 8.3+ `{{name}}` syntax and functions), `-K`/`--config FILE` (curl config syntax). URL globs (`[1-10]`, `[a-z]`, `{a,b}`) become one weighted step per URL, at most 20; `-g` turns globbing off. Output and transport options are ignored with a note; `-T` and `--next` are refused. Guide: [Import](import.md#brench-curl).
 
 ## brench import
 
@@ -188,15 +192,57 @@ Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries 
 | `--keep-browser-headers` | off | Keep `sec-ch-*`, `sec-fetch-*` and similar headers. |
 | `--no-dedupe` | off | Keep repeated identical requests. |
 | `--no-think-time` | off | No pauses between steps. |
+| `--no-correlate` | off | Replay recorded values as they are: no automatic `extract` chaining of tokens, ids and CSRF values, and no cookie jar. See [correlation](import.md#correlation-tokens-ids-and-cookies). |
 | `--show-secrets` | off | Keep secret values instead of `${env:NAME}` placeholders. |
 
-`openapi` (3.0 and 3.1, weighted scenario, one step per operation):
+`openapi` (OpenAPI 3.0 and 3.1, Swagger 2.0; weighted scenario, one step per operation; external `$ref`s to files resolved):
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--methods LIST` | GET | Operations to import, such as `GET,POST`. |
 | `--base-url URL` | `servers[0]` | Target base URL. Needed when the spec's server is relative. |
 | `--param NAME=VALUE` | | Value for a path, query or header parameter; repeat. Beats examples in the spec and adds optional parameters. |
+| `--seed N` | 0 | Seed for values generated from schemas when the spec has no example; the same seed gives the same config. |
+| `--no-generate` | off | Never generate values: skip operations whose parameters or body have no example. |
+| `--allow-remote-refs` | off | Fetch `$ref`s to `http(s)` URLs, with the run's safety rules. |
+| `--allow-private` | off | With `--allow-remote-refs`: allow private and loopback addresses for those fetches. |
+
+## brench ws
+
+```text
+brench ws ws://HOST/PATH | wss://HOST/PATH [ws flags] [run flags]
+```
+
+`brench websocket` is the same command. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file`, `-f` and `--agents`; `-H` headers go on the upgrade request. Guide: [WebSocket](websocket.md).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--mode M` | echo | `echo` (send a message, wait for the next one back), `connect` (handshake, then close) or `subscribe` (count pushed messages; latency is the gap between them). |
+| `--message S` | | Text to send: every iteration in echo mode (required there), once after connecting in subscribe mode. |
+| `--message-file PATH` | | Read the message from a file (at most `MAX_BODY_BYTES`). |
+| `--binary` | off | Send binary frames. |
+| `--expect S` | | Every reply must contain S, else the error `unexpected response`. |
+| `--rate-per-conn N` | | Echo: N messages per second per connection; sets `--rate` to N × connections and `--max-in-flight` to the connections (`-c`, or `--max-in-flight` if given). |
+
+## brench grpc
+
+```text
+brench grpc HOST:PORT --method package.Service/Method [grpc flags] [run flags]
+```
+
+Unary calls with the request built from JSON, message types from server reflection or `--protoset`. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file`, `-f` and `--agents`; `-H "key: value"` sends metadata. Errors are counted as `grpc <Code>`. Guide: [gRPC](grpc.md).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--method M` | required | `package.Service/Method`. |
+| `--data JSON` | empty message | Request message as protobuf JSON. |
+| `--data-file PATH` | | Read the request JSON from a file. |
+| `--plaintext` | TLS | HTTP/2 without TLS (h2c). |
+| `--insecure` | verify | Skip TLS certificate checks (self-signed servers). |
+| `--protoset FILE` | reflection | FileDescriptorSet (`protoc --descriptor_set_out=F --include_imports`, `buf build -o F`). |
+| `--connections N` | 1 | HTTP/2 connections the senders share, 1 to 64. |
+
+`brench run -f FILE` runs a config with `protocol: websocket` or `protocol: grpc` too ([report schema](../report-schema.md)).
 
 ## brench serve
 
@@ -215,6 +261,8 @@ Starts the local web UI and HTTP API. See [Web UI](web-ui.md).
 | `--cors ORIGINS` | `CORS_ALLOW_ORIGINS` | * | CORS allow list. |
 | `--pprof` | `ENABLE_PPROF` | false | Expose `/debug/pprof`. |
 | `--shutdown-timeout D` | `SHUTDOWN_TIMEOUT` | 10s | Graceful shutdown timeout. |
+| `--expand-env` | | false | Fill `${env:NAME}` placeholders in configs sent to `POST /api/tests`, for `--env-allow` names only. Off: placeholders are sent as written. |
+| `--env-allow LIST` | | | The variables `--expand-env` may read, such as `TOKEN,API_KEY`. Required with `--expand-env`; a config naming any other variable gets HTTP 400. |
 
 A flag beats its environment variable. brench warns if you listen on a non-loopback address with private targets allowed.
 
@@ -243,7 +291,7 @@ Benchmarks two targets in interleaved rounds and prints a verdict with a confide
 ## brench report
 
 ```text
-brench report <result.json> [--html out] [--svg out] [--og out] [--badge out] [--md out] [--share-dir DIR]
+brench report <result.json> [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]]
 ```
 
 Reads a saved JSON file (`brench run --json`, `brench vs --json` or `brench llm --json`; `-` reads stdin) and detects whether it is a run, a comparison or an LLM run. With no output flags it prints the summary to the terminal. At most one output can use `-` (stdout).
@@ -252,13 +300,34 @@ Reads a saved JSON file (`brench run --json`, `brench vs --json` or `brench llm 
 |---|---|
 | `--html PATH` | Self-contained HTML report (no external requests). |
 | `--svg PATH` | Tall poster, 1080×1350. |
+| `--png PATH` | Tall poster as PNG (pure Go, no external tools). |
 | `--og PATH` | Social card, 1200×630. |
+| `--og-png PATH` | Social card as PNG. |
 | `--badge PATH` | Small badge, for example `p99 12ms @ 5k rps`. |
 | `--md PATH` | Markdown summary. |
 | `--share-dir DIR` | All of the above plus `result.json` into DIR. |
+| `--site DIR` | Static site: `index.html` with Open Graph tags, PNG/SVG cards, badge, JSON. |
+| `--base-url URL` | Where `--site` is served; makes `og:image` absolute. |
 | `--theme T` | Poster theme: `dark` (default) or `light`. |
 
 Guide: [Share and badges](share.md).
+
+## brench share
+
+```text
+brench share <result.json> [--server URL] [--token T] [--dry-run]
+brench share --delete URL --delete-token T
+```
+
+Uploads a redacted result to a `brench share-server` and prints the link and a delete token. Nothing is uploaded without `--server` or `BRENCH_SHARE_SERVER`. `--dry-run` prints the exact body that would be sent and uploads nothing. `brench run`, `brench vs` and `brench llm` take `--share URL` to upload straight after the run (the link goes to stderr; `BRENCH_SHARE_TOKEN` is used). A refused or failed upload exits 3.
+
+## brench share-server
+
+```text
+brench share-server --data DIR [--listen 127.0.0.1:8090] [--public-url URL] [--token T] [--max-bytes N] [--rate N] [--theme T]
+```
+
+Self-hosted share service: stores uploads in DIR and serves `/r/{id}` (report with link-preview tags), `/r/{id}/og.png`, `og.svg`, `poster.png`, `poster.svg`, `badge.svg`, `/r/{id}.json`, and `DELETE /api/share/{id}` with the delete token. Routes, limits and security: [Share links](share.md#share-links).
 
 ## brench gate
 
@@ -342,6 +411,8 @@ Runs a Model Context Protocol server over stdin and stdout so coding agents can 
 | `--report-dir D` | `<dir of store>/reports` | Where full JSON reports are written. `""` turns it off. |
 | `--max-duration N` | 300 | Longest single benchmark, in seconds. |
 | `--log-level L` | warn | `debug`, `info`, `warn` or `error`, on stderr. |
+| `--expand-env` | off | Fill `${env:NAME}` placeholders in `run_benchmark` arguments, for `--env-allow` names only. |
+| `--env-allow LIST` | | The variables `--expand-env` may read; required with it. Other names are refused. |
 
 Guide: [MCP and agents](mcp.md).
 
@@ -414,5 +485,7 @@ Checks the things that quietly distort a benchmark and says what to do about eac
 | `MAX_RESPONSE_BODY_BYTES` | 1048576 | Response bytes read per request (1 MiB). |
 | `DEFAULT_TIMEOUT_SECONDS` | 10 | Timeout when none is given. |
 | `NO_COLOR` | | Any value turns colours off. |
+| `BRENCH_SHARE_SERVER` | | Default `--server` for `brench share`. |
+| `BRENCH_SHARE_TOKEN` | | Upload token for `brench share`, `--share` and the default `--token` of `brench share-server`. |
 
 `brench serve` also reads `HOST`, `PORT`, `STORE_PATH`, `MAX_HISTORY`, `CORS_ALLOW_ORIGINS`, `ENABLE_PPROF` and `SHUTDOWN_TIMEOUT` (table above).

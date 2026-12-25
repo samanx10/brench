@@ -141,6 +141,9 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 		return fail("run without a config")
 	}
 	cfg := *m.Config
+	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
+		return fail("agent refused the config: " + err.Error())
+	}
 	if err := loadtest.ValidateConfig(cfg, opts.Limits); err != nil {
 		msg := err.Error()
 		if !opts.Limits.AllowPrivate && (strings.Contains(strings.ToLower(msg), "private") || strings.Contains(strings.ToLower(msg), "localhost")) {

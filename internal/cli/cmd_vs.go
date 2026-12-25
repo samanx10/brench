@@ -294,6 +294,9 @@ loop:
 			code = ExitRunFailed
 		}
 	}
+	if c := a.shareAfterRun(opts.share, share.Doc{Kind: share.KindComparison, Comparison: &safe}); c != ExitOK {
+		code = c
+	}
 	if opts.quiet {
 		fmt.Fprintln(human, compare.QuietLine(res))
 	} else {
@@ -356,8 +359,10 @@ Every run flag (-c, --rate, --executor, --max-in-flight, --warmup, --timeout,
 Output:
       --json PATH         write the comparison as JSON (- for stdout)
       --md PATH           write a Markdown summary for a PR comment (- for stdout)
-      --share-dir DIR     write report.html, poster.svg, og.svg, badge.svg, summary.md
-                          and result.json into DIR (see brench help report)
+      --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png, badge.svg,
+                          summary.md and result.json into DIR (see brench help report)
+      --share URL         upload the redacted result to a brench share server and
+                          print the link (see brench help share)
   -q, --quiet             print only the verdict line
       --no-color          no ANSI colours
       --live / --no-live  live dashboard with A/B running medians (default on a terminal)

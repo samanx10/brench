@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -23,6 +25,11 @@ type Config struct {
 	CORSAllowOrigins string // "*" or comma-separated list
 	StorePath        string // file for history persistence (empty = memory only)
 	MaxHistory       int    // max runs to keep (default 1000)
+
+	// ExpandEnv fills ${env:NAME} placeholders in configs submitted to the
+	// API, but only for the names in EnvAllow (opt-in; default literal).
+	ExpandEnv bool
+	EnvAllow  []string
 
 	Limits models.Limits
 }
@@ -86,11 +93,25 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 	fs.BoolVar(&c.Limits.AllowPrivate, "allow-private", c.Limits.AllowPrivate, "allow private IPs (env ALLOW_PRIVATE)")
 	fs.StringVar(&c.StorePath, "store-path", c.StorePath, "history store path (env STORE_PATH)")
 	fs.IntVar(&c.MaxHistory, "max-history", c.MaxHistory, "max history runs (env MAX_HISTORY)")
+	fs.BoolVar(&c.ExpandEnv, "expand-env", c.ExpandEnv, "fill ${env:NAME} in submitted configs, for --env-allow names only")
+	envAllow := strings.Join(c.EnvAllow, ",")
+	fs.StringVar(&envAllow, "env-allow", envAllow, "comma-separated variable names --expand-env may read")
 	if err := fs.Parse(args); err != nil {
 		return c, flagx.Explain(err, fs)
 	}
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	allow, err := envexpand.ParseAllow(envAllow)
+	if err != nil {
+		return c, fmt.Errorf("--env-allow: %v", err)
+	}
+	c.EnvAllow = allow
+	switch {
+	case c.ExpandEnv && len(c.EnvAllow) == 0:
+		return c, fmt.Errorf("--expand-env needs --env-allow NAME[,NAME2]: list the variables a caller may use, so a remote caller cannot read the rest of the environment")
+	case !c.ExpandEnv && len(c.EnvAllow) > 0:
+		return c, fmt.Errorf("--env-allow has no effect without --expand-env")
 	}
 	return c, nil
 }

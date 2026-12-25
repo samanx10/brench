@@ -1,0 +1,41 @@
+openapi: 3.0.3
+info: {title: Multi-file (fixture), version: "1"}
+servers: [{url: https://multi.example.com/v1}]
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      parameters:
+        - $ref: './common.yaml#/parameters/Limit'
+    post:
+      operationId: createPet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'schemas/pet.yaml#/Pet'}
+  /pets/{petId}:
+    parameters:
+      - $ref: 'common.yaml#/parameters/PetId'
+    get:
+      operationId: getPet
+  /trees:
+    post:
+      operationId: createTree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'schemas/tree.yaml#/Node'}
+  /owners:
+    get:
+      operationId: listOwners
+      parameters:
+        - $ref: '#/components/parameters/Page'
+components:
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: true
+      schema: {$ref: 'common.yaml#/schemas/PageNumber'}

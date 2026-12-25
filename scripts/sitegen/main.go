@@ -50,6 +50,8 @@ var pages = []page{
 	{"docs/guide/compare.md", "docs/compare.html", "Compare two targets", "Guides"},
 	{"docs/guide/ci.md", "docs/ci.html", "CI gate", "Guides"},
 	{"docs/guide/llm.md", "docs/llm.html", "LLM endpoints", "Guides"},
+	{"docs/guide/websocket.md", "docs/websocket.html", "WebSocket", "Guides"},
+	{"docs/guide/grpc.md", "docs/grpc.html", "gRPC", "Guides"},
 	{"docs/guide/mcp.md", "docs/mcp.html", "MCP and agents", "Guides"},
 	{"docs/guide/distributed.md", "docs/distributed.html", "Distributed load", "Guides"},
 	{"docs/guide/share.md", "docs/share.html", "Share and badges", "Guides"},

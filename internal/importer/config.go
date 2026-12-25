@@ -25,6 +25,24 @@ func FromRequest(r Request) models.TestConfig {
 		Body:           r.Body,
 		TimeoutSeconds: r.TimeoutSeconds,
 	}
+	if len(r.URLs) > 1 {
+		// A globbed URL: one weighted step per URL, same request otherwise.
+		seen := map[string]int{}
+		var steps []models.Step
+		for _, u := range r.URLs {
+			name := r.Method + " " + u
+			if p, err := url.Parse(u); err == nil {
+				name = r.Method + " " + p.RequestURI()
+			}
+			seen[name]++
+			if n := seen[name]; n > 1 {
+				name = fmt.Sprintf("%s #%d", name, n)
+			}
+			steps = append(steps, models.Step{Name: name, Method: r.Method, URL: u, Headers: joinHeaders(r.Headers), Body: r.Body, Weight: 1})
+		}
+		cfg.URL, cfg.Headers, cfg.Body = "", nil, ""
+		cfg.Scenario = &models.Scenario{Mode: models.ScenarioWeighted, Steps: steps}
+	}
 	return cfg
 }
 
@@ -164,8 +182,12 @@ func sensitiveParam(name string) bool {
 	return false
 }
 
+// varRef reports whether s is (or holds) a value chained from an earlier
+// response, {{.Vars.name}}: it changes per run and is not a secret to hide.
+func varRef(s string) bool { return strings.Contains(s, "{{") && strings.Contains(s, ".Vars.") }
+
 func (r *redactor) header(name, value string) string {
-	if value == "" || !SensitiveHeader(name) {
+	if value == "" || !SensitiveHeader(name) || varRef(value) {
 		return value
 	}
 	if strings.EqualFold(name, "authorization") || strings.EqualFold(name, "proxy-authorization") {
@@ -197,7 +219,7 @@ func (r *redactor) query(raw string) string {
 	parts := strings.Split(raw, "&")
 	for i, p := range parts {
 		k, v, ok := strings.Cut(p, "=")
-		if !ok || v == "" {
+		if !ok || v == "" || varRef(v) {
 			continue
 		}
 		name, err := url.QueryUnescape(k)
@@ -265,7 +287,7 @@ func collectJSONSecrets(v any, out *[][2]string) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) {
+			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) && !varRef(s) {
 				*out = append(*out, [2]string{k, s})
 				continue
 			}

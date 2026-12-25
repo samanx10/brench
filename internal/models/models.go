@@ -71,17 +71,23 @@ type Step struct {
 	Body      string            `json:"body,omitempty" yaml:"body,omitempty"`
 	Weight    int               `json:"weight,omitempty" yaml:"weight,omitempty"`       // weighted mode: relative weight (default 1)
 	Extractor string            `json:"extractor,omitempty" yaml:"extractor,omitempty"` // legacy: one dot path, stored as {{.Prev.<path>}}
-	// Extract maps a variable name to a dot path in the JSON response body.
-	// The value is available to later steps of the same iteration as {{.Vars.<name>}}.
+	// Extract maps a variable name to where its value comes from in the
+	// response: a JSON path (data.token, items.0.id), header:NAME, cookie:NAME
+	// or regex:PATTERN (first capture group). The value is available to later
+	// steps of the same iteration as {{.Vars.<name>}}.
 	Extract     map[string]string `json:"extract,omitempty" yaml:"extract,omitempty"`
 	ThinkTimeMs int               `json:"thinkTimeMs,omitempty" yaml:"thinkTimeMs,omitempty"` // pause after this step (sequence mode)
 }
 
 // Scenario groups multiple steps (login → create → fetch)
 type Scenario struct {
-	Name  string `json:"name,omitempty" yaml:"name,omitempty"`
-	Mode  string `json:"mode,omitempty" yaml:"mode,omitempty"` // ScenarioWeighted (default) or ScenarioSequence
-	Steps []Step `json:"steps" yaml:"steps"`
+	Name string `json:"name,omitempty" yaml:"name,omitempty"`
+	Mode string `json:"mode,omitempty" yaml:"mode,omitempty"` // ScenarioWeighted (default) or ScenarioSequence
+	// Cookies gives every virtual user a cookie jar: Set-Cookie responses are
+	// stored and sent back on later requests. Sequence mode empties it at the
+	// start of each iteration.
+	Cookies bool   `json:"cookies,omitempty" yaml:"cookies,omitempty"`
+	Steps   []Step `json:"steps" yaml:"steps"`
 }
 
 // TestConfig mirrors spec + safety limits
@@ -110,6 +116,58 @@ type TestConfig struct {
 	// limit, N = N new connections per second. The wait counts in latency. A
 	// distributed run splits a set value across agents like the rate.
 	MaxDialsPerSec int `json:"maxDialsPerSec,omitempty" yaml:"maxDialsPerSec,omitempty"`
+	// Protocol is what the run speaks: "" or ProtocolHTTP (url is http/https),
+	// ProtocolWebSocket (url is ws/wss, options in WebSocket) or ProtocolGRPC
+	// (url is host:port, options in GRPC). Non-HTTP runs have no scenario.
+	Protocol  string           `json:"protocol,omitempty" yaml:"protocol,omitempty"`
+	WebSocket *WebSocketConfig `json:"websocket,omitempty" yaml:"websocket,omitempty"`
+	GRPC      *GRPCConfig      `json:"grpc,omitempty" yaml:"grpc,omitempty"`
+}
+
+// Protocols a run can speak.
+const (
+	ProtocolHTTP      = "http"
+	ProtocolWebSocket = "websocket"
+	ProtocolGRPC      = "grpc"
+)
+
+// WebSocket modes.
+const (
+	// WSModeEcho: each worker keeps one connection open and each iteration
+	// sends Message and waits for the next message back (round trip).
+	WSModeEcho = "echo"
+	// WSModeConnect: each iteration opens a connection (TCP, TLS, upgrade
+	// handshake), then closes it. Latency is the handshake.
+	WSModeConnect = "connect"
+	// WSModeSubscribe: each worker opens one connection (optionally sends
+	// Message once) and records every received message. Throughput is
+	// messages per second and latency is the gap between messages.
+	WSModeSubscribe = "subscribe"
+)
+
+// WebSocketConfig is the WebSocket part of a TestConfig.
+type WebSocketConfig struct {
+	Mode    string `json:"mode,omitempty" yaml:"mode,omitempty"`       // WSModeEcho (default), WSModeConnect or WSModeSubscribe
+	Message string `json:"message,omitempty" yaml:"message,omitempty"` // text frame sent per iteration (echo) or once after connecting (subscribe)
+	Binary  bool   `json:"binary,omitempty" yaml:"binary,omitempty"`   // send Message as a binary frame
+	// Expect, when set, is a substring every reply must contain; a reply
+	// without it counts as the error "unexpected response".
+	Expect string `json:"expect,omitempty" yaml:"expect,omitempty"`
+}
+
+// GRPCConfig is the gRPC part of a TestConfig. Headers are sent as metadata.
+type GRPCConfig struct {
+	Method string `json:"method" yaml:"method"`                 // package.Service/Method
+	Data   string `json:"data,omitempty" yaml:"data,omitempty"` // request message as protobuf JSON ("" = empty message)
+	// Plaintext talks HTTP/2 without TLS (h2c). Default is TLS.
+	Plaintext bool `json:"plaintext,omitempty" yaml:"plaintext,omitempty"`
+	// Insecure skips TLS certificate verification (self-signed test servers).
+	Insecure bool `json:"insecure,omitempty" yaml:"insecure,omitempty"`
+	// Protoset is a FileDescriptorSet file (protoc --descriptor_set_out
+	// --include_imports, or buf build -o) used instead of server reflection.
+	Protoset string `json:"protoset,omitempty" yaml:"protoset,omitempty"`
+	// Connections is how many HTTP/2 connections workers share (default 1).
+	Connections int `json:"connections,omitempty" yaml:"connections,omitempty"`
 }
 
 // Limits holds safety guardrails (from env)
@@ -270,6 +328,10 @@ type Environment struct {
 	Arch          string `json:"arch"`
 	CPUs          int    `json:"cpus"`
 	GOMAXPROCS    int    `json:"gomaxprocs"`
+	// Protocol is what the run spoke when it was not plain HTTP, with the
+	// mode: "websocket echo", "websocket connect", "websocket subscribe",
+	// "grpc unary".
+	Protocol string `json:"protocol,omitempty"`
 	// Agents describes each load generator of a distributed run (brench run
 	// --agents); the fields above then describe the controller. Never hostnames.
 	Agents []AgentEnv `json:"agents,omitempty"`

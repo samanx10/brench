@@ -86,7 +86,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if st == "completed" || st == "failed" || st == "cancelled" {
 				time.Sleep(500 * time.Millisecond)
 				// send final result
-				result := engine.FinalResult()
+				result := s.shownResult(engine)
 				_ = conn.WriteJSON(map[string]interface{}{
 					"type":   "final",
 					"result": result,

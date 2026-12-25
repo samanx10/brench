@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
@@ -44,12 +45,15 @@ type sender struct {
 	rec   requestRecord
 	// backlogged: the current constant-rate slot was overdue when claimed.
 	backlogged bool
+	// ps is this sender's WebSocket or gRPC session (nil for HTTP).
+	ps protoSession
 
 	prev map[string]any // legacy extractor values, kept across iterations
 	vars map[string]any // extract values of the current iteration (sequence mode)
 	data map[string]any // template data, rebuilt per templated request
 	buf  bytes.Buffer   // template output
 	body []byte         // response body buffer when a step extracts from it
+	jar  http.CookieJar // scenario cookies: true; nil otherwise
 }
 
 func (e *Engine) newSender(i int) *sender {
@@ -57,7 +61,12 @@ func (e *Engine) newSender(i int) *sender {
 	st.sec.Store(idleSec)
 	e.senders = append(e.senders, st)
 	tr := newTracer()
-	return &sender{
+	var ps protoSession
+	if e.proto != nil {
+		ps = e.proto.session(i)
+	}
+	s := &sender{
+		ps:    ps,
 		e:     e,
 		sh:    e.rec.shardFor(i),
 		state: st,
@@ -67,6 +76,18 @@ func (e *Engine) newSender(i int) *sender {
 		prev:  make(map[string]any),
 		vars:  make(map[string]any),
 	}
+	if e.plan.cookies {
+		s.resetJar()
+	}
+	return s
+}
+
+// resetJar gives the sender an empty cookie jar: every virtual user has its
+// own, and sequence mode starts each iteration with a fresh one, so cookies
+// never leak between users or iterations.
+func (s *sender) resetJar() {
+	j, _ := cookiejar.New(nil) // never fails without options
+	s.jar = j
 }
 
 // iteration runs one iteration. intended is when it was due; measured says
@@ -80,12 +101,19 @@ func (e *Engine) newSender(i int) *sender {
 // later steps are due when the previous one (and its think time) finished,
 // so their latency is their own.
 func (s *sender) iteration(intended time.Time, measured bool) {
+	if s.ps != nil {
+		s.execProto(intended, measured)
+		return
+	}
 	p := s.e.plan
 	if !p.sequence {
 		s.exec(p.pick(s.rng), intended, measured)
 		return
 	}
 	clear(s.vars)
+	if s.jar != nil {
+		s.resetJar()
+	}
 	for i := range p.steps {
 		if i > 0 {
 			intended = time.Time{}
@@ -129,6 +157,11 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 		errCat = s.abortedOr(err)
 	} else {
 		status = resp.StatusCode
+		if s.jar != nil {
+			if rc := resp.Cookies(); len(rc) > 0 {
+				s.jar.SetCookies(resp.Request.URL, rc)
+			}
+		}
 		if rerr := s.readBody(resp, st.needsBody()); rerr != nil {
 			if s.ctx.Err() != nil && !s.e.drainCut.Load() {
 				s.state.busy.Store(false)
@@ -140,8 +173,8 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	end := clock.Now()
 	s.state.busy.Store(false)
 
-	if errCat == "" && st.needsBody() {
-		s.extract(st)
+	if errCat == "" && (len(st.extract) > 0 || st.extractor != "") {
+		s.extract(st, resp.Header)
 	}
 	if measured {
 		s.tr.result(end, &s.rec.phases)
@@ -165,6 +198,7 @@ func (s *sender) finish(step int, intended, start, end time.Time, status int, er
 	r := &s.rec
 	r.intended, r.start, r.end, r.status, r.errCat = intended, start, end, status, errCat
 	r.step = -1
+	r.proto = s.ps != nil
 	// Only the slotted (first) request of an iteration can have queued.
 	r.backlogged = s.backlogged && !intended.Equal(start) && intended.Before(start)
 	if s.e.plan.scenario {
@@ -196,17 +230,44 @@ func (s *sender) readBody(resp *http.Response, keep bool) error {
 // body. A path that is missing leaves the variable unset; a template using it
 // then renders "<no value>", which makes the dependent request visibly wrong
 // instead of silently reusing a stale value.
-func (s *sender) extract(st *preparedStep) {
-	v, ok := decodeJSON(s.body)
-	if !ok {
-		return
-	}
-	for name, path := range st.extract {
-		if val, ok := lookupJSON(v, strings.TrimSpace(path)); ok {
-			s.vars[name] = jsonString(val)
+func (s *sender) extract(st *preparedStep, h http.Header) {
+	var v any
+	decoded, ok := false, false
+	for i := range st.extract {
+		x := &st.extract[i]
+		switch x.kind {
+		case extractJSON:
+			if !decoded {
+				v, ok = decodeJSON(s.body)
+				decoded = true
+			}
+			if !ok {
+				continue
+			}
+			if val, found := lookupPath(v, x.path); found {
+				s.vars[x.name] = jsonString(val)
+			}
+		case extractHeader:
+			if val := h.Get(x.header); val != "" {
+				s.vars[x.name] = val
+			}
+		case extractCookie:
+			if val, found := responseCookie(h, x.header); found {
+				s.vars[x.name] = val
+			}
+		case extractRegex:
+			if m := x.re.FindSubmatch(s.body); m != nil {
+				s.vars[x.name] = string(m[len(m)-1])
+			}
 		}
 	}
 	if st.extractor == "" {
+		return
+	}
+	if !decoded {
+		v, ok = decodeJSON(s.body)
+	}
+	if !ok {
 		return
 	}
 	if val, ok := lookupJSON(v, st.extractor); ok {
@@ -238,9 +299,19 @@ func (s *sender) newRequest(st *preparedStep) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(st.headerTmpls) == 0 {
+	switch {
+	case s.jar != nil:
+		h := st.header.Clone()
+		for k, t := range st.headerTmpls {
+			h.Set(k, s.render(t, ""))
+		}
+		req.Header = h
+		for _, c := range s.jar.Cookies(req.URL) {
+			req.AddCookie(c)
+		}
+	case len(st.headerTmpls) == 0:
 		req.Header = st.header // read-only: net/http never mutates request headers
-	} else {
+	default:
 		h := st.header.Clone()
 		for k, t := range st.headerTmpls {
 			h.Set(k, s.render(t, ""))

@@ -1,0 +1,32 @@
+name: Generated 3.1 (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: listEvents
+      method: GET
+      url: https://eu.gen.example.com/events?since=2026-07-14T02%3A00%3A23Z&kind=b%2Cc
+      headers:
+        X-Trace: 5e535ad4-8297-469a-a44f-cbde5f33095f
+      weight: 1
+    - name: createEvent
+      method: POST
+      url: https://eu.gen.example.com/events
+      headers:
+        Content-Type: application/json
+      body: '{"score":2,"ratio":0.62,"at":"2026-11-03T07:41:22Z","source":"sensor","host":"192.0.2.72","meta":{"a":true,"b":"user563@example.com"},"maybe":10}'
+      weight: 1
+    - name: upload
+      method: POST
+      url: https://eu.gen.example.com/upload
+      headers:
+        Content-Type: multipart/form-data; boundary=------------------------brenchef7dae66d1f6b2db95370637
+      body: "--------------------------brenchef7dae66d1f6b2db95370637\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nQuarterly report\r\n--------------------------brenchef7dae66d1f6b2db95370637\r\nContent-Disposition: form-data; name=\"file\"; filename=\"file.bin\"\r\nContent-Type: application/pdf\r\n\r\nbrench test file\n\r\n--------------------------brenchef7dae66d1f6b2db95370637\r\nContent-Disposition: form-data; name=\"meta\"\r\nContent-Type: application/json\r\n\r\n{\"pages\":3}\r\n--------------------------brenchef7dae66d1f6b2db95370637--\r\n"
+      weight: 1
+    - name: login
+      method: POST
+      url: https://eu.gen.example.com/login
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: user=user385%40example.com&scopes=write&scopes=read
+      weight: 1
+# env: 

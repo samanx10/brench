@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
 )
@@ -57,6 +58,12 @@ type Options struct {
 	ReportDir string
 	// Prepare normalises a config like the CLI does (methods, headers). Optional.
 	Prepare func(*models.TestConfig)
+	// EnvLookup, when set, fills ${env:NAME} placeholders in the url, headers
+	// and body of run_benchmark calls; results keep the placeholders.
+	// compare_targets refuses placeholders then. nil (the default) sends
+	// them as written. The CLI sets an allowlist lookup only with
+	// --expand-env --env-allow.
+	EnvLookup envexpand.Lookup
 	// Redact strips secrets (auth headers, bodies) before a result is stored,
 	// written or returned. Optional but the CLI always sets it.
 	Redact func(models.FinalResult) models.FinalResult

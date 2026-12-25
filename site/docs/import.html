@@ -43,6 +43,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -122,7 +126,7 @@
 </tr></thead><tbody>
 <tr><td>A curl command</td><td><code>brench curl [run flags] -- curl …</code></td><td>A benchmark of that request, or its config with <code>--print-config</code></td></tr>
 <tr><td>A HAR file from the browser</td><td><code>brench import har session.har</code></td><td>A scenario config: the requests in order, with the pauses the browser made</td></tr>
-<tr><td>An OpenAPI 3.0 or 3.1 spec</td><td><code>brench import openapi openapi.yaml</code></td><td>A weighted scenario: one step per operation it can fill in</td></tr>
+<tr><td>An OpenAPI 3.0/3.1 or Swagger 2.0 spec</td><td><code>brench import openapi openapi.yaml</code></td><td>A weighted scenario: one step per operation it can fill in</td></tr>
 </tbody></table></div>
 <p>Only benchmark systems you own or may test. The usual <a href="faq.html">safety rules</a> apply: private and loopback targets need <code>--allow-private</code>.</p>
 <h2 id="brench-curl">brench curl</h2>
@@ -155,10 +159,29 @@ brench curl -c 10 -d 20s -- - &lt; request.txt        # a saved command</code></
 <tr><td><code>--oauth2-bearer</code></td><td><code>Authorization: Bearer …</code>.</td></tr>
 <tr><td><code>-A</code>, <code>-e</code>, <code>-b name=value</code></td><td><code>User-Agent</code>, <code>Referer</code>, <code>Cookie</code>. A cookie <em>file</em> is not read.</td></tr>
 <tr><td><code>-m</code>, <code>--max-time</code></td><td>The per-request timeout, rounded up to whole seconds, at most 60.</td></tr>
+<tr><td><code>-F</code>, <code>--form</code>, <code>--form-string</code></td><td>A <code>multipart/form-data</code> body (see below). Implies POST.</td></tr>
+<tr><td>URL globs <code>[1-10]</code>, <code>{a,b}</code></td><td>One weighted scenario step per URL (see below).</td></tr>
+<tr><td><code>--variable</code>, <code>--expand-&lt;option&gt;</code></td><td>curl 8.3+ variables (see below).</td></tr>
+<tr><td><code>-K</code>, <code>--config FILE</code></td><td>Options read from a curl config file, in place (see below).</td></tr>
 </tbody></table></div>
 <p>Options that only change curl's output or transport (<code>-s</code>, <code>-S</code>, <code>-v</code>, <code>-o</code>, <code>-w</code>, <code>-L</code>, <code>--compressed</code>, <code>--http2</code>, <code>-k</code>, proxies, certificates, retries) do not change the request brench sends and are ignored, with a note on stderr for the ones that matter:</p>
 <ul><li><code>-k</code>/<code>--insecure</code>: brench always verifies TLS certificates.</li><li><code>--compressed</code>: no <code>Accept-Encoding</code> is added and brench does not decompress. Add <code>-H 'Accept-Encoding: gzip'</code> to measure compressed transfers.</li><li><code>-L</code>: brench follows up to 3 redirects on its own.</li></ul>
-<p><code>-F</code>/<code>--form</code>, <code>-T</code>, <code>-K</code>, <code>--next</code> and <code>--variable</code> are refused with an explanation, and an unknown option is an error with a "did you mean" hint, because an unknown option that takes a value would otherwise be read as the URL.</p>
+<p><code>-T</code> and <code>--next</code> are refused with an explanation, and an unknown option is an error with a "did you mean" hint, because an unknown option that takes a value would otherwise be read as the URL.</p>
+<h3 id="multipart-forms">Multipart forms</h3>
+<p><code>-F name=value</code> adds a field, <code>-F name=@file</code> uploads a file (its name is the file name, its type guessed from the extension as curl does), <code>-F name=&lt;file</code> sends a file's content as a plain field, and <code>;type=</code> and <code>;filename=</code> override the part's type and file name. <code>--form-string name=value</code> takes the value literally (no <code>@</code>, <code>&lt;</code> or <code>;</code>). brench's engine sends a fixed body, so the form is built once: a <code>multipart/form-data</code> body with a boundary derived from the content (the same command gives the same config) and the matching <code>Content-Type</code>. A <code>-H 'Content-Type: multipart/mixed'</code> keeps its subtype and gets the boundary added. <code>-F</code> with <code>-d</code>/<code>--json</code> or <code>-G</code> is an error, as in curl. The file is read when you run the command; <code>--print-config</code> writes it into the YAML body, so use it for text files, not large binaries.</p>
+<pre><code class="language-bash">brench curl -c 10 -d 20s -- curl -F 'meta={"kind":"avatar"};type=application/json' -F 'file=@me.png' https://api.example.com/upload</code></pre>
+<h3 id="url-globbing">URL globbing</h3>
+<p><code>[1-10]</code>, <code>[001-100]</code> (zero padded), <code>[a-z]</code>, <code>[0-100:10]</code> (step) and <code>{one,two}</code> expand as curl expands them, the rightmost pattern fastest. Each URL becomes a step of a <a href="config.html#weighted-mix">weighted scenario</a> with weight 1, so the load is spread evenly over them; steps are named by method and path, such as <code>GET /items/3</code>. A scenario holds at most 20 steps, so a glob that expands to more is an error. <code>-g</code>/<code>--globoff</code> sends brackets and braces as written; <code>\[</code> and <code>\{</code> are literal; <code>http://[::1]:8080/</code> (an IPv6 host) is left alone.</p>
+<h3 id="variables">Variables</h3>
+<p><code>--variable name=value</code>, <code>--variable name@file</code> and <code>--variable %NAME</code> (from the environment; <code>%NAME=default</code> when it is unset) set variables, and <code>--expand-url</code>, <code>--expand-header</code>, <code>--expand-data</code> and every other <code>--expand-&lt;option&gt;</code> fill <code>{{name}}</code> in that option's value. Functions follow curl 8.3+: <code>{{name:trim}}</code>, <code>{{name:json}}</code>, <code>{{name:url}}</code>, <code>{{name:b64}}</code> and <code>{{name:64dec}}</code>, chained as <code>{{name:trim:url}}</code>. Options without <code>--expand-</code> keep <code>{{...}}</code> as written, and an unset variable expands to nothing (with a note), as in curl.</p>
+<pre><code class="language-bash">brench curl -- curl --variable %TOKEN --expand-header 'Authorization: Bearer {{TOKEN:trim}}' https://api.example.com/me</code></pre>
+<h3 id="curl-config-files">curl config files</h3>
+<p><code>-K FILE</code>/<code>--config FILE</code> reads options from a curl config file at that point of the command: one option per line, with or without dashes, as <code>name value</code>, <code>name = value</code> or <code>name: value</code>; <code>#</code> starts a comment; double-quoted values take <code>\\</code>, <code>\"</code>, <code>\t</code>, <code>\n</code>, <code>\r</code> and <code>\v</code>. A config file may include another, up to 4 deep. <code>~/.curlrc</code> is not read.</p>
+<pre><code class="language-text"># api.cfg
+url = "https://api.example.com/items"
+request = POST
+header = "Content-Type: application/json"
+data-raw = {"name":"widget"}</code></pre>
 <h3 id="save-it-as-a-config">Save it as a config</h3>
 <pre><code class="language-bash">brench curl -c 20 --rate 100 --print-config -- curl https://api.example.com/me \
   -H "Authorization: Bearer $TOKEN" &gt; me.yaml
@@ -186,12 +209,61 @@ brench run -f checkout.yaml -c 20 -d 1m</code></pre>
 <p><code>--weighted</code> makes a <a href="config.html#weighted-mix">weighted scenario</a> instead: each distinct request once, weighted by how often the browser made it. Use it for a traffic mix rather than a user journey.</p>
 <p>A scenario holds at most 20 steps. If more requests are left, the first 20 are kept and the rest are listed; narrow the import with <code>--include-host</code>, or set a lower <code>--max-steps</code>.</p>
 <p>HAR files hold your cookies and tokens. brench replaces them with placeholders, but delete the HAR when you are done and never commit it.</p>
+<h3 id="correlation-tokens-ids-and-cookies">Correlation: tokens, ids and cookies</h3>
+<p>A recorded session is full of values the server made for that one session: a CSRF token in the login form, the access token the login returned, the id of the item the flow created, the session cookie. Replayed as recorded, they are stale and the server answers 401, 403 or 404. So <code>brench import har</code> correlates them, on by default in sequence mode:</p>
+<ol><li>It collects the values each response handed out: JSON body fields (into arrays too), headers such as <code>Location</code>, cookies from <code>Set-Cookie</code>, and HTML hidden inputs and <code>&lt;meta name="csrf-token"&gt;</code> tags.</li><li>It looks for each value in the later requests: URL path and query, headers (including <code>Authorization: Bearer ...</code>), cookies, JSON and form bodies.</li><li>For every match it adds an <a href="config.html#step-fields"><code>extract</code></a> rule to the step whose response produced the value, the most specific kind it can (a JSON path, else a header, a cookie, then a regex), and replaces the later occurrences with <code>{{.Vars.&lt;name&gt;}}</code>. When the value appears in more than one response, the latest one before the request wins.</li><li>Cookies the recorded responses set are left to a <a href="config.html#cookies">cookie jar</a> (<code>cookies: true</code>): they are taken out of the recorded <code>Cookie</code> headers, and each virtual user gets its own jar, emptied every iteration.</li></ol>
+<p>Every correlation is listed on stderr and in the comment at the top of the file. For a login form, a token login and a created item:</p>
+<pre><code class="language-text">correlated csrf_token = regex:name="csrf_token"[^&gt;]*?value="([^"]*)" of step 1 -&gt; step 2 body, step 3 header X-Csrf-Token
+correlated access_token = access_token of step 2 -&gt; step 3 header Authorization, step 4 header Authorization
+correlated user_id = user.id of step 2 -&gt; step 4 URL
+correlated location = header:Location of step 3 -&gt; step 4 URL
+correlated cookie sid: set by step 2, sent back by the cookie jar (step 3, step 4)</code></pre>
+<pre><code class="language-yaml">scenario:
+  mode: sequence
+  cookies: true
+  steps:
+    - name: GET /login
+      url: https://app.example.com/login
+      extract:
+        csrf_token: regex:name="csrf_token"[^&gt;]*?value="([^"]*)"
+    - name: POST /login
+      method: POST
+      url: https://app.example.com/login
+      body: csrf_token={{.Vars.csrf_token}}&amp;password=${env:PASSWORD}&amp;username=demo
+      extract:
+        access_token: access_token
+        user_id: user.id
+    - name: POST /api/items
+      method: POST
+      url: https://app.example.com/api/items
+      headers:
+        Authorization: Bearer {{.Vars.access_token}}
+        X-Csrf-Token: '{{.Vars.csrf_token}}'
+      body: '{"name":"demo item"}'
+      extract:
+        location: header:Location
+    - name: GET /{location}
+      url: https://app.example.com/{{slice .Vars.location 1}}
+      headers:
+        Authorization: Bearer {{.Vars.access_token}}</code></pre>
+<p>The password the browser typed is still a secret (<code>${env:PASSWORD}</code>); chained values are not, so they need no environment variable.</p>
+<p>To avoid false links, values shorter than 6 characters, booleans, numbers that look like timestamps, dates, fractions, text with spaces, and words without a digit under 16 characters (<code>Bearer</code>, <code>active</code>) are never chained, nor is anything the client sent before the server echoed it back. A value is only replaced where it stands on its own: <code>it-42</code> inside <code>it-421</code> is left alone. A full URL (<code>https://...</code>) is not put into a step's URL, because the host must stay fixed.</p>
+<p><code>--no-correlate</code> turns all of this off and replays every value as recorded (and no cookie jar). Weighted mode (<code>--weighted</code>) never correlates: its steps are unrelated single requests.</p>
+<p>To check a session end to end, <code>scripts/sessionapp</code> is a small stateful app (CSRF form, token login, session cookies, created ids) that can also record a session of itself: <code>go run ./scripts/sessionapp -record session.har</code>. Its test imports a fresh recording and replays it with every step answered 2xx.</p>
 <h2 id="brench-import-openapi">brench import openapi</h2>
 <pre><code class="language-bash">brench import openapi openapi.yaml --base-url https://staging.example.com -o api.yaml
 brench run -f api.yaml -c 20 -d 30s</code></pre>
-<p>OpenAPI 3.0 and 3.1, in YAML or JSON. Swagger 2.0 is refused with a hint to convert it first. Local <code>$ref</code>s (<code>#/components/...</code>) are followed.</p>
-<ul><li><strong>One weighted step per GET operation</strong>, named by <code>operationId</code>, in the order of the spec. <code>--methods GET,POST,PUT</code> adds others. Every step has weight 1; edit the weights to match your traffic.</li><li><strong>Target</strong>: <code>servers[0]</code>, with server variables set to their defaults, or <code>--base-url</code>. A relative server URL such as <code>/v1</code> needs <code>--base-url</code>.</li><li><strong>Parameters</strong>: path parameters and required query and header parameters are filled from, in order: <code>--param name=value</code>, the parameter's <code>example</code> or first <code>examples</code> value, the schema's <code>example</code>, <code>default</code>, first <code>examples</code> value, then first <code>enum</code> value. Optional parameters are left out unless you pass <code>--param</code> for them. Array examples become repeated query parameters (<code>fields=a&amp;fields=b</code>).</li><li><strong>Bodies</strong> for non-GET operations come from the request body's <code>example</code> or first <code>examples</code> value, or the schema's <code>example</code>, preferring <code>application/json</code>. No values are invented.</li><li><strong>Auth</strong>: the operation's (or the spec's) first security requirement becomes a placeholder: HTTP bearer, OAuth 2 and OpenID Connect give <code>Authorization: Bearer ${env:TOKEN}</code>, HTTP basic gives <code>Authorization: Basic ${env:BASIC_AUTH}</code>, and an API key becomes a header, query parameter or cookie named as in the spec, such as <code>X-API-Key: ${env:X_API_KEY}</code>.</li></ul>
-<p>An operation that cannot be filled in (a path parameter with no example, a required body with none) is skipped and listed on stderr with the <code>--param</code> to add:</p>
+<p>OpenAPI 3.0 and 3.1 and Swagger 2.0, in YAML or JSON.</p>
+<ul><li>
+<p><strong><code>$ref</code>s</strong>: local ones (<code>#/components/...</code>, <code>#/definitions/...</code>) and ones to other files (<code>schemas/pet.yaml#/Pet</code>, <code>../common.yaml</code>), resolved relative to the file that holds them, with JSON pointers. Recursive schemas are fine: generation stops where a schema contains itself. <code>$ref</code>s to <code>http(s)</code> URLs are not fetched unless you pass <code>--allow-remote-refs</code>; then they are fetched with the same safety rules as a run (private and loopback addresses refused, also after redirects and DNS, unless <code>--allow-private</code>; 10 s timeout; 4 MiB per document; at most 50 documents).</p></li><li>
+<p><strong>Swagger 2.0</strong> is converted as it is read: <code>schemes</code> (https preferred), <code>host</code> and <code>basePath</code> give the target; <code>body</code> parameters become the request body and <code>formData</code> ones a form body (<code>multipart/form-data</code> when one is a <code>file</code>, else <code>consumes</code>, else urlencoded); query, path and header parameters keep their <code>type</code>, <code>format</code>, <code>enum</code> and bounds, <code>collectionFormat</code> csv (the default) gives <code>a,b</code>; <code>consumes</code> picks the body type and <code>produces</code> the <code>Accept</code> header (JSON when listed); <code>securityDefinitions</code> work like OpenAPI 3 security schemes.</p></li><li>
+<p><strong>One weighted step per GET operation</strong>, named by <code>operationId</code>, in the order of the spec. <code>--methods GET,POST,PUT</code> adds others. Every step has weight 1; edit the weights to match your traffic.</p></li><li>
+<p><strong>Target</strong>: <code>servers[0]</code>, with server variables set to their defaults, or <code>--base-url</code>. A relative server URL such as <code>/v1</code> needs <code>--base-url</code>.</p></li><li>
+<p><strong>Parameters</strong>: path parameters and required query and header parameters are filled from, in order: <code>--param name=value</code>, the parameter's <code>example</code> or first <code>examples</code> value, the schema's <code>example</code>, <code>default</code>, first <code>examples</code> value, then first <code>enum</code> value. Optional parameters are left out unless you pass <code>--param</code> for them. Array examples become repeated query parameters (<code>fields=a&amp;fields=b</code>).</p></li><li>
+<p><strong>Generated values</strong>: a parameter or body with no example, default or enum gets a value generated from its schema: strings by <code>format</code> (<code>uuid</code>, <code>date-time</code>, <code>date</code>, <code>time</code>, <code>email</code>, <code>uri</code>, <code>hostname</code>, <code>ipv4</code> and <code>ipv6</code> from the documentation ranges, <code>byte</code>, <code>binary</code>), integers and numbers inside <code>minimum</code>/<code>maximum</code> (both forms of <code>exclusiveMinimum</code>/<code>exclusiveMaximum</code>) and on <code>multipleOf</code>, <code>minLength</code>/<code>maxLength</code>, <code>minItems</code>, a random <code>enum</code> member, <code>const</code>, <code>allOf</code> merged, the first <code>oneOf</code>/<code>anyOf</code> that works, 3.1 type lists such as <code>[string, "null"]</code>. Objects get every property except <code>readOnly</code> ones that are not required. The values are random but reproducible: the same <code>--seed N</code> (default 0) gives the same config, and the import says how many values were generated. <code>--no-generate</code> never invents values and skips such operations instead, as before.</p></li><li>
+<p><strong>Bodies</strong> for non-GET operations come from the request body's <code>example</code> or first <code>examples</code> value, the schema's <code>example</code>, or a generated value. The media type is picked in this order: <code>application/json</code>, other JSON types, <code>application/x-www-form-urlencoded</code> (fields in schema order, arrays repeated, objects as JSON), <code>multipart/form-data</code> (a part per property; <code>format: binary</code> or <code>contentMediaType</code> properties become file parts, <code>encoding.&lt;name&gt;.contentType</code> sets a part's type), then text.</p></li><li>
+<p><strong>Auth</strong>: the operation's (or the spec's) first security requirement becomes a placeholder: HTTP bearer, OAuth 2 and OpenID Connect give <code>Authorization: Bearer ${env:TOKEN}</code>, HTTP basic gives <code>Authorization: Basic ${env:BASIC_AUTH}</code>, and an API key becomes a header, query parameter or cookie named as in the spec, such as <code>X-API-Key: ${env:X_API_KEY}</code>.</p></li></ul>
+<p>An operation that cannot be filled in (with <code>--no-generate</code>, a path parameter with no example; or a body whose schema gives nothing to generate) is skipped and listed on stderr with the <code>--param</code> to add:</p>
 <pre><code class="language-text">skipped GET /owners/{ownerId}/pets: path parameter {ownerId} has no example or default: pass --param ownerId=VALUE</code></pre>
 <h2 id="secrets-and-placeholders">Secrets and placeholders</h2>
 <p>Imported configs are meant to be saved and shared, so secret values are replaced with <code>${env:NAME}</code> placeholders:</p>
@@ -209,9 +281,14 @@ brench run -f api.yaml -c 20 -d 30s</code></pre>
 <p>brench fills placeholders in when it loads a config file (<code>brench run -f</code>, <code>gate</code>, <code>vs</code> and <code>run --agents</code>, which load files the same way), in <code>url</code>, <code>headers</code> and <code>body</code> at the top level and in every scenario step:</p>
 <pre><code class="language-bash">export TOKEN=...            # PowerShell: $env:TOKEN = "..."
 brench run -f checkout.yaml</code></pre>
-<p>A placeholder whose variable is unset or empty stops the run with exit code 2 before any request is sent. <code>$${env:NAME}</code> is written out as the literal text <code>${env:NAME}</code>; imports escape text that already looks like a placeholder this way. Placeholders work in any config file, not just imported ones. They are filled in by the CLI only: configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are.</p>
+<p>A placeholder whose variable is unset or empty stops the run with exit code 2 before any request is sent. <code>$${env:NAME}</code> is written out as the literal text <code>${env:NAME}</code>; imports escape text that already looks like a placeholder this way. Placeholders work in any config file, not just imported ones.</p>
+<h3 id="brench-serve-and-brench-mcp">brench serve and brench mcp</h3>
+<p>Configs sent to the <code>brench serve</code> API or to <code>brench mcp</code> tools come from a caller, perhaps remote, so placeholders are sent as written unless the operator opts in, and then only for named variables:</p>
+<pre><code class="language-bash">brench serve --expand-env --env-allow TOKEN,API_KEY
+brench mcp --expand-env --env-allow TOKEN</code></pre>
+<p>With both flags, <code>POST /api/tests</code> and the <code>run_benchmark</code> tool fill <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code> (top level and every step) for the listed names only. Any other name is refused with HTTP 400 (or a tool error) naming the variable, and its value is never read; an allowed variable that is unset or empty is refused too. The values reach the engine only: API responses, stored history, HTML reports and tool results show the placeholders. Comparisons (<code>POST /api/compare</code>, <code>compare_targets</code>) are not expanded: a placeholder in one is refused while expansion is on. <code>--expand-env</code> without <code>--env-allow</code> is a usage error. Prefer headers for secrets: a value in a URL can still appear in an error message the target's network stack returns.</p>
 <h2 id="see-also">See also</h2>
-<ul><li><a href="config.html">Config files</a>: every field, scenarios, extract and templates, to chain a login token into later steps.</li><li><a href="cli.html#brench-curl">CLI reference</a>: the flags in one place.</li></ul>
+<ul><li><a href="config.html">Config files</a>: every field, scenarios, extract, cookies and templates, to chain a login token into later steps by hand.</li><li><a href="cli.html#brench-curl">CLI reference</a>: the flags in one place.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/import.md">docs/guide/import.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="config.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Config files</span></a><a class="pager-next" href="web-ui.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Web UI and API</span></a></nav>

@@ -19,6 +19,7 @@ import (
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/tui"
 )
 
@@ -340,6 +341,10 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	if cfg.Protocol != "" && cfg.Protocol != models.ProtocolHTTP {
+		fmt.Fprintf(a.stderr, "brench: distributed runs (--agents) are HTTP only for now; run the %s benchmark on one machine\n", cfg.Protocol)
+		return ExitUsage
+	}
 	if _, err := dist.SplitConfig(cfg, len(specs)); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
@@ -487,6 +492,9 @@ func (a *App) runDist(args []string, d distFlags) int {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
 			code = ExitRunFailed
 		}
+	}
+	if c := a.shareAfterRun(opts.share, share.Doc{Kind: share.KindRun, Run: &safe}); c != ExitOK {
+		code = c
 	}
 	if opts.quiet {
 		fmt.Fprintln(human, quietLine(fr))

@@ -20,6 +20,8 @@ It is a stdio server: JSON-RPC 2.0, one message per line, protocol revision `202
 | `--report-dir D` | `<dir of store>/reports` | Where `run_benchmark` writes the full JSON report. `--report-dir ""` turns it off. |
 | `--max-duration N` | 300 | Longest single benchmark (seconds), on top of `MAX_DURATION_SECONDS`. Keeps one tool call from tying a session up for an hour. |
 | `--log-level L` | warn | Logs on stderr. |
+| `--expand-env` | off | Fill `${env:NAME}` placeholders in `run_benchmark`'s `url`, `headers` and `body`, so an agent can use a token without seeing it. Needs `--env-allow`. |
+| `--env-allow LIST` | | The only variables `--expand-env` may read, such as `TOKEN,API_KEY`. A call naming another variable is refused without reading it; results, history and reports keep the placeholders. `compare_targets` refuses placeholders while this is on. |
 
 The worker, rate and body limits come from the same environment variables as `brench serve` (`MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND`, ...).
 

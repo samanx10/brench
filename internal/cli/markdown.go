@@ -68,14 +68,14 @@ func (m *mdWriter) title(r models.FinalResult) {
 	cfg := r.Test.Config
 	var lead []string
 	if cfg.URL != "" && (cfg.Scenario == nil || len(cfg.Scenario.Steps) == 0) {
-		method := cfg.Method
-		if method == "" {
-			method = "GET"
-		}
-		lead = append(lead, code(method+" "+cfg.URL))
+		lead = append(lead, code(methodURL(cfg)))
 	}
 	lead = append(lead, loadParts(r)...)
 	m.p("%s", strings.Join(lead, " · "))
+	if n := protocolNote(cfg); n != "" {
+		m.p("")
+		m.p("%s", n)
+	}
 	if r.Test.Status == models.StatusFailed && r.Test.Error != "" {
 		m.p("")
 		m.p("**Error:** %s", code(r.Test.Error))

@@ -1,0 +1,408 @@
+package importer
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// gen invents example values from JSON schemas, for parameters and bodies
+// the spec gives no example for. The same seed gives the same values.
+type gen struct {
+	s     *spec
+	rng   *rand.Rand
+	stack map[*omap]bool
+	count int // values generated (for the note)
+}
+
+func newGen(s *spec, seed uint64) *gen {
+	return &gen{s: s, rng: rand.New(rand.NewPCG(seed, 0x6272656e6368)), stack: map[*omap]bool{}}
+}
+
+const maxGenDepth = 6
+
+// value returns an example for schema, or false when it cannot make one
+// (no schema, a cycle, too deep).
+func (g *gen) value(schema any, depth int) (any, bool) {
+	sc := g.s.obj(schema)
+	if sc == nil || depth > maxGenDepth || g.stack[sc] {
+		return nil, false
+	}
+	g.stack[sc] = true
+	defer delete(g.stack, sc)
+
+	for _, f := range []string{"const", "example", "default"} {
+		if v, ok := sc.m[f]; ok && v != nil {
+			return v, true
+		}
+	}
+	if ex, ok := sc.get("examples").([]any); ok && len(ex) > 0 {
+		return ex[0], true
+	}
+	if enum, ok := sc.get("enum").([]any); ok && len(enum) > 0 {
+		g.count++
+		return enum[g.rng.IntN(len(enum))], true
+	}
+	if all, ok := g.s.deref(sc.get("allOf")).([]any); ok && len(all) > 0 {
+		merged := &omap{m: map[string]any{}}
+		for _, part := range all {
+			v, ok := g.value(part, depth+1)
+			if !ok {
+				continue
+			}
+			if o, isObj := v.(*omap); isObj {
+				for _, k := range o.keys {
+					if _, dup := merged.m[k]; !dup {
+						merged.keys = append(merged.keys, k)
+					}
+					merged.m[k] = o.m[k]
+				}
+			} else if len(merged.keys) == 0 {
+				return v, true
+			}
+		}
+		if sc.get("properties") == nil {
+			return merged, true
+		}
+		if v, ok := g.object(sc, depth); ok {
+			for _, k := range v.keys {
+				if _, dup := merged.m[k]; !dup {
+					merged.keys = append(merged.keys, k)
+				}
+				merged.m[k] = v.m[k]
+			}
+		}
+		return merged, true
+	}
+	for _, f := range []string{"oneOf", "anyOf"} {
+		if alts, ok := g.s.deref(sc.get(f)).([]any); ok && len(alts) > 0 {
+			for _, a := range alts {
+				if v, ok := g.value(a, depth+1); ok {
+					return v, true
+				}
+			}
+			return nil, false
+		}
+	}
+
+	typ := schemaType(sc)
+	switch typ {
+	case "object":
+		return g.object(sc, depth)
+	case "array":
+		n := 1
+		if v, ok := num(sc.get("minItems")); ok && v > 1 {
+			n = int(math.Min(v, 5))
+		}
+		out := make([]any, 0, n)
+		for range n {
+			v, ok := g.value(sc.get("items"), depth+1)
+			if !ok {
+				break
+			}
+			out = append(out, v)
+		}
+		if len(out) == 0 && sc.get("items") != nil {
+			return nil, false
+		}
+		g.count++
+		return out, true
+	case "integer", "number":
+		g.count++
+		return g.number(sc, typ == "integer"), true
+	case "boolean":
+		g.count++
+		return g.rng.IntN(2) == 0, true
+	case "string":
+		g.count++
+		return g.str(sc), true
+	case "null":
+		return nil, false
+	}
+	return nil, false
+}
+
+// schemaType is the schema's type; 3.1 lists ("[string, null]") give the
+// first non-null one; no type with properties is an object.
+func schemaType(sc *omap) string {
+	switch t := sc.get("type").(type) {
+	case string:
+		return t
+	case []any:
+		for _, x := range t {
+			if s, ok := x.(string); ok && s != "null" {
+				return s
+			}
+		}
+	}
+	if sc.get("properties") != nil {
+		return "object"
+	}
+	if sc.get("items") != nil {
+		return "array"
+	}
+	return ""
+}
+
+func (g *gen) object(sc *omap, depth int) (*omap, bool) {
+	out := &omap{m: map[string]any{}}
+	props := g.s.obj(sc.get("properties"))
+	required := map[string]bool{}
+	if req, ok := sc.get("required").([]any); ok {
+		for _, r := range req {
+			required[fmt.Sprint(r)] = true
+		}
+	}
+	if props != nil {
+		for _, k := range props.keys {
+			p := g.s.obj(props.get(k))
+			if p != nil {
+				if ro, _ := p.get("readOnly").(bool); ro && !required[k] {
+					continue // the server sets it; a request leaves it out
+				}
+			}
+			v, ok := g.value(props.get(k), depth+1)
+			if !ok {
+				if required[k] {
+					return nil, false
+				}
+				continue
+			}
+			out.keys = append(out.keys, k)
+			out.m[k] = v
+		}
+	}
+	return out, true
+}
+
+func num(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case float64:
+		return x, true
+	}
+	return 0, false
+}
+
+func (g *gen) number(sc *omap, integer bool) any {
+	lo, hi := 1.0, 100.0
+	hasLo, hasHi := false, false
+	if v, ok := num(sc.get("minimum")); ok {
+		lo, hasLo = v, true
+	}
+	if v, ok := num(sc.get("maximum")); ok {
+		hi, hasHi = v, true
+	}
+	// 3.1: exclusiveMinimum is a number; 3.0: a boolean next to minimum.
+	if v, ok := num(sc.get("exclusiveMinimum")); ok {
+		lo, hasLo = v+0.01, true
+		if integer {
+			lo = math.Floor(v) + 1
+		}
+	} else if b, _ := sc.get("exclusiveMinimum").(bool); b && hasLo {
+		lo += 0.01
+		if integer {
+			lo = math.Floor(lo-0.01) + 1
+		}
+	}
+	if v, ok := num(sc.get("exclusiveMaximum")); ok {
+		hi, hasHi = v-0.01, true
+		if integer {
+			hi = math.Ceil(v) - 1
+		}
+	} else if b, _ := sc.get("exclusiveMaximum").(bool); b && hasHi {
+		hi -= 0.01
+		if integer {
+			hi = math.Ceil(hi+0.01) - 1
+		}
+	}
+	switch {
+	case hasLo && !hasHi:
+		hi = lo + 99
+	case hasHi && !hasLo:
+		lo = math.Min(1, hi)
+		if hi-lo > 99 {
+			lo = hi - 99
+		}
+	}
+	if hi < lo {
+		hi = lo
+	}
+	if integer {
+		a, b := int64(math.Ceil(lo)), int64(math.Floor(hi))
+		if b < a {
+			b = a
+		}
+		n := a + g.rng.Int64N(b-a+1)
+		if m, ok := num(sc.get("multipleOf")); ok && m >= 1 {
+			step := int64(m)
+			n = (n / step) * step
+			if n < a {
+				n += step
+			}
+		}
+		return n
+	}
+	f := lo + g.rng.Float64()*(hi-lo)
+	f = math.Round(f*100) / 100
+	return math.Min(math.Max(f, lo), hi)
+}
+
+var genEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func (g *gen) str(sc *omap) string {
+	format, _ := sc.get("format").(string)
+	if _, media := sc.m["contentMediaType"]; media && format == "" {
+		format = "binary"
+	}
+	var s string
+	switch strings.ToLower(format) {
+	case "uuid":
+		b := make([]byte, 16)
+		for i := range b {
+			b[i] = byte(g.rng.IntN(256))
+		}
+		b[6] = b[6]&0x0f | 0x40
+		b[8] = b[8]&0x3f | 0x80
+		s = fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+	case "date-time":
+		s = genEpoch.Add(time.Duration(g.rng.IntN(365*24*3600)) * time.Second).Format(time.RFC3339)
+	case "date":
+		s = genEpoch.AddDate(0, 0, g.rng.IntN(365)).Format(time.DateOnly)
+	case "time":
+		s = genEpoch.Add(time.Duration(g.rng.IntN(24*3600)) * time.Second).Format(time.TimeOnly)
+	case "email":
+		s = fmt.Sprintf("user%d@example.com", g.rng.IntN(1000))
+	case "uri", "url", "iri", "uri-reference":
+		s = fmt.Sprintf("https://example.com/item/%d", g.rng.IntN(1000))
+	case "hostname", "idn-hostname":
+		s = "example.com"
+	case "ipv4":
+		s = fmt.Sprintf("192.0.2.%d", 1+g.rng.IntN(254)) // TEST-NET-1
+	case "ipv6":
+		s = fmt.Sprintf("2001:db8::%x", 1+g.rng.IntN(0xfffe))
+	case "byte":
+		s = base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("brench-%d", g.rng.IntN(1000))))
+	case "binary":
+		s = "brench test file\n"
+	case "int32", "int64":
+		s = strconv.Itoa(g.rng.IntN(1000))
+	default:
+		words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"}
+		s = words[g.rng.IntN(len(words))]
+	}
+	if v, ok := num(sc.get("minLength")); ok && len(s) < int(v) {
+		s += strings.Repeat("x", int(v)-len(s))
+	}
+	if v, ok := num(sc.get("maxLength")); ok && v >= 0 && len(s) > int(v) {
+		s = s[:int(v)]
+	}
+	return s
+}
+
+// formEncode writes an object as application/x-www-form-urlencoded, in
+// property order: arrays repeat the key, objects become JSON.
+func formEncode(v any) (string, bool) {
+	o, ok := v.(*omap)
+	if !ok {
+		return "", false
+	}
+	var parts []string
+	for _, k := range o.keys {
+		for _, val := range formValues(o.m[k]) {
+			parts = append(parts, url.QueryEscape(k)+"="+url.QueryEscape(val))
+		}
+	}
+	return strings.Join(parts, "&"), true
+}
+
+func formValues(v any) []string {
+	switch x := v.(type) {
+	case []any:
+		var out []string
+		for _, e := range x {
+			out = append(out, formValues(e)...)
+		}
+		return out
+	case *omap:
+		b, _ := json.Marshal(x)
+		return []string{string(b)}
+	case nil:
+		return []string{""}
+	}
+	s, _ := scalarString(v)
+	return []string{s}
+}
+
+// multipartEncode writes an object as multipart/form-data. Properties with
+// format binary (or base64) become file parts; encoding.<name>.contentType
+// sets a part's type.
+func (s *spec) multipartEncode(v any, schema, encoding *omap) (body, contentType string, ok bool) {
+	o, isObj := v.(*omap)
+	if !isObj {
+		return "", "", false
+	}
+	props := s.obj(schema.get("properties"))
+	var parts []formPart
+	for _, k := range o.keys {
+		ps := s.obj(props.get(k))
+		isFile := false
+		if ps != nil {
+			f, _ := ps.get("format").(string)
+			item := s.obj(ps.get("items"))
+			if fi, _ := item.get("format").(string); fi == "binary" || fi == "base64" {
+				f = fi
+			}
+			_, hasMedia := ps.m["contentMediaType"]
+			isFile = f == "binary" || f == "base64" || hasMedia
+		}
+		ctype := ""
+		if enc := s.obj(encoding.get(k)); enc != nil {
+			ctype, _ = enc.get("contentType").(string)
+			ctype, _, _ = strings.Cut(ctype, ",")
+		}
+		vals := []any{o.m[k]}
+		if arr, isArr := o.m[k].([]any); isArr {
+			vals = arr
+		}
+		for _, val := range vals {
+			p := formPart{name: k}
+			switch x := val.(type) {
+			case *omap:
+				b, _ := json.Marshal(x)
+				p.value = string(b)
+				if ctype == "" {
+					p.ctype = "application/json"
+				}
+			default:
+				p.value = formValues(x)[0]
+			}
+			if ctype != "" {
+				p.ctype = ctype
+			}
+			if isFile {
+				p.isFile, p.filename = true, k+".bin"
+				if p.ctype == "" {
+					p.ctype = "application/octet-stream"
+				}
+			}
+			parts = append(parts, p)
+		}
+	}
+	if len(parts) == 0 {
+		return "", "", false
+	}
+	b, boundary := multipartBody(parts)
+	return b, "multipart/form-data; boundary=" + boundary, true
+}

@@ -43,6 +43,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -78,6 +80,8 @@
 <li><a href="compare.html">Compare two targets</a></li>
 <li><a href="ci.html">CI gate</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
+<li><a href="websocket.html">WebSocket</a></li>
+<li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
@@ -257,11 +261,28 @@ scenario:
 <tr><td><code>url</code></td><td></td><td>Required for every step.</td></tr>
 <tr><td><code>headers</code>, <code>body</code></td><td></td><td>As at the top level.</td></tr>
 <tr><td><code>weight</code></td><td>1</td><td>Weighted mode: relative weight.</td></tr>
-<tr><td><code>extract</code></td><td></td><td>Map of variable name to a JSON dot path in the response, such as <code>data.token</code>. Names are plain identifiers (letters, digits, <code>_</code>).</td></tr>
+<tr><td><code>extract</code></td><td></td><td>Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, <code>_</code>).</td></tr>
 <tr><td><code>thinkTimeMs</code></td><td>0</td><td>Sequence mode: pause after this step, 0 to 60000 ms.</td></tr>
 <tr><td><code>extractor</code></td><td></td><td>Older single dot path, read back as <code>{{.Prev.&lt;field&gt;}}</code>. Still works; prefer <code>extract</code>.</td></tr>
 </tbody></table></div>
 <p>Extracted values are visible to <strong>later steps of the same iteration</strong> as <code>{{.Vars.&lt;name&gt;}}</code>.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Extract value</th>
+<th>Reads</th>
+<th>Example</th>
+</tr></thead><tbody>
+<tr><td><code>data.token</code> (or <code>json:data.token</code>)</td><td>a JSON path into the body; numeric segments index arrays</td><td><code>items.0.id</code>, also written <code>items[0].id</code></td></tr>
+<tr><td><code>header:NAME</code></td><td>a response header</td><td><code>header:Location</code></td></tr>
+<tr><td><code>cookie:NAME</code></td><td>a cookie the response sets with <code>Set-Cookie</code></td><td><code>cookie:XSRF-TOKEN</code></td></tr>
+<tr><td><code>regex:PATTERN</code></td><td>a Go regular expression over the body: the capture group if it has one, else the whole match</td><td><code>regex:name="csrf" value="([^"]+)"</code></td></tr>
+</tbody></table></div>
+<p>A rule that finds nothing leaves the variable unset, and a template that uses it renders <code>&lt;no value&gt;</code>, so the dependent request fails visibly instead of reusing an old value. A pattern may have at most one capture group; use <code>(?:...)</code> for grouping. Only steps with a JSON or regex rule keep the response body; header and cookie rules do not read it.</p>
+<h3 id="cookies">Cookies</h3>
+<pre><code class="language-yaml">scenario:
+  mode: sequence
+  cookies: true</code></pre>
+<p><code>cookies: true</code> gives every virtual user (worker) its own cookie jar: cookies a response sets with <code>Set-Cookie</code> are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A <code>Cookie</code> header you set yourself is sent as well. Cookies set by a redirect response that brench follows are not stored. Off by default; <code>brench import har</code> turns it on when the recording has <code>Set-Cookie</code> responses.</p>
 <h2 id="templates">Templates</h2>
 <p>URLs, headers and bodies are Go templates. They are filled in for every request.</p>
 <div class="table-wrap"><table>
@@ -274,7 +295,10 @@ scenario:
 <tr><td><code>{{.Prev.field}}</code></td><td>The value from the older <code>extractor</code> field.</td></tr>
 <tr><td><code>{{randInt 1 100}}</code></td><td>A random integer from the first number up to, but not including, the second.</td></tr>
 <tr><td><code>{{upper .Vars.name}}</code>, <code>{{lower .Vars.name}}</code></td><td>Upper- or lower-case a value.</td></tr>
+<tr><td><code>{{urlquery .Vars.name}}</code></td><td>The value URL-encoded, for query strings and form bodies.</td></tr>
+<tr><td><code>{{slice .Vars.name 1}}</code></td><td>The value without its first character, for example a Location of <code>/items/42</code> after a URL's own <code>/</code>.</td></tr>
 </tbody></table></div>
+<p>The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in <code>https://api.example.com/{{slice .Vars.location 1}}</code>.</p>
 <h2 id="the-same-config-in-json">The same config in JSON</h2>
 <pre><code class="language-json">{
   "name": "simple-json",
@@ -292,7 +316,7 @@ scenario:
 <pre><code class="language-yaml">url: https://staging.example.com/me?api_key=${env:API_KEY}
 headers:
   Authorization: Bearer ${env:TOKEN}</code></pre>
-<p>When brench loads a file it replaces <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code>, at the top level and in every scenario step, with the environment variable <code>NAME</code>. An unset or empty variable is an error (exit code 2) before any request is sent. Write <code>$${env:NAME}</code> for the literal text <code>${env:NAME}</code>. Shell-style <code>$NAME</code> and <code>${NAME}</code> are left alone. Only the CLI fills placeholders in; configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are. <a href="import.html"><code>brench curl --print-config</code> and <code>brench import</code></a> write these placeholders for you.</p>
+<p>When brench loads a file it replaces <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code>, at the top level and in every scenario step, with the environment variable <code>NAME</code>. An unset or empty variable is an error (exit code 2) before any request is sent. Write <code>$${env:NAME}</code> for the literal text <code>${env:NAME}</code>. Shell-style <code>$NAME</code> and <code>${NAME}</code> are left alone. Configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are, unless the operator starts them with <code>--expand-env --env-allow NAME,...</code>; then only the listed variables are filled and results keep the placeholders (<a href="import.html#brench-serve-and-brench-mcp">details</a>). <a href="import.html"><code>brench curl --print-config</code> and <code>brench import</code></a> write these placeholders for you.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/config.md">docs/guide/config.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="cli.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CLI reference</span></a><a class="pager-next" href="import.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Import curl, HAR, OpenAPI</span></a></nav>

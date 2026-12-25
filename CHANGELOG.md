@@ -13,6 +13,81 @@ the first release of brench under this name.
 
 ### Added
 
+- **Share links you host.** `brench share result.json --server URL` uploads a
+  redacted run, comparison or LLM result to `brench share-server` and prints
+  the link and a delete token; `--dry-run` prints the exact body and sends
+  nothing, and nothing is uploaded without `--server`/`BRENCH_SHARE_SERVER`.
+  `run`, `vs` and `llm` take `--share URL`. The server stores reports on disk
+  (`--data`), redacts again, checks size and schema, rate-limits per address,
+  can require an upload `--token`, serves `/r/{id}` with Open Graph and
+  Twitter tags, PNG/SVG cards, poster, badge and JSON, and deletes with the
+  token (hashed, constant-time compare). 128-bit IDs, CSP with no scripts,
+  loopback by default.
+- **PNG posters and cards without external tools.** A small pure-Go
+  rasterizer (embedded Go fonts) draws the poster and Open Graph card:
+  `brench report --png`, `--og-png`; `--share-dir` also writes `poster.png`
+  and `og.png`. Adds the `golang.org/x/image` dependency.
+- **Static site export.** `brench report --site DIR [--base-url URL]` writes
+  `index.html` with link-preview tags plus cards, poster, badge and JSON,
+  ready for GitHub Pages or any static host; docs/guide/share.md has a
+  copy-paste Pages workflow.
+- **Automatic correlation in `brench import har`.** Values a response hands
+  out (JSON fields, headers such as `Location`, `Set-Cookie` cookies, hidden
+  CSRF inputs and meta tags) that later requests send back become `extract`
+  rules and `{{.Vars.NAME}}` references, so a recorded session replays
+  without hand edits. Every correlation is listed on stderr and in the file's
+  comment; short, boolean, timestamp and word-like values are never linked.
+  `--no-correlate` replays values as recorded.
+- **More extract sources.** `extract` takes `header:NAME`, `cookie:NAME` and
+  `regex:PATTERN` (first capture group) besides JSON paths, and JSON paths
+  index arrays (`items.0.id` or `items[0].id`). Bad rules are refused before
+  the run.
+- **Scenario cookie jar.** `scenario.cookies: true` gives every virtual user
+  its own cookie jar, emptied at the start of each sequence iteration; the
+  HAR importer sets it when the recording has `Set-Cookie` responses.
+- **`scripts/sessionapp`**, a stateful test app (CSRF form, token login,
+  session cookies, created ids) that records its own HAR, with an end-to-end
+  test that imports and replays it.
+- **`brench ws`: WebSocket load.** Three modes: `echo` (each connection
+  sends `--message` and waits for the next message back; `--rate` schedules
+  sends and measures from the intended send time, `--rate-per-conn` sets the
+  rate per connection, `--expect` checks replies), `connect` (handshakes per
+  second) and `subscribe` (messages per second and the gaps between them).
+  Also as `protocol: websocket` in a config file.
+- **`brench grpc`: unary gRPC load.** `--method package.Service/Method`,
+  `--data` as protobuf JSON, message types by server reflection (v1) or
+  `--protoset`, `-H` metadata, `--plaintext`/`--insecure`, `--connections`.
+  Errors are counted by status code (`grpc Unavailable`, ...). Also as
+  `protocol: grpc` in a config file.
+- WebSocket and gRPC runs use the closed and constant-rate executors, the
+  same coordinated-omission correction, per-second windows and reports;
+  `environment.protocol` names the protocol. The private-address check runs
+  on every connection as for HTTP, and messages are size-limited. Test
+  servers: `/ws/echo` and `/ws/subscribe` in `scripts/target`, and
+  `scripts/grpctarget`. New dependencies: `google.golang.org/grpc` and
+  `google.golang.org/protobuf`.
+- **OpenAPI import: external `$ref`s, Swagger 2.0, generated examples, form
+  bodies.** `$ref`s to other files resolve relative to the file holding them
+  (JSON pointers, recursive schemas guarded); `http(s)` refs are fetched only
+  with `--allow-remote-refs`, under the run's private-address rules. Swagger
+  2.0 specs are converted (host/basePath/schemes, body and formData
+  parameters, consumes/produces, securityDefinitions). Parameters and bodies
+  without examples get values generated from their schema (formats such as
+  uuid, date-time and email, enums, bounds, required properties),
+  reproducible with `--seed`; `--no-generate` skips them as before.
+  `application/x-www-form-urlencoded` and `multipart/form-data` bodies are
+  encoded from schemas.
+- **`brench curl`: `-F` multipart, URL globbing, `--variable`, `-K`.** Forms
+  become a multipart body with a content-derived boundary; `[1-10]`/`{a,b}`
+  globs become one weighted step per URL (at most 20, `-g` to turn off);
+  `--variable` and `--expand-<option>` follow curl 8.3+ (`{{name:trim}}`,
+  `json`, `url`, `b64`, `64dec`, `%NAME` from the environment); `-K` reads
+  curl config files.
+- **`${env:NAME}` for `brench serve` and `brench mcp`, opt-in.**
+  `--expand-env --env-allow NAME,...` fills placeholders in `POST /api/tests`
+  configs and `run_benchmark` calls for the listed names only; other names
+  are refused without being read. Results, history and reports keep the
+  placeholders. Off by default: placeholders are sent as written.
 - **Connection pacing in the web UI.** The run form and the compare form have
   an Advanced section with "New connections per second" (`maxDialsPerSec`:
   empty or 0 = default pacing, -1 = no limit, N = limit), checked with the
@@ -238,6 +313,14 @@ the first release of brench under this name.
 - Private, loopback and link-local targets are blocked unless
   `--allow-private` / `ALLOW_PRIVATE=true`. Sensitive headers are stripped from
   stored reports. See [SECURITY.md](SECURITY.md).
+- Configs that arrive over the network never make brench read a local file:
+  `POST /api/tests`, `POST /api/compare` and distributed-run agents refuse
+  `grpc.protoset` (WebSocket and gRPC through the API take inline data and
+  server reflection only), and the MCP tools take HTTP configs only.
+- `--json`, `--share-dir`, `brench share` and the share server hide WebSocket
+  messages and `expect` text and gRPC request data like request bodies (size
+  only), and keep only the file name of a protoset path.
+- `golang.org/x/net` v0.64.0 (GO-2026-7051, IDNA CPU use).
 
 ### Known limitations
 

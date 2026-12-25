@@ -13,6 +13,8 @@ Markdown versions of the guides on the brench website. `go run ./scripts/sitegen
 | [Compare two targets](compare.md) | `brench vs A B`: interleaved rounds, reading the verdict, JSON. |
 | [CI gate](ci.md) | Assertions with JUnit and Markdown, `brench gate` (interleaved or against a baseline), the GitHub Action. |
 | [LLM endpoints](llm.md) | `brench llm`: TTFT, inter-token latency, tokens per second, concurrency sweeps. |
+| [WebSocket](websocket.md) | `brench ws`: echo round trips, handshakes per second, subscribe feeds (messages/s and gaps). |
+| [gRPC](grpc.md) | `brench grpc`: unary calls by reflection or `--protoset`, errors by status code. |
 | [MCP and agents](mcp.md) | `brench mcp` for coding agents, client setup, JSON recipes for the CLI. |
 | [Distributed load](distributed.md) | `brench agent` and `--agents`, clock skew, partial results. |
 | [Share and badges](share.md) | Posters, social cards, badges, `brench report`, `--share-dir`. |

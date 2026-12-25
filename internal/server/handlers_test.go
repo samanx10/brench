@@ -240,3 +240,22 @@ func TestCreateTestMaxDialsPerSec(t *testing.T) {
 		t.Fatalf("engine maxDialsPerSec %d, want 7", got)
 	}
 }
+
+// A config from the API must not make the server read a local file: the
+// gRPC protoset path is refused before the engine opens it, for tests and
+// comparisons. Inline WebSocket/gRPC configs still pass this check.
+func TestAPIRefusesProtosetPath(t *testing.T) {
+	s := newTestServer()
+	for _, tc := range []struct{ path, body string }{
+		{"/api/tests", `{"protocol":"grpc","url":"127.0.0.1:1","grpc":{"method":"a.B/C","plaintext":true,"protoset":"C:/Windows/win.ini"},"workers":1,"durationSeconds":1}`},
+		{"/api/compare", `{"targetA":"127.0.0.1:1","targetB":"127.0.0.1:2","base":{"protocol":"grpc","grpc":{"method":"a.B/C","protoset":"/etc/passwd"}}}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "grpc.protoset") {
+			t.Errorf("%s: %d %s, want 400 naming grpc.protoset", tc.path, w.Code, w.Body.String())
+		}
+	}
+}

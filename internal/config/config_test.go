@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"flag"
+	"strings"
 	"testing"
 )
 
@@ -27,5 +28,20 @@ func TestApplyFlags(t *testing.T) {
 	}
 	if _, err := ApplyFlags(Default(), []string{"extra"}); err == nil {
 		t.Fatal("want error for stray argument")
+	}
+}
+
+func TestExpandEnvFlags(t *testing.T) {
+	c, err := ApplyFlags(Default(), []string{"--expand-env", "--env-allow", "TOKEN, API_KEY"})
+	if err != nil || !c.ExpandEnv || strings.Join(c.EnvAllow, ",") != "API_KEY,TOKEN" {
+		t.Fatalf("%v %v %v", c.ExpandEnv, c.EnvAllow, err)
+	}
+	if d, err := ApplyFlags(Default(), nil); err != nil || d.ExpandEnv || len(d.EnvAllow) != 0 {
+		t.Fatal("expansion must be off by default")
+	}
+	for _, args := range [][]string{{"--expand-env"}, {"--env-allow", "TOKEN"}, {"--expand-env", "--env-allow", "bad-name"}} {
+		if _, err := ApplyFlags(Default(), args); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
 	}
 }
