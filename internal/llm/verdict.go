@@ -97,10 +97,10 @@ func levelAt(ls []models.LLMLevel, c int) models.LLMLevel {
 func ms(v float64) string {
 	switch {
 	case v >= 10000:
-		return fmt.Sprintf("%.1fs", v/1000)
+		return fmt.Sprintf("%.1f s", v/1000)
 	case v >= 100:
-		return fmt.Sprintf("%.0fms", v)
+		return fmt.Sprintf("%.0f ms", v)
 	default:
-		return fmt.Sprintf("%.1fms", v)
+		return fmt.Sprintf("%.1f ms", v)
 	}
 }

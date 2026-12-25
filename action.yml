@@ -1,25 +1,57 @@
-name: brench gate
+name: brench
 description: >-
-  Fail a pull request on a statistically significant HTTP performance
-  regression. Recommended: start the base build and the PR build side by side
-  and set baseline-target, so brench measures both in alternating rounds and
-  runner drift cancels out. Fallback: compare against a baseline cached from
-  the default branch. Keeps one PR comment up to date.
+  Load-test an HTTP, WebSocket or gRPC service in CI with brench: run any
+  brench command (args or a config file) with SLO thresholds, get the result
+  in the job summary, step outputs and an artifact, and fail the job on a
+  missed SLO, a baseline regression or a gate failure. Or gate a pull request
+  on a statistically significant regression (baseline-target: base and PR
+  builds measured in alternating rounds; or a baseline cached from the
+  default branch), keeping one PR comment up to date.
 author: samanx10
 branding:
   icon: activity
   color: blue
 
 inputs:
+  args:
+    description: >-
+      The brench command line without the word brench, for example
+      "run http://127.0.0.1:8080/health -c 10 -d 10s" or "vs URL_A URL_B" or
+      "gate --baseline-target URL_A URL_B". A URL or a flag first means run.
+      Split on whitespace (no shell quoting): put headers and bodies in a
+      config file. Setting args or config selects command mode. Start the
+      server under test in an earlier step.
+    default: ""
+  config:
+    description: A brench config file (YAML or JSON). Alone it runs "brench run -f FILE"; with args it adds -f FILE.
+    default: ""
+  slo:
+    description: SLO checks for run, ws, grpc and curl, for example "p99<250ms,error-rate<1%". A miss exits 1 and fails the job.
+    default: ""
+  working-directory:
+    description: Directory to run brench in (relative paths in args and config resolve from it).
+    default: "."
+  allow-private:
+    description: Allow loopback and private targets (ALLOW_PRIVATE=true), for a service started in the job on 127.0.0.1.
+    default: "false"
+  comment-on-pr:
+    description: >-
+      Command mode: post or update one PR comment with the Markdown summary
+      (needs pull-requests write permission). Gate modes use the comment input.
+    default: "false"
+  upload-artifact:
+    description: Upload the JSON, Markdown and HTML reports as a workflow artifact.
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded artifact (make it unique per job in a matrix).
+    default: brench-results
   command:
     description: >-
-      brench run flags: a URL (or -f config.yaml) plus load flags, for example
-      "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private". With
-      baseline-target this URL is the PR (current) build and -d is the length
-      of one round per side. Split on
-      whitespace (no shell quoting): put headers and bodies in a config file.
-      Start the server under test in an earlier step.
-    required: true
+      Gate modes: brench run flags, a URL (or -f config.yaml) plus load flags,
+      for example "http://127.0.0.1:8080/health -c 10 -d 10s --allow-private".
+      With baseline-target this URL is the PR (current) build and -d is the
+      length of one round per side. Split on whitespace (no shell quoting).
+    default: ""
   baseline-target:
     description: >-
       URL of the baseline build (for example the base branch, started in an
@@ -64,9 +96,10 @@ inputs:
     default: "0.05"
   mode:
     description: >-
-      auto (interleaved when baseline-target is set; otherwise save a baseline
-      on pushes to the default branch and gate everything else), interleaved,
-      save, or gate.
+      auto (command when args or config is set; interleaved when
+      baseline-target is set; otherwise save a baseline on pushes to the
+      default branch and gate everything else), command, interleaved, save,
+      or gate.
     default: auto
   cache-key:
     description: Name of this benchmark, so several gates in one repo keep separate baselines.
@@ -75,18 +108,28 @@ inputs:
     description: Post or update one PR comment with the result (needs pull-requests write permission).
     default: "true"
   fail-on-regression:
-    description: Fail the job when the gate finds a regression.
+    description: >-
+      Fail the job when the gate finds a regression, or in command mode when
+      brench exits 1 (missed SLO or assertion, baseline regression, gate
+      failure). Usage errors and failed runs always fail the job.
     default: "true"
   github-token:
     description: Token for the PR comment.
     default: ${{ github.token }}
   version:
     description: >-
-      brench version to go install (for example v0.3.0). Empty builds brench
-      from the action's own checkout, i.e. exactly the ref in `uses:`.
-    default: ""
+      latest: the release named by the ref in `uses:` when that is a tag
+      (samanx10/brench@v0.3.0), else the newest release. A tag (v0.3.0): that
+      release. The archive is checked against the release's checksums.txt.
+      With no release to download, brench is built from the action's own
+      checkout (exactly the ref in `uses:`), or go installed for an explicit
+      tag. source: always build from the action's checkout.
+    default: latest
+  token:
+    description: Token for the GitHub API lookup of the newest release (rate limit only).
+    default: ${{ github.token }}
   go-version:
-    description: Go version for building brench. Empty uses the version in brench's go.mod.
+    description: Go version for building brench (only when no release was downloaded). Empty uses the version in brench's go.mod.
     default: ""
   setup-go:
     description: Run actions/setup-go. Set to "false" if the job already installed Go.
@@ -103,17 +146,47 @@ outputs:
     description: pass, fail or noisy (empty when no gate ran, for example in save mode).
     value: ${{ steps.run.outputs.status }}
   exit-code:
-    description: brench gate exit code (0 pass or noisy, 1 regression, 2 usage error, 3 run failed).
-    value: ${{ steps.run.outputs.exit-code }}
+    description: brench exit code (0 pass, 1 SLO/assertion/baseline/gate failure, 2 usage error, 3 run failed).
+    value: ${{ steps.run.outputs.exit-code || steps.cmd.outputs.exit-code }}
   report-md:
     description: Path of the Markdown report (also added to the job summary).
-    value: ${{ steps.run.outputs.report-md }}
+    value: ${{ steps.run.outputs.report-md || steps.cmd.outputs.report-md }}
   report-json:
-    description: Path of the JSON report (gate mode only).
-    value: ${{ steps.run.outputs.report-json }}
+    description: Path of the JSON report.
+    value: ${{ steps.run.outputs.report-json || steps.cmd.outputs.report-json }}
+  report-html:
+    description: Path of the HTML report (command mode, run/ws/grpc/curl).
+    value: ${{ steps.cmd.outputs.report-html }}
   mode:
-    description: The mode that ran (interleaved, save or gate).
+    description: The mode that ran (command, interleaved, save or gate).
     value: ${{ steps.mode.outputs.mode }}
+  p50_ms:
+    description: Command mode, run/ws/grpc/curl - median latency in ms.
+    value: ${{ steps.cmd.outputs.p50_ms }}
+  p95_ms:
+    description: Command mode, run/ws/grpc/curl - p95 latency in ms.
+    value: ${{ steps.cmd.outputs.p95_ms }}
+  p99_ms:
+    description: Command mode, run/ws/grpc/curl - p99 latency in ms.
+    value: ${{ steps.cmd.outputs.p99_ms }}
+  rps:
+    description: Command mode, run/ws/grpc/curl - throughput in requests (messages, calls) per second.
+    value: ${{ steps.cmd.outputs.rps }}
+  error_rate:
+    description: Command mode, run/ws/grpc/curl - failed requests in percent (0-100).
+    value: ${{ steps.cmd.outputs.error_rate }}
+  slo_pass:
+    description: Command mode - "true" or "false" when an SLO was checked, empty otherwise.
+    value: ${{ steps.cmd.outputs.slo_pass }}
+  checks_pass_rate:
+    description: Command mode - percent of response checks (--check) that passed, empty without checks.
+    value: ${{ steps.cmd.outputs.checks_pass_rate }}
+  baseline_regressed:
+    description: Command mode - "true" when run --baseline found a regression past --fail-on-regression.
+    value: ${{ steps.cmd.outputs.baseline_regressed }}
+  version:
+    description: The brench release that was downloaded (empty when built from source).
+    value: ${{ steps.install.outputs.tag }}
 
 runs:
   using: composite
@@ -127,9 +200,14 @@ runs:
         REF_NAME: ${{ github.ref_name }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         BASELINE_TARGET: ${{ inputs.baseline-target }}
+        ARGS: ${{ inputs.args }}
+        CONFIG: ${{ inputs.config }}
+        COMMAND: ${{ inputs.command }}
       run: |
         mode="$INPUT_MODE"
-        if [ "$mode" = auto ] && [ -n "$BASELINE_TARGET" ]; then
+        if [ "$mode" = auto ] && { [ -n "$ARGS" ] || [ -n "$CONFIG" ]; }; then
+          mode=command
+        elif [ "$mode" = auto ] && [ -n "$BASELINE_TARGET" ]; then
           mode=interleaved
         elif [ "$mode" = auto ]; then
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != pull_request_target ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; then
@@ -138,22 +216,36 @@ runs:
             mode=gate
           fi
         fi
-        case "$mode" in save|gate|interleaved) ;; *) echo "::error::mode must be auto, interleaved, save or gate"; exit 2 ;; esac
+        case "$mode" in command|save|gate|interleaved) ;; *) echo "::error::mode must be auto, command, interleaved, save or gate"; exit 2 ;; esac
+        if [ "$mode" != command ] && [ -z "$COMMAND" ]; then
+          echo "::error::give args (or config) to run a brench command, or command for the $mode mode of the gate"; exit 2
+        fi
         if [ "$mode" = interleaved ] && [ -z "$BASELINE_TARGET" ]; then
           echo "::error::mode interleaved needs the baseline-target input"; exit 2
         fi
         echo "mode=$mode" >>"$GITHUB_OUTPUT"
-        echo "brench gate mode: $mode"
+        echo "brench action mode: $mode"
+
+    - name: Download brench
+      id: install
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        GH_TOKEN: ${{ inputs.token }}
+        BIN_DIR: ${{ runner.temp }}/brench-bin
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/install.sh"
 
     - name: Set up Go
-      if: inputs.setup-go == 'true'
+      if: steps.install.outputs.installed != 'true' && inputs.setup-go == 'true'
       uses: actions/setup-go@v7
       with:
         go-version: ${{ inputs.go-version }}
         go-version-file: ${{ github.action_path }}/go.mod
         cache: false
 
-    - name: Install brench
+    - name: Build brench
+      if: steps.install.outputs.installed != 'true'
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
@@ -161,13 +253,27 @@ runs:
       run: |
         bin="$RUNNER_TEMP/brench-bin"
         mkdir -p "$bin"
-        if [ -n "$VERSION" ]; then
-          GOBIN="$bin" go install "github.com/samanx10/brench@$VERSION"
-        else
-          (cd "$GITHUB_ACTION_PATH" && go build -trimpath -ldflags "-s -w -X main.version=${ACTION_REF:-action}" -o "$bin/brench" .)
-        fi
-        "$bin/brench" version
-        echo "BRENCH=$bin/brench" >>"$GITHUB_ENV"
+        exe=brench
+        [ "$RUNNER_OS" = Windows ] && exe=brench.exe
+        case "$VERSION" in
+        v[0-9]*) GOBIN="$bin" go install "github.com/samanx10/brench@$VERSION" ;;
+        *) (cd "$GITHUB_ACTION_PATH" && go build -trimpath -ldflags "-s -w -X main.version=${ACTION_REF:-action}" -o "$bin/$exe" .) ;;
+        esac
+        "$bin/$exe" version
+        echo "BRENCH=$bin/$exe" >>"$GITHUB_ENV"
+
+    - name: Run brench
+      id: cmd
+      if: steps.mode.outputs.mode == 'command'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARGS: ${{ inputs.args }}
+        CONFIG: ${{ inputs.config }}
+        SLO: ${{ inputs.slo }}
+        ALLOW_PRIVATE: ${{ inputs.allow-private == 'true' && 'true' || '' }}
+        OUT_DIR: ${{ runner.temp }}/brench-out
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/run.sh"
 
     - name: Restore baseline
       if: steps.mode.outputs.mode == 'gate'
@@ -179,7 +285,9 @@ runs:
 
     - name: Run brench gate
       id: run
+      if: steps.mode.outputs.mode != 'command'
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         MODE: ${{ steps.mode.outputs.mode }}
         BENCH_ARGS: ${{ inputs.command }}
@@ -194,6 +302,9 @@ runs:
         BASELINE_FILE: ${{ runner.temp }}/brench-baseline/baseline.json
         OUT_DIR: ${{ runner.temp }}/brench-gate
         REF: ${{ github.sha }}
+        ALLOW_PRIVATE: ${{ inputs.allow-private == 'true' && 'true' || '' }}
+        # run.sh writes the summary and outputs itself.
+        BRENCH_CI_OUTPUT: "off"
       run: bash "$GITHUB_ACTION_PATH/scripts/gate/run.sh"
 
     - name: Save baseline
@@ -217,6 +328,45 @@ runs:
         if ! bash "$GITHUB_ACTION_PATH/scripts/gate/comment.sh"; then
           echo "::warning title=brench gate::could not post the PR comment (pull requests from forks get a read-only token; add 'permissions: pull-requests: write' otherwise). The result is in the job summary."
         fi
+
+    - name: Upload the reports
+      if: always() && inputs.upload-artifact == 'true' && (steps.cmd.outputs.out-dir || steps.run.outputs.report-md)
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ runner.temp }}/brench-out
+          ${{ runner.temp }}/brench-gate
+        if-no-files-found: ignore
+
+    - name: Comment the result on the pull request
+      if: >-
+        always() && inputs.comment-on-pr == 'true' && steps.mode.outputs.mode == 'command'
+        && github.event.pull_request.number && steps.cmd.outputs.report-md
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BODY_FILE: ${{ steps.cmd.outputs.report-md }}
+        MARKER: <!-- brench:${{ inputs.cache-key }} -->
+      run: |
+        if ! bash "$GITHUB_ACTION_PATH/scripts/gate/comment.sh"; then
+          echo "::warning title=brench::could not post the PR comment (pull requests from forks get a read-only token; add 'permissions: pull-requests: write' otherwise). The result is in the job summary."
+        fi
+
+    - name: Fail on brench's exit code
+      if: steps.mode.outputs.mode == 'command' && steps.cmd.outputs.exit-code != '0'
+      shell: bash
+      env:
+        CODE: ${{ steps.cmd.outputs.exit-code }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+      run: |
+        if [ "$CODE" = 1 ] && [ "$FAIL_ON_REGRESSION" != true ]; then
+          echo "::warning title=brench::brench exited 1 (a check failed); fail-on-regression is off, so the job continues"
+          exit 0
+        fi
+        echo "::error title=brench::brench exited $CODE; see the job summary"
+        exit "${CODE:-3}"
 
     - name: Fail on regression
       if: steps.run.outputs.regressed == 'true' && inputs.fail-on-regression == 'true'

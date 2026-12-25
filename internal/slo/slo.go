@@ -47,6 +47,7 @@ var metrics = map[string]metric{
 	"error-rate": {percent, "%"}, "success-rate": {percent, "%"},
 	"rps":      {perSecond, "rps"},
 	"requests": {count, ""}, "failed": {count, ""}, "dropped": {count, ""},
+	"checks": {percent, "%"},
 }
 
 var aliases = map[string]string{
@@ -55,11 +56,12 @@ var aliases = map[string]string{
 	"success": "success-rate", "success_rate": "success-rate", "successrate": "success-rate",
 	"throughput": "rps", "req/s": "rps", "qps": "rps",
 	"total": "requests", "count": "requests", "failures": "failed",
+	"check": "checks", "checks-pass": "checks", "check-rate": "checks",
 }
 
 // Names lists every metric a check can name, for help and suggestions.
 func Names() []string {
-	return []string{"p50", "p90", "p95", "p99", "p999", "avg", "min", "max", "error-rate", "success-rate", "rps", "requests", "failed", "dropped"}
+	return []string{"p50", "p90", "p95", "p99", "p999", "avg", "min", "max", "error-rate", "success-rate", "rps", "requests", "failed", "dropped", "checks"}
 }
 
 // Parse reads a comma-separated list of checks: METRIC OP VALUE[UNIT], for
@@ -228,7 +230,9 @@ func Evaluate(checks []Check, fr models.FinalResult) *models.SLOResult {
 	for _, c := range checks {
 		m := metrics[c.Metric]
 		actual, measured := value(c.Metric, fr)
-		if m.kind != count && total == 0 {
+		// A run with no requests fails every check but a requests count:
+		// "failed<1" or "dropped<10" must not pass a run that sent nothing.
+		if c.Metric != "requests" && total == 0 {
 			measured = false
 		}
 		pass := measured && compare(actual, c.Op, c.Threshold)
@@ -284,6 +288,18 @@ func value(name string, fr models.FinalResult) (float64, bool) {
 		return float64(fr.Metrics.FailedRequests), true
 	case "dropped":
 		return float64(fr.Metrics.DroppedIterations), true
+	case "checks":
+		// The share of response checks that passed, over every check of
+		// every request (FinalResult.Checks); not measured without checks.
+		var pass, all int64
+		for _, c := range fr.Checks {
+			pass += c.Passes
+			all += c.Passes + c.Fails
+		}
+		if all == 0 {
+			return 0, false
+		}
+		return float64(pass) / float64(all) * 100, true
 	}
 	return 0, false
 }
@@ -305,6 +321,9 @@ func compare(a float64, op string, b float64) bool {
 // Describe is one line for a check outcome, for the terminal:
 // "p99 182.4ms < 200ms  ok".
 func Describe(c models.SLOCheck) string {
+	if !c.Measured && c.Metric == "checks" {
+		return fmt.Sprintf("%s %s %s%s: not measured (the run has no check: add check: to the config or --check)", c.Metric, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit)
+	}
 	if !c.Measured {
 		return fmt.Sprintf("%s %s %s%s: not measured (no requests)", c.Metric, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit)
 	}

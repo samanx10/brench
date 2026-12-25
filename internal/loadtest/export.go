@@ -125,6 +125,14 @@ type Partial struct {
 	Executor    string `json:"executor,omitempty"`
 	Rate        int    `json:"rate,omitempty"`
 	MaxInFlight int    `json:"maxInFlight,omitempty"`
+	// TargetRPS is the report target of this engine's own schedule (its
+	// share of a staged run, see Engine.SetShare); a staged merge sums them.
+	// Optional: older agents leave it out.
+	TargetRPS float64 `json:"targetRps,omitempty"`
+	// Checks and Data are the agent's check counts and data-source reports
+	// (dist.CapData; optional fields within protocol v2).
+	Checks []models.CheckStat  `json:"checks,omitempty"`
+	Data   []models.DataReport `json:"data,omitempty"`
 }
 
 // Partial returns the engine's mergeable totals. Call it after Wait.
@@ -135,6 +143,7 @@ func (e *Engine) Partial() *Partial {
 		DurationSec: fr.DurationSec, WarmupSec: fr.WarmupSec,
 		Dropped: fr.Metrics.DroppedIterations, Samples: fr.Samples,
 		Intervals: fr.Intervals, Environment: fr.Environment,
+		Checks: fr.Checks, Data: fr.Data,
 	}
 	if e.keepWinHist {
 		p.WindowLatency = e.WindowHistograms(0)
@@ -144,6 +153,7 @@ func (e *Engine) Partial() *Partial {
 	}
 	if c := e.Config(); c.Executor == models.ExecutorConstantRate {
 		p.Executor, p.Rate, p.MaxInFlight = c.Executor, c.RequestsPerSecond, c.MaxInFlight
+		p.TargetRPS = fr.TargetRPS
 	}
 	if e.rec == nil {
 		return p
@@ -313,10 +323,33 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 				fr.TargetRPS = float64(sum)
 			}
 		}
+		// Each part's own schedule target (a staged share or a -n share
+		// runs a part of one schedule, a ramp into the measured window
+		// lowers it; an unshared part its own rate): the target is their
+		// sum, not the sum of the peaks they carry.
+		var sum float64
+		all := len(parts) > 0
+		for _, p := range parts {
+			all = all && p.TargetRPS > 0
+			sum += p.TargetRPS
+		}
+		if all {
+			fr.TargetRPS = roundTo(sum, 2)
+		} else if ramp, w := test.Config.RampUpSeconds, test.Config.WarmupSeconds; ramp > w && durSec > 0 && fr.TargetRPS > 0 && len(test.Config.Stages) == 0 {
+			// Older agents send no target: a ramp reaching into the
+			// measured window makes the target the window's scheduled
+			// average, as in a single-engine result.
+			s := newRateSchedule(int(fr.TargetRPS), time.Duration(ramp)*time.Second)
+			off := time.Duration(w) * time.Second
+			n := s.countBefore(off+time.Duration(durSec*float64(time.Second))) - s.countBefore(off)
+			fr.TargetRPS = float64(n) / durSec
+		}
 	}
 	fr.Omission = buildOmission(test.Config.Executor, t, dropped)
 	fr.Phases = t.phases.stats()
 	fr.Steps = t.stepStats(stepNames)
+	fr.Checks = mergeChecks(parts)
+	fr.Data = mergeDataReports(parts)
 	fr.Intervals = mergeIntervals(parts)
 	if n := len(fr.Intervals); n > 0 {
 		last := fr.Intervals[n-1]
@@ -368,5 +401,57 @@ func mergePartialSamples(parts []*Partial, total int64) []models.Sample {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out
+}
+
+// mergeChecks adds the agents' check counts, check by check.
+func mergeChecks(parts []*Partial) []models.CheckStat {
+	type key struct{ step, name string }
+	idx := map[key]int{}
+	var out []models.CheckStat
+	for _, p := range parts {
+		for _, c := range p.Checks {
+			k := key{c.Step, c.Name}
+			i, ok := idx[k]
+			if !ok {
+				i = len(out)
+				idx[k] = i
+				out = append(out, models.CheckStat{Step: c.Step, Name: c.Name})
+			}
+			out[i].Passes += c.Passes
+			out[i].Fails += c.Fails
+		}
+	}
+	return out
+}
+
+// mergeDataReports merges the agents' data reports source by source. Rows
+// of sequential and unique data were dealt out (PartitionData), so their
+// counts add up; random and per-worker agents had every row.
+func mergeDataReports(parts []*Partial) []models.DataReport {
+	var out []models.DataReport
+	for _, p := range parts {
+		for i, d := range p.Data {
+			if i >= len(out) {
+				r := d
+				r.Rows, r.Used, r.Exhausted, r.Note = 0, 0, false, ""
+				out = append(out, r)
+			}
+			o := &out[i]
+			switch d.Mode {
+			case models.DataSequential, models.DataUnique:
+				o.Rows += d.Rows
+			default:
+				o.Rows = max(o.Rows, d.Rows)
+			}
+			o.Used += d.Used
+			if d.Exhausted {
+				o.Exhausted = true
+				if o.Note == "" {
+					o.Note = "an agent used up its share of " + d.Source + ": " + d.Note
+				}
+			}
+		}
+	}
 	return out
 }

@@ -148,13 +148,33 @@ func checkHost(host string, allowPrivate bool) error {
 // local files: grpc.protoset, grpc.protoFiles and grpc.importPaths are such
 // paths. WebSocket and gRPC runs are allowed from those callers with inline
 // data only (message, data, grpc.descriptorSet, or gRPC server reflection
-// for the message types). Call it before ValidateConfig.
+// for the message types). The same goes for tls.caFile, tls.certFile and
+// tls.keyFile (tls.caPem is the inline form, size-capped), and
+// connection.proxy "env" is refused too (a proxy URL is allowed, behind the
+// proxy guard), and so is data.file (test data comes as
+// inline rows, at most MaxInlineDataRows). Resolve and connectTo destinations are
+// checked by ValidateConfig under the private-address rule. Call it before
+// ValidateConfig.
 func CheckRemoteConfig(c models.TestConfig) error {
+	return checkRemote(c, MaxInlineDataRows, MaxInlineDataBytes)
+}
+
+// CheckAgentConfig is CheckRemoteConfig for an agent: the same refusals,
+// but inline data may be as large as a distributed controller sends
+// (MaxAgentDataBytes, any number of rows).
+func CheckAgentConfig(c models.TestConfig) error {
+	return checkRemote(c, 0, MaxAgentDataBytes)
+}
+
+func checkRemote(c models.TestConfig, maxRows, maxDataBytes int) error {
+	if err := checkRemoteData(c, maxRows, maxDataBytes); err != nil {
+		return err
+	}
 	if c.GRPC != nil && strings.TrimSpace(c.GRPC.Protoset) != "" {
 		return errors.New("grpc.protoset names a file on this machine and is refused from the API, MCP and agents: use server reflection, or run brench grpc --protoset locally")
 	}
 	if c.GRPC != nil && (len(c.GRPC.ProtoFiles) > 0 || len(c.GRPC.ImportPaths) > 0) {
 		return errors.New("grpc.protoFiles and grpc.importPaths name files on this machine and are refused from the API, MCP and agents: use server reflection, or run brench grpc --proto locally")
 	}
-	return nil
+	return checkRemoteClientOptions(c)
 }

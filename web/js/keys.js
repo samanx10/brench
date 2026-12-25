@@ -96,6 +96,7 @@ function openHelp() {
     [['R'], 'Start a run with the current setup'],
     [['S'], 'Stop the running test'],
     [['/'], 'Jump to the URL field'],
+    [[MOD, '/'], 'In a form field: show or hide its help note (the ? buttons are skipped by Tab; Esc closes the note)'],
     [tabs().map((_, i) => String(i + 1)), `Switch view: ${tabs().map((t) => t.textContent.trim()).join(', ')}`],
     [['G', 'R'], 'Go to Run (then H History, C Compare, L LLM)'],
     [['T'], 'Switch light / dark theme'],
@@ -110,7 +111,7 @@ function openHelp() {
     <div class="row" style="justify-content:space-between"><h2 id="keysDialog-h">Keyboard shortcuts</h2>
       <button class="btn btn-icon btn-ghost" type="button" data-close aria-label="Close">${icon('x')}</button></div>
     <table class="tbl keys-tbl"><tbody>${rows.map(([k, what]) => html`<tr><td>${keyCaps(k)}</td><td>${what}</td></tr>`)}</tbody></table>
-    <p class="hint">Shortcuts are ignored while you type in a field. Press <kbd>Esc</kbd> first to leave it.</p>
+    <p class="hint">Single-key shortcuts are ignored while you type in a field (press <kbd>Esc</kbd> first to leave it); <kbd>${MOD}</kbd> <kbd>K</kbd> works anywhere, <kbd>${MOD}</kbd> <kbd>/</kbd> inside a field.</p>
   </div>`);
   d.querySelector('[data-close]').addEventListener('click', () => d.close());
   if (!d.open) d.showModal();

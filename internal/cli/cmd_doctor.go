@@ -23,6 +23,7 @@ import (
 	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 const doctorHelp = `Usage:
@@ -105,11 +106,11 @@ type doctorEnv struct {
 	readFile   func(path string) ([]byte, error)
 	run        func(name string, args ...string) (string, error)
 	lookupIP   func(host string) ([]net.IP, error)
-	fdLimit    func() (soft, hard uint64, err error) // errFDNotApplicable on Windows
-	clockStep  func() time.Duration                  // smallest observed time.Now step
-	clock      clock.Info                            // the measurement clock brench uses (internal/clock)
-	getenv     func(string) string                   // proxy and container variables (nil = unknown)
-	probe      func(rawURL string) probeResult       // one connection to the target (nil = not probed)
+	fdLimit    func() (soft, hard uint64, err error)              // errFDNotApplicable on Windows
+	clockStep  func() time.Duration                               // smallest observed time.Now step
+	clock      clock.Info                                         // the measurement clock brench uses (internal/clock)
+	getenv     func(string) string                                // proxy and container variables (nil = unknown)
+	probe      func(rawURL string, allowPrivate bool) probeResult // one connection to the target (nil = not probed)
 }
 
 var errFDNotApplicable = errors.New("not applicable on this OS")
@@ -188,7 +189,7 @@ func (a *App) doctor(args []string) int {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(a.stdout, doctorHelp)
+			a.showHelp(doctorHelp)
 			return ExitOK
 		}
 		fmt.Fprintf(a.stderr, "brench doctor: %v\nRun 'brench help doctor' for usage.\n", flagx.Explain(err, fs))
@@ -221,7 +222,7 @@ func (a *App) doctor(args []string) int {
 		}
 		return code
 	}
-	writeDoctor(a.stdout, rep)
+	writeDoctor(a.stdout, rep, a.lineWidth(a.stdout), target)
 	return code
 }
 
@@ -278,28 +279,80 @@ func runDoctorOpts(env doctorEnv, target string, o doctorOpts) DoctorReport {
 	}
 	switch {
 	case len(failed) > 0:
-		rep.Verdict = fmt.Sprintf("%d check(s) failed (%s): a benchmark would fail or measure the wrong thing. Fix them first.", len(failed), strings.Join(failed, ", "))
+		rep.Verdict = fmt.Sprintf("%d %s failed (%s): a benchmark would fail or measure the wrong thing. Fix %s first.", len(failed), plural(len(failed), "check", "checks"), strings.Join(failed, ", "), plural(len(failed), "it", "them"))
 	case len(warned) == 0:
 		rep.Verdict = "Nothing here should distort a benchmark. Still run it more than once, and use brench vs for A/B comparisons."
 	default:
-		rep.Verdict = fmt.Sprintf("%d warning(s) (%s): fix them, or say so next to any number you publish.", len(warned), strings.Join(warned, ", "))
+		rep.Verdict = fmt.Sprintf("%d %s (%s): fix %s, or say so next to any number you publish.", len(warned), plural(len(warned), "warning", "warnings"), strings.Join(warned, ", "), plural(len(warned), "it", "them"))
 	}
 	return rep
 }
 
-func writeDoctor(w io.Writer, rep DoctorReport) {
-	width := 0
+// writeDoctor prints the checks as a table. On a terminal of known width
+// (width > 0) findings and advice wrap on words under their own column, so
+// a long finding does not break mid-word at the edge; 0 writes each on one
+// line (files, pipes).
+func writeDoctor(w io.Writer, rep DoctorReport, width int, target string) {
+	name := 0
 	for _, c := range rep.Checks {
-		width = max(width, len(c.Name))
+		name = max(name, len(c.Name))
+	}
+	col := 2 + 7 + 2 + name + 2
+	text := func(lead, s string, hang int) {
+		if width <= 0 || width-col-hang < 24 {
+			fmt.Fprintf(w, "%s%s\n", lead, s)
+			return
+		}
+		for i, l := range wrapText(s, width-col-hang) {
+			if i == 0 {
+				fmt.Fprintf(w, "%s%s\n", lead, l)
+				continue
+			}
+			pad := min(col+hang, max(width-tui.VisibleWidth(l), 0)) // a long URL moves left, never split
+			fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", pad), l)
+		}
 	}
 	fmt.Fprintf(w, "brench doctor (%s/%s)\n\n", rep.OS, rep.Arch)
 	for _, c := range rep.Checks {
-		fmt.Fprintf(w, "  %-7s  %-*s  %s\n", strings.ToUpper(c.Status), width, c.Name, c.Finding)
+		text(fmt.Sprintf("  %-7s  %-*s  ", strings.ToUpper(c.Status), name, c.Name), c.Finding, 0)
 		if c.Advice != "" {
-			fmt.Fprintf(w, "  %-7s  %-*s  -> %s\n", "", width, "", c.Advice)
+			text(strings.Repeat(" ", col)+"-> ", c.Advice, 3)
 		}
 	}
-	fmt.Fprintf(w, "\n%s\n", rep.Verdict)
+	fmt.Fprintln(w)
+	for _, s := range append([]string{rep.Verdict}, strings.Split(doctorNext(rep, target), "\n")...) {
+		if width <= 0 || strings.HasPrefix(s, "  brench ") { // a command stays whole
+			fmt.Fprintln(w, s)
+			continue
+		}
+		for i, l := range wrapText(s, width-2) {
+			if i > 0 {
+				l = "  " + l
+			}
+			fmt.Fprintln(w, l)
+		}
+	}
+}
+
+// doctorNext is the next command for a beginner after doctor: check a
+// target too, contact it, or benchmark it.
+func doctorNext(rep DoctorReport, target string) string {
+	if target == "" {
+		return "Next: brench doctor URL checks a target too; brench quickstart runs a first benchmark and explains it."
+	}
+	private := ""
+	for _, c := range rep.Checks {
+		if c.Name == "reachable" && strings.Contains(c.Finding, "not contacted") && strings.Contains(c.Advice, "--allow-private") {
+			return "Next, if the server is yours, contact it once:\n  brench doctor " + shellQuote(target) + " --allow-private"
+		}
+		if strings.Contains(c.Advice, "--allow-private") {
+			private = " --allow-private"
+		}
+		if c.Status == docFail {
+			return "Next: fix the failed checks above, then run brench doctor again."
+		}
+	}
+	return "Next, a first benchmark (10 connections for 10 s):\n  brench " + shellQuote(target) + private
 }
 
 func checkBuild(env doctorEnv) DoctorCheck {
@@ -511,10 +564,10 @@ func checkWindowsClock(in clock.Info) DoctorCheck {
 	switch {
 	case in.Source == "qpc":
 		c.Status = docOK
-		c.Finding = fmt.Sprintf("QueryPerformanceCounter (0.1 µs steps); Go's runtime clock steps %v here, so brench does not use it for latency. Timer wake-ups on Windows run ~0.3-0.6 ms late: expect fixed-rate runs to show a little generator lateness.", step)
+		c.Finding = fmt.Sprintf("QueryPerformanceCounter (0.1 µs steps); Go's runtime clock steps %s here, so brench does not use it for latency. Timer wake-ups on Windows run ~0.3-0.6 ms late: expect fixed-rate runs to show a little generator lateness.", fmtMs(float64(step)/1e6))
 	case strings.Contains(in.Reason, "BRENCH_CLOCK=runtime"):
 		c.Status = docWarn
-		c.Finding = fmt.Sprintf("clock forced to the runtime clock, which steps %v: latencies below that are quantized (p50 can read 0 ms).", step)
+		c.Finding = fmt.Sprintf("clock forced to the runtime clock, which steps %s: latencies below that are quantized (p50 can read 0 ms).", fmtMs(float64(step)/1e6))
 		c.Advice = "Unset BRENCH_CLOCK."
 	case strings.HasPrefix(in.Reason, "QueryPerformanceCounter unavailable"):
 		c.Status, c.Finding = docWarn, in.Reason
@@ -600,7 +653,7 @@ func checkTarget(env doctorEnv, raw string) DoctorCheck {
 		switch {
 		case ip.IsLoopback() || ip.IsUnspecified():
 			loop = true
-		case ip.IsPrivate() || ip.IsLinkLocalUnicast():
+		case loadtest.IsPrivateIP(ip):
 			private = true
 		}
 	}

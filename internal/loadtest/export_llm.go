@@ -1,6 +1,7 @@
 package loadtest
 
 import (
+	"net"
 	"net/http"
 	"time"
 
@@ -28,6 +29,10 @@ func NewGuardedClient(allowPrivate bool, conns int, timeout time.Duration) *http
 	cfg := models.TestConfig{TimeoutSeconds: secs}
 	return newHTTPClient(cfg, models.Limits{AllowPrivate: allowPrivate}, max(1, conns), nil, 0)
 }
+
+// IsPrivateIP reports whether ip is in a range brench refuses without
+// --allow-private (loopback, private, link-local, unspecified, shared).
+func IsPrivateIP(ip net.IP) bool { return isPrivateIP(ip) }
 
 // ValidateTargetURL checks scheme and host and, unless allowPrivate, refuses
 // localhost, literal private IPs and names that resolve to private IPs.

@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -141,7 +143,7 @@
 <tr><td>Where the time went</td><td>DNS, connect, TLS, time to first byte and transfer, for the requests that paid for each phase, plus how many connections were opened.</td></tr>
 <tr><td>Steps</td><td>Per scenario step, when the run used a scenario.</td></tr>
 <tr><td>Responses</td><td>Status codes and errors. <code>none</code> means no HTTP response at all (network errors listed below it).</td></tr>
-<tr><td>Coordinated omission</td><td>Whether the latency hides queueing; on a closed-loop run, why it can look too good.</td></tr>
+<tr><td>Coordinated omission</td><td>Whether the latency hides queueing; on a closed-loop run, why it can look too good, and the <code>--rate</code> to rerun with (about 70% of the rate reached).</td></tr>
 <tr><td>Assertions</td><td>Your pass/fail limits, if any.</td></tr>
 <tr><td><strong>What this means</strong></td><td>The top three findings, the trust level and the most important next step (below).</td></tr>
 </tbody></table></div>
@@ -176,13 +178,15 @@
 <tr><td><code>timeouts</code></td><td>critical at ≥ 5% (<code>TimeoutPctCritical</code>, trust low), else warning (trust medium)</td><td>Requests that got no full response within <code>--timeout</code>.</td><td>Raise <code>--timeout</code> if the target is only slow; otherwise the per-second chart shows when it stopped answering.</td></tr>
 <tr><td><code>assertions</code></td><td>critical</td><td>An assertion failed.</td><td>Fix the cause, or the limit if it was set wrong.</td></tr>
 <tr><td><code>slo</code></td><td>critical</td><td>A check in <code>--slo</code> (or <code>slo:</code> in a config) missed, or could not be measured because no request completed. The run exits 1.</td><td>Read the other findings for why, or fix the objective if it was set wrong.</td></tr>
+<tr><td><code>baseline</code></td><td>critical, warning or info</td><td><code>--baseline FILE</code> was given. Critical: a metric got worse than its <code>--fail-on-regression</code> limit (significant, or not testable); the run exits 1. Warning: significantly worse within the limits. Info: no significant change, better, or low confidence.</td><td>Find the change that slowed it down, or confirm with <code>brench gate --baseline-target</code>; set <code>--fail-on-regression</code> to gate on it.</td></tr>
 <tr><td><code>partial</code></td><td>warning, trust medium</td><td>A distributed run where agents did not report.</td><td>Fix the agent named in the setup section.</td></tr>
 <tr><td><code>rate-missed</code></td><td>warning, critical under 50% (<code>RateMissCritical</code>), trust medium</td><td>A fixed-rate run achieved under 95% (<code>RateMissRatio</code>) of its target (a ramp lowers the expected average). With drops, brench estimates what the in-flight cap allows: cap ÷ average latency.</td><td>Raise <code>--max-in-flight</code> to the size needed, or lower <code>--rate</code>; without drops, brench itself could not send (CPU, or <code>--agents</code>).</td></tr>
 <tr><td><code>queueing</code></td><td>warning</td><td>Fixed rate: p99 from the due time is over 1 ms (<code>OmissionGapMinMs</code>) and over 10% (<code>OmissionGapRatio</code>) above service-time p99, and requests waited for a free sender (longest wait at least half the gap) or were dropped.</td><td>Lower <code>--rate</code> until the two p99s meet: that is what the target sustains at this latency.</td></tr>
-<tr><td><code>client-bottleneck</code></td><td>warning, trust medium or low</td><td>The same gap with no request waiting for a sender (timers and scheduling in brench); or service time stalled while time to first byte p99 is under half of it (the slow time was connection setup or brench without CPU; trust low); or, when known, brench's machine at ≥ 90% CPU (<code>ClientCPUWarnPct</code>).</td><td>Close busy programs, lower the load, spread it with <code>--agents</code>; <code>--warmup</code> opens connections before measuring.</td></tr>
+<tr><td><code>client-bottleneck</code></td><td>warning, trust medium or low</td><td>The same gap with no request waiting for a sender (timers and scheduling in brench); or service time stalled while time to first byte p99 is under half of it (the slow time was connection setup or brench without CPU; trust low); or brench's own process above 85% of the CPU it may use (<code>environment.clientCpuPct</code>, GOMAXPROCS CPUs; in a distributed run the busiest agent's <code>agents[].clientCpuPct</code>; <code>ClientCPUWarnPct</code>).</td><td>Rerun with fewer workers (<code>-c</code>) or a lower <code>--rate</code> and compare (if the numbers hold, they are the target's); close busy programs, spread the load with <code>--agents</code>; <code>--warmup</code> opens connections before measuring.</td></tr>
 <tr><td><code>stall</code></td><td>warning</td><td>Fixed rate: service-time p99 is at least 10x (<code>TailRatioWarning</code>) its p50 (and over 1 ms apart). Regular spikes in the per-second p99 are named ("about every 5 s").</td><td>Profile or trace the target and line its logs up with the per-second p99 (GC, cron, cache refresh, a stalled dependency).</td></tr>
 <tr><td><code>tail</code></td><td>info, warning at ≥ 10x</td><td>p99 at least 5x p50 (the engine's stall test) with at least 100 samples; on a closed loop it is never called a stall, because latency there also holds the client's own scheduling.</td><td>As for <code>stall</code>; on a closed loop, <code>--rate</code> shows the users queued behind the slow requests.</td></tr>
 <tr><td><code>saturation</code></td><td>warning</td><td>At least 6 seconds (<code>SaturationMinIntervals</code>): the last third's median p50 is at least 1.5x (<code>SaturationLatencyRise</code>) the first third's (and 1 ms more) while the median rate did not rise more than 5% (<code>SaturationRPSFlat</code>).</td><td>Find the knee: rerun at 50% and 75% of the rate reached and compare p99; watch the target's CPU, memory and pools.</td></tr>
+<tr><td><code>workers</code></td><td>warning or info</td><td>A run with worker stages (<code>--stages 30s:10w,...</code>) whose most scheduled workers are at least 2x (<code>WorkersMinRatio</code>) its fewest: the seconds near each end are compared. p50 rose 1.5x (and 1 ms) while throughput grew less than 80% (<code>WorkersScaleShare</code>) of the worker ratio is a warning (the extra requests queue); p50 rose but throughput kept up is info; throughput kept up and p50 held is info.</td><td>Rerun at a fixed rate at 80% of the throughput reached, or add a stage above the peak to find where throughput stops growing.</td></tr>
 <tr><td><code>connection-churn</code></td><td>warning</td><td>At least 50 (<code>ChurnMinConns</code>) new connections and at least 4 (<code>ChurnFactor</code>) per concurrent sender (closed loop: connections; fixed rate: the peak in flight).</td><td>Check the target keeps connections alive (no <code>Connection: close</code>, idle timeout longer than the gap between requests).</td></tr>
 <tr><td><code>warm-up</code></td><td>info, trust medium</td><td>No warmup, at least 5 seconds (<code>WarmupMinIntervals</code>), the first second's p50 or p99 at least 2x (<code>WarmupRatio</code>) the later seconds' median, and no later second reaching 80% (<code>WarmupRecurRatio</code>) of the first second's p99 (so a periodic stall is not mistaken for warm-up).</td><td><code>--warmup 5s</code>.</td></tr>
 <tr><td><code>few-samples</code></td><td>warning under 100 (trust low), info under 1,000</td><td>p99 needs 100+ samples to differ from the max (<code>MinSamplesP99</code>), p99.9 needs 1,000+ (<code>MinSamplesP999</code>).</td><td>Run longer or faster.</td></tr>
@@ -201,7 +205,7 @@
 <ul><li>"Rust is 14.5 ms faster at p99 (62% lower), very confident": significant, p &lt; 0.01 (<code>VeryConfidentP</code>) and a 95% CI clear of the minimum change.</li><li>"..., confident": significant by the verdict's rules (p &lt; alpha, change above the minimum, CI excludes 1). A difference under 0.1 ms (<code>TinyDiffMs</code>) adds "real, but small in absolute terms".</li><li>"No clear winner at p99: A and B are 0.47 ms (2%) apart, within the noise of 6 rounds."</li></ul>
 <p>A <strong>Noise</strong> line appears when the headline metric's per-round values vary by more than 20% (coefficient of variation, <code>NoisyCV</code>) on either side: quiet the machine or add <code>--rounds</code>. Nothing is shown when the verdict refuses to compare (too few rounds, a side failing over 5%).</p>
 <h2 id="exporting-the-numbers">Exporting the numbers</h2>
-<p>Per-second windows and per-step stats can be written as CSV: <code>brench run ... -o csv</code> (or <code>--csv PATH</code>, <code>-o FILE.csv</code>) writes the windows, <code>-o csv:steps</code> (or <code>-o FILE.steps.csv</code>) the per-step table of a scenario run (one writer, <code>render.WindowsCSV</code> / <code>render.StepsCSV</code>): <code>t_s, requests, throughput_per_s, ok, failed, p50_ms, p95_ms, p99_ms, max_ms, in_flight, dropped</code> for windows and <code>step, requests, failed, skipped, min_ms, avg_ms, p50_ms, p90_ms, p95_ms, p99_ms, p999_ms, max_ms</code> for steps. Times are milliseconds; <code>throughput_per_s</code> is in the run's unit.</p>
+<p>Per-second windows and per-step stats can be written as CSV: <code>brench run ... -o csv</code> (or <code>--csv PATH</code>, <code>-o FILE.csv</code>) writes the windows, <code>-o csv:steps</code> (or <code>-o FILE.steps.csv</code>) the per-step table of a scenario run (one writer, <code>render.WindowsCSV</code> / <code>render.StepsCSV</code>): <code>t_s, requests, throughput_per_s, ok, failed, p50_ms, p95_ms, p99_ms, max_ms, in_flight, dropped</code> for windows (a run with worker stages adds <code>workers</code>, the average scheduled workers in the second) and <code>step, requests, failed, skipped, min_ms, avg_ms, p50_ms, p90_ms, p95_ms, p99_ms, p999_ms, max_ms</code> for steps. Times are milliseconds; <code>throughput_per_s</code> is in the run's unit.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/reading-results.md">docs/guide/reading-results.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="concepts.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Concepts</span></a><a class="pager-next" href="cli.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">CLI reference</span></a></nav>

@@ -1,0 +1,28 @@
+# Every text file is LF in the repository and on every checkout, Windows
+# included (Git for Windows sets core.autocrlf=true system-wide). Goldens
+# (SVG, text, HTML), embedded web assets read by tests, generated man pages
+# and completions (scripts/mangen -check) and shell scripts are compared or
+# run byte for byte, and break with CRLF.
+* text=auto eol=lf
+
+# Raw captures kept exactly as recorded (some were written with CRLF).
+docs/case-studies/reference-tools/raw/** -text
+docs/samples/tty/*.ansi -text
+internal/render/testdata/*.json -text
+
+# Kept explicit for older tools that read only these lines.
+*.sh                    text eol=lf
+packaging/man/**        text eol=lf
+packaging/completions/** text eol=lf
+
+# Binary formats.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.mp4  binary
+*.woff2 binary
+*.pb   binary
+*.protoset binary

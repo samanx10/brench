@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/slo"
@@ -16,6 +17,12 @@ import (
 type ReportOptions struct {
 	Color       bool
 	Interrupted bool // the user pressed Ctrl-C; numbers cover a partial run
+	// Width is the terminal's usable width. The report is laid out for 80
+	// columns; any line wider than Width (every long line below 80, a long
+	// footer or error text at any width) is re-wrapped on words (reflow)
+	// instead of being cut at the edge by the terminal. 0: unknown, nothing
+	// changes.
+	Width int
 }
 
 const (
@@ -28,8 +35,21 @@ const (
 // only schema-v2 fields that are present: sections whose data is missing
 // (schema-1 results, or fields an engine did not fill) are left out.
 func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
+	if o.Width > 0 {
+		// Prose is wrapped at the terminal's width as it is written (so
+		// reflow never has to guess where a sentence goes on); reflow then
+		// fits the fixed-width tables and right-hand hints.
+		var b strings.Builder
+		renderReport(&b, r, o, min(textWidth, max(o.Width-len(reportIndent)-2, 36)))
+		io.WriteString(w, reflow(b.String(), o.Width))
+		return
+	}
+	renderReport(w, r, o, textWidth)
+}
+
+func renderReport(w io.Writer, r models.FinalResult, o ReportOptions, tw int) {
 	s := style{on: o.Color}
-	p := &printer{w: w, s: s}
+	p := &printer{w: w, s: s, tw: tw}
 
 	p.header(r, o)
 	p.summary(r, o)
@@ -42,18 +62,22 @@ func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
 		p.phases(r.Phases)
 		p.stream(r.Stream)
 		p.steps(r.Steps)
+		p.checks(r.Checks)
 	}
+	p.data(r.Data)
 	p.responses(r)
 	p.omission(r)
 	p.assertions(r.Assertions)
 	p.slo(r.SLO)
+	p.baseline(r.Baseline)
 	p.meaning(r)
 	p.footer(r)
 }
 
 type printer struct {
-	w io.Writer
-	s style
+	w  io.Writer
+	s  style
+	tw int // prose width (textWidth, less on a narrow terminal)
 }
 
 func (p *printer) line(format string, args ...any) {
@@ -69,7 +93,7 @@ func (p *printer) section(title, hint string) {
 		p.line("%s", p.s.head(title))
 		return
 	}
-	gap := textWidth - width(title) - width(hint)
+	gap := p.tw - width(title) - width(hint)
 	if gap < 2 {
 		gap = 2
 	}
@@ -77,7 +101,7 @@ func (p *printer) section(title, hint string) {
 }
 
 func (p *printer) prose(text string, color func(string) string) {
-	for _, l := range wrapText(text, textWidth-2) {
+	for _, l := range wrapText(text, p.tw-2) {
 		if color != nil {
 			l = color(l)
 		}
@@ -94,11 +118,11 @@ func (p *printer) header(r models.FinalResult, o ReportOptions) {
 	}
 	p.line("%s  %s", p.s.bold("brench"), target)
 	pad := strings.Repeat(" ", len("brench")+2)
-	for _, l := range joinWrapped(loadParts(r), " · ", textWidth-len(pad)) {
+	for _, l := range joinWrapped(loadParts(r), " · ", p.tw-len(pad)) {
 		p.line("%s%s", pad, p.s.dim(l))
 	}
 	if n := protocolNote(r); n != "" {
-		for _, l := range joinWrapped(strings.Fields(n), " ", textWidth-len(pad)) {
+		for _, l := range joinWrapped(strings.Fields(n), " ", p.tw-len(pad)) {
 			p.line("%s%s", pad, p.s.dim(l))
 		}
 	}
@@ -143,6 +167,10 @@ func loadParts(r models.FinalResult) []string {
 			parts = append(parts, fmt.Sprintf("max %s in flight", fmtInt(int64(cfg.Workers))))
 		}
 	default:
+		if len(cfg.Stages) > 0 {
+			parts = append(parts, fmt.Sprintf("up to %s connections in stages %s (closed loop)", fmtInt(int64(cfg.Workers)), stagesText(cfg.Stages)))
+			break
+		}
 		parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
 		if cfg.RequestsPerSecond > 0 {
 			parts = append(parts, fmt.Sprintf("throttled to %s %s", fmtInt(int64(cfg.RequestsPerSecond)), rate))
@@ -180,7 +208,8 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 		}
 		status = p.s.red(msg)
 	case o.Interrupted:
-		status = p.s.yellow("cancelled (Ctrl-C): numbers cover the part that ran")
+		// yellow for the word only: long yellow text is faint on light terminals
+		status = p.s.yellow("cancelled (Ctrl-C)") + ": numbers cover the part that ran"
 	case status == models.StatusCancelled:
 		status = p.s.yellow("cancelled")
 	case status == "":
@@ -620,7 +649,14 @@ func (p *printer) omission(r models.FinalResult) {
 		} else {
 			p.prose(w.Say("This was a closed-loop run: each connection waited for its response before sending the next request. When the server slows down, brench slows down with it, so queueing never shows up in the latency above."), nil)
 		}
-		p.line("  %s", p.s.yellow("To see what users would wait, rerun at a fixed rate: --rate N"))
+		next := "To see what users would wait, rerun at a fixed rate: --rate N"
+		if !w.Gap && r.Throughput >= 2 && r.Metrics.FailedRequests*10 < r.Metrics.TotalRequests {
+			// a concrete rate a beginner can paste, below what this run
+			// reached; not when most of it failed (fix that first)
+			next = fmt.Sprintf("To see what users would wait, rerun at a fixed rate: --rate %d (about 70%% of the %s %s reached)",
+				insights.NiceRate(r.Throughput*0.7), fmtInt(int64(r.Throughput+0.5)), w.Rate)
+		}
+		p.prose(next, p.s.bold)
 	}
 }
 
@@ -680,6 +716,12 @@ func (p *printer) footer(r models.FinalResult) {
 		if e.CPUs > 0 {
 			parts = append(parts, fmt.Sprintf("%d CPUs, GOMAXPROCS %d", e.CPUs, e.GOMAXPROCS))
 		}
+		if e.ClientCPUPct > 0 {
+			parts = append(parts, "brench CPU "+cpuText(e.ClientCPUPct))
+		}
+		if e.Seed != nil {
+			parts = append(parts, fmt.Sprintf("seed %d (--seed %d repeats the random picks)", *e.Seed, *e.Seed))
+		}
 	}
 	if r.Test.ID != "" {
 		parts = append(parts, "run "+r.Test.ID)
@@ -734,4 +776,12 @@ func sloMisses(r *models.SLOResult) []string {
 		}
 	}
 	return out
+}
+
+// cpuText writes a client CPU share: whole percents, "<1%" below one.
+func cpuText(pct float64) string {
+	if pct < 1 {
+		return "<1%"
+	}
+	return fmt.Sprintf("%.0f%%", pct)
 }

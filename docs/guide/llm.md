@@ -46,12 +46,19 @@ brench llm --base-url URL --model NAME [flags]
 | `--api-key-env NAME` | | Read the API key from environment variable NAME. |
 | `--no-usage` | | Do not ask for `stream_options.include_usage`, for servers that reject it. |
 | `--allow-private` | | Allow a server on loopback or a private network. |
+| `-o, --output F` | text | Print one format to stdout (`json`, `md`, `html`, `csv`, `text`), or write a file whose extension names it (`.json`, `.md`, `.html`, `.csv`). |
 | `--json PATH` | | Full result as JSON. `-` writes to stdout. |
 | `--md PATH` | | Markdown summary. `-` writes to stdout. |
+| `--html PATH` | | Self-contained HTML report (the same file the web UI downloads). |
+| `--csv PATH` | | One row per concurrency level (the same columns as `/api/llm/{id}/csv`). |
 | `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` into DIR. See [Share](share.md). |
 | `--name S` | | A label stored with the result. |
 
+Written outputs show the endpoint without its login or secret query values (`--base-url http://user:pass@host/v1?api_key=...` is written as `http://host/v1?api_key=[redacted]`).
+
 Without `--prompt` or `--prompt-file`, brench uses the medium built-in prompt (or the one named by `--prompt-set`). Prompt length changes TTFT a lot, so keep it the same when you compare servers.
+
+In `brench serve`, the LLM tab starts and follows sweeps, and every run has a self-contained HTML report (`/api/llm/{id}/report.html`) and a per-level CSV (`/api/llm/{id}/csv`), also under **Share or download** in its report. See the [web UI guide](web-ui.md#llm-view).
 
 ## API keys
 

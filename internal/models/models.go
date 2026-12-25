@@ -83,6 +83,13 @@ type Step struct {
 	// until the virtual user's jar holds every named cookie (set by any
 	// step, any path). Sequence mode runs steps in order and ignores it.
 	NeedsCookies []string `json:"needsCookies,omitempty" yaml:"needsCookies,omitempty"`
+	// Data is this step's own test data: a row is taken each time the step
+	// runs, and its columns join (and override) the run's data in
+	// {{.Data.<column>}}. See DataSource.
+	Data *DataSource `json:"data,omitempty" yaml:"data,omitempty"`
+	// Check lists response checks for this step (see Check); they are
+	// counted per check in FinalResult.Checks.
+	Check []Check `json:"check,omitempty" yaml:"check,omitempty"`
 }
 
 // Scenario groups multiple steps (login → create → fetch)
@@ -138,13 +145,90 @@ type TestConfig struct {
 	// its own over its duration, like k6 stages. durationSeconds is then the
 	// sum of the stages and requestsPerSecond the highest stage rate.
 	// No ramp-up or warmup with stages. CLI: --stages 30s:100,1m:100,30s:0.
+	//
+	// Worker stages (Stage.Workers, CLI --stages 30s:10w,1m:50w,30s:0w)
+	// shape a closed-loop run's concurrency instead: executor is closed,
+	// workers is the highest stage's workers and requestsPerSecond is 0.
+	// Worker i runs while the staged worker count is above i, so workers
+	// start and stop at evenly spaced moments within a ramping stage.
+	// A run's stages are all rate stages or all worker stages.
 	Stages []Stage `json:"stages,omitempty" yaml:"stages,omitempty"`
+	// TLS, HTTP and Connection configure the client that sends the load
+	// (brench run --cacert, -k, --http2, --resolve, ...). Absent = the
+	// defaults. File paths (tls.caFile, certFile, keyFile; relative to the
+	// config file) and connection.proxy "env" are local-only: the serve API,
+	// MCP and agents refuse them (loadtest.CheckRemoteConfig); a proxy URL
+	// is accepted. CLI flags override these values.
+	TLS        *TLSOptions        `json:"tls,omitempty" yaml:"tls,omitempty"`
+	HTTP       *HTTPOptions       `json:"http,omitempty" yaml:"http,omitempty"`
+	Connection *ConnectionOptions `json:"connection,omitempty" yaml:"connection,omitempty"`
+	// Data is the run's test data: each iteration takes one row (Mode) and
+	// templates read it as {{.Data.<column>}} (CLI --data FILE). HTTP only.
+	Data *DataSource `json:"data,omitempty" yaml:"data,omitempty"`
+	// Check lists response checks applied to every request (every step of a
+	// scenario, before the step's own). See Check.
+	Check []Check `json:"check,omitempty" yaml:"check,omitempty"`
 }
 
-// Stage is one part of a staged arrival rate (TestConfig.Stages).
+// TLSOptions is the client TLS part of a TestConfig.
+type TLSOptions struct {
+	// Insecure skips certificate checks (self-signed test servers only).
+	Insecure bool `json:"insecure,omitempty" yaml:"insecure,omitempty"`
+	// SNI is the server name sent in the TLS handshake and checked against
+	// the certificate (default: the URL's host).
+	SNI string `json:"sni,omitempty" yaml:"sni,omitempty"`
+	// MinVersion is the lowest TLS version accepted: "1.0", "1.1", "1.2"
+	// (default) or "1.3".
+	MinVersion string `json:"minVersion,omitempty" yaml:"minVersion,omitempty"`
+	// CAFile is a PEM file of extra trusted CAs (added to the system roots).
+	// Local runs only.
+	CAFile string `json:"caFile,omitempty" yaml:"caFile,omitempty"`
+	// CAPEM holds the same as inline PEM text; the API, MCP and agents take
+	// it (capped at 64 KiB).
+	CAPEM string `json:"caPem,omitempty" yaml:"caPem,omitempty"`
+	// CertFile and KeyFile are a client certificate and its key (mTLS); a
+	// CertFile holding both needs no KeyFile. Local runs only.
+	CertFile string `json:"certFile,omitempty" yaml:"certFile,omitempty"`
+	KeyFile  string `json:"keyFile,omitempty" yaml:"keyFile,omitempty"`
+}
+
+// HTTPOptions is the HTTP protocol part of a TestConfig.
+type HTTPOptions struct {
+	// Version forces a protocol: "auto" or "" (HTTP/2 when TLS negotiates
+	// it), "1.1" or "2" (h2 over TLS, h2c with prior knowledge over http://).
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+}
+
+// ConnectionOptions is the connection part of a TestConfig.
+type ConnectionOptions struct {
+	// Proxy sends HTTP requests through this proxy URL, or "env" for
+	// HTTP_PROXY/HTTPS_PROXY/NO_PROXY ("env" is local runs only). Without
+	// --allow-private, targets are resolved by brench and private addresses
+	// refused before the proxy is asked.
+	Proxy string `json:"proxy,omitempty" yaml:"proxy,omitempty"`
+	// Resolve entries are "host:port:address" (curl --resolve); ConnectTo
+	// entries are "host:port:host2:port2" (curl --connect-to). The URL,
+	// Host header and TLS name keep the original host. The address dialled
+	// follows the private-address rule like a target.
+	Resolve   []string `json:"resolve,omitempty" yaml:"resolve,omitempty"`
+	ConnectTo []string `json:"connectTo,omitempty" yaml:"connectTo,omitempty"`
+	// ConnectTimeoutMs bounds each TCP connect (0 = 10 s).
+	ConnectTimeoutMs int `json:"connectTimeoutMs,omitempty" yaml:"connectTimeoutMs,omitempty"`
+	// MaxConns caps connections per host (0 = no cap beyond the workers).
+	// HTTP only; per agent in a distributed run.
+	MaxConns int `json:"maxConns,omitempty" yaml:"maxConns,omitempty"`
+	// DisableKeepAlive opens a new connection for every request. HTTP only.
+	DisableKeepAlive bool `json:"disableKeepAlive,omitempty" yaml:"disableKeepAlive,omitempty"`
+}
+
+// Stage is one part of a staged arrival rate or worker count
+// (TestConfig.Stages).
 type Stage struct {
 	DurationSeconds int `json:"durationSeconds" yaml:"durationSeconds"`
 	Rate            int `json:"rate" yaml:"rate"` // requests per second at the end of the stage
+	// Workers is the closed-loop worker count at the end of the stage
+	// (worker stages; Rate is then 0).
+	Workers int `json:"workers,omitempty" yaml:"workers,omitempty"`
 }
 
 // Protocols a run can speak.
@@ -313,6 +397,9 @@ type IntervalStat struct {
 	MaxMs    float64 `json:"maxMs"`
 	InFlight int64   `json:"inFlight"`
 	Dropped  int64   `json:"dropped"`
+	// Workers is the average number of closed-loop workers scheduled to
+	// run during the window (worker stages only; summed across agents).
+	Workers float64 `json:"workers,omitempty"`
 }
 
 // LatencyStats summarises one latency distribution in milliseconds.
@@ -418,6 +505,20 @@ type Environment struct {
 	// --insecure against https or wss): TLS still ran, but the numbers are
 	// not comparable with a run that verified the certificate.
 	InsecureTLS bool `json:"insecureTls,omitempty"`
+	// Seed is the --seed the run used: every worker's random choices
+	// (weighted steps, {{randInt}}, {{randString}}, {{uuid}}, {{randItem}},
+	// {{.RandInt}}) repeat from worker index and this seed. Absent when the
+	// run was not seeded (random each time).
+	Seed *uint64 `json:"seed,omitempty"`
+	// ClientCPUPct is how busy brench's own process was during the measured
+	// window: its CPU time (user + system) over the window's wall time times
+	// the CPUs it may use (GOMAXPROCS, which follows a container's limit),
+	// 0-100. Near 100 the load generator, not the target, may have set the
+	// pace. Absent when not measured (a failed run, a window under 0.5 s, a
+	// platform without process times, a merged distributed run: see
+	// Agents[].clientCpuPct). The whole process counts, so runs sharing one
+	// brench serve add up.
+	ClientCPUPct float64 `json:"clientCpuPct,omitempty"`
 }
 
 // AgentEnv is one agent of a distributed run.
@@ -431,9 +532,16 @@ type AgentEnv struct {
 	RTTMs         float64 `json:"rttMs"`             // controller <-> agent round trip
 	Rate          int     `json:"rate,omitempty"`    // this agent's share of requestsPerSecond
 	Workers       int     `json:"workers,omitempty"` // this agent's share of workers
-	Requests      int64   `json:"requests"`          // requests this agent measured
-	Status        string  `json:"status"`            // the agent's run status, or "failed"
-	Error         string  `json:"error,omitempty"`
+	// Schedule describes a staged share: which slots (rate stages) or
+	// workers (worker stages) of the run's schedule this agent ran, for
+	// example "every 2nd slot from slot 1 of 2s:500,1s:0".
+	Schedule string `json:"schedule,omitempty"`
+	Requests int64  `json:"requests"` // requests this agent measured
+	Status   string `json:"status"`   // the agent's run status, or "failed"
+	Error    string `json:"error,omitempty"`
+	// ClientCPUPct is this agent's own Environment.ClientCPUPct (absent
+	// for agents that do not report it).
+	ClientCPUPct float64 `json:"clientCpuPct,omitempty"`
 }
 
 // FinalResult complete summary for export
@@ -469,6 +577,66 @@ type FinalResult struct {
 	// SLO is the outcome of TestConfig.SLO (brench run --slo); absent when
 	// no SLO was given.
 	SLO *SLOResult `json:"slo,omitempty"`
+	// Checks counts every response check (TestConfig.Check, Step.Check)
+	// over the measured window, in config order; absent without checks.
+	Checks []CheckStat `json:"checks,omitempty"`
+	// Data describes the run's test-data sources (name, rows, mode, use);
+	// never row values. Absent without data.
+	Data []DataReport `json:"data,omitempty"`
+	// Baseline compares this run with a saved result (brench run
+	// --baseline FILE); absent when no baseline was given.
+	Baseline *BaselineComparison `json:"baseline,omitempty"`
+}
+
+// BaselineComparison is the outcome of brench run --baseline FILE: this run
+// against one or more saved runs of the same benchmark. Changes are computed
+// from the whole-run numbers (HDR percentiles, throughput, error rate);
+// significance, when it can be tested, comes from a Mann-Whitney U test over
+// the per-second windows of both sides.
+type BaselineComparison struct {
+	Source string `json:"source"`        // the baseline file's base name
+	Ref    string `json:"ref,omitempty"` // label stored in the baseline (brench gate --ref)
+	Runs   int    `json:"runs"`          // baseline runs compared against
+	Method string `json:"method"`        // "windows" (per-second windows tested) or "percentiles" (deltas only)
+	// Confidence is "medium" when significance was tested over per-second
+	// windows (two runs measured at different times: drift is not
+	// excluded) and "low" when only the deltas could be computed.
+	Confidence string           `json:"confidence"`
+	Alpha      float64          `json:"alpha"`
+	FailOn     string           `json:"failOn,omitempty"` // --fail-on-regression, normalised
+	Metrics    []BaselineMetric `json:"metrics"`
+	// Regressed is true when a metric named in FailOn regressed; brench
+	// run then exits 1.
+	Regressed bool     `json:"regressed"`
+	Notes     []string `json:"notes,omitempty"`
+}
+
+// BaselineMetric is one metric of a BaselineComparison.
+type BaselineMetric struct {
+	Name          string  `json:"name"` // p50, p95, p99, rps, errorRate
+	Unit          string  `json:"unit"` // ms, req/s, %
+	LowerIsBetter bool    `json:"lowerIsBetter"`
+	Baseline      float64 `json:"baseline"` // the baseline's value (median over its runs)
+	Current       float64 `json:"current"`
+	// Change is current/baseline - 1 (0.12 = 12% higher); for errorRate it
+	// is the difference in percentage points.
+	Change float64 `json:"change"`
+	// P and PAdjusted (Holm over the tested metrics) are absent when the
+	// metric could not be tested (fewer than 5 per-second windows a side).
+	P         *float64 `json:"p,omitempty"`
+	PAdjusted *float64 `json:"pAdjusted,omitempty"`
+	// CILow and CIHigh bound the median per-second ratio current/baseline
+	// (bootstrap 95%); absent when not tested or for errorRate.
+	CILow       float64 `json:"ciLow,omitempty"`
+	CIHigh      float64 `json:"ciHigh,omitempty"`
+	Significant bool    `json:"significant"`
+	// Threshold is the tolerated worsening from --fail-on-regression (a
+	// fraction, or percentage points for errorRate); absent when the metric
+	// cannot fail the run.
+	Threshold *float64 `json:"threshold,omitempty"`
+	// Status: regression (worse than Threshold, and significant or not
+	// testable), worse, better, unchanged, or untested.
+	Status string `json:"status"`
 }
 
 // SLOResult is the outcome of the service-level checks of a run.

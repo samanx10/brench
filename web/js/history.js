@@ -8,7 +8,7 @@ import { getJson, times } from './share.js';
 
 const LIMIT = 20;
 let offset = 0, rows = [], total = 0, pick = { A: '', B: '' }, cmpCharts = [], state = 'loading', errMsg = '';
-let root, onOpen, openCompare = () => {}, openLlm = () => {}, onRerun = null;
+let root, onOpen, openCompare = () => {}, openLlm = () => {}, onRerun = null, openFile = null;
 let filter = 'all';
 let query = '';
 const matches = (v) => !query || `${v.name} ${v.target} ${v.status}`.toLowerCase().includes(query.toLowerCase());
@@ -20,6 +20,7 @@ export function initHistory(el, open, opts = {}) {
   if (opts.openCompare) openCompare = opts.openCompare;
   if (opts.openLlm) openLlm = opts.openLlm;
   if (opts.rerun) onRerun = opts.rerun;
+  if (opts.openFile) openFile = opts.openFile;
 }
 
 async function loadOther(kind, url) {
@@ -115,7 +116,7 @@ function draw() {
   const pages = total > LIMIT;
   const showRuns = filter === 'all' || filter === 'runs';
   render(root, html`
-    <div class="hist-bar">${chipsMarkup()}<span class="row"><label class="hist-search"><span class="sr-only">Filter saved runs on this page</span><input type="search" id="histQuery" placeholder="Filter by name or URL" value="${query}" autocomplete="off" spellcheck="false"></label><button class="btn btn-sm" type="button" data-refresh>Refresh</button></span></div>
+    <div class="hist-bar">${chipsMarkup()}<span class="row"><label class="hist-search"><span class="sr-only">Filter saved runs on this page</span><input type="search" id="histQuery" placeholder="Filter by name or URL" value="${query}" autocomplete="off" spellcheck="false"></label>${openFile ? html`<button class="btn btn-sm" type="button" data-openfile title="Open a result someone sent you, or one saved with brench run -o json">${icon('doc')}Open a file…</button><input type="file" accept=".json,application/json" data-file hidden>` : ''}<button class="btn btn-sm" type="button" data-refresh>Refresh</button></span></div>
     ${showRuns ? html`<section class="panel" aria-labelledby="hist-h">
       <div class="panel-head"><div class="panel-title"><h2 id="hist-h">Saved runs</h2><p class="hint">Use <strong>Set A</strong> and <strong>Set B</strong> on two runs to compare them. Compare runs of the same mode, target and setup.</p></div></div>
       ${rows.length && !shown.length ? html`<p class="hint">No run on this page matches “${query}”. <button class="linkish" type="button" data-clearq>Clear the filter</button></p>` : ''}
@@ -131,6 +132,12 @@ function draw() {
     ${filter === 'all' || filter === 'compare' ? otherPanel('compare') : ''}
     ${filter === 'all' || filter === 'llm' ? otherPanel('llm') : ''}`);
   root.querySelector('[data-refresh]').addEventListener('click', loadHistory);
+  const of = root.querySelector('[data-openfile]');
+  if (of) {
+    const fi = root.querySelector('[data-file]');
+    of.addEventListener('click', () => fi.click());
+    fi.addEventListener('change', () => { const f = fi.files && fi.files[0]; fi.value = ''; if (f) readResultFile(f); });
+  }
   const q = root.querySelector('#histQuery');
   q.addEventListener('input', () => { query = q.value; draw(); const n = root.querySelector('#histQuery'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
   const cq = root.querySelector('[data-clearq]'); if (cq) cq.addEventListener('click', () => { query = ''; draw(); root.querySelector('#histQuery').focus(); });
@@ -151,6 +158,25 @@ function draw() {
     const f = root.querySelector(`input[name="${i.name}"][value="${CSS.escape(i.value)}"]`); if (f) f.focus();
   }));
   if (showRuns) compare();
+}
+
+// A brench JSON file from disk (brench run -o json, the JSON download, brench vs
+// -o json, brench llm -o json): parsed here, shown by the caller, never saved.
+const MAX_FILE = 16 << 20;
+export function resultKind(d) {
+  if (!d || typeof d !== 'object') return '';
+  if (Array.isArray(d.metrics) && d.a && d.b) return 'compare';
+  if (Array.isArray(d.levels)) return 'llm';
+  if (d.test && typeof d.test === 'object' && (d.latency || d.metrics)) return 'run';
+  return '';
+}
+async function readResultFile(f) {
+  if (f.size > MAX_FILE) { toast('That file is larger than 16 MB: not a brench result.', true); return; }
+  let d;
+  try { d = JSON.parse(await f.text()); } catch { toast(`${f.name} is not JSON. Open a file saved with brench run -o json or the JSON download.`, true); return; }
+  const kind = resultKind(d);
+  if (!kind) { toast(`${f.name} is JSON but not a brench result (a run, a comparison or an LLM run).`, true); return; }
+  openFile(d, kind, f.name);
 }
 
 async function fetchRun(id) {

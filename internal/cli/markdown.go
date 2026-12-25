@@ -22,11 +22,14 @@ func WriteMarkdown(w io.Writer, r models.FinalResult) error {
 	md.omission(r)
 	md.assertions(r.Assertions)
 	md.slo(r.SLO)
+	md.baseline(r.Baseline)
 	md.histogram(r.Histogram)
 	md.responses(r)
 	md.phases(r.Phases)
 	md.stream(r.Stream)
 	md.steps(r.Steps)
+	md.checks(r.Checks)
+	md.data(r.Data)
 	md.footer(r)
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -59,6 +62,8 @@ func (m *mdWriter) title(r models.FinalResult) {
 		badge = " ❌ assertions failed"
 	case r.SLO != nil && !r.SLO.Pass:
 		badge = " ❌ SLO missed"
+	case r.Baseline != nil && r.Baseline.Regressed:
+		badge = " ❌ regression vs baseline"
 	case r.Test.Status == models.StatusCancelled:
 		badge = " ⚠️ cancelled"
 	case r.Assertions != nil && r.Assertions.Passed:
@@ -365,6 +370,51 @@ func (m *mdWriter) steps(steps []models.StepStats) {
 	m.p("")
 }
 
+// checks is a table of response checks; open when one failed.
+func (m *mdWriter) checks(cs []models.CheckStat) {
+	if len(cs) == 0 {
+		return
+	}
+	var fails int64
+	for _, c := range cs {
+		fails += c.Fails
+	}
+	open := ""
+	if fails > 0 {
+		open = " open"
+	}
+	m.p("<details%s><summary>Checks (%d, %s failed)</summary>", open, len(cs), fmtInt(fails))
+	m.p("")
+	m.p("| | Check | Passed | Failed | Pass |")
+	m.p("|---|---|---:|---:|---:|")
+	for _, c := range cs {
+		mark := "✅"
+		if c.Fails > 0 {
+			mark = "❌"
+		}
+		m.p("| %s | %s | %s | %s | %s |", mark, cell(checkLabel(c)), fmtInt(c.Passes), fmtInt(c.Fails), fmtCheckPct(checkPct(c), c.Fails))
+	}
+	m.p("")
+	m.p("</details>")
+	m.p("")
+}
+
+// data lists the run's test-data sources (never values).
+func (m *mdWriter) data(ds []models.DataReport) {
+	for _, d := range ds {
+		where := ""
+		if d.Step != "" {
+			where = " (step " + cell(d.Step) + ")"
+		}
+		m.p("Test data%s: %s, %s rows, %s.", where, code(d.Source), fmtInt(int64(d.Rows)), d.Mode)
+		if d.Note != "" {
+			m.p("")
+			m.p("> %s", cell(d.Note))
+		}
+		m.p("")
+	}
+}
+
 func (m *mdWriter) footer(r models.FinalResult) {
 	parts := []string{"status " + r.Test.Status}
 	if e := r.Environment; e != nil {
@@ -379,6 +429,9 @@ func (m *mdWriter) footer(r models.FinalResult) {
 		}
 		if e.CPUs > 0 {
 			parts = append(parts, fmt.Sprintf("%d CPUs", e.CPUs))
+		}
+		if e.Seed != nil {
+			parts = append(parts, fmt.Sprintf("seed %d", *e.Seed))
 		}
 	}
 	m.p("<sub>%s</sub>", strings.Join(parts, " · "))

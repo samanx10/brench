@@ -1,7 +1,7 @@
 // Share bar: poster, OG card and badge from the share endpoints, plus a Markdown
 // summary built here in the browser. Also holds getJson(), the 404-calm fetch
 // helper the compare, llm and history views use for endpoints that may not exist yet.
-import { html, render, icon, toast, fmtLat, fmtRate, fmtPct, fmtInt, fmtSec, isNum, safeFileName } from './util.js';
+import { html, render, icon, toast, fmtLat, fmtRate, fmtPct, fmtInt, fmtSec, isNum, safeFileName, download } from './util.js';
 import { normalize } from './normalize.js';
 
 // Markdown latency: a recorded 0 is below the clock step, so it reads n/a (see ZERO_LAT_HINT)
@@ -52,7 +52,7 @@ export function shareImagesAvailable() {
   return capPromise;
 }
 
-async function copyText(text) {
+export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {
     const ta = document.createElement('textarea');
     ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -121,6 +121,79 @@ export function compareMarkdown(c) {
 export const times = (s) => String(s).replace(/(\d)x\b/g, '$1×');
 export const fmtP = (p) => (!isNum(p) ? '—' : p < 0.001 ? '< 0.001' : p < 0.01 ? p.toFixed(3) : p.toFixed(2));
 
+// ---------- the Share or download menu ----------
+// One menu on every report (run, comparison, LLM run) so "send this to
+// someone" is easy to find. Items: { id, group: 'share' | 'data', label, why,
+// file?, href? (a GET download), post? { url } (POST the result back and save
+// the answer), off? (why it is not offered) }. 'json' and 'md' are page
+// actions. The images (poster, card, badge) join through mountShare.
+const xItem = (it) => {
+  const body = html`<span class="xitem-label">${it.label}</span><span class="xitem-why">${it.off || it.why}</span>`;
+  if (it.off) return html`<li><button class="xitem" type="button" disabled>${body}</button></li>`;
+  if (it.href) return html`<li><a class="xitem" href="${it.href}" download="${it.file}" data-x="${it.id}">${body}</a></li>`;
+  return html`<li><button class="xitem" type="button" data-x="${it.id}">${body}</button></li>`;
+};
+export function exportMenuMarkup(items) {
+  const group = (g) => items.filter((it) => it.group === g).map(xItem);
+  const data = group('data');
+  return html`<details class="xmenu no-print" data-export>
+    <summary class="btn btn-sm">${icon('share')}Share or download</summary>
+    <div class="xmenu-panel">
+      <p class="xmenu-head" id="xm-share">Send this result to someone</p>
+      <ul class="xmenu-list" aria-labelledby="xm-share">${group('share')}</ul>
+      <ul class="xmenu-list xmenu-images" data-share-slot aria-label="Share images" hidden></ul>
+      ${data.length ? html`<p class="xmenu-head" id="xm-data">Data files</p>
+      <ul class="xmenu-list" aria-labelledby="xm-data">${data}</ul>` : ''}
+      <p class="xmenu-foot">Made on this machine. Reports never hold credentials, host names or test data values.</p>
+    </div>
+  </details>`;
+}
+
+// POST the result back and save what the server writes (an opened file or the sample).
+async function postDownload(url, raw, file) {
+  const body = { ...raw };
+  delete body.insights;
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) {
+      const d = await r.json().catch(() => null);
+      toast(d && d.error ? `Not downloaded: ${d.error}` : `Not downloaded: the server answered ${r.status}`, true);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = file;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch { toast('Not downloaded: could not reach the brench server.', true); }
+}
+
+/** wireExportMenu(root, items, raw, { md }): Esc and focus leaving close it; items act. */
+export function wireExportMenu(root, items, raw, actions = {}) {
+  const menu = root.querySelector('[data-export]');
+  if (!menu) return;
+  const byId = Object.fromEntries(items.map((it) => [it.id, it]));
+  const close = (focus) => { if (!menu.open) return; menu.open = false; if (focus) menu.querySelector('summary').focus(); };
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(true); } });
+  menu.addEventListener('focusout', (e) => { if (e.relatedTarget && !menu.contains(e.relatedTarget)) close(false); });
+  document.addEventListener('click', function outside(e) {
+    if (!menu.isConnected) { document.removeEventListener('click', outside); return; }
+    if (!menu.contains(e.target)) close(false);
+  });
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-x]');
+    if (!b) return;
+    const it = byId[b.dataset.x];
+    if (!it) return;
+    if (it.id === 'json') download(it.file, JSON.stringify(raw, null, 2), 'application/json');
+    else if (actions[it.id]) actions[it.id]();
+    else if (it.post) postDownload(it.post.url, raw, it.file);
+    else return; // a GET link downloads by itself
+    if (!it.href) e.preventDefault();
+    close(true);
+  });
+}
+
 // ---------- the bar ----------
 /**
  * Mount a share bar into `container`.
@@ -129,14 +202,27 @@ export const fmtP = (p) => (!isNum(p) ? '—' : p < 0.001 ? '< 0.001' : p < 0.01
 export function mountShare(container, data, kind = 'run', opts = {}) {
   if (!container || !data) return null;
   const id = kind === 'run' ? data.test && data.test.id : data.id;
-  const base = kind === 'run' ? `/api/tests/${encodeURIComponent(id || '')}` : `/api/compare/${encodeURIComponent(id || '')}`;
-  const name = safeFileName(kind === 'run' ? (data.test && data.test.config && data.test.config.name) || id : data.name || `${data.config && data.config.labelA}-vs-${data.config && data.config.labelB}`);
+  const base = `${{ run: '/api/tests', compare: '/api/compare', llm: '/api/llm' }[kind]}/${encodeURIComponent(id || '')}`;
+  const name = safeFileName(kind === 'run' ? (data.test && data.test.config && data.test.config.name) || id
+    : kind === 'llm' ? data.name || (data.config && data.config.model) || id
+      : data.name || `${data.config && data.config.labelA}-vs-${data.config && data.config.labelB}`);
   const files = [
     ['poster', 'Poster', 'poster.svg', 'Tall image for posts and slides'],
     ['og', 'OG card', 'og.svg', '1200×630 link preview'],
     ['badge', 'Badge', 'badge.svg', 'Small README badge'],
   ];
-  // Buttons join the report header's action row (JSON / CSV / HTML) as one row: no card.
+  // A report with a Share or download menu: the images join it as items.
+  const slot = container.querySelector('[data-share-slot]');
+  if (slot) {
+    if (opts.fixture || !id) return null;
+    shareImagesAvailable().then((yes) => {
+      if (!yes || !slot.isConnected) return;
+      render(slot, html`${files.map(([k, label, file, sub]) => html`<li><a class="xitem" data-share="${k}" href="${`${base}/${file}`}" download="${`brench-${name}-${k}.svg`}"><span class="xitem-label">${label} (SVG)</span><span class="xitem-why">${sub}.</span></a></li>`)}`);
+      slot.hidden = false;
+    });
+    return slot;
+  }
+  // Buttons join the header's action row (JSON / CSV / HTML) as one row: no card.
   const bar = document.createElement('span');
   bar.className = 'share-inline no-print';
   bar.setAttribute('role', 'group');

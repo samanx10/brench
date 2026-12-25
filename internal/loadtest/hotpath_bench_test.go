@@ -249,6 +249,22 @@ func BenchmarkNewRequest(b *testing.B) {
 	})
 }
 
+// BenchmarkRenderURL renders a URL template with two test-data values per
+// request, one in the path and one in the query (escaped since Sprint 14).
+func BenchmarkRenderURL(b *testing.B) {
+	p, err := newPlan(models.TestConfig{URL: "http://127.0.0.1:18800/items/{{.Data.id}}?q={{.Data.q}}"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	st := &p.steps[0]
+	s := &sender{e: &Engine{plan: p}, ctx: context.Background()}
+	s.data = map[string]any{"Data": map[string]string{"id": "42", "q": "shoes"}}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = s.render(st.urlTmpl, st.url)
+	}
+}
+
 // BenchmarkSendLateness measures how late senders wake for their slots:
 // 2000 slots/s for one second, claimed by 100 senders the way openLoop
 // claims them (shared counter, sleepUntil the slot), with no request sent.

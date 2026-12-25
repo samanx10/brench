@@ -120,14 +120,17 @@ func sideConfig(cfg models.VsConfig, url, label string, warmup bool) models.Test
 // Progress is a live view of a running comparison, sent over the WebSocket and
 // used by the CLI progress line.
 type Progress struct {
-	ID       string                  `json:"id"`
-	Status   string                  `json:"status"`
-	Round    int                     `json:"round"`  // 1-based round in progress (0 before the first)
-	Rounds   int                     `json:"rounds"` // total rounds
-	Side     string                  `json:"side"`   // "a" or "b" running now, "" between runs
-	Label    string                  `json:"label,omitempty"`
-	Step     int                     `json:"step"`  // side-rounds finished
-	Steps    int                     `json:"steps"` // 2 * rounds
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Round  int    `json:"round"`  // 1-based round in progress (0 before the first)
+	Rounds int    `json:"rounds"` // total rounds
+	Side   string `json:"side"`   // "a" or "b" running now, "" between runs
+	Label  string `json:"label,omitempty"`
+	Step   int    `json:"step"`  // side-rounds finished
+	Steps  int    `json:"steps"` // 2 * rounds
+	// Warmup is true while the side now running is in its warmup (not
+	// counted), so a UI can say "warming up" instead of "round 1".
+	Warmup   bool                    `json:"warmup,omitempty"`
 	Snapshot *models.MetricsSnapshot `json:"snapshot,omitempty"`
 }
 
@@ -263,6 +266,7 @@ func (r *Runner) Progress() Progress {
 	if cur != nil {
 		snap := cur.MetricsSnapshot()
 		p.Snapshot = &snap
+		p.Warmup = snap.Phase == "warmup"
 	}
 	return p
 }
@@ -367,6 +371,11 @@ func (r *Runner) runSide(ctx context.Context, i, s int) (string, error) {
 	acc.add(i+1, started, fr, lat, svc)
 	if r.env == nil {
 		r.env = fr.Environment
+	} else if e := fr.Environment; e != nil && e.InsecureTLS && !r.env.InsecureTLS {
+		// Either side skipping certificate checks marks the comparison.
+		env := *r.env
+		env.InsecureTLS = true
+		r.env = &env
 	}
 	r.step++
 	r.cur = nil

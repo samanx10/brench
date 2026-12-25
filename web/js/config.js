@@ -4,6 +4,7 @@ import { $, html, render, trusted, icon, toast, fmtInt, download } from './util.
 import { MODE_EXPLAIN, SCENARIO_EXPLAIN } from './hints.js';
 import { initHelp } from './help.js';
 import { capabilities } from './share.js';
+import { parseDataRows, dataRowsText, parseChecks, checkLine, checkText } from './datachecks.js';
 import { wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, applyProto, protoError, markInvalid, protoCli, wsUrlError, grpcTargetError, protoOf } from './proto.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
@@ -208,9 +209,17 @@ function summarize() {
   const nProf = Object.keys(($('profileSelect') || {})._map || {}).length;
   $('sumProfiles').textContent = nProf ? `${nProf} saved` : '';
   $('sumAssert').textContent = gates ? `${gates} set` : 'none';
+  const dr = parseDataRows($('dataRows').value);
+  $('sumData').textContent = dr.error ? 'check' : dr.rows.length ? `${fmtInt(dr.rows.length)} row${dr.rows.length === 1 ? '' : 's'} · ${$('dataMode').value || 'sequential'}` : 'none';
+  if (!dr.error && dr.rows.length) $('dataInfo').textContent = `${fmtInt(dr.rows.length)} row${dr.rows.length === 1 ? '' : 's'}, columns ${dr.columns.join(', ')}: use {{.Data.${dr.columns[0]}}}. Values are never stored in history.`;
+  const ck = parseChecks($('checks').value);
+  $('sumChecks').textContent = ck.error ? 'check' : ck.checks.length ? `${ck.checks.length} set` : 'none';
   const dials = dialsVal($('maxDialsPerSec'));
   clearDialsIfValid($('maxDialsPerSec'));
-  $('sumAdvanced').textContent = dials === 0 ? 'defaults' : dials === -1 ? 'no connection pacing' : Number.isInteger(dials) && dials > 0 ? `${fmtInt(dials)} new conns/s` : 'check';
+  const dialsText = dials === 0 ? '' : dials === -1 ? 'no connection pacing' : Number.isInteger(dials) && dials > 0 ? `${fmtInt(dials)} new conns/s` : 'check';
+  syncClientForm();
+  const adv = [dialsText, ...clientSummary(clientOptions(readClientForm(), protocol()))].filter(Boolean);
+  $('sumAdvanced').textContent = adv.length ? adv.join(' · ') : 'defaults';
   syncBar();
   refreshEmpty();
 }
@@ -264,7 +273,8 @@ export function gatesAsSlo(a) {
 }
 // Scenarios, and gates with no slo form, have no flags on brench run: such a
 // setup runs from a config file (the JSON the form sends), and the command says so.
-export const needsFile = (cfg) => !!(cfg && (cfg.scenario || (cfg.assertions && gatesAsSlo(cfg.assertions) === null)));
+const checksWithoutFlag = (cfg) => Array.isArray(cfg.check) && cfg.check.some((c) => !checkLine(c));
+export const needsFile = (cfg) => !!(cfg && (cfg.scenario || (cfg.assertions && gatesAsSlo(cfg.assertions) === null) || (cfg.tls && cfg.tls.caPem) || cfg.data || checksWithoutFlag(cfg)));
 export const CONFIG_FILE = 'brench.json';
 /** The setup as a config file for brench run -f: exactly the fields the API takes. */
 export function configFileText(cfg = collectConfig()) {
@@ -273,7 +283,7 @@ export function configFileText(cfg = collectConfig()) {
 export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   const urls = cfg.scenario ? cfg.scenario.steps.map((s) => s.url) : [cfg.url];
   if (needsFile(cfg)) {
-    const why = cfg.scenario && cfg.assertions ? 'scenario and gates' : cfg.scenario ? 'multi-step scenario' : 'allowed status codes';
+    const why = cfg.scenario && cfg.assertions ? 'scenario and gates' : cfg.scenario ? 'multi-step scenario' : cfg.data ? 'inline test data (or save the rows as a CSV file and add --data FILE)' : checksWithoutFlag(cfg) ? 'checks with no --check form' : cfg.tls && cfg.tls.caPem && !cfg.assertions ? 'inline CA certificate' : 'allowed status codes';
     return `brench run -f ${CONFIG_FILE}${urls.some(isPrivateHost) ? ' --allow-private' : ''}   # ${why}: save the setup with "Download config file"`;
   }
   const pc = fromForm ? perConn() : 0;
@@ -302,11 +312,121 @@ export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   if (cfg.warmupSeconds && !staged) p.push('--warmup', `${cfg.warmupSeconds}s`);
   if (cfg.rampUpSeconds && !staged) p.push('--ramp', `${cfg.rampUpSeconds}s`);
   if (cfg.timeoutSeconds && cfg.timeoutSeconds !== 10) p.push('--timeout', `${cfg.timeoutSeconds}s`);
+  p.push(...clientCli(cfg));
   if (cfg.name) p.push('--name', shq(cfg.name));
   const slo = [cfg.slo, gatesAsSlo(cfg.assertions)].filter(Boolean).join(',');
+  (cfg.check || []).forEach((c) => p.push('--check', shq(checkLine(c))));
   if (slo) p.push('--slo', shq(slo));
-  if (urls.some(isPrivateHost)) p.push('--allow-private');
+  const proxy = cfg.connection && cfg.connection.proxy;
+  if (urls.some(isPrivateHost) || (proxy && isPrivateHost(/:\/\//.test(proxy) ? proxy : `http://${proxy}`))) p.push('--allow-private');
   return p.join(' ');
+}
+
+// ---------- TLS & connection (Advanced) ----------
+// The subset of tls, http and connection the API takes from the form
+// (loadtest.CheckRemoteConfig): no file paths, and a proxy only as a URL
+// (the server's proxy guard keeps the private-address rule). HTTP-only
+// options are left out for WebSocket and gRPC runs.
+const H1 = ['1.1', '1', 'http1', 'h1', 'http/1.1'];
+const H2 = ['2', '2.0', 'http2', 'h2', 'http/2'];
+/** clientOptions({insecure, sni, tlsMin, httpVersion, connectTimeoutMs, maxConns, keepAlive, proxy}, protocol) -> {tls?, http?, connection?} */
+export function clientOptions(v, proto = 'http') {
+  const out = {};
+  const http = proto === 'http';
+  const tls = {};
+  if (v.insecure) tls.insecure = true;
+  if (v.sni) tls.sni = v.sni;
+  if (v.tlsMin) tls.minVersion = v.tlsMin;
+  if (Object.keys(tls).length) out.tls = tls;
+  if (http && v.httpVersion) out.http = { version: v.httpVersion };
+  const conn = {};
+  if (v.connectTimeoutMs > 0) conn.connectTimeoutMs = v.connectTimeoutMs;
+  if (http && v.maxConns > 0) conn.maxConns = v.maxConns;
+  if (http && v.keepAlive === false) conn.disableKeepAlive = true;
+  if (http && v.proxy) conn.proxy = v.proxy;
+  if (Object.keys(conn).length) out.connection = conn;
+  return out;
+}
+/** clientCli(cfg) -> the brench run flags for cfg's tls, http and connection options. */
+export function clientCli(cfg) {
+  const p = [];
+  const t = (cfg && cfg.tls) || {};
+  if (t.insecure) p.push('-k');
+  if (t.sni) p.push('--sni', shq(t.sni));
+  if (t.minVersion) p.push('--tls-min', t.minVersion);
+  const v = String((cfg && cfg.http && cfg.http.version) || '').toLowerCase();
+  if (H1.includes(v)) p.push('--http1');
+  else if (H2.includes(v)) p.push('--http2');
+  const n = (cfg && cfg.connection) || {};
+  (n.resolve || []).forEach((r) => p.push('--resolve', shq(r)));
+  (n.connectTo || []).forEach((r) => p.push('--connect-to', shq(r)));
+  if (n.connectTimeoutMs > 0) p.push('--connect-timeout', `${n.connectTimeoutMs}ms`);
+  if (n.maxConns > 0) p.push('--max-conns', n.maxConns);
+  if (n.disableKeepAlive) p.push('--disable-keepalive');
+  if (n.proxy) p.push('--proxy', shq(n.proxy));
+  return p;
+}
+/** clientSummary(cfg) -> short labels for the Advanced summary line. */
+export function clientSummary(cfg) {
+  const out = [];
+  const t = cfg.tls || {};
+  if (t.insecure) out.push('skip cert checks');
+  if (t.minVersion) out.push(`TLS ${t.minVersion}+`);
+  if (t.sni) out.push(`SNI ${t.sni}`);
+  const v = String((cfg.http && cfg.http.version) || '').toLowerCase();
+  if (H1.includes(v)) out.push('HTTP/1.1'); else if (H2.includes(v)) out.push('HTTP/2');
+  const n = cfg.connection || {};
+  if (n.maxConns > 0) out.push(`${n.maxConns} conns max`);
+  if (n.disableKeepAlive) out.push('no keep-alive');
+  if (n.connectTimeoutMs > 0) out.push(`connect ${n.connectTimeoutMs} ms`);
+  if (n.proxy) out.push(`via ${proxyHost(n.proxy)}`);
+  return out;
+}
+// proxyHost(p) -> the proxy's host:port, never its login (for the summary line).
+export function proxyHost(p) {
+  try { return new URL(/:\/\//.test(p) ? p : `http://${p}`).host || 'proxy'; } catch { return 'proxy'; }
+}
+// Options a saved setup carries that the form has no field for (resolve,
+// connectTo, an inline CA): kept as they were for the rerun.
+let clientExtra = {};
+function readClientForm() {
+  const num = (id) => { const x = parseInt($(id).value, 10); return Number.isFinite(x) ? x : 0; };
+  return { insecure: $('tlsInsecure').checked, sni: $('tlsSni').value.trim(), tlsMin: $('tlsMin').value, httpVersion: $('httpVersion').value,
+    connectTimeoutMs: num('connectTimeoutMs'), maxConns: num('maxConns'), keepAlive: $('keepAlive').checked, proxy: $('proxy').value.trim() };
+}
+function withClientOptions(cfg, proto) {
+  const o = clientOptions(readClientForm(), proto);
+  const ex = clientExtra;
+  if (ex.caPem) o.tls = { ...(o.tls || {}), caPem: ex.caPem };
+  if (ex.resolve || ex.connectTo) o.connection = { ...(o.connection || {}), ...(ex.resolve ? { resolve: ex.resolve } : {}), ...(ex.connectTo ? { connectTo: ex.connectTo } : {}) };
+  return Object.assign(cfg, o);
+}
+function applyClientForm(cfg) {
+  const t = cfg.tls || {};
+  const n = cfg.connection || {};
+  const v = String((cfg.http && cfg.http.version) || '').toLowerCase();
+  $('tlsInsecure').checked = !!t.insecure;
+  $('tlsSni').value = t.sni || '';
+  $('tlsMin').value = ['1.0', '1.1', '1.2', '1.3'].includes(t.minVersion) ? t.minVersion : '';
+  $('httpVersion').value = H1.includes(v) ? '1.1' : H2.includes(v) ? '2' : '';
+  $('connectTimeoutMs').value = n.connectTimeoutMs > 0 ? n.connectTimeoutMs : '';
+  $('maxConns').value = n.maxConns > 0 ? n.maxConns : '';
+  $('keepAlive').checked = !n.disableKeepAlive;
+  $('proxy').value = typeof n.proxy === 'string' ? n.proxy : '';
+  clientExtra = {
+    ...(t.caPem ? { caPem: t.caPem } : {}),
+    ...(Array.isArray(n.resolve) && n.resolve.length ? { resolve: n.resolve } : {}),
+    ...(Array.isArray(n.connectTo) && n.connectTo.length ? { connectTo: n.connectTo } : {}),
+  };
+  if (cfg.tls || cfg.http || cfg.connection) $('advancedSect').open = true;
+}
+function syncClientForm() {
+  const http = protocol() === 'http';
+  $('httpVersionF').hidden = !http;
+  $('maxConnsF').hidden = !http;
+  $('keepAliveF').hidden = !http;
+  $('proxyF').hidden = !http;
+  $('tlsInsecureWarn').hidden = !$('tlsInsecure').checked;
 }
 
 // ---------- onboarding tips: dismissible, remembered per browser ----------
@@ -351,8 +471,12 @@ export function applyPreset(id, { quiet = false } = {}) {
 
 // ---------- the built-in demo target (brench serve's own /demo) ----------
 let caps = null;
-const demoUrl = (d) => `${location.origin}${(d && d.path) || '/demo'}?ms=5&jitter=20`;
-export const isDemoUrl = (u) => typeof u === 'string' && /^https?:\/\/[^/]+\/demo(\/|\?|$)/.test(u) && u.startsWith(location.origin);
+// The server names the demo's URL on its own listener (loopback, or its own
+// address): the demo answers this machine only, and the page's origin may be
+// a proxy's name.
+const demoUrl = (d) => `${(d && d.url) || `${location.origin}${(d && d.path) || '/demo'}`}?ms=5&jitter=20`;
+export const isDemoUrl = (u) => typeof u === 'string' && /^https?:\/\/[^/]+\/demo(\/|\?|$)/.test(u)
+  && (u.startsWith(location.origin) || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\/demo/.test(u) || (!!caps && !!caps.demo && !!caps.demo.url && u.startsWith(caps.demo.url)));
 /** Fills the form with the demo target. Resolves false (and says why) when the server refuses local targets. */
 export async function useDemo() {
   caps = await capabilities();
@@ -396,7 +520,7 @@ export function renderEmpty(root) {
               ${PRESETS.map((p) => html`<button class="preset" type="button" data-preset="${p.id}"><span class="p-title">${p.title}</span><span class="p-q">${p.q}</span><span class="p-sub mono">${p.sub}</span></button>`)}
               <button class="preset" type="button" data-empty="compare"><span class="p-title">Compare two URLs</span><span class="p-q">Is B really faster than A, or is it noise?</span><span class="p-sub mono">Compare tab</span></button>
             </div>
-            <p class="hint">Presets set the load section only. Every field has a <span class="help-btn help-demo" aria-hidden="true">?</span> with what it means and a good first value.</p></li>
+            <p class="hint">Presets set the load section only. Every field has a <span class="help-btn help-demo" aria-hidden="true">?</span> with what it means and a good first value (<kbd>Ctrl</kbd> <kbd>/</kbd> from inside a field opens it from the keyboard).</p></li>
           <li><div class="g-head"><b>Press Start.</b> <span class="hint">or <kbd>R</kbd></span></div>
             <p class="hint">You will see each second live, then a report that starts with a plain-English summary: how fast, how many failed, and whether the numbers can be trusted.</p>
             ${hasUrl ? html`<div class="row row-wrap"><button class="btn btn-primary" type="button" data-empty="start">${icon('play')}Start run</button><span class="hint mono">${barText().load} · ${barText().dur}</span></div>` : ''}</li>
@@ -550,6 +674,16 @@ export function collectConfig() {
   if (Object.keys(a).length) cfg.assertions = a;
   const slo = $('slo').value.trim();
   if (slo) cfg.slo = slo;
+  const dr = parseDataRows($('dataRows').value);
+  if (!dr.error && dr.rows.length) {
+    cfg.data = { rows: dr.rows };
+    if ($('dataMode').value) cfg.data.mode = $('dataMode').value;
+    if ($('dataOnEnd').value) cfg.data.onEnd = $('dataOnEnd').value;
+    const pub = $('dataPublic').value.split(',').map((x) => x.trim()).filter(Boolean);
+    if (pub.length) cfg.data.public = pub;
+  }
+  const ck = parseChecks($('checks').value);
+  if (!ck.error && ck.checks.length) cfg.check = ck.checks;
   if ($('scenarioOn').checked && pr === 'http') {
     const steps = readSteps();
     if (steps.length) {
@@ -558,7 +692,7 @@ export function collectConfig() {
       if (!cfg.url) cfg.url = steps[0].url;
     }
   }
-  return cfg;
+  return withClientOptions(cfg, pr);
 }
 
 // ---------- credentials hidden in saved setups ----------
@@ -579,22 +713,38 @@ export function redactedParts(cfg) {
   };
   check(cfg.headers);
   url(cfg.url);
+  if (dataHidden(cfg.data)) out.push({ kind: 'data', name: 'test data values' });
+  if (cfg.tls && isRedacted(cfg.tls.caPem)) out.push({ kind: 'ca', name: 'the inline CA certificate' });
+  if (cfg.connection && /^([a-z0-9]+:\/\/)?redacted@/i.test(cfg.connection.proxy || '')) out.push({ kind: 'url', name: 'proxy login' });
   ((cfg.scenario && cfg.scenario.steps) || []).forEach((st, i) => { check(st.headers, `step ${i + 1}`); url(st.url, `step ${i + 1} URL`); });
   return out;
 }
-/** withoutRedacted(cfg): a copy with placeholder headers and URL logins removed. */
+// A saved run keeps only the row count and column names of inline test data
+// (and the values of its public columns): the rows are not there to send again.
+const dataHidden = (d) => !!(d && typeof d === 'object' && (d.file || (d.rowCount > 0 && (!Array.isArray(d.rows) || d.rows.length !== d.rowCount
+  || (Array.isArray(d.columns) && d.columns.some((c) => !(c in (d.rows[0] || {}))))))));
+/** withoutRedacted(cfg): a copy with placeholder headers, URL logins, hidden test data and a stored CA's size line removed. */
 export function withoutRedacted(cfg) {
   if (!cfg || typeof cfg !== 'object') return cfg;
   const strip = (h) => Object.fromEntries(Object.entries(h || {}).filter(([, v]) => !isRedacted(v)));
   const url = (u) => (u ? String(u).replace(/^([a-z]+:\/\/)redacted@/i, '$1') : u);
   const out = { ...cfg, headers: strip(cfg.headers), url: url(cfg.url) };
+  if (dataHidden(cfg.data)) delete out.data;
+  if (cfg.tls && isRedacted(cfg.tls.caPem)) {
+    const tls = { ...cfg.tls };
+    delete tls.caPem;
+    if (Object.keys(tls).length) out.tls = tls; else delete out.tls;
+  }
+  if (cfg.connection && /^([a-z0-9]+:\/\/)?redacted@/i.test(cfg.connection.proxy || '')) out.connection = { ...cfg.connection, proxy: cfg.connection.proxy.replace(/redacted@/i, '') };
   if (cfg.scenario && Array.isArray(cfg.scenario.steps)) out.scenario = { ...cfg.scenario, steps: cfg.scenario.steps.map((st) => ({ ...st, headers: st.headers ? strip(st.headers) : st.headers, url: url(st.url) })) };
   return out;
 }
 
 export function applyConfig(cfg) {
   if (!cfg || typeof cfg !== 'object') return;
+  const savedData = cfg.data;
   cfg = withoutRedacted(cfg);
+  applyDataChecks(cfg, savedData);
   $('name').value = cfg.name || '';
   const pr = ['websocket', 'grpc'].includes(cfg.protocol) ? cfg.protocol : 'http';
   document.querySelector(`input[name="protocol"][value="${pr}"]`).checked = true;
@@ -626,6 +776,7 @@ export function applyConfig(cfg) {
   if (cfg.timeoutSeconds) $('timeout').value = cfg.timeoutSeconds;
   $('maxDialsPerSec').value = cfg.maxDialsPerSec ? cfg.maxDialsPerSec : '';
   if (cfg.maxDialsPerSec) $('advancedSect').open = true;
+  applyClientForm(cfg);
   const a = cfg.assertions || {};
   $('aP95').value = a.maxP95Ms ?? ''; $('aP99').value = a.maxP99Ms ?? ''; $('aP999').value = a.maxP999Ms ?? '';
   $('aAvg').value = a.maxAvgMs ?? ''; $('aErr').value = a.maxErrorRate ?? ''; $('aRps').value = a.minRps ?? '';
@@ -641,6 +792,24 @@ export function applyConfig(cfg) {
     $('scenarioSect').open = true;
   }
   syncMode();
+}
+
+function applyDataChecks(cfg, saved) {
+  const d = cfg.data;
+  $('dataRows').value = d && Array.isArray(d.rows) ? dataRowsText(d.rows, d.columns) : '';
+  $('dataMode').value = (d || saved || {}).mode && ['random', 'unique', 'per-worker'].includes((d || saved).mode) ? (d || saved).mode : '';
+  $('dataOnEnd').value = (d || saved || {}).onEnd === 'stop' ? 'stop' : '';
+  $('dataPublic').value = Array.isArray((d || saved || {}).public) ? (d || saved).public.join(', ') : '';
+  const info = $('dataInfo');
+  if (!d && saved && typeof saved === 'object') {
+    const what = saved.file ? `the file ${saved.file}` : `${fmtInt(saved.rowCount || 0)} inline rows`;
+    info.textContent = `The saved run used ${what}${Array.isArray(saved.columns) && saved.columns.length ? ` (columns ${saved.columns.join(', ')})` : ''}. Its values were not stored: paste the rows again.`;
+    $('dataSect').open = true;
+  } else info.textContent = 'Up to 10,000 rows and 1 MiB. Values are never stored in history: only the row count and column names.';
+  if (d) $('dataSect').open = true;
+  const lines = (Array.isArray(cfg.check) ? cfg.check : []).map(checkText);
+  $('checks').value = lines.join('\n');
+  if (lines.length) $('checksSect').open = true;
 }
 
 // openField shows a field that failed validation: its section opens, the
@@ -678,6 +847,12 @@ export function validate(cfg) {
   const st = parseStatusList($('aStatus').value);
   if (st.bad) { $('aStatus').setAttribute('aria-invalid', 'true'); openField($('aStatus')); return `Allowed status codes: "${st.bad}" is not a status code. Use numbers from 100 to 599, separated by commas.`; }
   $('aStatus').removeAttribute('aria-invalid');
+  const dr = parseDataRows($('dataRows').value);
+  if (dr.error) { $('dataRows').setAttribute('aria-invalid', 'true'); openField($('dataRows')); return `Test data: ${dr.error}.`; }
+  $('dataRows').removeAttribute('aria-invalid');
+  const ck = parseChecks($('checks').value);
+  if (ck.error) { $('checks').setAttribute('aria-invalid', 'true'); openField($('checks')); return `Checks: ${ck.error}.`; }
+  $('checks').removeAttribute('aria-invalid');
   const dialsMsg = dialsError($('maxDialsPerSec'));
   if (dialsMsg) { $('advancedSect').open = true; $('maxDialsPerSec').focus(); return dialsMsg; }
   return '';
@@ -745,7 +920,38 @@ export function parseCurl(cmd) {
 }
 
 // ---------- profiles & share ----------
-function localProfiles() { try { return JSON.parse(localStorage.getItem('profiles') || '[]'); } catch { return []; } }
+function localProfiles(store = globalThis.localStorage) { try { return JSON.parse(store.getItem('profiles') || '[]'); } catch { return []; } }
+
+/**
+ * saveProfile(name, config, { fetch, storage }) -> { ok, local, message }.
+ * The server is asked first. A refusal (a 4xx/5xx such as 409 "200 saved
+ * setups already" or 413 too large) is shown with the server's own words and
+ * the setup is not kept in this browser either, so the list never shows a
+ * setup the server refused. Only when the server cannot be reached at all is
+ * the setup kept in this browser alone.
+ */
+export async function saveProfile(name, config, deps = {}) {
+  const f = deps.fetch || globalThis.fetch;
+  const store = deps.storage || globalThis.localStorage;
+  const keep = () => {
+    const list = localProfiles(store).filter((p) => p.name !== name); list.push({ name, config });
+    try { store.setItem('profiles', JSON.stringify(list)); return true; } catch { return false; }
+  };
+  let r;
+  try {
+    r = await f('/api/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, config }) });
+  } catch {
+    return keep() ? { ok: true, local: true, message: `Saved "${name}" in this browser only: the brench server could not be reached.` }
+      : { ok: false, local: false, message: `Not saved: the brench server could not be reached and this browser blocks local storage.` };
+  }
+  if (!r.ok) {
+    const d = await r.json().catch(() => null);
+    const why = d && d.error ? d.error : `the server answered ${r.status}`;
+    return { ok: false, local: false, message: `Not saved: ${why}.` };
+  }
+  keep();
+  return { ok: true, local: false, message: `Saved "${name}"` };
+}
 async function refreshProfiles() {
   const map = {};
   localProfiles().forEach((p) => { map[p.name] = p; });
@@ -814,12 +1020,9 @@ export function initConfig({ onSubmit, onStop }) {
   $('saveProfile').addEventListener('click', async () => {
     const name = $('profileName').value.trim();
     if (!name) { toast('Give the setup a name first', true); $('profileName').focus(); return; }
-    const config = collectConfig();
-    const list = localProfiles().filter((p) => p.name !== name); list.push({ name, config });
-    try { localStorage.setItem('profiles', JSON.stringify(list)); } catch { /* storage full or blocked */ }
-    try { await fetch('/api/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, config }) }); } catch { /* kept locally */ }
-    toast(`Saved "${name}"`);
-    refreshProfiles();
+    const res = await saveProfile(name, collectConfig());
+    toast(res.message, !res.ok);
+    if (res.ok) refreshProfiles();
   });
   $('loadProfile').addEventListener('click', () => {
     const sel = $('profileSelect'); const p = sel._map && sel._map[sel.value];

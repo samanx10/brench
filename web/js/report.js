@@ -1,12 +1,13 @@
 // Final report view for one run (schema 2, with graceful fallbacks for schema 1).
 import { html, render, trusted, icon, fmtMs, fmtSecExact, fmtDur, fmtInt, fmtRate, fmtPct, fmtSec, whenTag, fmtLat, lat, NNBSP, isNum, statusClass, statusLabel, download, safeFileName, toast } from './util.js';
 import { HINT, TILE } from './hints.js';
-import { normalize, intervalsCsv } from './normalize.js';
+import { normalize } from './normalize.js';
 import { TimeChart, ScatterChart, HistChart } from './charts.js';
 import { tipMarkup, isDemoUrl, copyCli, needsFile, downloadConfig, collectConfig } from './config.js';
 import { reading, whatNext, applyPatch, sloLines } from './summary.js';
-import { getJson } from './share.js';
+import { getJson, runMarkdown, copyText, exportMenuMarkup, wireExportMenu } from './share.js';
 import { protoOf, GRPC_CODES, WS_ERRORS, redactedSize } from './proto.js';
+import { baselineRows, baselineHead, baselinePill, checkRows, dataLines, cpuText, agentRows, CPU_WARN_PCT } from './results.js';
 
 const HTTP_WORDS = protoOf({});
 // say: a hint written for HTTP, in the words of another protocol (protowords.Words.Say in Go)
@@ -47,7 +48,7 @@ export function readout(label, value, unit, sub, hint, extra = '') {
 }
 
 // ---------- per-second charts (shared with the live view) ----------
-export function perSecondMarkup(prefix, { cumulative = false, live = false, open = true, words = HTTP_WORDS } = {}) {
+export function perSecondMarkup(prefix, { cumulative = false, live = false, open = true, words = HTTP_WORDS, workers = false } = {}) {
   const note = cumulative
     ? html`<div class="banner banner-warn" style="margin-bottom:var(--s-4)">${icon('alert')}<p>This run was saved by an older brench: these lines are <strong>running averages since the start</strong>, not per-second values, so slowdowns look smaller than they were.</p></div>`
     : '';
@@ -68,13 +69,13 @@ export function perSecondMarkup(prefix, { cumulative = false, live = false, open
         <p class="chart-zero" id="${`${prefix}-err-zero`}" hidden>${live ? '0 failed in every second so far.' : '0 failed in every second.'}</p>
         <div class="chart-wrap" id="${`${prefix}-err-wrap`}"><canvas class="chart short" id="${prefix}-err"></canvas></div></div>
       <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">In flight</span>
-        <span class="legend"><span><i style="color:var(--d-inflight)"></i>${words.gap ? 'connections waiting for a message' : say('requests waiting for a response', words)}</span></span></div>
+        <span class="legend"><span><i style="color:var(--d-inflight)"></i>${words.gap ? 'connections waiting for a message' : say('requests waiting for a response', words)}</span>${workers ? html`<span><i class="dash" style="color:var(--d-max)"></i>workers scheduled</span>` : ''}</span></div>
         <div class="chart-wrap"><canvas class="chart short" id="${prefix}-inf"></canvas></div></div>
     </div>
   </section>`;
 }
 
-export function mountPerSecond(prefix, { targetRps, xMax, cumulative, words = HTTP_WORDS }) {
+export function mountPerSecond(prefix, { targetRps, xMax, cumulative, words = HTTP_WORDS, workers = false }) {
   const rps = track(new TimeChart(document.getElementById(`${prefix}-rps`), [
     { key: 'rps', label: 'achieved', color: '--accent', kind: 'area', unit: `\u202F${words.rate}` },
     { key: 'dropped', label: 'dropped', color: '--warn-strong', kind: 'bar', axis: 'right', ghost: true },
@@ -90,7 +91,9 @@ export function mountPerSecond(prefix, { targetRps, xMax, cumulative, words = HT
   ], { xMax, yFmt: fmtInt, integer: true, label: `Failed ${words.many} per second`, emptyText: 'No per-second data' }));
   const inf = track(new TimeChart(document.getElementById(`${prefix}-inf`), [
     { key: 'inFlight', label: 'in flight', color: '--d-inflight', width: 1.5 },
-  ], { xMax, yFmt: fmtInt, integer: true, label: say('Requests in flight at the end of each second', words), emptyText: 'No per-second data' }));
+    // worker stages: the scheduled worker count (the stage plan) beside the measured in flight
+    ...(workers ? [{ key: 'workers', label: 'workers', color: '--d-max', dash: [4, 3], width: 1.25, fmt: (v) => String(Math.round(v * 10) / 10) }] : []),
+  ], { xMax, yFmt: fmtInt, integer: true, label: say(workers ? 'Requests in flight and scheduled workers per second' : 'Requests in flight at the end of each second', words), emptyText: 'No per-second data' }));
   const zero = document.getElementById(`${prefix}-err-zero`), errWrap = document.getElementById(`${prefix}-err-wrap`);
   const failLeg = document.querySelector(`[data-leg="${prefix}-failed"]`);
   return {
@@ -329,6 +332,33 @@ function stepsMarkup(v) {
   </section>`;
 }
 
+// run --baseline: this run against a saved result, metric by metric.
+function baselineMarkup(raw) {
+  const b = raw && raw.baseline;
+  const rows = baselineRows(b);
+  if (!rows.length) return '';
+  const { head, note } = baselineHead(b);
+  return html`<section class="panel" aria-labelledby="bl-h">
+    <div class="panel-head"><div class="panel-title"><h3 id="bl-h">Compared with the baseline</h3><p class="hint">${head}. ${note}</p></div>
+      <span class="${b.regressed ? 'pill pill-fail' : 'pill pill-pass'}">${b.regressed ? 'regression' : 'no regression'}</span></div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Metric</th><th scope="col" class="r">Baseline</th><th scope="col" class="r">This run</th><th scope="col" class="r">Change</th><th scope="col">Test</th><th scope="col" class="r">Limit</th><th scope="col">Status</th></tr></thead>
+    <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.metric}</b></td><td class="num r" data-label="Baseline">${r.baseline}</td><td class="num r" data-label="This run">${r.current}</td><td class="num r" data-label="Change"><b>${r.change}</b></td><td class="hint" data-label="Test">${r.test}</td><td class="num r" data-label="Limit">${r.limit || '–'}</td><td data-label="Status"><span class="${baselinePill(r.status)}">${r.status}</span></td></tr>`)}</tbody></table></div>
+    ${(b.notes || []).map((n) => html`<p class="hint" style="margin-top:var(--s-2)">${n}</p>`)}
+  </section>`;
+}
+
+// Response checks (--check, check:) and test data (--data, data:).
+function checksMarkup(raw) {
+  const rows = checkRows(raw && raw.checks);
+  const data = dataLines(raw && raw.data);
+  if (!rows.length && !data.length) return '';
+  return html`${rows.length ? html`<section class="panel" aria-labelledby="ck-h">
+    <div class="panel-head"><div class="panel-title"><h3 id="ck-h">Checks</h3><p class="hint">Response checks counted over the measured window. A failed check is not a failed request; gate on them with an SLO such as checks&gt;99%.</p></div></div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Check</th><th scope="col" class="r">Passed</th><th scope="col" class="r">Failed</th><th scope="col" class="r">Pass</th></tr></thead>
+    <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.name}</b></td><td class="num r" data-label="Passed">${fmtInt(r.passes)}</td><td class="num r ${r.fails ? 'delta-up' : ''}" data-label="Failed">${fmtInt(r.fails)}</td><td class="num r" data-label="Pass">${r.pct}</td></tr>`)}</tbody></table></div>
+  </section>` : ''}${data.length ? html`<section class="panel" aria-labelledby="td-h"><div class="panel-head"><div class="panel-title"><h3 id="td-h">Test data</h3></div></div>${data.map((l) => html`<p class="hint">${l}</p>`)}</section>` : ''}`;
+}
+
 function envMarkup(v) {
   const e = v.environment; const c = v.cfg;
   const item = (k, val) => html`<div><dt>${k}</dt><dd>${val == null || val === '' ? '—' : val}</dd></div>`;
@@ -355,10 +385,22 @@ function envMarkup(v) {
       ${item(`${w.Many} in latency`, v.latency.count ? fmtInt(v.latency.count) : '—')}
       ${item('Scatter samples', v.samples.length ? `${fmtInt(v.samples.length)} of ${fmtInt(v.total)}` : 'none')}
       ${item('Histogram', v.schema < 2 ? 'sampled (schema 1)' : `HDR, 1 µs unit, < 0.1% error · ${fmtInt(v.histogram.length)} bars`)}
-      ${e ? [item('brench', e.brenchVersion), item('Go', e.goVersion), item('OS / arch', `${e.os}/${e.arch}`), item('CPUs · GOMAXPROCS', `${e.cpus} · ${e.gomaxprocs}`)] : item('Environment', v.schema < 2 ? 'not recorded (schema 1)' : 'not recorded')}
+      ${e ? [item('brench', e.brenchVersion), item('Go', e.goVersion), item('OS / arch', `${e.os}/${e.arch}`), item('CPUs · GOMAXPROCS', `${e.cpus} · ${e.gomaxprocs}`),
+    cpuText(e.clientCpuPct) ? item('brench CPU', `${cpuText(e.clientCpuPct)} of the CPUs it may use`) : ''] : item('Environment', v.schema < 2 ? 'not recorded (schema 1)' : 'not recorded')}
       ${item('Run id', v.id)}
     </dl>
+    ${agentsMarkup(e)}
   </section>`;
+}
+
+// A distributed run's agents: their share, what they measured and how busy each one's brench was.
+function agentsMarkup(e) {
+  const rows = agentRows(e);
+  if (!rows.length) return '';
+  return html`<h4 class="env-sub" id="ag-h">Agents</h4>
+    <p class="hint">Each agent ran its share of the load. brench CPU is how busy that agent's own brench was; above ${CPU_WARN_PCT}% it may have been the bottleneck. Agents are named by number, never by host.</p>
+    <div class="tbl-scroll"><table class="tbl tbl-cards" aria-labelledby="ag-h"><thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Share</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Clock offset</th><th scope="col" class="r">RTT</th><th scope="col" class="r">brench CPU</th></tr></thead>
+    <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.label}</b></td><td data-label="Status" class="${r.failed ? 'delta-up' : ''}">${r.status}${r.error ? html`<br><span class="hint">${r.error}</span>` : ''}</td><td class="num" data-label="Share">${r.share}</td><td class="num r" data-label="Requests">${r.requests}</td><td class="num r" data-label="Clock offset">${r.offset}</td><td class="num r" data-label="RTT">${r.rtt}</td><td class="num r ${r.cpuHot ? 'delta-up' : ''}" data-label="brench CPU">${r.cpu}</td></tr>`)}</tbody></table></div>`;
 }
 
 export function envLine(e) {
@@ -462,6 +504,38 @@ function mountSummary(root, v, ctx) {
 }
 
 // ---------- main entry ----------
+// Share and download, in one menu so a first-time user finds "send this to
+// someone" without reading ten buttons. Every file comes from the server's
+// writers (internal/render CSV, the HTML report), the same ones the CLI uses:
+// a saved run by id (GET /api/tests/{id}/csv, /report.html), anything else
+// (the sample, an opened file) by posting the result back (POST /api/csv,
+// /api/report.html). Nothing leaves this machine.
+export const csvHref = (id, kind) => `/api/tests/${encodeURIComponent(id)}/csv?kind=${kind}`;
+
+/**
+ * exportItems(v, served) -> [{ id, group, label, why, file?, href?, post?, off? }]
+ * served: the server holds this run (it has an id and is not a fixture/opened file).
+ * href: a GET download; post: { url } to POST the result to; off: why it is not offered.
+ */
+export function exportItems(v, served) {
+  const id = encodeURIComponent(v.id || '');
+  const base = safeFileName(v.name || v.id || 'result');
+  const noWindows = v.cumulative ? 'Older runs (schema 1) have no per-second windows' : !v.series.length ? 'This run has no per-second data' : '';
+  const items = [
+    { id: 'html', group: 'share', label: 'HTML report', why: 'One file with the charts and the reading. Anyone can open it in a browser; nothing is uploaded.', file: `brench-${base}.html`,
+      href: served ? `/api/tests/${id}/report.html?download=1` : '', post: served ? null : { url: '/api/report.html?download=1' } },
+    { id: 'md', group: 'share', label: 'Copy Markdown', why: 'A short summary table for a pull request, an issue or a chat.' },
+    { id: 'json', group: 'data', label: 'JSON', why: 'The whole result. brench report and History > Open a file read it back.', file: `brench-${base}.json` },
+    { id: 'csv', group: 'data', label: 'CSV', why: 'One row per measured second, the same columns as brench run --csv.', file: `brench-${base}-windows.csv`,
+      href: served ? csvHref(v.id, 'windows') : '', post: served ? null : { url: '/api/csv?kind=windows' }, off: noWindows },
+  ];
+  if (v.steps && v.steps.length) {
+    items.push({ id: 'steps', group: 'data', label: 'Steps CSV', why: 'One row per scenario step (brench run -o csv:steps).', file: `brench-${base}-steps.csv`,
+      href: served ? csvHref(v.id, 'steps') : '', post: served ? null : { url: '/api/csv?kind=steps' } });
+  }
+  return items;
+}
+
 export function renderReport(root, raw, ctx = {}) {
   destroyCharts();
   const v = normalize(raw);
@@ -471,6 +545,7 @@ export function renderReport(root, raw, ctx = {}) {
   const w = v.words;
   const keyLabel = isOpen && v.corrected ? 'p99 users felt' : w.gap ? 'p99 gap' : 'p99 latency';
   const failedPct = v.total ? v.failed / v.total * 100 : 0;
+  const served = ctx.reportLink !== false && !!v.id;
   const tputSub = v.targetRps ? `target ${fmtRate(v.targetRps)} · ${fmtPct(v.throughput / v.targetRps * 100, 1)}` : (v.executor === 'closed' ? `${fmtInt(v.cfg.workers)} ${v.words.proto === 'http' ? 'workers' : 'connections'}` : '');
 
   const markup = html`
@@ -485,11 +560,8 @@ export function renderReport(root, raw, ctx = {}) {
         <div class="rhead-actions no-print">
           ${ctx.onRerun && v.cfg && v.cfg.url ? html`<button class="btn btn-sm btn-primary" type="button" data-act="rerun" title="Start the same run again (fills the form with this setup)">${icon('play')}Run again</button>` : ''}
           ${v.cfg && v.cfg.url ? html`<button class="btn btn-sm" type="button" data-act="cli" title="${needsFile(v.cfg) ? 'Gates and scenarios run from a config file: this saves brench.json' : 'Copy the brench command that repeats this run'}">${icon('term')}${needsFile(v.cfg) ? 'Config file' : 'Copy CLI'}</button>` : ''}
-          <button class="btn btn-sm" type="button" data-act="json">${icon('down')}JSON</button>
-          <button class="btn btn-sm" type="button" data-act="csv" ${v.series.length ? '' : trusted('disabled title="No per-second data"')}>${icon('down')}CSV</button>
-          ${ctx.reportLink === false || !v.id
-            ? html`<button class="btn btn-sm" type="button" disabled title="Only saved runs have an HTML report">${icon('doc')}HTML report</button>`
-            : html`<a class="btn btn-sm" href="${`/api/tests/${encodeURIComponent(v.id)}/report.html`}" target="_blank" rel="noopener">${icon('doc')}HTML report</a>`}
+          ${served ? html`<a class="btn btn-sm" href="${`/api/tests/${encodeURIComponent(v.id)}/report.html`}" target="_blank" rel="noopener" title="The HTML report in a new tab">${icon('doc')}Open report</a>` : ''}
+          ${exportMenuMarkup(exportItems(v, served))}
         </div>
       </div>
       <h2>${v.name || v.target}</h2>
@@ -521,9 +593,10 @@ export function renderReport(root, raw, ctx = {}) {
       ${readout('Dropped', isOpen ? fmtInt(v.dropped) : 'n/a', '', isOpen ? `of ${fmtInt(v.total + v.dropped)} scheduled` : '', say(isOpen ? TILE.dropped : TILE.droppedClosed, w))}
     </div>
 
+    ${baselineMarkup(v.raw)}
     ${omissionMarkup(v)}
 
-    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative, open: isOpen, words: w }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
+    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative, open: isOpen, words: w, workers: v.hasWorkers }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
 
     <section class="panel" aria-labelledby="sc-plot-h">
       <div class="panel-head"><div class="panel-title"><h3 id="sc-plot-h">Every ${w.one}, over time</h3><p class="hint">${w.gap ? 'Each dot is one message: when it arrived (x) and the gap since the one before (y). Up to 5,000 picked at random.' : say(HINT.scatter, w)}</p></div>
@@ -544,13 +617,14 @@ export function renderReport(root, raw, ctx = {}) {
 
     ${phasesMarkup(v)}
     ${stepsMarkup(v)}
+    ${checksMarkup(v.raw)}
     ${statusTable(v)}
     ${envMarkup(v)}
   `;
   render(root, markup);
 
   const xMax = Math.max(v.durationSec || 0, v.series.length ? v.series[v.series.length - 1].t : 0);
-  if (v.series.length) mountPerSecond('rep', { targetRps: v.targetRps, xMax, cumulative: v.cumulative, words: w }).update(v.series);
+  if (v.series.length) mountPerSecond('rep', { targetRps: v.targetRps, xMax, cumulative: v.cumulative, words: w, workers: v.hasWorkers }).update(v.series);
   if (v.samples.length) {
     track(new ScatterChart(document.getElementById('rep-scatter'), { xMax, label: `Scatter of ${v.samples.length} sampled requests by time and latency. p99 line at ${fmtMs(p99)}\u202Fms.`, lines: [{ value: p99, label: `p99 ${fmtMs(p99)}\u202Fms`, color: '--d-p99' }] })).update(v.samples);
   }
@@ -566,8 +640,6 @@ export function renderReport(root, raw, ctx = {}) {
   const cli = root.querySelector('[data-act="cli"]');
   if (cli) cli.addEventListener('click', () => (needsFile(v.cfg) ? downloadConfig(v.cfg) : copyCli(v.cfg)));
   mountSummary(root, v, ctx);
-  root.querySelector('[data-act="json"]').addEventListener('click', () => download(`brench-${safeFileName(v.name || v.id)}.json`, JSON.stringify(raw, null, 2), 'application/json'));
-  const csvBtn = root.querySelector('[data-act="csv"]');
-  if (csvBtn) csvBtn.addEventListener('click', () => { download(`brench-${safeFileName(v.name || v.id)}-per-second.csv`, intervalsCsv(v), 'text/csv'); toast('CSV saved'); });
+  wireExportMenu(root, exportItems(v, served), raw, { md: async () => toast(await copyText(runMarkdown(raw)) ? 'Markdown summary copied' : 'Could not copy. Your browser blocked the clipboard.', false) });
   return v;
 }

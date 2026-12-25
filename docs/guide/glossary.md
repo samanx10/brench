@@ -65,7 +65,7 @@ The share of responses with a 2xx or 3xx status. Network errors (refused, timeou
 
 ## Assertions
 
-Pass/fail rules in a config file (`maxP99Ms`, `maxErrorRate`, `minRps`, ...). When one fails, brench exits with code 1, so a CI job fails. See [CI gate](ci.md).
+Pass/fail rules in a config file (`maxP99Ms`, `maxErrorRate`, `minRps`, ...). When one fails, brench exits with code 1, so a CI job fails. See [CI and load gates](ci.md).
 
 ## Significant (`brench vs`, `brench gate`)
 

@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -34,7 +33,7 @@ const (
 	plainEvery = 5 * time.Second
 )
 
-func (a *App) newProgress(cfg models.TestConfig, quiet bool, started time.Time) *progress {
+func (a *App) newProgress(cfg models.TestConfig, quiet, noColor bool, started time.Time) *progress {
 	tty := a.isTTY(a.stderr) && a.getenv("TERM") != "dumb"
 	var caps tui.Caps
 	if tty {
@@ -43,7 +42,7 @@ func (a *App) newProgress(cfg models.TestConfig, quiet bool, started time.Time) 
 	return &progress{
 		caps:     caps,
 		w:        a.stderr,
-		s:        style{on: tty && a.getenv("NO_COLOR") == ""},
+		s:        style{on: tty && !noColor && a.getenv("NO_COLOR") == ""},
 		tty:      tty,
 		quiet:    quiet,
 		started:  started,
@@ -156,7 +155,7 @@ func (p *progress) clear() {
 // when unknown (then nothing is cut).
 func (p *progress) width() int {
 	if p.caps.Width <= 0 {
-		if _, ok := p.w.(*os.File); !ok {
+		if _, ok := tui.File(p.w); !ok {
 			return 0
 		}
 	}

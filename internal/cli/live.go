@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +65,7 @@ func (a *App) termCaps(w io.Writer) tui.Caps {
 	if !a.isTTY(w) || a.getenv("TERM") == "dumb" {
 		return tui.Caps{}
 	}
-	if _, ok := w.(*os.File); ok {
+	if _, ok := tui.File(w); ok {
 		return tui.Detect(w, a.getenv)
 	}
 	c := tui.Caps{TTY: true, Color: a.getenv("NO_COLOR") == ""}
@@ -78,7 +77,7 @@ func (a *App) termCaps(w io.Writer) tui.Caps {
 
 // size re-reads the terminal size so a resized window redraws to fit.
 func liveSize(w io.Writer, caps tui.Caps) (int, int) {
-	if f, ok := w.(*os.File); ok {
+	if f, ok := tui.File(w); ok {
 		if c, r := tui.Size(f); c > 0 {
 			return c - 1, r // the last column makes some terminals wrap early
 		}
@@ -95,7 +94,7 @@ func (a *App) newRunDisplay(opts runOptions, eng *loadtest.Engine, started time.
 	if caps, ok := a.liveChoice(opts.live, opts.noLive, opts.quiet, toStdout); ok {
 		return &runDashboard{w: a.stderr, caps: caps, color: caps.Color && !opts.noColor, eng: eng, started: started, screen: tui.NewScreen(a.stderr)}
 	}
-	p := a.newProgress(eng.Config(), opts.quiet, started)
+	p := a.newProgress(eng.Config(), opts.quiet, opts.noColor, started)
 	p.stream = eng.Live().Stream // the call kind is known once the engine has started
 	return &progressDisplay{p: p, eng: eng}
 }
@@ -146,6 +145,7 @@ func (d *runDashboard) tick() {
 			f.StreamRate = r
 		}
 	}
+	f.Checks, f.Data = d.eng.LiveChecks()
 	f.Stopping = d.stopping
 	d.screen.Draw(tui.RenderRun(f, tui.Options{Width: w, Height: h, Color: d.color}))
 }
@@ -232,14 +232,27 @@ func loadDescription(r models.FinalResult) string {
 	return strings.Join(loadParts(r), " · ")
 }
 
+// dumbWidth is the usable width on a TERM=dumb terminal: 80 columns less
+// the last one, which makes some terminals wrap early.
+const dumbWidth = tui.DefaultWidth - 1
+
 // lineWidth is the usable width of a terminal for plain progress lines, or 0
 // when w is not a terminal or its size is unknown (then nothing is cut).
+// TERM=dumb is a terminal that cannot redraw (Emacs shell, some IDE
+// consoles) and often cannot report its size either: text is laid out for
+// 80 columns there, so lines still break on words, not at the edge.
 func (a *App) lineWidth(w io.Writer) int {
+	if a.getenv("TERM") == "dumb" {
+		if a.isTTY(w) {
+			return dumbWidth
+		}
+		return 0
+	}
 	caps := a.termCaps(w)
 	if !caps.TTY {
 		return 0
 	}
-	if _, ok := w.(*os.File); !ok && caps.Width <= 0 {
+	if _, ok := tui.File(w); !ok && caps.Width <= 0 {
 		return 0
 	}
 	n, _ := liveSize(w, caps)
@@ -257,7 +270,8 @@ func (a *App) printWrapped(w io.Writer, s string) {
 	}
 	for i, l := range wrapText(s, max(width-2, 20)) {
 		if i > 0 {
-			l = "  " + l
+			// a URL longer than the line moves left to fit, never split
+			l = strings.Repeat(" ", min(2, max(width-tui.VisibleWidth(l), 0))) + l
 		}
 		fmt.Fprintln(w, l)
 	}

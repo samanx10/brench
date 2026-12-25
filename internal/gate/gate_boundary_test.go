@@ -197,3 +197,32 @@ func TestStatusWordsAndFormat(t *testing.T) {
 }
 
 func zero() float64 { return 0 }
+
+// The load warning names each side's load in words, like the baseline note:
+// "closed loop, 4 workers", never "executor=closed ... rate=0".
+func TestConfigWarningSpeaksPlainly(t *testing.T) {
+	run := func(url string, exec string, workers, rate int) []models.FinalResult {
+		r := models.FinalResult{}
+		r.Test.Config = models.TestConfig{Method: "GET", URL: url, Executor: exec, Workers: workers, RequestsPerSecond: rate, DurationSeconds: 3}
+		return []models.FinalResult{r}
+	}
+	w := configWarnings(run("http://127.0.0.1:18237/sleep?ms=5", models.ExecutorClosed, 4, 0), run("http://127.0.0.1:18237/sleep?ms=7", models.ExecutorClosed, 4, 0))
+	want := `baseline and current runs use different load: baseline "GET http://127.0.0.1:18237/sleep?ms=5, closed loop, 4 workers, 3s", current "GET http://127.0.0.1:18237/sleep?ms=7, closed loop, 4 workers, 3s"`
+	if len(w) != 1 || w[0] != want {
+		t.Fatalf("got %q\nwant %q", w, want)
+	}
+	for _, c := range []struct {
+		exec          string
+		workers, rate int
+		want          string
+	}{
+		{models.ExecutorConstantRate, 10, 100, "constant rate 100/s, 10 workers"},
+		{models.ExecutorClosed, 4, 50, "closed loop, 4 workers capped at 50/s"},
+		{"", 8, 0, "closed loop, 8 workers"},
+		{"", 8, 20, "constant rate 20/s, 8 workers"},
+	} {
+		if got := LoadText(run("u", c.exec, c.workers, c.rate)[0].Test.Config); got != c.want {
+			t.Errorf("LoadText(%s, %d, %d) = %q, want %q", c.exec, c.workers, c.rate, got, c.want)
+		}
+	}
+}

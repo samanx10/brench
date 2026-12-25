@@ -25,10 +25,17 @@ import (
 // publishes the windows that can no longer change.
 func (e *Engine) collect() {
 	defer close(e.collectorDone)
+	if !sleepUntil(e.ctx, e.measureStart) {
+		return
+	}
+	e.cpuStart = takeCPUSample()
 	windows := e.rec.windows
 	for k := int64(0); k < windows; k++ {
 		if !sleepUntil(e.ctx, e.measureStart.Add(time.Duration(k+1)*time.Second)) {
 			return
+		}
+		if k == windows-1 {
+			e.cpuEnd = takeCPUSample() // the end of the measured window
 		}
 		e.inflightAt[k] = e.inFlight()
 		e.publishWindows(min(k, e.openWindowBound()))
@@ -67,6 +74,7 @@ func (e *Engine) publishWindows(bound int64) {
 	for w := e.nextWindow; w < bound; w++ {
 		length := min(time.Second, measured-time.Duration(w)*time.Second)
 		st := models.IntervalStat{T: roundTo((time.Duration(w)*time.Second + length).Seconds(), 3), InFlight: e.inflightAt[w]}
+		st.Workers = e.windowWorkers(w, length)
 		if acc := accs[w]; acc != nil {
 			st.Requests, st.OK, st.Failed = acc.requests, acc.ok, acc.failed
 			if length > 0 {

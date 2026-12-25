@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/compare"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/tui"
@@ -31,6 +33,12 @@ type vsOptions struct {
 	roundRounded bool
 }
 
+// vsRefusedFlags are the run flags vs refuses (run's -o, --html and --csv
+// are vs outputs too). Completion and the man pages leave them out of vs
+// (cmd_completion.go), so the list is kept in one place.
+var vsRefusedFlags = []string{"slo", "requests", "stages", "baseline", "save-baseline", "fail-on-regression", "junit",
+	"prometheus", "prometheus-public", "otlp", "influx", "metrics-buckets", "metrics-header", "metrics-interval", "metrics-label", "metrics-linger"}
+
 // vsFlagNames are the flags only vs has (see splitVsArgs).
 var vsFlagNames = []string{"rounds", "round", "label-a", "label-b", "alpha", "min-change"}
 
@@ -43,7 +51,19 @@ var vsFlagKinds = map[string]string{
 
 // runBoolFlags are run flags that take no value, so the argument after them is
 // not their value.
-var runBoolFlags = map[string]bool{"allow-private": true, "quiet": true, "q": true, "no-color": true, "live": true, "no-live": true, "h": true, "help": true}
+var runBoolFlags = func() map[string]bool {
+	// Every boolean run flag (-k, --http1, --disable-keepalive, ...), from
+	// the run flag set itself so a new one cannot be missed.
+	m := map[string]bool{"h": true, "help": true}
+	var o runOptions
+	fs, _ := newRunFlags(&o)
+	fs.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			m[f.Name] = true
+		}
+	})
+	return m
+}()
 
 // splitVsArgs pulls the vs-only flags and the two target URLs out of args and
 // returns the rest for the run flag parser.
@@ -115,7 +135,7 @@ func (a *App) vs(args []string) int {
 	if err == nil {
 		for _, r := range rest {
 			if r == "-h" || r == "--help" || r == "-help" {
-				fmt.Fprint(a.stdout, vsHelp)
+				a.showHelp(vsHelp)
 				return ExitOK
 			}
 		}
@@ -127,18 +147,28 @@ func (a *App) vs(args []string) int {
 	if err == nil {
 		opts, err = parseRunArgs(rest, vsFlagNames...)
 		if errors.Is(err, errHelp) {
-			fmt.Fprint(a.stdout, vsHelp)
+			a.showHelp(vsHelp)
 			return ExitOK
 		}
 	}
 	if err == nil && opts.set["url"] {
 		err = usagef("give the two targets as arguments, not with --url")
 	}
+	if err == nil && opts.metrics.any() {
+		err = usagef("--prometheus, --otlp and --influx export one run: use them with brench run, ws or grpc")
+	}
 	if err == nil && opts.junitOut != "" {
 		err = usagef("--junit is not available for vs (it has no pass/fail); use brench gate in CI")
 	}
 	if err == nil {
-		err = opts.rejectFlags(runOnlyFlags, "is a brench run flag; vs compares two targets (use --json/--md for its report, brench gate to fail CI)")
+		err = opts.rejectFlags(vsRefusedFlags, "is a brench run flag; vs compares two targets (use -o, --json, --md, --html or --csv for its report, brench gate to fail CI)")
+	}
+	var targets []outputTarget
+	if err == nil {
+		var quiet bool
+		targets, quiet, err = docTargets([]outputTarget{{"--json", "json", opts.jsonOut}, {"--md", "md", opts.mdOut}, {"--html", "html", opts.htmlOut}, {"--csv", "csv", opts.csvOut}},
+			opts.output, opts.set["output"], vsOutputFormats, true, vsOutputUsage)
+		opts.quiet = opts.quiet || quiet
 	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help vs' for usage.\n", err)
@@ -182,23 +212,13 @@ func (a *App) vs(args []string) int {
 	}
 	cfg = runner.Config()
 
-	toStdout := 0
-	for _, p := range []string{opts.jsonOut, opts.mdOut} {
-		if p == "-" {
-			toStdout++
-		}
-	}
-	if toStdout > 1 {
-		fmt.Fprintln(a.stderr, "brench: only one of --json and --md can be - (stdout)")
-		return ExitUsage
-	}
 	human := a.stdout
-	if toStdout == 1 {
+	if toStdout(targets) {
 		human = a.stderr
 	}
 	color := a.colorFor(human, opts.noColor)
 	for _, n := range notes {
-		fmt.Fprintf(a.stderr, "note: %s\n", n)
+		a.printWrapped(a.stderr, "note: "+n)
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
@@ -206,7 +226,7 @@ func (a *App) vs(args []string) int {
 	a.notify(sig)
 	defer a.stop(sig)
 
-	dash := a.startVsLive(opts, toStdout == 1, runner) // nil unless the live view is on (live_vs.go)
+	dash := a.startVsLive(opts, toStdout(targets), runner) // nil unless the live view is on (live_vs.go)
 	if dash == nil && !opts.quiet {
 		// In a narrow terminal the lines are wrapped by hand: a line the
 		// terminal wraps itself is harder to read and breaks the layout.
@@ -283,19 +303,9 @@ loop:
 	safe := redactComparison(res)
 
 	code := ExitOK
-	writes := []struct {
-		flag, path string
-		render     func(io.Writer) error
-	}{
-		{"--json", opts.jsonOut, func(w io.Writer) error { return writeComparisonJSON(w, safe) }},
-		{"--md", opts.mdOut, func(w io.Writer) error { return compare.WriteMarkdown(w, safe) }},
-	}
-	for _, out := range writes {
-		if out.path == "" {
-			continue
-		}
-		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
+	for _, t := range targets {
+		if err := a.writeOutput(t.path, func(w io.Writer) error { return writeComparisonOutput(w, t.format, safe) }); err != nil {
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(t.flag, t.path, err))
 			code = ExitRunFailed
 		}
 	}
@@ -311,7 +321,15 @@ loop:
 	if opts.quiet {
 		fmt.Fprintln(human, compare.QuietLine(res))
 	} else {
-		compare.RenderText(human, res, compare.TextOptions{Color: color, Interrupted: interrupted, Width: a.termCaps(human).Width})
+		// laid out for the terminal's usable width (narrow table below 76),
+		// then any longer prose re-wrapped on words
+		var b strings.Builder
+		width := a.lineWidth(human)
+		compare.RenderText(&b, res, compare.TextOptions{Color: color, Interrupted: interrupted, Width: width})
+		io.WriteString(human, reflow(b.String(), width))
+	}
+	if res.Status != models.StatusFailed {
+		a.ciVs(a.ciTargets(opts.githubSummary, opts.noCIOutput, opts.mdOut), safe)
 	}
 	switch {
 	case res.Status == models.StatusFailed:
@@ -334,6 +352,9 @@ func writeComparisonJSON(w io.Writer, c models.Comparison) error {
 // redactComparison strips secret-looking header values and the request body
 // from every copy of the config, like run's written reports.
 func redactComparison(c models.Comparison) models.Comparison {
+	// The targets: URL userinfo and secret-looking query values.
+	c.Config.TargetA, c.Config.TargetB = loadtest.RedactURL(c.Config.TargetA), loadtest.RedactURL(c.Config.TargetB)
+	c.A.Target, c.B.Target = loadtest.RedactURL(c.A.Target), loadtest.RedactURL(c.B.Target)
 	c.Config.Base = redactResult(models.FinalResult{Test: models.Test{Config: c.Config.Base}}).Test.Config
 	c.A.Result = redactResult(c.A.Result)
 	c.B.Result = redactResult(c.B.Result)
@@ -368,8 +389,13 @@ Every run flag (-c, --rate, --executor, --max-in-flight, --warmup, --timeout,
 'brench help run'. --warmup runs once per side before its first round.
 
 Output:
+  -o, --output F          print one format to stdout: json, md, html, csv (the
+                          metrics), csv:rounds (one row per round), text or quiet;
+                          or write FILE.json, .md, .html, .csv or .rounds.csv
       --json PATH         write the comparison as JSON (- for stdout)
       --md PATH           write a Markdown summary for a PR comment (- for stdout)
+      --html PATH         write the self-contained HTML report (- for stdout)
+      --csv PATH          write the metrics table as CSV (- for stdout)
       --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png,
                           badge.svg/.png, summary.md and result.json into DIR (see brench help report)
       --share URL         upload the redacted result to a brench share server and

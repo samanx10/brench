@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -197,16 +198,37 @@ func (o runOptions) applyLoadShape(cfg *models.TestConfig, getenv func(string) s
 		return nil, usagef("-n/--requests does not apply to --mode subscribe (the server decides how many messages arrive): use -d")
 	}
 	if effectiveExecutor(*cfg) == models.ExecutorConstantRate {
-		r := cfg.RequestsPerSecond
-		if r > 0 && o.requests%r == 0 && cfg.RampUpSeconds == 0 {
-			if o.set["duration"] && cfg.DurationSeconds != o.requests/r {
-				return nil, usagef("-n %d at --rate %d is %ds, but -d is %ds: drop one of them", o.requests, r, o.requests/r, cfg.DurationSeconds)
+		// A fixed schedule sends exactly N measured requests and ends when
+		// the next one would have been due (any N: the last second may be
+		// partial). The duration is what the schedule needs.
+		if cfg.RequestsPerSecond <= 0 {
+			return nil, usagef("-n/--requests on a fixed schedule needs --rate N")
+		}
+		need := loadtest.CountDuration(*cfg, int64(o.requests))
+		if len(cfg.Stages) > 0 {
+			// The stages set the duration; -n ends the schedule early.
+			if need == math.MaxInt64 {
+				return nil, usagef("-n %d: the stages schedule only %d requests in all: lower -n, or add or lengthen a stage", o.requests, loadtest.StagedSlots(cfg.Stages))
 			}
-			cfg.DurationSeconds = o.requests / r
-			notes = append(notes, fmt.Sprintf("-n %d at --rate %d: running %ds (a fixed schedule sends rate x duration)", o.requests, r, cfg.DurationSeconds))
+			notes = append(notes, fmt.Sprintf("-n %d with --stages: the schedule ends after %d requests, %s into the stages' %ds", o.requests, o.requests, fmtNeed(need.Round(time.Millisecond)), cfg.DurationSeconds))
 			return notes, nil
 		}
-		return nil, usagef("-n/--requests with --rate needs a count the schedule can hit exactly (a multiple of the rate, no --ramp); or use --max-rate %d -n %d for a closed loop capped at that rate", max(r, 1), o.requests)
+		if need == math.MaxInt64 {
+			return nil, usagef("-n %d: the schedule never reaches that many requests", o.requests)
+		}
+		secs := int((need + time.Second - 1) / time.Second)
+		if o.set["duration"] && cfg.DurationSeconds < secs {
+			return nil, usagef("-n %d at --rate %d needs %s, but -d is %ds: raise -d or drop it", o.requests, cfg.RequestsPerSecond, fmtNeed(need), cfg.DurationSeconds)
+		}
+		if !o.set["duration"] {
+			cfg.DurationSeconds = secs
+		}
+		notes = append(notes, fmt.Sprintf("-n %d at --rate %d: the schedule sends %d requests in %s", o.requests, cfg.RequestsPerSecond, o.requests, fmtNeed(need)))
+		return notes, nil
+	}
+	if len(cfg.Stages) > 0 {
+		notes = append(notes, fmt.Sprintf("-n %d with worker stages: the run ends after %d requests or when the stages end (%ds), whichever comes first", o.requests, o.requests, cfg.DurationSeconds))
+		return notes, nil
 	}
 	if !o.set["duration"] && cfg.DurationSeconds == 0 {
 		// The count ends the run; the duration is only a safety cap.
@@ -228,21 +250,46 @@ func (o runOptions) applyStages(cfg *models.TestConfig) error {
 	if len(cfg.Stages) == 0 {
 		return nil
 	}
-	for _, f := range []string{"rate", "max-rate", "ramp", "warmup", "requests"} {
+	for _, f := range []string{"rate", "ramp", "warmup"} {
 		if o.set[f] {
-			return usagef("--stages sets the rate over time: drop --%s (start with a low stage instead of --ramp or --warmup)", f)
+			return usagef("--stages sets the load over time: drop --%s (start with a low stage instead of --ramp or --warmup)", f)
 		}
 	}
-	if o.set["executor"] && o.executor != models.ExecutorConstantRate {
-		return usagef("--stages shape a constant-rate schedule: drop --executor %s", o.executor)
-	}
-	sum, peak := 0, 0
+	sum, peak, peakW, workers := 0, 0, 0, false
 	for _, s := range cfg.Stages {
 		sum += s.DurationSeconds
 		peak = max(peak, s.Rate)
+		peakW = max(peakW, s.Workers)
+		workers = workers || s.Workers > 0
+	}
+	if workers && peak > 0 {
+		return usagef("--stages mixes rates and workers: give every stage in one unit (30s:100,1m:100 for a rate, 30s:10w,1m:50w for workers)")
+	}
+	if o.set["stages"] {
+		workers = workers || strings.Contains(strings.ToLower(o.stages), "w") // parseStages: one unit
+	} else {
+		workers = workers || (cfg.Executor == models.ExecutorClosed && peak == 0)
 	}
 	if cfg.DurationSeconds != 0 && cfg.DurationSeconds != sum {
 		return usagef("-d (or durationSeconds) is %ds but the stages add up to %ds: drop -d", cfg.DurationSeconds, sum)
+	}
+	if workers {
+		if o.set["executor"] && o.executor != models.ExecutorClosed {
+			return usagef("worker stages (30s:10w) shape a closed loop: drop --executor %s", o.executor)
+		}
+		if o.set["concurrency"] && o.concurrency != peakW {
+			return usagef("worker stages set the workers over time (peak %d): drop -c", peakW)
+		}
+		// requestsPerSecond (or --max-rate, applied after this) caps the
+		// closed loop across the workers running at the time.
+		cfg.DurationSeconds, cfg.Workers, cfg.Executor = sum, peakW, models.ExecutorClosed
+		return nil
+	}
+	if o.set["max-rate"] {
+		return usagef("--max-rate caps a closed loop, but rate stages already set the rate over time: drop --max-rate (or give the stages as workers, 30s:10w,1m:50w, to cap them)")
+	}
+	if o.set["executor"] && o.executor != models.ExecutorConstantRate {
+		return usagef("--stages shape a constant-rate schedule: drop --executor %s (or give workers: --stages 30s:10w,1m:50w)", o.executor)
 	}
 	if cfg.RequestsPerSecond != 0 && cfg.RequestsPerSecond != peak {
 		return usagef("requestsPerSecond is %d but the highest stage rate is %d: leave it out", cfg.RequestsPerSecond, peak)
@@ -251,9 +298,12 @@ func (o runOptions) applyStages(cfg *models.TestConfig) error {
 	return nil
 }
 
-// parseStages reads "30s:100,1m:500,30s:0": DURATION:RATE pairs.
+// parseStages reads "30s:100,1m:500,30s:0" (DURATION:RATE pairs, rate in
+// requests per second) or "30s:10w,1m:50w,30s:0w" (DURATION:WORKERS, closed
+// loop). Every stage uses the same unit.
 func parseStages(v string) ([]models.Stage, error) {
 	var out []models.Stage
+	units := map[bool]bool{}
 	for _, part := range strings.Split(v, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -261,7 +311,7 @@ func parseStages(v string) ([]models.Stage, error) {
 		}
 		d, r, ok := strings.Cut(part, ":")
 		if !ok {
-			return nil, usagef("--stages wants DURATION:RATE pairs, for example --stages 30s:100,1m:500,30s:0; got %q", part)
+			return nil, usagef("--stages wants DURATION:RATE pairs (30s:100,1m:500,30s:0) or DURATION:WORKERS with a w (30s:10w,1m:50w,30s:0w); got %q", part)
 		}
 		n, rounded, err := parseSeconds(d)
 		if err != nil || n < 1 {
@@ -270,16 +320,56 @@ func parseStages(v string) ([]models.Stage, error) {
 		if rounded {
 			return nil, usagef("--stages %q: use whole seconds", part)
 		}
-		rate, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(r), "/s"))
-		if err != nil || rate < 0 {
-			return nil, usagef("--stages %q: the rate must be a whole number of requests per second, 0 or more", part)
+		r = strings.ToLower(strings.TrimSpace(r))
+		w := strings.HasSuffix(r, "w")
+		units[w] = true
+		val, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(r, "w"), "/s"))
+		if err != nil || val < 0 {
+			if w {
+				return nil, usagef("--stages %q: the workers must be a whole number, 0 or more, followed by w (10w)", part)
+			}
+			return nil, usagef("--stages %q: the rate must be a whole number of requests per second, 0 or more (or workers: 10w)", part)
 		}
-		out = append(out, models.Stage{DurationSeconds: n, Rate: rate})
+		st := models.Stage{DurationSeconds: n, Rate: val}
+		if w {
+			st = models.Stage{DurationSeconds: n, Workers: val}
+		}
+		out = append(out, st)
 	}
 	if len(out) == 0 {
-		return nil, usagef("--stages needs at least one DURATION:RATE pair, for example --stages 30s:100,1m:100")
+		return nil, usagef("--stages needs at least one DURATION:RATE pair, for example --stages 30s:100,1m:100 (or workers: 30s:10w,1m:10w)")
+	}
+	if len(units) > 1 {
+		return nil, usagef("--stages %q mixes rates and workers: give every stage in one unit (30s:100,1m:100 for a rate, 30s:10w,1m:50w for workers)", v)
 	}
 	return out, nil
+}
+
+// stagesText writes stages back in --stages syntax: 30s:100,1m:0 or
+// 30s:10w,1m:0w.
+func stagesText(stages []models.Stage) string {
+	workers := false
+	for _, st := range stages {
+		workers = workers || st.Workers > 0
+	}
+	parts := make([]string, len(stages))
+	for i, st := range stages {
+		d := fmt.Sprintf("%ds", st.DurationSeconds)
+		if st.DurationSeconds%60 == 0 {
+			d = fmt.Sprintf("%dm", st.DurationSeconds/60)
+		}
+		if workers {
+			parts[i] = fmt.Sprintf("%s:%dw", d, st.Workers)
+		} else {
+			parts[i] = fmt.Sprintf("%s:%d", d, st.Rate)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// fmtNeed prints a schedule length: 3s, 2.5s.
+func fmtNeed(d time.Duration) string {
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
 }
 
 // applySLO validates --slo (or slo: in the config file) and stores it in
@@ -319,7 +409,7 @@ var transportFlags = []string{"cacert", "cert", "key", "insecure", "sni", "tls-m
 var httpOnlyFlags = []string{"http1", "http2", "proxy", "max-conns", "disable-keepalive"}
 
 // runOnlyFlags produce or judge a single run's report.
-var runOnlyFlags = []string{"slo", "requests", "stages", "output", "html", "csv"}
+var runOnlyFlags = []string{"slo", "requests", "stages", "output", "html", "csv", "baseline", "save-baseline", "fail-on-regression"}
 
 // rejectFlags returns a usage error naming the first flag of names that was
 // given, with why.
@@ -335,6 +425,13 @@ func (o runOptions) rejectFlags(names []string, why string) error {
 // engineSetup turns the TLS and connection flags into a function that sets
 // them on an engine before it starts (nil when none was given).
 func (o runOptions) engineSetup(cfg models.TestConfig) (func(*loadtest.Engine), error) {
+	o = o.withConfigClient(cfg)
+	// Data files are read once, here, before any engine exists: gate and
+	// vs runs share them, and the run's clock never includes the read.
+	sets, err := loadtest.LoadDataSets(cfg)
+	if err != nil {
+		return nil, usageError{err}
+	}
 	if cfg.Protocol == models.ProtocolWebSocket || cfg.Protocol == models.ProtocolGRPC {
 		if err := o.rejectFlags(httpOnlyFlags, "applies to HTTP runs only"); err != nil {
 			return nil, err
@@ -352,10 +449,13 @@ func (o runOptions) engineSetup(cfg models.TestConfig) (func(*loadtest.Engine), 
 	if o.set["seed"] {
 		seed, _ = strconv.ParseUint(o.seed, 10, 64)
 	}
-	if tlsCfg == nil && o.rejectFlags(transportFlags, "") == nil {
+	if tlsCfg == nil && o.rejectFlags(transportFlags, "") == nil && len(sets) == 0 {
 		return nil, nil
 	}
 	return func(e *loadtest.Engine) {
+		if len(sets) > 0 {
+			e.SetDataSets(sets)
+		}
 		if tlsCfg != nil {
 			e.SetTLSConfig(tlsCfg)
 		}
@@ -363,7 +463,7 @@ func (o runOptions) engineSetup(cfg models.TestConfig) (func(*loadtest.Engine), 
 		if o.set["seed"] {
 			e.SetSeed(seed)
 		}
-		if o.set["requests"] && effectiveExecutor(cfg) == models.ExecutorClosed {
+		if o.set["requests"] {
 			e.SetMaxRequests(int64(o.requests))
 		}
 	}, nil
@@ -464,14 +564,14 @@ var tlsVersions = map[string]uint16{"1.0": tls.VersionTLS10, "1.1": tls.VersionT
 // tlsConfig builds the client TLS config from --cacert, --cert/--key,
 // --insecure, --sni and --tls-min (nil when none was given).
 func (o runOptions) tlsConfig(cfg models.TestConfig) (*tls.Config, error) {
-	if len(o.caCert) == 0 && o.cert == "" && o.key == "" && !o.insecure && o.sni == "" && o.tlsMin == "" {
+	if len(o.caCert) == 0 && o.caPEM == "" && o.cert == "" && o.key == "" && !o.insecure && o.sni == "" && o.tlsMin == "" {
 		return nil, nil
 	}
 	if cfg.Protocol == models.ProtocolGRPC && cfg.GRPC != nil && cfg.GRPC.Plaintext {
 		return nil, usagef("--plaintext turns TLS off: drop it or the TLS flags (--cacert, --cert, -k, --sni, --tls-min)")
 	}
 	c := &tls.Config{MinVersion: tls.VersionTLS12}
-	if len(o.caCert) > 0 {
+	if len(o.caCert) > 0 || o.caPEM != "" {
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
@@ -484,6 +584,9 @@ func (o runOptions) tlsConfig(cfg models.TestConfig) (*tls.Config, error) {
 			if !pool.AppendCertsFromPEM(data) {
 				return nil, usagef("--cacert %s holds no PEM certificate (want -----BEGIN CERTIFICATE-----; convert DER with openssl x509 -inform der -in %s)", p, p)
 			}
+		}
+		if o.caPEM != "" && !pool.AppendCertsFromPEM([]byte(o.caPEM)) {
+			return nil, usagef("tls.caPem holds no PEM certificate (want -----BEGIN CERTIFICATE-----)")
 		}
 		c.RootCAs = pool
 	}
@@ -505,7 +608,7 @@ func (o runOptions) tlsConfig(cfg models.TestConfig) (*tls.Config, error) {
 		c.Certificates = []tls.Certificate{pair}
 	}
 	if o.insecure {
-		if len(o.caCert) > 0 {
+		if len(o.caCert) > 0 || o.caPEM != "" {
 			return nil, usagef("--insecure skips certificate checks, so --cacert has no effect: drop one")
 		}
 		c.InsecureSkipVerify = true //nolint:gosec // explicit -k for self-signed test servers

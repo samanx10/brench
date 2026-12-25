@@ -20,37 +20,59 @@ var procSetConsoleCtrlHandler = windows.NewLazySystemDLL("kernel32.dll").NewProc
 // conhost turns into CTRL_C_EVENT for the attached processes) after
 // stopAfter, and returns everything the pseudo-console rendered.
 func runPTY(cmd []string, cols, rows int, stopAfter, timeout time.Duration) (capture, error) {
+	s, err := startPTY(cmd, cols, rows)
+	if err != nil {
+		return capture{}, err
+	}
+	ctrlAt := -1
+	if !s.wait(stopAfter) {
+		ctrlAt = len(s.output())
+		s.send([]byte{0x03})
+		s.wait(timeout)
+	}
+	c, err := s.finish()
+	c.ctrlAt = ctrlAt
+	return c, err
+}
+
+// ptySession is one command running in a pseudo-console.
+type ptySession struct {
+	hpc, inW, outR, proc windows.Handle
+	mu                   sync.Mutex
+	buf                  []byte
+	readDone             chan struct{}
+}
+
+// startPTY starts cmd inside a cols×rows ConPTY and keeps reading what it
+// renders.
+func startPTY(cmd []string, cols, rows int) (*ptySession, error) {
 	var inR, inW, outR, outW windows.Handle
 	if err := windows.CreatePipe(&inR, &inW, nil, 0); err != nil {
-		return capture{}, fmt.Errorf("input pipe: %w", err)
+		return nil, fmt.Errorf("input pipe: %w", err)
 	}
 	if err := windows.CreatePipe(&outR, &outW, nil, 0); err != nil {
-		return capture{}, fmt.Errorf("output pipe: %w", err)
+		return nil, fmt.Errorf("output pipe: %w", err)
 	}
 	var hpc windows.Handle
 	size := windows.Coord{X: int16(cols), Y: int16(rows)}
 	if err := windows.CreatePseudoConsole(size, inR, outW, 0, &hpc); err != nil {
-		return capture{}, fmt.Errorf("CreatePseudoConsole: %w", err)
+		return nil, fmt.Errorf("CreatePseudoConsole: %w", err)
 	}
 	// The pseudo-console holds its own references now.
 	windows.CloseHandle(inR)
 	windows.CloseHandle(outW)
 
-	var (
-		mu  sync.Mutex
-		buf []byte
-	)
-	readDone := make(chan struct{})
+	s := &ptySession{hpc: hpc, inW: inW, outR: outR, readDone: make(chan struct{})}
 	go func() {
-		defer close(readDone)
+		defer close(s.readDone)
 		p := make([]byte, 32<<10)
 		for {
 			var n uint32
 			err := windows.ReadFile(outR, p, &n, nil)
 			if n > 0 {
-				mu.Lock()
-				buf = append(buf, p[:n]...)
-				mu.Unlock()
+				s.mu.Lock()
+				s.buf = append(s.buf, p[:n]...)
+				s.mu.Unlock()
 			}
 			if err != nil || n == 0 {
 				return
@@ -60,12 +82,12 @@ func runPTY(cmd []string, cols, rows int, stopAfter, timeout time.Duration) (cap
 
 	attrs, err := windows.NewProcThreadAttributeList(1)
 	if err != nil {
-		return capture{}, err
+		return nil, err
 	}
 	defer attrs.Delete()
 	// The attribute value is the HPCON itself, not a pointer to it.
 	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, *(*unsafe.Pointer)(unsafe.Pointer(&hpc)), unsafe.Sizeof(hpc)); err != nil {
-		return capture{}, fmt.Errorf("attribute: %w", err)
+		return nil, fmt.Errorf("attribute: %w", err)
 	}
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
@@ -81,50 +103,64 @@ func runPTY(cmd []string, cols, rows int, stopAfter, timeout time.Duration) (cap
 
 	line, err := windows.UTF16PtrFromString(cmdLine(cmd))
 	if err != nil {
-		return capture{}, err
+		return nil, err
 	}
 	var pi windows.ProcessInformation
 	if err := windows.CreateProcess(nil, line, nil, nil, false,
 		windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_UNICODE_ENVIRONMENT,
 		nil, nil, &si.StartupInfo, &pi); err != nil {
 		windows.ClosePseudoConsole(hpc)
-		return capture{}, fmt.Errorf("CreateProcess: %w", err)
+		return nil, fmt.Errorf("CreateProcess: %w", err)
 	}
 	windows.CloseHandle(pi.Thread)
-	defer windows.CloseHandle(pi.Process)
+	s.proc = pi.Process
+	return s, nil
+}
 
-	c := capture{exitCode: -1, ctrlAt: -1}
-	ev, _ := windows.WaitForSingleObject(pi.Process, uint32(stopAfter/time.Millisecond))
-	if ev == uint32(windows.WAIT_TIMEOUT) {
-		mu.Lock()
-		c.ctrlAt = len(buf)
-		mu.Unlock()
-		var n uint32
-		windows.WriteFile(inW, []byte{0x03}, &n, nil)
-		ev, _ = windows.WaitForSingleObject(pi.Process, uint32(timeout/time.Millisecond))
-		if ev == uint32(windows.WAIT_TIMEOUT) {
-			windows.TerminateProcess(pi.Process, 1)
-			windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-		}
+// send writes keys to the console's input.
+func (s *ptySession) send(b []byte) {
+	var n uint32
+	windows.WriteFile(s.inW, b, &n, nil)
+}
+
+// output is a copy of everything rendered so far.
+func (s *ptySession) output() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]byte(nil), s.buf...)
+}
+
+// wait reports whether the command exited within d.
+func (s *ptySession) wait(d time.Duration) bool {
+	ev, _ := windows.WaitForSingleObject(s.proc, uint32(d/time.Millisecond))
+	return ev != uint32(windows.WAIT_TIMEOUT)
+}
+
+// finish kills the command if it is still running, closes the console and
+// returns the whole capture with the exit code.
+func (s *ptySession) finish() (capture, error) {
+	defer windows.CloseHandle(s.proc)
+	if !s.wait(0) {
+		windows.TerminateProcess(s.proc, 1)
+		windows.WaitForSingleObject(s.proc, windows.INFINITE)
 	}
+	c := capture{exitCode: -1, ctrlAt: -1}
 	var code uint32
-	if err := windows.GetExitCodeProcess(pi.Process, &code); err == nil {
+	if err := windows.GetExitCodeProcess(s.proc, &code); err == nil {
 		c.exitCode = int(code)
 	}
 	// Let conhost flush its last paint, then close; ClosePseudoConsole ends
 	// the output pipe, which stops the reader.
 	time.Sleep(500 * time.Millisecond)
-	windows.ClosePseudoConsole(hpc)
+	windows.ClosePseudoConsole(s.hpc)
 	select {
-	case <-readDone:
+	case <-s.readDone:
 	case <-time.After(5 * time.Second):
 		return c, errors.New("output pipe did not close")
 	}
-	windows.CloseHandle(outR)
-	windows.CloseHandle(inW)
-	mu.Lock()
-	c.out = buf
-	mu.Unlock()
+	windows.CloseHandle(s.outR)
+	windows.CloseHandle(s.inW)
+	c.out = s.output()
 	return c, nil
 }
 

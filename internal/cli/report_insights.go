@@ -36,7 +36,7 @@ func (p *printer) meaning(r models.FinalResult) {
 		color = p.s.yellow
 	}
 	p.blank()
-	gap := textWidth - width("What this means") - width(trust)
+	gap := p.tw - width("What this means") - width(trust)
 	if gap < 2 {
 		gap = 2
 	}
@@ -59,7 +59,7 @@ func (p *printer) meaning(r models.FinalResult) {
 		case insights.Warning:
 			mark, paint = "!", p.s.yellow
 		}
-		for i, l := range wrapKeep(f.Title, textWidth-4) {
+		for i, l := range wrapKeep(f.Title, p.tw-4) {
 			if i == 0 {
 				p.line("  %s %s", paint(mark), l)
 			} else {
@@ -68,7 +68,7 @@ func (p *printer) meaning(r models.FinalResult) {
 		}
 	}
 	if rep.Next != "" {
-		for i, l := range wrapKeep(rep.Next, textWidth-8) {
+		for i, l := range wrapKeep(rep.Next, p.tw-8) {
 			if i == 0 {
 				p.line("  %s %s", p.s.bold("Next:"), l)
 			} else {

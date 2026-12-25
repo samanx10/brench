@@ -19,11 +19,15 @@
 //   - width: no live cell lands in the last column and nothing wraps;
 //   - report: the command's final report is in the transcript after Ctrl-C
 //     (run: "Verdict" and "Responses"; vs: "Verdict" and "Side by side"; llm:
-//     the "At concurrency" summary and the "ITL:" legend; -kind picks the set,
+//     the "At concurrency" summary and the "ITL:" legend; ws and grpc:
+//     "Verdict" and "What this means"; -kind picks the set,
 //     auto reads it from the command), and the exit code is 130 when known.
 //
 // It writes <name>.ansi (the raw stream), <name>-live.txt (the screen at
 // the moment Ctrl-C was sent) and <name>-final.txt (the whole transcript).
+//
+// ttycheck script drives an interactive command (brench init) with a steps
+// file of expect/send lines; see script.go.
 package main
 
 import (
@@ -48,6 +52,8 @@ func main() {
 		err = cmdRun(os.Args[2:])
 	case "analyze":
 		err = cmdAnalyze(os.Args[2:])
+	case "script":
+		err = cmdScript(os.Args[2:])
 	default:
 		usage()
 	}
@@ -58,7 +64,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: ttycheck run [flags] -- command args...\n       ttycheck analyze [flags] capture-file")
+	fmt.Fprintln(os.Stderr, "usage: ttycheck run [flags] -- command args...\n       ttycheck script -steps FILE [flags] -- command args...\n       ttycheck analyze [flags] capture-file")
 	os.Exit(2)
 }
 
@@ -75,7 +81,7 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.IntVar(&c.rows, "rows", 32, "terminal height")
 	fs.StringVar(&c.out, "out", "", "directory for captured frames (none when empty)")
 	fs.StringVar(&c.name, "name", "ttycheck", "file name prefix; the width is appended")
-	fs.StringVar(&c.kind, "kind", "auto", "which final report to look for: run, vs, llm, or auto (from the command)")
+	fs.StringVar(&c.kind, "kind", "auto", "which final report to look for: run, vs, llm, ws, grpc, or auto (from the command)")
 }
 
 // reportMarkers are the lines each command's final report always prints.
@@ -83,6 +89,9 @@ var reportMarkers = map[string][]string{
 	"run": {"Verdict", "Responses"},
 	"vs":  {"Verdict", "Side by side"},
 	"llm": {"At concurrency", "ITL: gap"},
+	// WebSocket and gRPC reports name messages and calls, not responses
+	"ws":   {"Verdict", "What this means"},
+	"grpc": {"Verdict", "What this means"},
 }
 
 // kindOf picks the report kind for a command line: the first argument that
@@ -90,13 +99,13 @@ var reportMarkers = map[string][]string{
 func kindOf(kind string, cmd []string) (string, error) {
 	if kind != "auto" {
 		if _, ok := reportMarkers[kind]; !ok {
-			return "", fmt.Errorf("bad -kind %q: want run, vs, llm or auto", kind)
+			return "", fmt.Errorf("bad -kind %q: want run, vs, llm, ws, grpc or auto", kind)
 		}
 		return kind, nil
 	}
 	for _, a := range cmd[min(1, len(cmd)):] {
 		switch a {
-		case "vs", "llm":
+		case "vs", "llm", "ws", "grpc":
 			return a, nil
 		}
 		if !strings.HasPrefix(a, "-") {

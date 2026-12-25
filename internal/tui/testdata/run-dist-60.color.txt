@@ -18,13 +18,13 @@
   [2mlatency            p50        p99      p99.9[0m
   corrected  [1m   0.412 ms[0m[1m     482 ms[0m[1m     499 ms[0m
   service       0.380 ms   0.909 ms    1.20 ms
-  [33m▲ queueing adds 481 ms to p99: requests waited for a free…[0m
+  [33m▲[0m [1mqueueing adds 481 ms to p99: requests waited for a free…[0m
 
   p99 /s  [35m▁█▆█▆█                                 [0m     491 ms
   req /s  [36m██████                                 [0m      1,000
   [2m        last 6 s · peak p99 491 ms · peak 1,000 req/s[0m
 
-  spread  [36m▅[0m[36m█[0m[34m▃[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▁[0m[34m▂[0m[35m▁[0m
+  spread  [36m▅[0m[36m█[0m[94m▃[0m[94m▂[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m▁[0m[94m▁[0m[94m▂[0m[94m▁[0m[94m▂[0m[35m▁[0m
           [2m0.210 ms             log scale              501 ms[0m
 
   errors  [2mnone[0m

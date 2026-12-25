@@ -2,22 +2,27 @@ package cli
 
 // firstRunHelp is what plain `brench` prints: a short start, not every
 // command. `brench help` still prints the full list.
-const firstRunHelp = `brench: load tests that measure what your users wait.
+const firstRunHelp = `brench: load tests that measure how long your users wait.
 
 New here? Start with one of these:
-  brench quickstart                         a 5-second demo on a built-in server, explained
-  brench init                               answer a few questions, get a ready config
-  brench https://your.service/health        benchmark a URL (10 connections, 10 s)
+  brench quickstart                   a 5-second demo on a built-in server
+  brench init                         answer a few questions, get a config
+  brench https://your.service/health  benchmark a URL (10 connections, 10 s)
 
 More examples:
-  brench https://your.service/ --rate 100 -d 30s   100 requests/s on a fixed schedule
-  brench vs https://old.example https://new.example  is B faster than A? (statistics)
-  brench serve                                       the web UI on http://127.0.0.1:8080
+  brench https://your.service/ --rate 100 -d 30s
+      100 requests/s on a fixed schedule: what do users wait?
+  brench vs https://old.example https://new.example
+      is B faster than A? (with statistics)
+  brench serve
+      the web UI on http://127.0.0.1:8080
 
 Only test systems you own or may test. On your own machine add --allow-private.
 
-  brench help            every command      brench help glossary   p50, p99 and friends
-  brench doctor          check this machine brench help run        every run flag
+  brench help           every command
+  brench help glossary  p50, p99 and friends
+  brench help run       every run flag
+  brench doctor         check this machine first
 `
 
 // glossaryHelp is `brench help glossary`: the words in a brench report,

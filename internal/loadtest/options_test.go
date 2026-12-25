@@ -2,6 +2,7 @@ package loadtest
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -154,6 +155,28 @@ func TestConnectTo(t *testing.T) {
 	}
 }
 
+// Host names are case-insensitive: --resolve api.example.com:... must also
+// catch http://API.example.com/ (net/http dials the host as written), or the
+// run silently went to the real host instead.
+func TestConnectToMatchesHostCaseInsensitively(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	cfg := models.TestConfig{URL: "http://Brench-Test.INVALID:8080/", DurationSeconds: 1, Workers: 1, TimeoutSeconds: 5}
+	for _, direct := range []bool{true, false} {
+		func() {
+			defer func(v bool) { useH1 = v }(useH1)
+			useH1 = direct
+			fr, _ := runWithOptions(t, cfg, func(e *Engine) {
+				e.SetTransportOptions(TransportOptions{ConnectTo: map[string]string{"brench-test.invalid:8080": addr}})
+			})
+			if fr.Metrics.SuccessfulRequests == 0 || fr.Metrics.FailedRequests != 0 {
+				t.Fatalf("direct=%v: %d ok, %d failed (%v)", direct, fr.Metrics.SuccessfulRequests, fr.Metrics.FailedRequests, fr.Errors)
+			}
+		}()
+	}
+}
+
 // The SSRF guard checks the address --connect-to dials.
 func TestConnectToKeepsPrivateGuard(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -162,6 +185,15 @@ func TestConnectToKeepsPrivateGuard(t *testing.T) {
 	cfg := models.TestConfig{URL: "http://example.com/", DurationSeconds: 1, Workers: 1, TimeoutSeconds: 2}
 	e := NewEngine("guard", cfg, limits)
 	e.SetTransportOptions(TransportOptions{ConnectTo: map[string]string{"example.com:80": strings.TrimPrefix(srv.URL, "http://")}})
+	// A literal private address is refused before the run (it used to run
+	// and measure only refused dials).
+	err := e.Start(context.Background())
+	if !errors.Is(err, ErrPrivateAddress) || !strings.Contains(err.Error(), "--resolve/--connect-to") {
+		t.Fatalf("start: %v, want a private-address refusal naming --resolve", err)
+	}
+	// A name that resolves to loopback is still refused at dial time.
+	e = NewEngine("guard2", cfg, limits)
+	e.SetTransportOptions(TransportOptions{ConnectTo: map[string]string{"example.com:80": "localhost.:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:]}})
 	if err := e.Start(context.Background()); err != nil {
 		t.Skipf("start: %v (no DNS here)", err)
 	}
@@ -169,6 +201,19 @@ func TestConnectToKeepsPrivateGuard(t *testing.T) {
 	fr := e.FinalResult()
 	if fr.Metrics.SuccessfulRequests != 0 {
 		t.Fatalf("a loopback --connect-to target was reached without --allow-private")
+	}
+}
+
+// A proxy on loopback without --allow-private: the guarded dialer refuses
+// the proxy itself, so every request "failed: blocked" while the target was
+// public. Refused before the run with a message naming the proxy.
+func TestPrivateProxyIsRefusedUpFront(t *testing.T) {
+	u, _ := url.Parse("http://127.0.0.1:8080")
+	e := NewEngine("p", models.TestConfig{URL: "http://93.184.216.34/", DurationSeconds: 1, Workers: 1, TimeoutSeconds: 2}, models.DefaultLimits())
+	e.SetTransportOptions(TransportOptions{Proxy: u})
+	err := e.Start(context.Background())
+	if !errors.Is(err, ErrPrivateAddress) || !strings.Contains(err.Error(), "proxy 127.0.0.1:8080") {
+		t.Fatalf("start: %v", err)
 	}
 }
 

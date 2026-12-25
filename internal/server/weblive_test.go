@@ -211,3 +211,82 @@ console.log([a.includes('Skipped'), b.includes('<th scope="col" class="r">Skippe
 		t.Fatalf("got %s", got)
 	}
 }
+
+// The live line shows the server's reading as sent (no rules in the page),
+// rewrites the DOM only when it changes and announces only rule changes.
+func TestWebLiveLine(t *testing.T) {
+	got := runWebFuncs(t, "live.js", []string{"liveTone", "applyLiveLine"}, `
+let writes = 0; const said = [];
+const text = { _t: '', set textContent(v) { writes++; this._t = v; }, get textContent() { return this._t; } };
+const el = { className: 'live-line is-wait', querySelector: () => text };
+const st = { lineId: '', lineText: '' };
+const lines = [
+  { id: 'planned', tone: 'ok', text: 'Running at 50 req/s as planned; no errors so far' },
+  { id: 'planned', tone: 'ok', text: 'Running at 50 req/s as planned; no errors so far' },
+  { id: 'planned', tone: 'ok', text: 'Running at 49.8 req/s as planned; no errors so far' },
+  { id: 'errors', tone: 'bad', text: 'Errors failing: 50% failed in the last second' },
+  { id: 'x', tone: 'nonsense', text: 'odd' },
+  null, { id: 'y', tone: 'ok', text: '' },
+];
+const out = [];
+for (const l of lines) { applyLiveLine(st, el, l, (m) => said.push(m)); out.push(el.className.replace('live-line ', '')); }
+console.log(out.join(' '));
+console.log(writes + '|' + said.join('|'));
+`)
+	want := "is-ok is-ok is-ok is-bad is-info is-info is-info\n4|Errors failing: 50% failed in the last second|odd"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The ? buttons stay out of the Tab order (about 30 of them in the run form),
+// and the keyboard path to them is wired and documented: Ctrl+/ from the
+// field, named in aria-keyshortcuts and in the ? overlay. The browser pass in
+// the s11-ux handoff checks the behaviour; this keeps the wiring from rotting.
+func TestWebHelpKeyboardPath(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("..", "..", "web", "js", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	help, keys := read("help.js"), read("keys.js")
+	for _, want := range []string{
+		"btn.tabIndex = -1",
+		"ctl.setAttribute('aria-keyshortcuts', HELP_KEYS)",
+		"export const HELP_KEYS = 'Control+/ Meta+/'",
+		"(e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.code === 'Slash')",
+		"tryLbl.textContent = 'Try: '",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("help.js lost %q", want)
+		}
+	}
+	if !strings.Contains(keys, "[[MOD, '/'], 'In a form field: show or hide its help note") {
+		t.Error("the ? overlay does not list the help key")
+	}
+	if strings.Contains(read("../views.css"), `content: "Try: "`) {
+		t.Error(`"Try:" is CSS content again: screen readers miss it in the description`)
+	}
+}
+
+// The LLM form reads its levels like brench llm -c and shows the same run as a
+// terminal line (no API key, --allow-private only for a local endpoint).
+func TestWebLLMFormCli(t *testing.T) {
+	got := runWebFuncs(t, "llm.js", []string{"parseLevels", "llmCli"}, `
+console.log(JSON.stringify([parseLevels('1, 4,16'), parseLevels('1,x'), parseLevels(''), parseLevels('0,2'), parseLevels('2.5')]));
+console.log(llmCli({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2', concurrency: [1, 4, 16], durationSeconds: 10, maxTokens: 64, promptSet: 'short' }));
+console.log(llmCli({ baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini', concurrency: [1], requestsPerLevel: 20, prompt: "it's me", name: 'hosted run' }));
+console.log(llmCli({ baseUrl: '', model: '', concurrency: [] , durationSeconds: 30, maxTokens: 256, promptSet: 'medium' }));
+`)
+	want := strings.Join([]string{
+		`[[1,4,16],null,null,null,null]`,
+		`brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 -c 1,4,16 -d 10s --max-tokens 64 --prompt-set short --allow-private`,
+		`brench llm --base-url https://api.example.com/v1 --model gpt-4o-mini -n 20 --prompt 'it'\''s me' --name 'hosted run'`,
+		`brench llm --base-url URL --model NAME`,
+	}, "\n")
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

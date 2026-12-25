@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -136,8 +138,18 @@
 <pre><code class="language-bash">go install github.com/samanx10/brench@latest
 brench version</code></pre>
 <p><code>go install</code> puts the binary in <code>$(go env GOPATH)/bin</code>. If your shell cannot find <code>brench</code>, add that folder to your <code>PATH</code>.</p>
+<p><strong>After the first release</strong> (v0.2.0; <strong>not published yet</strong>, so until then use <code>go install</code> above) you will not need Go. Pick the line for your system:</p>
+<pre><code class="language-bash"># Linux or macOS: downloads the right build, checks its SHA-256, installs to ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh</code></pre>
+<pre><code class="language-powershell"># Windows PowerShell: installs to %LOCALAPPDATA%\Programs\brench and asks before changing PATH
+irm https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.ps1 | iex</code></pre>
+<pre><code class="language-bash">brew install samanx10/tap/brench                                                         # Homebrew
+scoop bucket add samanx10 https://github.com/samanx10/scoop-bucket; scoop install brench # Scoop
+docker run --rm ghcr.io/samanx10/brench version                                          # Docker</code></pre>
+<p>Want to see what a script would do first? Add <code>--dry-run</code> (<code>curl ... | sh -s -- --dry-run</code>, or <code>-DryRun</code> on Windows): it prints the download URL and the install folder and changes nothing.</p>
 <p>Other ways to get it:</p>
-<ul><li><strong>From source.</strong> <code>git clone https://github.com/samanx10/brench &amp;&amp; cd brench &amp;&amp; make build</code> gives you <code>./brench</code> with the version stamped in (<code>go build -o brench .</code> without make).</li><li><strong>Docker, from source.</strong> The image runs the web UI. Build it with <code>docker build -t brench .</code>, then publish the port on loopback only: <code>docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench</code>.</li><li><strong>Release builds.</strong> Install scripts that check the SHA-256 (<code>scripts/install.sh</code> for Linux and macOS, <code>scripts/install.ps1</code> for Windows), archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image <code>ghcr.io/samanx10/brench</code> are all set up in the release pipeline, but <strong>no release has been published yet</strong>: they work from the first tagged release, v0.2.0. Until then use <code>go install</code> or build from source. <a href="reference/install.html">Install</a> has every option and its status.</li></ul>
+<ul><li><strong>From source.</strong> <code>git clone https://github.com/samanx10/brench &amp;&amp; cd brench &amp;&amp; make build</code> gives you <code>./brench</code> with the version stamped in (<code>go build -o brench .</code> without make).</li><li><strong>Docker, from source.</strong> The image runs the web UI. Build it with <code>docker build -t brench .</code>, then publish the port on loopback only: <code>docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench</code>.</li></ul>
+<p><a href="reference/install.html">Install</a> has every option, the script flags and uninstall steps. Later, <code>brench version --check</code> tells you whether a newer release exists (it asks GitHub only when you run it).</p>
 <p>Type <code>brench</code> with nothing after it for a short start screen, and <code>brench help</code> for every command.</p>
 <h2 id="your-first-run-in-10-seconds">Your first run in 10 seconds</h2>
 <pre><code class="language-bash">brench quickstart</code></pre>
@@ -145,13 +157,14 @@ brench version</code></pre>
 <p>The end of the output looks like this (numbers from a Windows laptop):</p>
 <pre><code class="language-text">What these numbers mean
 
-  p50  1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
-  p99  189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
-                 slow end users notice: one page load makes dozens of requests.
+  p50          1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
+  p99          189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
+                         slow end users notice: one page load makes dozens of requests.
+  ...
 
   Measured just now on the same server:
     closed loop, 10 connections   p99 4.60 ms
-    fixed rate, 200   req/s       p99 189 ms
+    fixed rate, 200 req/s         p99 189 ms
 
 Can you trust this result?
 
@@ -187,7 +200,7 @@ Can you trust this result?
 <h2 id="try-it-on-your-own-machine">Try it on your own machine</h2>
 <p>brench blocks loopback and private addresses unless you say they are yours. This stops a typo or a copied command from sending load into a network you did not mean to hit. For a service on your own machine, add <code>--allow-private</code>:</p>
 <pre><code class="language-bash">brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s</code></pre>
-<p>Without the flag, brench exits with code 2 and tells you which flag to add.</p>
+<p>Without the flag, brench exits with code 2 and prints your command again with <code>--allow-private</code> added, ready to copy.</p>
 <p>The repository has a small test server you can practise on. It listens on <code>127.0.0.1:18090</code>:</p>
 <pre><code class="language-bash">git clone https://github.com/samanx10/brench &amp;&amp; cd brench
 go run ./scripts/target &amp;
@@ -249,7 +262,7 @@ brench "http://127.0.0.1:18090/stall?every=2&amp;for=500" --allow-private --rate
 <ul><li><code>--json</code> writes the full report, schema v2, field by field in <a href="reference/report-schema.html">report-schema.md</a>.</li><li><code>--md</code> writes a Markdown summary for a pull request comment or a CI job summary.</li><li><code>--junit</code> writes JUnit XML with one test case that fails when an assertion fails.</li></ul>
 <p>Use <code>-</code> as the path to write to stdout. The human report then moves to stderr, so the two never mix: <code>brench run -f bench.yaml --json - | jq .latency.p99</code>.</p>
 <h2 id="next-steps">Next steps</h2>
-<ul><li><a href="recipes.html">Recipes</a>: common tasks as copy-paste commands.</li><li><a href="glossary.html">Glossary</a>: p50, p99, coordinated omission, open and closed load, req/s and throughput.</li><li><a href="https://github.com/samanx10/brench/blob/main/examples/README.md">Example configs</a>: ready-to-run files for every protocol, with measured runs.</li><li><a href="tutorial.html">Your first honest benchmark</a>: a 10-minute tutorial that walks through a run, an SLO check and a comparison.</li><li><a href="concepts.html">Concepts</a>: percentiles, coordinated omission and open versus closed load, explained from zero.</li><li><a href="cli.html">CLI reference</a>: every command and flag.</li><li><a href="config.html">Config files</a>: put a run in YAML, add assertions and multi-step scenarios.</li><li><a href="import.html">Import from curl, HAR and OpenAPI</a>: start from a curl command, a browser recording or an API spec.</li><li><a href="web-ui.html">Web UI</a>: <code>brench serve</code> for a local dashboard.</li><li><a href="compare.html">Compare two targets</a>: <code>brench vs A B</code> with a statistical verdict.</li><li><a href="ci.html">CI gate</a>: fail a pull request on a real regression, not on noise.</li><li><a href="case-studies/index.html">Case studies</a>: real measurements with commands, posters and caveats.</li><li><a href="../gallery/index.html">Gallery</a>: real reports produced by brench.</li><li><a href="faq.html">FAQ</a>: blocked targets, exit codes, noisy CI and more.</li></ul>
+<ul><li><a href="recipes.html">Recipes</a>: common tasks as copy-paste commands.</li><li><a href="glossary.html">Glossary</a>: p50, p99, coordinated omission, open and closed load, req/s and throughput.</li><li><a href="https://github.com/samanx10/brench/blob/main/examples/README.md">Example configs</a>: ready-to-run files for every protocol, with measured runs.</li><li><a href="tutorial.html">Your first honest benchmark</a>: a 10-minute tutorial that walks through a run, an SLO check and a comparison.</li><li><a href="concepts.html">Concepts</a>: percentiles, coordinated omission and open versus closed load, explained from zero.</li><li><a href="cli.html">CLI reference</a>: every command and flag.</li><li><a href="config.html">Config files</a>: put a run in YAML, add assertions and multi-step scenarios.</li><li><a href="import.html">Import from curl, HAR and OpenAPI</a>: start from a curl command, a browser recording or an API spec.</li><li><a href="web-ui.html">Web UI</a>: <code>brench serve</code> for a local dashboard.</li><li><a href="compare.html">Compare two targets</a>: <code>brench vs A B</code> with a statistical verdict.</li><li><a href="ci.html">CI and load gates</a>: fail a pull request on a real regression, not on noise.</li><li><a href="case-studies/index.html">Case studies</a>: real measurements with commands, posters and caveats.</li><li><a href="../gallery/index.html">Gallery</a>: real reports produced by brench.</li><li><a href="faq.html">FAQ</a>: blocked targets, exit codes, noisy CI and more.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/getting-started.md">docs/guide/getting-started.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-next" href="tutorial.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Tutorial: first benchmark</span></a></nav>

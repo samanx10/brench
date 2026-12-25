@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html" aria-current="page">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html" aria-current="page">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -167,12 +169,17 @@
 <tr><td><code>--api-key-env NAME</code></td><td></td><td>Read the API key from environment variable NAME.</td></tr>
 <tr><td><code>--no-usage</code></td><td></td><td>Do not ask for <code>stream_options.include_usage</code>, for servers that reject it.</td></tr>
 <tr><td><code>--allow-private</code></td><td></td><td>Allow a server on loopback or a private network.</td></tr>
+<tr><td><code>-o, --output F</code></td><td>text</td><td>Print one format to stdout (<code>json</code>, <code>md</code>, <code>html</code>, <code>csv</code>, <code>text</code>), or write a file whose extension names it (<code>.json</code>, <code>.md</code>, <code>.html</code>, <code>.csv</code>).</td></tr>
 <tr><td><code>--json PATH</code></td><td></td><td>Full result as JSON. <code>-</code> writes to stdout.</td></tr>
 <tr><td><code>--md PATH</code></td><td></td><td>Markdown summary. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--html PATH</code></td><td></td><td>Self-contained HTML report (the same file the web UI downloads).</td></tr>
+<tr><td><code>--csv PATH</code></td><td></td><td>One row per concurrency level (the same columns as <code>/api/llm/{id}/csv</code>).</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td></td><td>Write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR. See <a href="share.html">Share</a>.</td></tr>
 <tr><td><code>--name S</code></td><td></td><td>A label stored with the result.</td></tr>
 </tbody></table></div>
+<p>Written outputs show the endpoint without its login or secret query values (<code>--base-url http://user:pass@host/v1?api_key=...</code> is written as <code>http://host/v1?api_key=[redacted]</code>).</p>
 <p>Without <code>--prompt</code> or <code>--prompt-file</code>, brench uses the medium built-in prompt (or the one named by <code>--prompt-set</code>). Prompt length changes TTFT a lot, so keep it the same when you compare servers.</p>
+<p>In <code>brench serve</code>, the LLM tab starts and follows sweeps, and every run has a self-contained HTML report (<code>/api/llm/{id}/report.html</code>) and a per-level CSV (<code>/api/llm/{id}/csv</code>), also under <strong>Share or download</strong> in its report. See the <a href="web-ui.html#llm-view">web UI guide</a>.</p>
 <h2 id="api-keys">API keys</h2>
 <pre><code class="language-bash">export OPENAI_API_KEY=...            # set it in your shell or CI secret store
 brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini \
@@ -201,7 +208,7 @@ brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 \
 <p>The web UI shows LLM runs with TTFT, ITL and tokens per second plotted against concurrency. The API is <code>POST /api/llm</code>, <code>GET /api/llm</code>, <code>GET /api/llm/{id}</code> and <code>POST /api/llm/{id}/stop</code>; <code>/api/llm/{id}/poster.svg</code>, <code>og.svg</code> and <code>badge.svg</code> render share images. <code>--share-dir</code>, or <code>brench report llm.json --share-dir share/</code> on a saved <code>--json</code>, writes the same files locally.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/llm.md">docs/guide/llm.md</a></p>
 </article>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="ci.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CI gate</span></a><a class="pager-next" href="websocket.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">WebSocket</span></a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="ci.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CI and load gates</span></a><a class="pager-next" href="websocket.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">WebSocket</span></a></nav>
 </main>
 </div>
 <footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../docs/case-studies/index.html">Case studies</a> · <a href="../gallery/index.html">Gallery</a></div></footer>

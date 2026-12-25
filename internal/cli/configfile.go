@@ -33,7 +33,9 @@ func LoadConfigFile(path string) (models.TestConfig, error) {
 // headers and body (top level and every scenario step) filled in from
 // getenv. A placeholder whose variable is unset or empty is an error, so a
 // missing secret fails before any load is sent. $${env:NAME} is written out
-// as the literal text ${env:NAME}.
+// as the literal text ${env:NAME}. Relative file paths in the config
+// (tls.caFile, grpc.protoset, data.file, ...) are made relative to the
+// config file's directory (resolveConfigPaths).
 func LoadConfigFileEnv(path string, getenv func(string) string) (models.TestConfig, error) {
 	cfg, err := decodeConfigFile(path)
 	if err != nil {
@@ -42,6 +44,7 @@ func LoadConfigFileEnv(path string, getenv func(string) string) (models.TestConf
 	if err := expandConfigEnv(&cfg, getenv); err != nil {
 		return cfg, fmt.Errorf("config file %s: %w", path, err)
 	}
+	resolveConfigPaths(&cfg, filepath.Dir(path))
 	return cfg, nil
 }
 
@@ -133,6 +136,7 @@ var fieldAliases = map[string]string{
 	"ramp": "rampUpSeconds", "rampup": "rampUpSeconds", "ramp-up": "rampUpSeconds",
 	"max-in-flight": "maxInFlight", "maxinflight": "maxInFlight",
 	"header": "headers", "step": "steps", "assert": "assertions",
+	"checks": "check", "rows": "data", "feeder": "data", "csv": "data",
 }
 
 // suggestField returns the config field closest to an unknown name, or "".
@@ -145,11 +149,19 @@ func suggestField(name string) string {
 		if strings.EqualFold(f, name) {
 			return f
 		}
-		if d := editDistance(strings.ToLower(name), strings.ToLower(f)); d < bestD {
+		// On a tie, the name of the same length wins ("headres": headers, not header).
+		if d := editDistance(strings.ToLower(name), strings.ToLower(f)); d < bestD || d == bestD && best != "" && lenGap(f, name) < lenGap(best, name) {
 			best, bestD = f, d
 		}
 	}
 	return best
+}
+
+func lenGap(a, b string) int {
+	if len(a) > len(b) {
+		return len(a) - len(b)
+	}
+	return len(b) - len(a)
 }
 
 func unknownField(name string) string {

@@ -11,6 +11,282 @@ files stay readable.
 Nothing has been tagged yet. Everything below is planned to ship as **v0.2.0**,
 the first release of brench under this name.
 
+### Added (Sprint 14)
+
+- **Comparison HTML report and CSV**: `brench vs -o
+  html|csv|csv:metrics|csv:rounds|FILE.ext`, `--html`, `--csv` (`FILE.rounds.csv` for the rounds); `GET
+  /api/compare/{id}/report.html` and `/csv?kind=metrics|rounds`; `POST
+  /api/report.html` and `/api/csv` take a comparison too. The web Compare
+  view gets **Open report**, HTML report, CSV and Rounds CSV in its menu, and
+  brench CPU per side.
+- **`brench llm -o csv`** (and `-o json|md|html|text`, `-o FILE.ext`,
+  `--html`, `--csv`), the same report and per-level CSV as the server.
+- **Live checks across agents**: agents stream their check counts and data
+  use (capability `livechecks1`), so a distributed `--prometheus` scrape,
+  the live dashboard and the plain progress line (`checks 98.50% passed (12
+  failed)`) show them during the run, not only at the end.
+- **brench CPU and an Agents table** in the web and HTML reports' setup.
+- Template functions `pathescape`, `queryescape` and `raw` (see below).
+- Grouped help for `ws`, `grpc` and `llm` (Basics, Load shape, Output,
+  Safety; ws/grpc name the run flags they refuse); `brench help` lists the
+  help topics and a "New here?" line; a test checks that every docs path and
+  `brench help X` named in help exists.
+- After the private-address refusal, `brench run` prints the same command
+  with `--allow-private` under "If the server is yours:".
+- `brench doctor` says what to do next and wraps on a terminal; the
+  closed-loop coordinated-omission section suggests a concrete `--rate`
+  (about 70% of the throughput reached).
+- install.sh / install.ps1 tests against a fake GitHub release (dry run,
+  upgrade, PATH consent, tampered archive, plain http, bad tag), and an
+  action install test; `docs/maintainers.md` lists the exact owner steps and
+  a local no-publish dry run of the release.
+
+### Breaking and behaviour changes (Sprint 14)
+
+- **Values in URL templates are escaped by place.** A value in a path
+  segment is path-escaped (`/` becomes `%2F`), a value in a query key or
+  value is query-escaped (`Ann Lee` -> `Ann%20Lee` in the path,
+  `shoes & socks` -> `shoes+%26+socks` in the query); scheme, host and
+  fragment are left as written. A config that puts URL syntax in a value (a
+  whole query string `a=1&b=2`, several path segments `items/42`) needs
+  `{{raw .Data.x}}`. Actions that already pick an encoding (`urlquery`,
+  `pathescape`, `queryescape`, `relpath`, `slice`, `raw`) are left alone;
+  bodies, headers and checks are not escaped. `brench import` writes
+  `{{raw .Vars.x}}` where the recording sent a value escaping would change.
+- The `--proxy` guard re-resolves each target every 30 s and checks every
+  address again (a move to a private address is refused); when the proxy
+  cannot open a tunnel to one address it tries the next checked one.
+- `POST /api/tests` answers with the config redacted like history (headers,
+  proxy login, URL secrets, `caPem`).
+- `POST /api/llm` and MCP `benchmark_llm` keep the server's limits: no level
+  above `MAX_WORKERS` streams, and a `requestsPerLevel` sweep stops at
+  `MAX_DURATION` (status `cancelled`, the error names the limit).
+- `POST /api/insights`, `/api/csv` and `/api/report.html`: at most 4 uploads
+  are read at once; more get `503` with `Retry-After: 1`.
+- Saved setups (`/api/profiles`): each at most 1 MiB (413) and all together
+  at most 8 MiB (409); the web page shows the server's refusal and keeps
+  nothing in the browser.
+- `brench report --html` and `--share-dir`'s `report.html` write the full
+  comparison and LLM reports (the poster-style HTML page is gone); file
+  names follow one rule (`brench-<name|id>`, `brench-llm-...`,
+  `brench-vs-<A-vs-B>`) in the server and the web UI.
+- `brench llm` output files (JSON too) strip a base URL's login and key.
+- `brench vs` refuses `--junit`, the metrics exporters and `--metrics-*`
+  (they were ignored before).
+- Distributed capabilities are now `proto1, stages1, conn1, seedcount1,
+  data1, stagecap1, proxy1, livechecks1`; older agents still run (their
+  check counts arrive at the end and the live counts are marked partial).
+- `brench gate`'s load warning names the load model (`closed loop, 4
+  workers`) instead of `executor=closed ... rate=0`.
+- TERM=dumb terminals get word wrapping (at 79 columns, no redraws); a token
+  too long to wrap (a URL, a path) gets a line of its own instead of being
+  split.
+- install.sh / install.ps1 download over https only (`BRENCH_ALLOW_HTTP=1`
+  is for tests) and refuse tags that are not `vX...`.
+
+### Fixed (Sprint 14)
+
+- A proxy that answered CONNECT with a non-2xx status crashed brench (nil
+  connection closed).
+- install.ps1 wrote the user PATH back expanded, freezing entries such as
+  `%USERPROFILE%\AppData\Local\Microsoft\WindowsApps`; it now keeps the raw
+  `REG_EXPAND_SZ` value.
+- serve access log lines said `rid=<nil>` (middleware order).
+- `compose.yaml --profile monitoring`: the Prometheus target was down (403
+  from the Host guard); `ALLOWED_HOSTS=loopback,brench`.
+- The release workflow ran the timing tests CI keeps non-blocking; it runs
+  `go test -short` like the required checks.
+- The data-exhausted note read "ended after 0.0 s" for a short run; it now
+  says milliseconds (or "as the measured window started").
+- `brench doctor` timed its probe with the wall clock ("connected in 0 ms" on
+  Windows) and printed "1 warning(s)"; quickstart's meaning column and
+  init's comments were misaligned; `init -o -` told you to run a file it had
+  not written.
+
+### Added (Sprint 13)
+
+- **`-n` with `--stages`**: rate stages end after N scheduled requests (a
+  count above the stages' total is refused with that total); worker stages
+  end at N or when the stages end, whichever comes first. Across agents too.
+- **`--max-rate` with worker stages** (or `requestsPerSecond` next to worker
+  stages in a config): one limiter caps the running workers; split like a
+  rate across agents (`stagecap1`). With rate stages it is refused.
+- **Client CPU**: `environment.clientCpuPct` and `agents[].clientCpuPct`
+  (brench's own CPU over the measured window, against the CPUs it may use,
+  so a capped container reads as saturated); terminal footer `brench CPU N%`,
+  agent lines `cpu N%`, HTML report environment row. The `client-bottleneck`
+  finding now uses the measured value (above 85%) and replaces the
+  timing-based guesses.
+- **Help topics**: `brench help stages|slo|checks|data|metrics|baseline`,
+  "did you mean" for an unknown topic, topics in the completions and in
+  `brench.1`; run help grouped (Basics, Load shape, Test data and checks,
+  Advanced: TLS, Advanced: connection, Thresholds, Baseline, Output, Safety);
+  every Examples line is parsed by a test.
+- **Web**: one **Share or download** menu on run, comparison and LLM reports;
+  History **Open a file…** (run, comparison or LLM JSON, not saved);
+  `POST /api/csv` and `POST /api/report.html` export a result the server
+  does not hold; LLM runs get an HTML report and CSV
+  (`GET /api/llm/{id}/report.html`, `/csv`); comparisons get What next;
+  Compare shows warmup (`compare.Progress.warmup`), can be stopped and offers
+  the demo target; the LLM view says why streams failed and resumes a
+  running sweep after a reload; Advanced > Proxy field.
+- **Proxy for the API, MCP, agents and the web form**: a `connection.proxy`
+  URL is accepted remotely (`env` stays local only); agents need `proxy1`.
+
+### Breaking and behaviour changes (Sprint 13)
+
+- Paths in a config file (`tls.caFile/certFile/keyFile`,
+  `grpc.protoset/protoFiles/importPaths`, `data.file`) are relative to the
+  config file, not the working directory (flag paths stay relative to the
+  working directory). `protoFiles` without `importPaths` import from the
+  config's directory.
+- Stored runs keep an inline `tls.caPem` only as
+  `[redacted: N bytes, sha256 <16 hex>]` (older stored runs are redacted on
+  read); a config that sends the placeholder back is refused, and the web
+  rerun asks for the CA again.
+- With `--proxy URL` and without `--allow-private`, brench resolves each
+  target itself, refuses private addresses and gives the proxy only the
+  checked IP. A name that only the proxy can resolve now fails as a DNS
+  error. `--proxy env` is not guarded this way and stays local only.
+- `run --agents --proxy URL` sends the proxy to the agents (each applies the
+  guard under its own `--allow-private`). Agents need the same version:
+  capabilities are now `proto1, stages1, conn1, seedcount1, data1,
+  stagecap1, proxy1`; an older agent is refused for a capped worker-staged
+  run (`stagecap1`) or a proxied run (`proxy1`) with a message naming its
+  version.
+- Errors, notes and report prose wrap on words at the terminal width (pipes,
+  files and CI are never wrapped); `--baseline` is a report section before
+  "What this means".
+
+### Fixed (Sprint 13)
+
+- `--proxy` bypassed the private-address guard (the dialer only saw the
+  proxy).
+- History writes: another writer's save of the same size in the same clock
+  tick looked unchanged and could be erased; change detection now uses the
+  file's SHA-256 under the lock.
+- LLM history (`llm-runs.json`, `/api/llm`, MCP `benchmark_llm`) kept a base
+  URL's login and `api_key`; it now keeps the redacted URL (old runs are
+  redacted on load).
+- `--no-color` was ignored by the progress bar; distributed narrow progress
+  line overlap; "1 agents"; `brench init` keeps arrow-key escapes out of
+  answers and explains end of input.
+- Web Compare read the wrong progress fields and said "Starting…" for the
+  whole comparison; the History toolbar overflowed at 375 px.
+- The baseline load-difference note said `rate=0` for a closed loop; it now
+  names the load model ("closed loop, 4 workers").
+
+### Added (Sprint 12)
+
+- **Test data**: `--data users.csv` (CSV, TSV, JSON, text) or `data:` in a
+  config feeds `{{.Data.column}}`; `--data-mode sequential|random|unique|per-worker`,
+  `onEnd: wrap|stop` (the run ends, `completed`, when rows run out). Steps
+  have their own `data`. Distributed runs deal the rows to agents
+  (`data1`). Reports keep only the source name, row count, columns and use
+  (`data[]`), never values. API, MCP and the web form take inline rows (up
+  to 10,000 / 1 MiB); `data.file` is refused remotely.
+- **Response checks**: `--check status=2xx`, `json=data.id`, `contains=...`,
+  `header=Name~text`, `max-ms=500` or `check:` in a config (per step too);
+  counted per check (`checks[]`), shown in the terminal, Markdown, JUnit,
+  HTML and web reports; SLO metric `checks` (`--slo 'checks>99%'`).
+  Extract lists (`items[*].id`, `{{randItem .Vars.ids}}`).
+- **Baselines in CI**: `run --save-baseline FILE`, `--baseline FILE`,
+  `--fail-on-regression 10% | p99:10%,rps:-5%` (exit 1 on a regression;
+  Mann-Whitney over per-second windows with Holm); `baseline` in the report,
+  a comparison table in the HTML and web reports and a `baseline` finding.
+- **Automatic CI output** in GitHub Actions: Markdown appended to
+  `$GITHUB_STEP_SUMMARY`, `p50_ms`, `p99_ms`, `rps`, `error_rate`,
+  `slo_pass`, `checks_pass_rate`, `baseline_regressed`, ... in
+  `$GITHUB_OUTPUT`, `::error` annotations; `--github-summary FILE`,
+  `--no-ci-output`, `BRENCH_CI_OUTPUT=off`. The GitHub Action runs any
+  brench command, downloads a verified release and uploads the reports.
+- **Metrics export**: `--prometheus ADDR` (`/metrics` during the run,
+  `--metrics-linger`), `--otlp URL`, `--influx URL`, `--metrics-label`,
+  `--metrics-buckets`, `brench report --prometheus-textfile`; `brench_*`
+  families include `brench_checks_total{step,check,outcome}` and test-data
+  rows used/exhausted. `examples/grafana/` dashboard with Prometheus compose.
+- **Install**: `brench version --check` (opt-in release check) and
+  `--json`; man pages and shell completions in the archives and the
+  Homebrew cask (`scripts/mangen`); install scripts with `--dry-run`, opt-in
+  `--sudo` and PATH changes only with consent.
+- Web run form: **Test data** (pasted CSV rows, order, when rows run out,
+  columns to keep) and **Checks** sections with Ctrl+/ notes; Copy CLI emits
+  `--check` (inline rows point at the config file).
+
+### Breaking and behaviour changes (Sprint 12)
+
+- `brench serve`'s `GET /metrics` now publishes the same families and labels
+  as `brench run --prometheus` (`brench_requests_total{outcome="ok|failed",protocol,run?}`,
+  `brench_latency_seconds` histogram, quantile gauges, `brench_checks_total`,
+  ...) plus a `test_id` label. The old series
+  `brench_requests_total{test_id,status="success|failed"}`, `brench_rps` and
+  `brench_latency_ms{quantile}` are gone: update dashboards and alerts.
+- `--allowed-hosts` / `ALLOWED_HOSTS` (new) refuses other `Host` names on any
+  listener; the container images set `loopback`. On a loopback listener the
+  list adds names and loopback names keep working.
+- The built-in `/demo` target answers this machine only (loopback, or the
+  listener's own address), whatever `--allowed-hosts` and `--cors` allow;
+  `/api/capabilities` names its URL (`demo.url`), which the web UI uses.
+
+### Fixed (Sprint 12)
+
+- `examples/data/users.csv` was hidden by the `data/` ignore rule, so
+  `examples/data-login.yaml` and its test had no data in a clone.
+- Generated man pages, completions and shell scripts are LF on every
+  checkout (`.gitattributes`), so `mangen -check` passes in a Windows clone.
+
+### Added (Sprint 11)
+
+- **Worker stages**: `--stages 30s:10w,1m:50w,30s:0w` shapes a closed loop's
+  concurrency (`Stage.workers`); windows carry the scheduled `workers`
+  (JSON, CSV column, HTML and web in-flight charts), and a `workers` finding
+  says whether latency rose and throughput kept up as workers were added.
+- **`--seed` covers templates**: `randInt`, `randString`, `uuid`, `randItem`
+  repeat per worker; `environment.seed` and the footer record it.
+- **`-n` with `--rate`, any count**: the schedule sends exactly N measured
+  requests and the window ends when request N+1 would be due.
+- **Distributed**: `--stages` (rate and worker) run as interleaved shares, so
+  the merged load is exactly the single-machine schedule (`stages1`);
+  `--seed` (agent i gets seed+i) and `-n` (fixed-rate: interleaved shares of
+  N slots; closed loop: split like workers) (`seedcount1`); the TLS and
+  connection flags travel in the config (`conn1`).
+- **TLS, HTTP and connection options in config files and the API**
+  (`tls`, `http`, `connection` in TestConfig); the API, MCP and agents take a
+  safe subset (inline `tls.caPem`; no files, client keys or proxy). Web UI:
+  Advanced > TLS & connection with Ctrl+/ notes.
+- `GET /api/tests/{id}/csv?kind=windows|steps`; the web CSV button uses it.
+- Web live view: a plain-English live line (`live` in WS frames, from
+  `insights.LiveStatus`); help buttons leave the tab order (Ctrl+/ opens a
+  field's note); a **New LLM run** form; theme follows the system.
+- `brench grpc --list` takes `--cacert`, `--cert/--key`, `--sni`, `--tls-min`;
+  `brench init` writes commented `tls`/`http`/`connection` sections and names
+  `--seed`; `examples/tls-connection.yaml`; `ttycheck script`.
+
+### Fixed (Sprint 11)
+
+- Second audit (`.agents/handoff/s11-recheck.md`): an unauthenticated TCP
+  peer no longer holds an agent's session slot; `vs` targets' userinfo and
+  query secrets are redacted (also in stored comparisons); error kinds no
+  longer repeat server bytes (bounded); Mann-Whitney is exact for n <= 10
+  with ties; a ramp reaching into the measured window lowers `targetRps`;
+  doctor uses the run's private ranges and never contacts a private target
+  without `--allow-private`; `--resolve`/`--connect-to` match the host case
+  insensitively and a private destination or proxy is refused at start;
+  printed commands are shell-quoted; an SLO on a run with no requests fails;
+  saved setups follow `--store-path` and are capped; share-server limits key
+  IPv6 by /64; Swagger 2.0 without `schemes` uses the document's scheme;
+  `-o` may not overwrite the `-f` config.
+- `environment.insecureTls` is set by the engine, so `vs`, `gate`, serve and
+  agents record `-k` too; `vs` no longer misreads `-k`, `--http1` and other
+  boolean run flags as taking a value.
+- History writes hold a lock file across read-merge-rename (serve and mcp in
+  two processes), use a unique temp file and retry a blocked Windows rename.
+- `?code=503` (a number of up to three digits) is no longer redacted in
+  history; OAuth and one-time codes still are. The LLM verdict writes
+  "201 ms"; the live line's p99 uses the page's digits.
+- `init` cancels cleanly on Ctrl-C and writes atomically; reports, vs and the
+  start screen re-wrap on words below 80 columns.
+
 ### Breaking and behaviour changes (Sprint 10)
 
 - **`brench serve` CORS is same-origin by default** (was `*`). Writes

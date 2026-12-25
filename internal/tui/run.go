@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/samanx10/brench/internal/insights"
@@ -60,6 +61,13 @@ type RunFrame struct {
 	// Agents, when set, are a distributed run's load agents; everything
 	// else in the frame is then the merged view over them.
 	Agents []AgentRow
+
+	// Checks and Data, when set, are the response checks counted so far and
+	// the test-data use: one "checks" line above the errors. ChecksPartial
+	// says some agents report them only at the end (older brench).
+	Checks        []models.CheckStat
+	Data          []models.DataReport
+	ChecksPartial bool
 }
 
 const indent = "  "
@@ -132,10 +140,13 @@ func RenderRun(f RunFrame, o Options) string {
 	}
 
 	blank()
+	if l := checksLine(f, p, in); l != "" {
+		add(l)
+	}
 	add(errorLine(f, p, in))
 	if h := liveHint(f); h != "" {
 		// the hint takes the footer's line, so the frame keeps its height
-		add(p.yellow(fitHint("▲ "+h, in)))
+		add(p.warn(fitHint("▲ "+h, in)))
 	} else {
 		add(p.dim(truncate(footer(f), in)))
 	}
@@ -342,9 +353,9 @@ func latencyRows(f RunFrame, p pen, in int) []string {
 		switch {
 		case f.Requests == 0:
 		case gap >= 1 && f.Corrected.P99 >= 2*f.Service.P99:
-			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ queueing adds %s to p99: %s waited for a free sender", fmtMs(gap), w.Many), in)))
+			out = append(out, p.warn(truncate(fmt.Sprintf("▲ queueing adds %s to p99: %s waited for a free sender", fmtMs(gap), w.Many), in)))
 		case f.Backlog > 0:
-			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ %s %s are waiting to be sent: the target is falling behind", fmtInt(f.Backlog), w.Many), in)))
+			out = append(out, p.warn(truncate(fmt.Sprintf("▲ %s %s are waiting to be sent: the target is falling behind", fmtInt(f.Backlog), w.Many), in)))
 		}
 	} else {
 		out = append(out,
@@ -458,6 +469,81 @@ func distRows(f RunFrame, cells []histCell, p pen, in int) []string {
 		axis = axisL + strings.Repeat(" ", 1+pad) + mid + strings.Repeat(" ", w-visible(axisL)-visible(axisR)-1-pad-len(mid)) + axisR
 	}
 	return []string{padR("spread", lw) + b.String(), padR("", lw) + p.dim(axis)}
+}
+
+// checksLine sums the response checks so far ("98.5% passed · 12 failed
+// of 800 · failing: status is 200") and says how far the test data got;
+// "" for a run with neither.
+func checksLine(f RunFrame, p pen, in int) string {
+	if len(f.Checks) == 0 && len(f.Data) == 0 {
+		return ""
+	}
+	type part struct {
+		text  string
+		style func(string) string
+	}
+	plain := func(s string) string { return s }
+	var parts []part
+	if len(f.Checks) > 0 {
+		var pass, fail int64
+		var failing []string
+		for _, c := range f.Checks {
+			pass += c.Passes
+			fail += c.Fails
+			if c.Fails > 0 {
+				name := c.Name
+				if c.Step != "" {
+					name = c.Step + ": " + name
+				}
+				failing = append(failing, name)
+			}
+		}
+		switch n := pass + fail; {
+		case n == 0:
+			parts = append(parts, part{"none evaluated yet", p.dim})
+		case fail == 0:
+			parts = append(parts, part{"all " + fmtInt(n) + " passed", p.bold})
+		default:
+			pct := math.Floor(float64(pass)/float64(n)*1000) / 10 // never rounded up to 100
+			parts = append(parts, part{strconv.FormatFloat(pct, 'f', 1, 64) + "% passed", p.bold},
+				part{fmtInt(fail) + " of " + fmtInt(n) + " failed", p.yellow}, part{"failing: " + strings.Join(failing, ", "), plain})
+		}
+	}
+	for _, d := range f.Data {
+		switch {
+		case d.Exhausted:
+			parts = append(parts, part{"data " + d.Source + " ran out", p.yellow})
+		case d.Used > 0 && d.Rows > 0:
+			parts = append(parts, part{fmt.Sprintf("data %s %s of %s rows used", d.Source, fmtInt(d.Used), fmtInt(int64(d.Rows))), plain})
+		}
+	}
+	if f.ChecksPartial {
+		parts = append(parts, part{"some agents report at the end", p.dim})
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	head := padR("checks", 8)
+	room := in - visible(head)
+	var out []string
+	used := 0
+	for _, pt := range parts {
+		sep := 0
+		if len(out) > 0 {
+			sep = 3
+		}
+		left := room - used - sep
+		if left < 4 {
+			break
+		}
+		t := truncate(pt.text, left)
+		out = append(out, pt.style(t))
+		used += sep + len([]rune(t))
+		if t != pt.text {
+			break
+		}
+	}
+	return head + strings.Join(out, p.dim(" · "))
 }
 
 func errorLine(f RunFrame, p pen, in int) string {

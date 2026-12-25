@@ -206,6 +206,8 @@ export function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+// One rule with safeFileName in internal/server/csv.go (server downloads):
+// runs of anything else become '-', cut to 60, dashes and dots at the ends go.
 export function safeFileName(s) {
-  return String(s || 'run').replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'run';
+  return String(s || 'run').replace(/[^a-z0-9._-]+/gi, '-').slice(0, 60).replace(/^[-.]+|[-.]+$/g, '') || 'run';
 }

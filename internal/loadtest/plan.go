@@ -3,6 +3,8 @@ package loadtest
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -29,6 +31,11 @@ type plan struct {
 	// deferring: weighted mode where some step needs a value another step
 	// extracts (preparedStep.needs); picks of such a step wait for it.
 	deferring bool
+
+	data    *dataSource   // the run's test data (TestConfig.Data); nil without
+	sources []*dataSource // every data source: data first, then the steps' own
+	nChecks int           // checks of all steps (preparedStep.checkBase indexes them)
+	checks  []models.CheckStat
 }
 
 // preparedStep is one request shape.
@@ -56,6 +63,12 @@ type preparedStep struct {
 	// needCookies lists cookies the jar must hold before the step runs
 	// (Step.NeedsCookies; weighted mode with a cookie jar only).
 	needCookies []string
+
+	data      *dataSource     // the step's own test data (Step.Data)
+	checks    []compiledCheck // TestConfig.Check, then Step.Check
+	checkBase int             // index of checks[0] among all the plan's checks
+	// checksTemplated: a check's contains or equals holds {{ }}.
+	checksTemplated bool
 }
 
 func (st *preparedStep) needsBody() bool { return st.bodyNeed }
@@ -64,17 +77,106 @@ func (st *preparedStep) templated() bool {
 	return st.urlTmpl != nil || st.bodyTmpl != nil || len(st.headerTmpls) > 0
 }
 
-// templateFuncs are the only functions templates can call: no I/O.
+// templateFuncs are the only functions templates can call: no I/O. The
+// random ones are bound to each sender's own random source when it first
+// renders a template (randFuncs), so --seed repeats them per worker; these
+// package-level ones are only used to parse.
 var templateFuncs = template.FuncMap{
-	"randInt": func(lo, hi int) int {
-		if hi <= lo {
-			return lo
+	"randInt":    func(lo, hi int) int { return randInt(globalRand, lo, hi) },
+	"randString": func(n int) string { return randString(globalRand, n) },
+	"uuid":       func() string { return randUUID(globalRand) },
+	"randItem":   func(items ...any) any { return randItem(globalRand, items) },
+	"upper":      strings.ToUpper,
+	"lower":      strings.ToLower,
+	"relpath":    relPath,
+	// pathescape, queryescape and raw: see urlescape.go
+	"pathescape":  escapeFuncs["pathescape"],
+	"queryescape": escapeFuncs["queryescape"],
+	"raw":         escapeFuncs["raw"],
+}
+
+// globalRand is math/rand/v2's global source, for templates rendered
+// outside a sender.
+var globalRand = rand.New(globalSource{})
+
+type globalSource struct{}
+
+func (globalSource) Uint64() uint64 { return rand.Uint64() }
+
+// randFuncs binds the random template functions to rng.
+func randFuncs(rng *rand.Rand) template.FuncMap {
+	return template.FuncMap{
+		"randInt":    func(lo, hi int) int { return randInt(rng, lo, hi) },
+		"randString": func(n int) string { return randString(rng, n) },
+		"uuid":       func() string { return randUUID(rng) },
+		"randItem":   func(items ...any) any { return randItem(rng, items) },
+	}
+}
+
+// randInt is a number in [lo, hi) ({{randInt 1 100}}); lo when hi <= lo.
+func randInt(rng *rand.Rand, lo, hi int) int {
+	if hi <= lo {
+		return lo
+	}
+	return rng.IntN(hi-lo) + lo
+}
+
+// maxRandString bounds {{randString N}}.
+const maxRandString = 4096
+
+const randAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// randString is n letters and digits ({{randString 12}}), at most 4096.
+func randString(rng *rand.Rand, n int) string {
+	n = min(max(n, 0), maxRandString)
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = randAlphabet[rng.IntN(len(randAlphabet))]
+	}
+	return string(b)
+}
+
+// randUUID is a random (version 4) UUID drawn from rng ({{uuid}}).
+func randUUID(rng *rand.Rand) string {
+	var u [16]byte
+	binary.LittleEndian.PutUint64(u[:8], rng.Uint64())
+	binary.LittleEndian.PutUint64(u[8:], rng.Uint64())
+	u[6] = u[6]&0x0f | 0x40 // version 4
+	u[8] = u[8]&0x3f | 0x80 // RFC 4122 variant
+	var out [36]byte
+	hex.Encode(out[0:8], u[0:4])
+	out[8] = '-'
+	hex.Encode(out[9:13], u[4:6])
+	out[13] = '-'
+	hex.Encode(out[14:18], u[6:8])
+	out[18] = '-'
+	hex.Encode(out[19:23], u[8:10])
+	out[23] = '-'
+	hex.Encode(out[24:], u[10:])
+	return string(out[:])
+}
+
+// randItem is one of items, picked uniformly ({{randItem "a" "b" "c"}});
+// "" when there are none.
+//
+// One list argument picks from the list ({{randItem .Vars.ids}} after an
+// extract such as ids: items[*].id).
+func randItem(rng *rand.Rand, items []any) any {
+	if len(items) == 1 {
+		switch l := items[0].(type) {
+		case []string:
+			if len(l) == 0 {
+				return ""
+			}
+			return l[rng.IntN(len(l))]
+		case []any:
+			items = l
 		}
-		return rand.IntN(hi-lo) + lo
-	},
-	"upper":   strings.ToUpper,
-	"lower":   strings.ToLower,
-	"relpath": relPath,
+	}
+	if len(items) == 0 {
+		return ""
+	}
+	return items[rng.IntN(len(items))]
 }
 
 // relPath is the path and query of a URL, absolute (https://host/a?b) or not
@@ -110,7 +212,90 @@ func compileTemplate(name, s string) *template.Template {
 	return t
 }
 
-func newPlan(cfg models.TestConfig) (*plan, error) {
+func newPlan(cfg models.TestConfig) (*plan, error) { return newPlanData(cfg, nil) }
+
+// newPlanData is newPlan with the data files a local run loaded.
+func newPlanData(cfg models.TestConfig, sets DataSets) (*plan, error) {
+	p, err := newPlanSteps(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.prepareData(cfg, sets); err != nil {
+		return nil, err
+	}
+	if err := p.prepareChecks(cfg); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// prepareData sets up the run's and the steps' data sources.
+func (p *plan) prepareData(cfg models.TestConfig, sets DataSets) error {
+	if cfg.Data != nil {
+		d, err := newDataSource(cfg.Data, sets, "data")
+		if err != nil {
+			return err
+		}
+		p.data = d
+		p.sources = append(p.sources, d)
+	}
+	if !p.scenario {
+		return nil
+	}
+	for i := range cfg.Scenario.Steps {
+		sd := cfg.Scenario.Steps[i].Data
+		if sd == nil {
+			continue
+		}
+		d, err := newDataSource(sd, sets, fmt.Sprintf("scenario.steps[%d].data", i))
+		if err != nil {
+			return err
+		}
+		d.step = p.steps[i].name
+		p.steps[i].data = d
+		p.sources = append(p.sources, d)
+	}
+	return nil
+}
+
+// prepareChecks compiles every step's checks (the run's first).
+func (p *plan) prepareChecks(cfg models.TestConfig) error {
+	var common []compiledCheck
+	for i, c := range cfg.Check {
+		cc, err := compileCheck(c)
+		if err != nil {
+			return fmt.Errorf("check[%d]: %w", i, err)
+		}
+		common = append(common, cc)
+	}
+	for i := range p.steps {
+		st := &p.steps[i]
+		st.checks = append([]compiledCheck(nil), common...)
+		if p.scenario {
+			for j, c := range cfg.Scenario.Steps[i].Check {
+				cc, err := compileCheck(c)
+				if err != nil {
+					return fmt.Errorf("scenario.steps[%d].check[%d]: %w", i, j, err)
+				}
+				st.checks = append(st.checks, cc)
+			}
+		}
+		st.checkBase = p.nChecks
+		p.nChecks += len(st.checks)
+		step := ""
+		if p.scenario {
+			step = st.name
+		}
+		for _, cc := range st.checks {
+			p.checks = append(p.checks, models.CheckStat{Step: step, Name: cc.name})
+			st.bodyNeed = st.bodyNeed || cc.needsBody()
+			st.checksTemplated = st.checksTemplated || cc.templated()
+		}
+	}
+	return nil
+}
+
+func newPlanSteps(cfg models.TestConfig) (*plan, error) {
 	p := &plan{}
 	if cfg.Scenario == nil || len(cfg.Scenario.Steps) == 0 {
 		st, err := prepareStep(cfg.Method, cfg.URL, cfg.Headers, nil, cfg.Body, "")
@@ -330,6 +515,7 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 		st.method = http.MethodGet
 	}
 	st.urlTmpl = compileTemplate("url", rawURL)
+	escapeURLTemplate(st.urlTmpl) // values are escaped for the path or query they stand in
 	if st.urlTmpl == nil {
 		if _, err := url.Parse(rawURL); err != nil {
 			return st, fmt.Errorf("invalid URL: %w", err)

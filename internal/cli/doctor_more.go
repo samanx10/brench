@@ -12,7 +12,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/samanx10/brench/internal/clock"
+	"github.com/samanx10/brench/internal/loadtest"
 )
 
 // docFail is a blocking problem: brench run would fail or measure nothing
@@ -32,9 +36,14 @@ type probeResult struct {
 	ttfb       time.Duration // GET to first byte
 }
 
+// errDoctorPrivate: the probe's dialer refused a private address.
+var errDoctorPrivate = errors.New("the name resolved to a private or loopback address")
+
 // probeTarget connects to raw once: TCP, TLS for https, and one GET. It
-// never uses a proxy, the same as brench run.
-func probeTarget(raw string) probeResult {
+// never uses a proxy, the same as brench run, and unless allowPrivate it
+// refuses private addresses at dial time, as brench run's dialer does (the
+// name may resolve differently than when doctor looked it up).
+func probeTarget(raw string, allowPrivate bool) probeResult {
 	var pr probeResult
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -50,13 +59,27 @@ func probeTarget(raw string) probeResult {
 	}
 	addr := net.JoinHostPort(u.Hostname(), port)
 	d := net.Dialer{Timeout: 5 * time.Second}
-	t0 := time.Now()
+	if !allowPrivate {
+		d.Control = func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			if ip := net.ParseIP(host); ip != nil && loadtest.IsPrivateIP(ip) {
+				return errDoctorPrivate
+			}
+			return nil
+		}
+	}
+	// clock: on Windows time.Now steps 0.5-2 ms, so a loopback connect
+	// read "0 ms"; internal/clock uses QueryPerformanceCounter there
+	t0 := clock.Now()
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
 		pr.connectErr = err
 		return pr
 	}
-	pr.connect = time.Since(t0)
+	pr.connect = clock.Since(t0)
 	if u.Scheme == "https" {
 		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), NextProtos: []string{"h2", "http/1.1"}})
 		_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
@@ -76,7 +99,7 @@ func probeTarget(raw string) probeResult {
 
 	client := &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 5 * time.Second},
+		Transport: &http.Transport{Proxy: nil, DialContext: d.DialContext, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 5 * time.Second},
 		// Report the first answer, like brench run does by default.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -87,13 +110,13 @@ func probeTarget(raw string) probeResult {
 		return pr
 	}
 	req.Header.Set("User-Agent", "brench-doctor")
-	t1 := time.Now()
+	t1 := clock.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		pr.httpErr = err
 		return pr
 	}
-	pr.ttfb = time.Since(t1)
+	pr.ttfb = clock.Since(t1)
 	pr.status = resp.StatusCode
 	_, _ = io.CopyN(io.Discard, resp.Body, 64<<10)
 	resp.Body.Close()
@@ -101,6 +124,9 @@ func probeTarget(raw string) probeResult {
 }
 
 func shortMs(d time.Duration) string {
+	if d < time.Microsecond {
+		return "under 0.001 ms" // below the clock's step, not zero
+	}
 	return fmtMs(float64(d) / float64(time.Millisecond))
 }
 
@@ -121,8 +147,12 @@ func checkReachable(env doctorEnv, raw string, private, allowPrivate, offline bo
 		c.Status, c.Finding = docUnknown, "could not probe the target here"
 		return c
 	}
-	pr := env.probe(raw)
+	pr := env.probe(raw, allowPrivate)
 	switch {
+	case errors.Is(pr.connectErr, errDoctorPrivate) || errors.Is(pr.httpErr, errDoctorPrivate):
+		c.Status, c.Finding = docInfo, "not contacted: the target is a private or loopback address"
+		c.Advice = "add --allow-private to let doctor connect once and send one GET (only for servers you own)"
+		return c
 	case pr.connectErr != nil:
 		c.Status, c.Finding = docFail, "cannot connect: "+plainNetError(pr.connectErr)
 		c.Advice = "check that the server is running and the host and port are right; a firewall or VPN may be in the way. brench uses a proxy only with --proxy URL (or --proxy env)"
@@ -397,7 +427,7 @@ func targetIsPrivate(env doctorEnv, raw string) bool {
 	}
 	ips := []net.IP{net.ParseIP(host)}
 	if ips[0] == nil {
-		if strings.EqualFold(host, "localhost") {
+		if l := strings.ToLower(host); l == "localhost" || strings.HasSuffix(l, ".localhost") {
 			return true
 		}
 		if ips, err = env.lookupIP(host); err != nil {
@@ -405,7 +435,7 @@ func targetIsPrivate(env doctorEnv, raw string) bool {
 		}
 	}
 	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		if loadtest.IsPrivateIP(ip) {
 			return true
 		}
 	}

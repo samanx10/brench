@@ -14,6 +14,7 @@ import (
 	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/gate"
 	"github.com/samanx10/brench/internal/llm"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/mcp"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -103,8 +104,8 @@ func (l mcpLLM) BenchmarkLLM(ctx context.Context, cfg models.LLMConfig, limits m
 	if err := llm.Validate(&cfg, limits.AllowPrivate); err != nil {
 		return models.LLMRun{}, err
 	}
-	if max := limits.MaxDurationSeconds; max > 0 && cfg.DurationSeconds*len(cfg.Concurrency) > max {
-		return models.LLMRun{}, fmt.Errorf("%d levels x %ds exceeds the limit of %ds", len(cfg.Concurrency), cfg.DurationSeconds, max)
+	if err := llm.CheckServerLimits(cfg, limits); err != nil {
+		return models.LLMRun{}, err
 	}
 	opt := llm.Options{AllowPrivate: limits.AllowPrivate}
 	key, err := llm.ServiceKey(cfg.BaseURL, l.getenv)
@@ -112,7 +113,7 @@ func (l mcpLLM) BenchmarkLLM(ctx context.Context, cfg models.LLMConfig, limits m
 		return models.LLMRun{}, err
 	}
 	opt.APIKey = key
-	run := llm.Run(ctx, cfg, opt)
+	run := llm.RunWithin(ctx, cfg, opt, limits)
 	run.ID = fmt.Sprintf("llm-%d", run.CreatedAt.UnixNano())
 	if run.Environment != nil && l.version != "" && l.version != "dev" && (run.Environment.BrenchVersion == "" || run.Environment.BrenchVersion == "dev") {
 		env := *run.Environment
@@ -145,6 +146,7 @@ func appendLLMRun(path string, run models.LLMRun) error {
 	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}
+	run.Config.BaseURL = loadtest.RedactURL(run.Config.BaseURL)
 	runs = append(runs, run)
 	if len(runs) > maxLLMHistory {
 		runs = runs[len(runs)-maxLLMHistory:]

@@ -55,14 +55,20 @@ func TestMannWhitneyTiesNormalApprox(t *testing.T) {
 	// A = {1,2,2,3}, B = {2,3,4,5}. Mid-ranks: 1->1, 2->3 (x3), 3->5.5 (x2),
 	// 4->7, 5->8. R_A = 12.5, U_A = 2.5, mean 8. Tie term (27-3)+(8-2) = 30.
 	// sigma = sqrt(16/12 * (9 - 30/56)) = 3.359422; z = (2.5-8+0.5)/sigma = -1.488353;
-	// p = 2*(1-Phi(1.488353)) = 0.136662.
+	// p = 2*(1-Phi(1.488353)) = 0.136662 is the approximation; at 4 vs 4 the
+	// p-value is the exact permutation one over the midranks: 14/70.
 	r := MannWhitney([]float64{1, 2, 2, 3}, []float64{2, 3, 4, 5})
-	if r.Exact {
-		t.Fatal("ties must use the normal approximation")
+	if !r.Exact {
+		t.Fatal("small samples with ties must use the exact permutation distribution")
 	}
 	near(t, "U", r.U, 2.5, 1e-12)
 	near(t, "z", r.Z, -1.488353, 1e-5)
-	near(t, "p", r.P, 0.136662, 1e-5)
+	near(t, "p", r.P, permP([]float64{1, 2, 2, 3}, []float64{2, 3, 4, 5}), 1e-12)
+	// Past 10 per side ties use the tie-corrected normal approximation.
+	big := MannWhitney([]float64{1, 2, 2, 3, 1, 2, 2, 3, 1, 2, 2}, []float64{2, 3, 4, 5, 2, 3, 4, 5, 2, 3, 4})
+	if big.Exact {
+		t.Fatal("11 vs 11 with ties must use the normal approximation")
+	}
 	// Effect P(B>A)+0.5P(B=A) = 13.5/16 = U_B/(n1 n2).
 	near(t, "effect", r.Effect, 13.5/16, 1e-12)
 }

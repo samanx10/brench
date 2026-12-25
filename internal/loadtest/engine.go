@@ -73,14 +73,25 @@ type Engine struct {
 	countDoneAt   time.Time        // under mu: when the last counted request finished
 	seed          uint64           // SetSeed
 	seeded        bool
+	shareIdx      int // SetShare: this engine runs share shareIdx of shareOf
+	shareOf       int
+	workerSpans   [][]workSpan // worker stages: when each local worker runs (stages.go)
+
+	dataSets  DataSets    // SetDataSets: data files a local run loaded
+	dataOut   atomic.Bool // a unique or stop-at-end data source ran out: the run ends
+	dataOutAt time.Time   // under mu: when it ran out
+	dataWhich string      // under mu: the source that ran out (its report label)
 
 	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
 	activeWorkers atomic.Int64
 	drainCut      atomic.Bool // the drain grace ran out and in-flight requests were aborted
 
 	// Owned by the collector goroutine, then by finish once it has exited.
-	nextWindow    int64   // first window not yet published
-	inflightAt    []int64 // in-flight gauge sampled at the end of each window
+	nextWindow    int64     // first window not yet published
+	cpuStart      cpuSample // process CPU when the measured window began (cpu.go)
+	cpuEnd        cpuSample // ... and when it ended; zero: finish samples
+	clientCPU     float64   // under mu: set by finish, the measured window's CPU share
+	inflightAt    []int64   // in-flight gauge sampled at the end of each window
 	collectorDone chan struct{}
 
 	done chan struct{}
@@ -158,20 +169,33 @@ func (e *Engine) Start(parent context.Context) error {
 		// the (single, unnamed) step.
 		planCfg.URL, planCfg.Body = "http://proto.invalid/", ""
 	}
-	p, err := newPlan(planCfg)
+	p, err := newPlanData(planCfg, e.dataSets)
 	if err != nil {
 		e.cancel()
 		return e.fail(err)
 	}
 	conc := concurrency(cfg)
+	if workerStaged(cfg) {
+		conc = max(1, e.localWorkers(cfg.Workers))
+	}
 	e.plan = p
 	dials := e.dialRate
 	if dials == 0 {
 		dials = cfg.MaxDialsPerSec
 	}
+	if err := e.applyConfigClient(cfg); err != nil {
+		e.cancel()
+		return e.fail(err)
+	}
+	// After applyConfigClient: a proxy or connectTo from the config (serve,
+	// MCP, agents) is checked like one from the CLI.
+	if err := e.transportOpts.checkPrivate(e.limits.AllowPrivate); err != nil {
+		e.cancel()
+		return e.fail(err)
+	}
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
 	e.transport = e.client.Transport.(*http.Transport)
-	e.transportOpts.apply(e.transport)
+	e.client.Transport = e.transportOpts.apply(e.transport, e.limits.AllowPrivate)
 	if e.proto, err = newProtoClient(e, cfg); err != nil {
 		e.cancel()
 		return e.fail(err)
@@ -220,9 +244,31 @@ func (e *Engine) Start(parent context.Context) error {
 		if len(cfg.Stages) > 0 {
 			e.sched = newStagedSchedule(cfg.Stages)
 		}
+		if e.maxRequests > 0 {
+			// -n at a fixed rate: the schedule ends after n measured slots
+			// and so does the measured window, at the moment the next slot
+			// would have been due (a partial last second).
+			first := e.sched.fullCountBefore(e.measureStart.Sub(e.runStart))
+			e.sched.limit = first + e.maxRequests
+			if end := e.runStart.Add(e.sched.fullAt(e.sched.limit)); end.Before(e.measureEnd) {
+				e.measureEnd = end
+			}
+		}
+		if e.shareOf > 1 {
+			e.sched.shareIdx, e.sched.shareOf = int64(e.shareIdx), int64(e.shareOf)
+		}
+	}
+	if workerStaged(cfg) {
+		e.workerSpans = make([][]workSpan, conc)
+		for j := range e.workerSpans {
+			if g := e.globalWorker(j); g < cfg.Workers {
+				e.workerSpans[j] = workerSpans(cfg.Stages, g)
+			}
+		}
 	}
 	nShards := min(conc, 2*runtime.GOMAXPROCS(0), 64)
 	e.rec = newRecorder(nShards, e.measureStart, int64(cfg.DurationSeconds), p.stepNames())
+	e.rec.initChecks(p.nChecks)
 	e.inflightAt = make([]int64, cfg.DurationSeconds)
 	e.collectorDone = make(chan struct{})
 	// Create every sender before any goroutine runs: the collector and live
@@ -356,6 +402,15 @@ func (e *Engine) finish() {
 		cutShort = false
 		e.windowEnd = earliest(at, e.measureEnd)
 	}
+	if at := e.dataOutAt; !at.IsZero() && !e.userStopped {
+		// Test data ran out (unique, or onEnd: stop): the run ends cleanly
+		// and its measured window with it.
+		cutShort = false
+		e.windowEnd = earliest(at, e.measureEnd)
+		if e.windowEnd.Before(e.measureStart) {
+			e.windowEnd = e.measureStart
+		}
+	}
 	if e.userStopped || cutShort {
 		status = models.StatusCancelled
 		e.windowEnd = earliest(e.stoppedAt, e.measureEnd)
@@ -365,6 +420,13 @@ func (e *Engine) finish() {
 	e.mu.Unlock()
 	e.cancel()
 	<-e.collectorDone
+	if !e.cpuEnd.ok {
+		e.cpuEnd = takeCPUSample() // ended before the duration (-n, data, Stop)
+	}
+	cpu := cpuPercent(e.cpuStart, e.cpuEnd)
+	e.mu.Lock()
+	e.clientCPU = cpu
+	e.mu.Unlock()
 	e.publishWindows(int64(e.windowCount()))
 
 	fr := e.buildResult()
@@ -394,6 +456,13 @@ func (e *Engine) runClosed(wg *sync.WaitGroup) {
 	ramp := time.Duration(e.config.RampUpSeconds) * time.Second
 	for i, s := range e.workers {
 		wg.Add(1)
+		if e.workerSpans != nil {
+			go func() {
+				defer wg.Done()
+				s.stagedLoop(limiter, e.workerSpans[i])
+			}()
+			continue
+		}
 		go func() {
 			defer wg.Done()
 			if ramp > 0 && i > 0 {
@@ -403,23 +472,41 @@ func (e *Engine) runClosed(wg *sync.WaitGroup) {
 			}
 			e.activeWorkers.Add(1)
 			defer e.activeWorkers.Add(-1)
-			s.closedLoop(limiter)
+			s.closedLoop(limiter, e.measureEnd)
 		}()
 	}
 }
 
-func (s *sender) closedLoop(limiter *rate.Limiter) {
+// stagedLoop runs a worker of a worker-staged run: a closed loop during
+// each of its spans (see workerSpans), idle in between.
+func (s *sender) stagedLoop(limiter *rate.Limiter, spans []workSpan) {
+	e := s.e
+	for _, sp := range spans {
+		if !sleepUntil(s.ctx, e.runStart.Add(sp.start)) {
+			return
+		}
+		e.activeWorkers.Add(1)
+		s.closedLoop(limiter, earliest(e.runStart.Add(sp.end), e.measureEnd))
+		e.activeWorkers.Add(-1)
+		if s.ctx.Err() != nil || e.countReached() || e.dataOut.Load() {
+			return
+		}
+	}
+}
+
+// closedLoop sends iterations back to back until until (or the -n count).
+func (s *sender) closedLoop(limiter *rate.Limiter, until time.Time) {
 	e := s.e
 	for s.ctx.Err() == nil {
 		if limiter != nil && limiter.Wait(s.ctx) != nil {
 			return
 		}
 		now := clock.Now()
-		if !now.Before(e.measureEnd) {
+		if !now.Before(until) {
 			return
 		}
 		measured := !now.Before(e.measureStart)
-		if measured && !e.claimRequest() {
+		if e.dataOut.Load() || measured && !e.claimRequest() {
 			return
 		}
 		s.state.sec.Store(e.windowOf(now))

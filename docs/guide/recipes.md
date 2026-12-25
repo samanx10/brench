@@ -55,6 +55,18 @@ brench https://api.example.com/upload -m POST --body-file payload.json -H "Conte
 
 In a config file write `Authorization: ${env:TOKEN}`; brench fills it in when it loads the file, and reports never store it.
 
+## Log in as many users from a CSV file
+
+Put the users in a CSV with a header row and read the columns as `{{.Data.<column>}}`. `unique` gives each user to exactly one iteration and ends the run when they are used up; `per-worker` keeps one user per worker for the whole run.
+
+```bash
+brench https://api.example.com/login -m POST --content-type application/json \
+  -b '{"email": "{{.Data.email}}", "password": "{{.Data.password}}"}' \
+  --data users.csv --data-mode unique --check status=200 --check json=token --slo 'checks>99%'
+```
+
+For a whole journey (log in, browse, pick a random item from a listing) see [examples/data-login.yaml](../../examples/data-login.yaml), which runs against `go run ./scripts/sessionapp`. Row values never appear in reports, only the file name and the row count. More in [Test data](config.md#test-data) and [Checks](config.md#checks).
+
 ## I already have a curl command
 
 ```bash
@@ -97,7 +109,7 @@ brench run -f examples/ci-thresholds.yaml --junit brench.xml --md "$GITHUB_STEP_
 brench gate --baseline-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private -c 4 -d 5s
 ```
 
-The GitHub Action and baseline files: [CI gate](ci.md).
+The GitHub Action and baseline files: [CI and load gates](ci.md).
 
 ## Share a result
 

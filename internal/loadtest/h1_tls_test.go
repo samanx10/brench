@@ -109,8 +109,17 @@ func TestH1EngineHTTPSMatchesNetHTTP(t *testing.T) {
 		if m.P50LatencyMs < 19 || m.P50LatencyMs > 150 {
 			t.Errorf("h1=%v: p50 %.2f ms, want about 20", h1, m.P50LatencyMs)
 		}
-		if p == nil || p.NewConns != 4 || p.TLS.Count != 4 || p.TLS.P50 <= 0 {
-			t.Fatalf("h1=%v: phases %+v, want 4 new connections with a TLS handshake each", h1, p)
+		// h1 dials one connection per worker. net/http hands a connection
+		// returned by one worker to another that is still dialling
+		// (wantConn), so on a slow machine (-race) a worker can start on a
+		// returned connection and fewer than 4 count as new; each new one
+		// still has its own handshake.
+		wantMin := int64(4)
+		if !h1 {
+			wantMin = 1
+		}
+		if p == nil || p.NewConns < wantMin || p.NewConns > 4 || p.TLS.Count != p.NewConns || p.TLS.P50 <= 0 {
+			t.Fatalf("h1=%v: phases %+v, want %d to 4 new connections with a TLS handshake each", h1, p, wantMin)
 		}
 		if v := p.TTFB.P50; v < 19 || v > 150 {
 			t.Errorf("h1=%v: ttfb p50 %.2f ms, want about 20", h1, v)
@@ -127,8 +136,11 @@ func TestH1EngineHTTPSMatchesNetHTTP(t *testing.T) {
 			if len(hellos[i]) != 5 { // 4 connections + the probe
 				t.Errorf("h1: %d handshakes, want 5 (4 + probe): %v", len(hellos[i]), hellos[i])
 			}
-		} else if len(hellos[i]) != 4 {
-			t.Errorf("net/http: %d handshakes, want 4: %v", len(hellos[i]), hellos[i])
+		} else if n := int64(len(hellos[i])); n < p.NewConns {
+			// net/http may also dial a connection no request ends up
+			// using (it lost the race to a returned one), so the server
+			// can see more handshakes than new connections, never fewer.
+			t.Errorf("net/http: %d handshakes for %d new connections: %v", n, p.NewConns, hellos[i])
 		}
 	}
 	if len(hellos[0]) == 0 || len(hellos[1]) == 0 || hellos[0][0] != hellos[1][0] || !strings.HasSuffix(hellos[0][0], " h2,http/1.1") {

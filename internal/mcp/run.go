@@ -23,35 +23,81 @@ func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }
 // runArgs is the run_benchmark input. Field names match models.TestConfig so a
 // brench JSON config can be pasted as-is.
 type runArgs struct {
-	Name              string             `json:"name"`
-	URL               string             `json:"url"`
-	Method            string             `json:"method"`
-	Headers           map[string]string  `json:"headers"`
-	Body              string             `json:"body"`
-	DurationSeconds   int                `json:"durationSeconds"`
-	Workers           int                `json:"workers"`
-	RequestsPerSecond int                `json:"requestsPerSecond"`
-	RampUpSeconds     int                `json:"rampUpSeconds"`
-	TimeoutSeconds    int                `json:"timeoutSeconds"`
-	Executor          string             `json:"executor"`
-	MaxInFlight       int                `json:"maxInFlight"`
-	MaxDialsPerSec    int                `json:"maxDialsPerSec"`
-	WarmupSeconds     int                `json:"warmupSeconds"`
-	Assertions        *models.Assertions `json:"assertions"`
-	Scenario          *models.Scenario   `json:"scenario"`
-	AllowPrivate      bool               `json:"allowPrivate"`
-	IncludeHistogram  bool               `json:"includeHistogram"`
-	IncludeIntervals  bool               `json:"includeIntervals"`
-	Save              *bool              `json:"save"`
+	Name              string              `json:"name"`
+	URL               string              `json:"url"`
+	Method            string              `json:"method"`
+	Headers           map[string]string   `json:"headers"`
+	Body              string              `json:"body"`
+	DurationSeconds   int                 `json:"durationSeconds"`
+	Workers           int                 `json:"workers"`
+	RequestsPerSecond int                 `json:"requestsPerSecond"`
+	RampUpSeconds     int                 `json:"rampUpSeconds"`
+	TimeoutSeconds    int                 `json:"timeoutSeconds"`
+	Executor          string              `json:"executor"`
+	MaxInFlight       int                 `json:"maxInFlight"`
+	MaxDialsPerSec    int                 `json:"maxDialsPerSec"`
+	WarmupSeconds     int                 `json:"warmupSeconds"`
+	Assertions        *models.Assertions  `json:"assertions"`
+	Scenario          *models.Scenario    `json:"scenario"`
+	Data              *models.DataSource  `json:"data"`
+	Check             []models.Check      `json:"check"`
+	TLS               *mcpTLS             `json:"tls"`
+	HTTP              *models.HTTPOptions `json:"http"`
+	Connection        *mcpConnection      `json:"connection"`
+	AllowPrivate      bool                `json:"allowPrivate"`
+	IncludeHistogram  bool                `json:"includeHistogram"`
+	IncludeIntervals  bool                `json:"includeIntervals"`
+	Save              *bool               `json:"save"`
+}
+
+// mcpTLS and mcpConnection are the parts of models.TLSOptions and
+// models.ConnectionOptions an MCP call may set: no file paths (the strict
+// decoder refuses those fields; see remoteOnlyHint). A proxy URL is taken
+// (the engine's proxy guard keeps the private-address rule); "env" is
+// refused by loadtest.CheckRemoteConfig.
+type mcpTLS struct {
+	Insecure   bool   `json:"insecure"`
+	SNI        string `json:"sni"`
+	MinVersion string `json:"minVersion"`
+	CAPEM      string `json:"caPem"`
+}
+
+type mcpConnection struct {
+	Resolve          []string `json:"resolve"`
+	ConnectTo        []string `json:"connectTo"`
+	ConnectTimeoutMs int      `json:"connectTimeoutMs"`
+	MaxConns         int      `json:"maxConns"`
+	DisableKeepAlive bool     `json:"disableKeepAlive"`
+	Proxy            string   `json:"proxy"`
 }
 
 func (a runArgs) config() models.TestConfig {
-	return models.TestConfig{
+	c := models.TestConfig{
 		Name: a.Name, URL: a.URL, Method: a.Method, Headers: a.Headers, Body: a.Body,
 		DurationSeconds: a.DurationSeconds, Workers: a.Workers, RequestsPerSecond: a.RequestsPerSecond,
 		RampUpSeconds: a.RampUpSeconds, TimeoutSeconds: a.TimeoutSeconds, Executor: a.Executor,
 		MaxInFlight: a.MaxInFlight, MaxDialsPerSec: a.MaxDialsPerSec, WarmupSeconds: a.WarmupSeconds, Assertions: a.Assertions, Scenario: a.Scenario,
+		HTTP: a.HTTP, Data: a.Data, Check: a.Check,
 	}
+	if t := a.TLS; t != nil {
+		c.TLS = &models.TLSOptions{Insecure: t.Insecure, SNI: t.SNI, MinVersion: t.MinVersion, CAPEM: t.CAPEM}
+	}
+	if n := a.Connection; n != nil {
+		c.Connection = &models.ConnectionOptions{Resolve: n.Resolve, ConnectTo: n.ConnectTo,
+			ConnectTimeoutMs: n.ConnectTimeoutMs, MaxConns: n.MaxConns, DisableKeepAlive: n.DisableKeepAlive, Proxy: n.Proxy}
+	}
+	return c
+}
+
+// remoteOnlyHint explains a decode error on a local-only client option.
+func remoteOnlyHint(err error) error {
+	msg := err.Error()
+	for _, f := range []string{"caFile", "certFile", "keyFile"} {
+		if strings.Contains(msg, `unknown field "`+f+`"`) {
+			return argErrorf("%v: %s is local-only (it names a file on this machine), so MCP calls cannot set it; give a CA inline as tls.caPem, or run brench run locally", err, f)
+		}
+	}
+	return err
 }
 
 // callLimits applies the two-key rule for private targets and the MCP duration cap.
@@ -82,7 +128,7 @@ func (s *Server) privateHint(err error, asked bool) error {
 func (s *Server) runBenchmark(ctx context.Context, call *callContext, raw json.RawMessage) (toolResult, error) {
 	var a runArgs
 	if err := decodeArgs(raw, &a); err != nil {
-		return toolResult{}, err
+		return toolResult{}, remoteOnlyHint(err)
 	}
 	cfg := a.config()
 	limits := s.callLimits(a.AllowPrivate)
@@ -239,6 +285,8 @@ type Summary struct {
 	TopErrors   []countedError           `json:"topErrors,omitempty"`
 	Assertions  *assertionsBrief         `json:"assertions,omitempty"`
 	Steps       []stepBrief              `json:"steps,omitempty"`
+	Checks      []models.CheckStat       `json:"checks,omitempty"`
+	Data        []models.DataReport      `json:"data,omitempty"`
 	Findings    []string                 `json:"findings"`
 	Histogram   []models.HistogramBucket `json:"histogram,omitempty"`
 	Intervals   []models.IntervalStat    `json:"intervals,omitempty"`
@@ -356,6 +404,7 @@ func summarize(r models.FinalResult, hist, intervals bool) Summary {
 	for _, st := range r.Steps {
 		s.Steps = append(s.Steps, stepBrief{st.Name, st.Requests, st.Failed, r2(st.Latency.P50), r2(st.Latency.P99)})
 	}
+	s.Checks, s.Data = r.Checks, r.Data
 	s.Findings = Explain(r).Findings
 	if hist {
 		s.Histogram = r.Histogram
@@ -375,6 +424,14 @@ func (s Summary) text() string {
 	fmt.Fprintf(&b, "requests %d, failed %d, success %.2f%%, throughput %.1f req/s\n", s.Requests, s.Failed, s.SuccessRate, s.Throughput)
 	l := s.LatencyMs
 	fmt.Fprintf(&b, "latency ms: p50 %.2f  p90 %.2f  p99 %.2f  p99.9 %.2f  max %.2f\n", l.P50, l.P90, l.P99, l.P999, l.Max)
+	for _, c := range s.Checks {
+		fmt.Fprintf(&b, "check %s: %d passed, %d failed\n", strings.TrimSpace(c.Step+" "+c.Name), c.Passes, c.Fails)
+	}
+	for _, d := range s.Data {
+		if d.Note != "" {
+			fmt.Fprintf(&b, "data: %s\n", d.Note)
+		}
+	}
 	if s.Omission != nil && s.Omission.Verdict != "" {
 		fmt.Fprintf(&b, "omission: %s\n", s.Omission.Verdict)
 	}

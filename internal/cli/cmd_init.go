@@ -17,6 +17,7 @@ import (
 
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 const initHelp = `Usage:
@@ -243,7 +244,7 @@ func guessInitMode(raw string) string {
 func (a *App) initCmd(args []string) int {
 	o, err := parseInitArgs(args)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, initHelp)
+		a.showHelp(initHelp)
 		return ExitOK
 	}
 	if err != nil {
@@ -269,7 +270,11 @@ func (a *App) initCmd(args []string) int {
 	interactive := o.ask || (!o.yes && initStdinTTY(a.stdin))
 	if interactive {
 		o.asked = true
-		if err := a.askInit(&o, bufio.NewReader(a.stdin), ui); err != nil {
+		if err := a.askInterruptible(&o, ui); errors.Is(err, errInitCancelled) {
+			fmt.Fprintln(ui)
+			fmt.Fprintln(a.stderr, "brench init: cancelled; nothing was written.")
+			return ExitInterrupted
+		} else if err != nil {
 			fmt.Fprintf(a.stderr, "brench init: %v\n", err)
 			return ExitUsage
 		}
@@ -281,7 +286,7 @@ func (a *App) initCmd(args []string) int {
 	if err := checkInitInputs(o); err != nil {
 		fmt.Fprintf(a.stderr, "brench init: %v\n", err)
 		if !interactive {
-			fmt.Fprintln(a.stderr, "brench init asks questions only on a terminal; this stdin is not one. Pass the answers as flags (brench help init), or add --ask to be asked anyway (Git Bash and mintty need it).")
+			fmt.Fprintln(a.stderr, "brench init asks its questions only on a terminal, and this stdin is not one. Give the answers as arguments and flags instead ('brench help init' lists them), or add --ask to be asked anyway (Git Bash and mintty need it).")
 		}
 		return ExitUsage
 	}
@@ -306,9 +311,13 @@ func (a *App) initCmd(args []string) int {
 	}
 	if o.output == "-" {
 		fmt.Fprint(a.stdout, text)
-	} else if err := os.WriteFile(o.output, []byte(text), 0o644); err != nil {
+	} else if err := writeFileAtomic(o.output, []byte(text)); err != nil {
+		// written to a temporary file and renamed: Ctrl-C or a full disk
+		// never leaves half a config behind
 		fmt.Fprintf(a.stderr, "brench init: %v\n", err)
 		return ExitRunFailed
+	} else {
+		_ = os.Chmod(o.output, 0o644) // a config, not a secret (CreateTemp makes 0600)
 	}
 	a.initNext(o, ui)
 	return ExitOK
@@ -341,21 +350,55 @@ func (a *App) initHAR(o initOpts, ui io.Writer) int {
 	return ExitOK
 }
 
+var errInitCancelled = errors.New("cancelled")
+
+// askInterruptible runs askInit and turns Ctrl-C into errInitCancelled. A
+// console read can end with "no input" a moment before the interrupt
+// arrives, so an input error waits briefly for one before it counts as
+// closed input.
+func (a *App) askInterruptible(o *initOpts, ui io.Writer) error {
+	sig := make(chan os.Signal, 1)
+	a.notify(sig)
+	defer a.stop(sig)
+	done := make(chan error, 1)
+	asked := *o
+	go func() { done <- a.askInit(&asked, bufio.NewReader(a.stdin), ui) }()
+	select {
+	case <-sig:
+		return errInitCancelled
+	case err := <-done:
+		if err != nil {
+			select {
+			case <-sig:
+				return errInitCancelled
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		*o = asked
+		return err
+	}
+}
+
 // askInit asks the questions o's flags did not answer.
 func (a *App) askInit(o *initOpts, in *bufio.Reader, w io.Writer) error {
-	fmt.Fprintln(w, "brench init: a few questions, then a ready-to-run config. Enter accepts [the default].")
+	a.initSay(w, "brench init: a few questions, then a ready-to-run config. Enter accepts [the default]; Ctrl-C quits without writing anything.", 0)
 	fmt.Fprintln(w)
 	ask := func(q, def string) (string, error) {
+		prompt := q + ": "
 		if def != "" {
-			fmt.Fprintf(w, "%s [%s]: ", q, def)
-		} else {
-			fmt.Fprintf(w, "%s: ", q)
+			prompt = fmt.Sprintf("%s [%s]: ", q, def)
 		}
+		// a long question wraps on words; the answer goes after its last line
+		lines := a.initWrap(w, strings.TrimRight(prompt, " "), 0)
+		for _, l := range lines[:len(lines)-1] {
+			fmt.Fprintln(w, l)
+		}
+		fmt.Fprint(w, lines[len(lines)-1]+" ")
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
-			return "", errors.New("no answer (input closed); use flags with --yes instead")
+			return "", errors.New("input ended (Ctrl-D, or Ctrl-Z then Enter on Windows); nothing was written. To skip the questions, pass the answers as flags: brench help init")
 		}
-		if v := strings.TrimSpace(line); v != "" {
+		if v := strings.TrimSpace(cleanAnswer(line)); v != "" {
 			return v, nil
 		}
 		return def, nil
@@ -369,7 +412,7 @@ func (a *App) askInit(o *initOpts, in *bufio.Reader, w io.Writer) error {
 			if cerr := check(v); cerr == nil {
 				return v, nil
 			} else {
-				fmt.Fprintf(w, "  %v\n", cerr)
+				a.initSay(w, fmt.Sprintf("  %v", cerr), 2)
 			}
 		}
 		return "", errors.New("too many invalid answers")
@@ -383,9 +426,14 @@ func (a *App) askInit(o *initOpts, in *bufio.Reader, w io.Writer) error {
 			if m.name == guess {
 				def = i + 1
 			}
-			fmt.Fprintf(w, "  %d) %s\n", i+1, m.label)
+			a.initSay(w, fmt.Sprintf("  %d) %s", i+1, m.label), 3)
 		}
-		v, err := askUntil("Choose 1-7", strconv.Itoa(def), func(s string) error { _, err := normalizeInitMode(s); return err })
+		v, err := askUntil(fmt.Sprintf("Choose 1-%d", len(initModes)), strconv.Itoa(def), func(s string) error {
+			if _, err := normalizeInitMode(s); err != nil {
+				return fmt.Errorf("type a number from 1 to %d (or a name: quick, max, rate, compare, har, grpc, ws)", len(initModes))
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -422,7 +470,7 @@ func (a *App) askInit(o *initOpts, in *bufio.Reader, w io.Writer) error {
 		o.url = v
 	}
 	for _, warn := range initTargetWarnings(o.mode, o.url) {
-		fmt.Fprintf(w, "  note: %s\n", warn)
+		a.initSay(w, "  note: "+warn, 6)
 	}
 	switch o.mode {
 	case initCompare:
@@ -732,6 +780,11 @@ func yq(s string) string { return strconv.Quote(s) }
 func renderInitConfig(o initOpts) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
+	// kv writes "key: value" with its comment in the file's comment column,
+	// whatever the value's width
+	kv := func(key string, val any, comment string) {
+		fmt.Fprintf(&b, "%-26s # %s\n", fmt.Sprintf("%s: %v", key, val), comment)
+	}
 	secs := int(o.duration / time.Second)
 	file := o.output
 	if file == "-" {
@@ -739,7 +792,8 @@ func renderInitConfig(o initOpts) string {
 	}
 	w("# Made by `brench init`. Every field is explained in docs/guide/config.md.\n")
 	w("# Run it:\n#   %s\n", strings.Join(initCommand(o, file), " "))
-	w("# Flags override the file, e.g. a longer run: add -d 2m\n#\n")
+	w("# Flags override the file, e.g. a longer run: add -d 2m\n")
+	w("# Add --seed N to repeat the random template values ({{randInt}}, uuid) run to run.\n#\n")
 	switch o.mode {
 	case initQuick:
 		w("# Quick check: %d connections for %d s. Each connection sends its next\n", o.conc, secs)
@@ -801,22 +855,40 @@ func renderInitConfig(o initOpts) string {
 	w("\n")
 	switch o.mode {
 	case initRate:
-		w("requestsPerSecond: %d     # the load you expect at peak\n", o.rate)
-		w("maxInFlight: %d           # more open at once than this -> counted as dropped, never hidden\n", max(o.rate, 50))
+		kv("requestsPerSecond", o.rate, "the load you expect at peak")
+		kv("maxInFlight", max(o.rate, 50), "more open at once than this -> counted as dropped, never hidden")
 		w("warmupSeconds: 5           # sent first, left out of every number\n")
 	case initMax:
-		w("workers: %d                # connections; raise until req/s stops growing\n", o.conc)
+		kv("workers", o.conc, "connections; raise until req/s stops growing")
 		w("rampUpSeconds: 5           # start connections gradually\n")
 		w("warmupSeconds: 5           # sent first, left out of every number\n")
 		w("# requestsPerSecond: 0      # set a number to switch to the fixed-rate (open) model\n")
 	default:
-		w("workers: %d                # connections (closed model)\n", o.conc)
+		kv("workers", o.conc, "connections (closed model)")
 		w("# requestsPerSecond: 100    # uncomment for a fixed rate (open model): latency from the\n")
 		w("#                           # intended send time, so queueing shows (coordinated omission)\n")
 		w("# warmupSeconds: 3          # load sent first and left out of every number\n")
 	}
-	w("durationSeconds: %d       # how long to measure\n", secs)
+	kv("durationSeconds", secs, "how long to measure")
 	w("timeoutSeconds: 10         # a request slower than this counts as an error\n")
+	if o.mode != initHAR {
+		w("\n# TLS and connections: uncomment what you need (docs/guide/config.md).\n")
+		w("# The same as --cacert, -k, --tls-min, --connect-timeout and --resolve.\n")
+		w("# tls:\n")
+		w("#   caFile: ca.pem           # trust a private CA (caPem: inline PEM works too)\n")
+		w("#   # insecure: true         # skip certificate checks: self-signed test servers only\n")
+		w("#   # minVersion: \"1.3\"\n")
+		if o.mode != initGRPC && o.mode != initWS {
+			w("# http:\n")
+			w("#   version: \"1.1\"           # auto | 1.1 | 2\n")
+		}
+		w("# connection:\n")
+		w("#   connectTimeoutMs: 2000\n")
+		if o.mode != initGRPC && o.mode != initWS {
+			w("#   # maxConns: 50           # per host; waiting for one counts in latency\n")
+		}
+		w("#   # resolve: [\"api.example.com:443:203.0.113.7\"]   # dial this address instead\n")
+	}
 	w("\n# Pass/fail rules. brench exits 1 when one fails, so CI can gate on it.\n")
 	w("assertions:\n")
 	w("  maxErrorRate: 1          # percent of requests that may fail\n")
@@ -837,9 +909,9 @@ func renderInitConfig(o initOpts) string {
 func initCommand(o initOpts, file string) []string {
 	var cmd []string
 	if o.mode == initCompare {
-		cmd = []string{"brench", "vs", shellQuote(o.url), shellQuote(o.urlB), "-f", file}
+		cmd = []string{"brench", "vs", shellQuote(o.url), shellQuote(o.urlB), "-f", shellQuote(file)}
 	} else {
-		cmd = []string{"brench", "run", "-f", file}
+		cmd = []string{"brench", "run", "-f", shellQuote(file)}
 	}
 	if o.mode == initHAR {
 		// The imported file keeps its own load; flags given to init go on the command.
@@ -867,9 +939,19 @@ func initCommand(o initOpts, file string) []string {
 	return cmd
 }
 
+// shellQuote quotes s for a POSIX shell unless every byte is one a shell
+// leaves alone (letters, digits and @%+=:,./_-). Braces, brackets, ~, !, #,
+// backslashes and whitespace all change what a pasted command does.
 func shellQuote(s string) string {
-	if strings.ContainsAny(s, "&?*;|<> ()$`\"'") {
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	if s == "" {
+		return "''"
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		safe := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("@%+=:,./_-", c) >= 0
+		if !safe {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
 	}
 	return s
 }
@@ -884,15 +966,103 @@ func (a *App) initNext(o initOpts, w io.Writer) {
 	}
 	if o.mode != initHAR && !o.asked { // the questions already showed the notes
 		for _, n := range initTargetWarnings(o.mode, o.url) {
-			fmt.Fprintf(w, "note: %s\n", n)
+			a.initSay(w, "note: "+n, 6)
 		}
 	}
-	fmt.Fprintf(w, "\nRun it:\n  %s\n", strings.Join(initCommand(o, file), " "))
+	// the command stays on one line so it can be copied whole
+	head := "Run it:"
+	if o.output == "-" {
+		head = "The config went to stdout. Saved as brench.yaml, it runs with:"
+	}
+	fmt.Fprintf(w, "\n%s\n  %s\n", head, strings.Join(initCommand(o, file), " "))
 	if o.mode == initHAR {
-		fmt.Fprintf(w, "  (secrets in the recording became ${env:NAME} placeholders: set those variables first)\n")
+		a.initSay(w, "  (secrets in the recording became ${env:NAME} placeholders: set those variables first)", 3)
 	}
 	fmt.Fprintln(w, "\nUseful next:")
-	fmt.Fprintln(w, "  brench doctor            check this machine before numbers you care about")
-	fmt.Fprintf(w, "  add --share-dir out/     an HTML report, poster and badge from the run\n")
-	fmt.Fprintf(w, "  edit %s   the comments say what each line does; docs/guide/config.md has every field\n", file)
+	a.initRow(w, "brench doctor", 27, "check this machine before numbers you care about")
+	a.initRow(w, "add --share-dir out/", 27, "an HTML report, poster and badge from the run")
+	a.initRow(w, "edit "+file, 27, "the comments say what each line does; docs/guide/config.md has every field")
+}
+
+// initSay prints s word-wrapped to the terminal width (when w is a terminal
+// of known size): continuation lines keep s's leading spaces plus hang more,
+// so a wrapped note or menu item stays readable at 60 columns instead of
+// breaking mid-word at the terminal's edge.
+func (a *App) initSay(w io.Writer, s string, hang int) {
+	for _, l := range a.initWrap(w, s, hang) {
+		fmt.Fprintln(w, l)
+	}
+}
+
+func (a *App) initWrap(w io.Writer, s string, hang int) []string {
+	width := a.lineWidth(w)
+	if width <= 0 || tui.VisibleWidth(s) <= width {
+		return []string{s}
+	}
+	lead := len(s) - len(strings.TrimLeft(s, " "))
+	lines := wrapText(s[lead:], max(width-lead-hang, 20))
+	for i := range lines {
+		in := lead
+		if i > 0 {
+			in += hang
+		}
+		// a URL or path longer than the line moves left to fit, never split
+		lines[i] = strings.Repeat(" ", min(in, max(width-tui.VisibleWidth(lines[i]), 0))) + lines[i]
+	}
+	return lines
+}
+
+// initRow prints "  left  desc" with desc in a column col runes from the
+// left edge, wrapped under itself; on a terminal too narrow for a useful
+// column the description goes on the next line instead.
+func (a *App) initRow(w io.Writer, left string, col int, desc string) {
+	width := a.lineWidth(w)
+	pad := max(col-2-tui.VisibleWidth(left), 2)
+	head := "  " + left + strings.Repeat(" ", pad)
+	if width > 0 && width-tui.VisibleWidth(head) < 24 {
+		fmt.Fprintln(w, "  "+left)
+		a.initSay(w, "      "+desc, 0)
+		return
+	}
+	if width <= 0 {
+		fmt.Fprintln(w, head+desc)
+		return
+	}
+	lines := wrapText(desc, max(width-tui.VisibleWidth(head), 20))
+	for i, l := range lines {
+		if i == 0 {
+			fmt.Fprintln(w, head+l)
+		} else {
+			fmt.Fprintln(w, strings.Repeat(" ", tui.VisibleWidth(head))+l)
+		}
+	}
+}
+
+// cleanAnswer drops what a terminal sends for keys a line prompt cannot use:
+// arrow and function keys (ESC [ ... or ESC O x, typed into a Unix terminal
+// in cooked mode, or a console with VT input on), a lone ESC and other
+// control characters (Ctrl-D, Ctrl-Z typed mid-line). Tabs become spaces.
+func cleanAnswer(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == 0x1b:
+			if i+1 < len(s) && s[i+1] == '[' {
+				j := i + 2
+				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+					j++
+				}
+				i = j
+			} else if i+1 < len(s) && s[i+1] == 'O' {
+				i += 2
+			}
+		case c == '\t':
+			b.WriteByte(' ')
+		case c < 0x20 || c == 0x7f:
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }

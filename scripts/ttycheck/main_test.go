@@ -44,7 +44,7 @@ func TestReportMarkersPerKind(t *testing.T) {
 			t.Errorf("%s report passed the run markers", kind)
 		}
 	}
-	for cmd, want := range map[string]string{"brench vs a b": "vs", "brench llm --model x": "llm", "brench run x": "run", "brench http://x": "run"} {
+	for cmd, want := range map[string]string{"brench vs a b": "vs", "brench llm --model x": "llm", "brench run x": "run", "brench http://x": "run", "brench ws ws://x --message hi": "ws", "brench grpc h:1 --plaintext": "grpc"} {
 		if got, _ := kindOf("auto", strings.Fields(cmd)); got != want {
 			t.Errorf("kindOf(%q) = %s, want %s", cmd, got, want)
 		}

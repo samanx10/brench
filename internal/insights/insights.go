@@ -79,8 +79,8 @@ func (t Trust) rank() int {
 // Finding is one thing a result shows.
 type Finding struct {
 	// ID is a stable rule name: errors, timeouts, rate-missed, queueing,
-	// stall, tail, client-bottleneck, saturation, connection-churn, warm-up,
-	// short-run, few-samples, closed-loop, assertions, slo, run-failed,
+	// stall, tail, client-bottleneck, saturation, workers, connection-churn, warm-up,
+	// short-run, few-samples, closed-loop, assertions, slo, baseline, run-failed,
 	// cancelled, partial, no-requests, healthy.
 	ID       string   `json:"id"`
 	Severity Severity `json:"severity"`
@@ -94,6 +94,10 @@ type Finding struct {
 	Trust Trust `json:"trust,omitempty"`
 
 	score float64 // rank within a severity: larger first
+	// direct: measured evidence of the cause (client CPU). Among findings
+	// with the same ID a direct one is kept, with the highest score of
+	// them, over ones inferred from timing.
+	direct bool
 }
 
 // Report is the reading of one run.
@@ -110,6 +114,28 @@ type Report struct {
 	Next string `json:"next,omitempty"`
 }
 
+// preferDirect drops findings that share an ID with a direct one (see
+// Finding.direct); the direct one takes their highest score, so it ranks
+// where the strongest of them would have.
+func preferDirect(fs []Finding) {
+	best := map[string]float64{}
+	has := map[string]bool{}
+	for _, f := range fs {
+		best[f.ID] = max(best[f.ID], f.score)
+		has[f.ID] = has[f.ID] || f.direct
+	}
+	for i := range fs {
+		if !has[fs[i].ID] {
+			continue
+		}
+		if fs[i].direct {
+			fs[i].score = best[fs[i].ID]
+		} else {
+			fs[i].ID = "" // dropped below
+		}
+	}
+}
+
 // Top returns at most n findings, most important first.
 func (r Report) Top(n int) []Finding {
 	if n >= len(r.Findings) || n < 0 {
@@ -121,8 +147,9 @@ func (r Report) Top(n int) []Finding {
 // Extra carries measurements a result does not hold yet. Zero values mean
 // unknown and turn the rules that need them off.
 type Extra struct {
-	// ClientCPUPct is the load generator's CPU use during the run, 0-100 for
-	// the whole machine.
+	// ClientCPUPct is the load generator's CPU use during the run, 0-100 of
+	// the CPUs it may use. 0: read environment.clientCpuPct (and the
+	// agents') from the result.
 	ClientCPUPct float64
 }
 
@@ -144,6 +171,7 @@ func AnalyzeWith(r models.FinalResult, x Extra) Report {
 	if !hasAtLeast(fs, Warning) && c.total > 0 && r.Test.Status != models.StatusFailed {
 		fs = append(fs, healthy(c))
 	}
+	preferDirect(fs)
 	order := map[string]int{}
 	for i, id := range ruleOrder {
 		order[id] = i
@@ -161,7 +189,7 @@ func AnalyzeWith(r models.FinalResult, x Extra) Report {
 	seen := map[string]bool{}
 	kept := fs[:0]
 	for _, f := range fs {
-		if !seen[f.ID] {
+		if f.ID != "" && !seen[f.ID] {
 			seen[f.ID] = true
 			kept = append(kept, f)
 		}
@@ -186,8 +214,8 @@ func AnalyzeWith(r models.FinalResult, x Extra) Report {
 
 // ruleOrder breaks ties between findings of the same severity and score.
 var ruleOrder = []string{
-	"no-requests", "run-failed", "errors", "timeouts", "assertions", "slo", "partial", "rate-missed",
-	"client-bottleneck", "queueing", "stall", "saturation", "tail", "connection-churn",
+	"no-requests", "run-failed", "errors", "timeouts", "assertions", "slo", "baseline", "partial", "rate-missed",
+	"client-bottleneck", "queueing", "stall", "saturation", "workers", "tail", "connection-churn",
 	"few-samples", "warm-up", "short-run", "cancelled", "closed-loop", "insecure-tls", "healthy",
 }
 
@@ -227,6 +255,8 @@ func trustReason(f Finding) string {
 		return "nothing measured"
 	case "slo":
 		return "the SLO was missed"
+	case "baseline":
+		return "regressed against the baseline"
 	}
 	return f.ID
 }

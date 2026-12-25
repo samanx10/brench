@@ -387,7 +387,13 @@ func correlate(steps []models.Step, resps []*harResponse, vias [][]*harResponse,
 			// path such as a Location of /items/42 keeps its leading slash,
 			// /{{slice .Vars.location 1}}, and a full URL on the step's own
 			// origin replaces only the path: https://host/{{relpath .Vars.location}}.
+			// A value the recording sent unescaped in the URL (a base64
+			// token with / or +) stays that way: brench escapes URL template
+			// values by default, raw inserts them as written.
 			uref := ref
+			if url.PathEscape(v) != v || url.QueryEscape(v) != v {
+				uref = func() string { return "{{raw " + arg() + "}}" }
+			}
 			if strings.HasPrefix(v, "/") {
 				uref = func() string { return "/{{slice " + arg() + " 1}}" }
 			}

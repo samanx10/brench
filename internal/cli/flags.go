@@ -81,9 +81,24 @@ type runOptions struct {
 	connectTimeout   duration   // --connect-timeout D
 	maxConns         int        // --max-conns N
 	disableKeepAlive bool       // --disable-keepalive
+	caPEM            string     // tls.caPem from a config file (no flag)
 
 	// Thresholds.
 	slo stringList // --slo, repeatable; joined with commas
+
+	// Test data and response checks (runflags_data.go).
+	dataFile string     // --data FILE: CSV, JSON or text rows for {{.Data.col}}
+	dataMode string     // --data-mode sequential|random|unique|per-worker
+	checks   stringList // --check KEY=VALUE, repeatable
+
+	// Baseline regression (baseline.go).
+	baselinePath     string // --baseline FILE: compare with a saved result
+	saveBaseline     string // --save-baseline FILE: save this run as the next baseline
+	failOnRegression string // --fail-on-regression 10% | p99:10%,rps:-5%
+
+	// CI output (ci.go).
+	githubSummary string // --github-summary FILE
+	noCIOutput    bool   // --no-ci-output
 
 	// More outputs.
 	output  string // -o/--output FORMAT or PATH
@@ -95,6 +110,9 @@ type runOptions struct {
 	noColor      bool
 	live         bool // --live: draw the live dashboard (live.go)
 	noLive       bool // --no-live: never draw it
+
+	// Metric export (metrics_export.go).
+	metrics metricsFlags
 
 	// base, when set, is the request config built by brench curl; it takes
 	// the place of a config file and flags still override it.
@@ -292,14 +310,31 @@ func newRunFlags(o *runOptions) (*flag.FlagSet, map[string]string) {
 	intVar(&o.maxConns, "max-conns")
 	boolVar(&o.disableKeepAlive, "disable-keepalive", "no-keepalive")
 	valVar(&o.slo, "slo")
+	strVar(&o.dataFile, "data")
+	strVar(&o.dataMode, "data-mode")
+	valVar(&o.checks, "check")
 	strVar(&o.output, "output", "o")
 	strVar(&o.htmlOut, "html")
 	strVar(&o.csvOut, "csv")
+	strVar(&o.baselinePath, "baseline")
+	strVar(&o.saveBaseline, "save-baseline")
+	strVar(&o.failOnRegression, "fail-on-regression")
+	strVar(&o.githubSummary, "github-summary")
+	boolVar(&o.noCIOutput, "no-ci-output")
 	boolVar(&o.allowPrivate, "allow-private")
 	boolVar(&o.quiet, "quiet", "q")
 	boolVar(&o.noColor, "no-color")
 	boolVar(&o.live, "live")
 	boolVar(&o.noLive, "no-live")
+	strVar(&o.metrics.prometheus, "prometheus")
+	boolVar(&o.metrics.public, "prometheus-public")
+	valVar(&o.metrics.linger, "metrics-linger")
+	strVar(&o.metrics.otlp, "otlp")
+	strVar(&o.metrics.influx, "influx")
+	valVar(&o.metrics.interval, "metrics-interval")
+	valVar(&o.metrics.headers, "metrics-header")
+	valVar(&o.metrics.labels, "metrics-label")
+	strVar(&o.metrics.buckets, "metrics-buckets")
 	return fs, canon
 }
 
@@ -452,6 +487,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	}
 	notes = append(notes, n...)
 	if err := o.applySLO(&cfg); err != nil {
+		return cfg, models.Limits{}, nil, err
+	}
+	if err := o.applyData(&cfg); err != nil {
 		return cfg, models.Limits{}, nil, err
 	}
 

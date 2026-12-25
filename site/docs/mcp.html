@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html" aria-current="page">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html" aria-current="page">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -144,6 +146,10 @@
 <tr><td><code>check_regression</code></td><td>The CI gate's check on existing runs: compare a current run with a baseline (history ids or report paths). It does not start new runs.</td></tr>
 </tbody></table></div>
 <p>Each tool enforces the same safety limits as the CLI. A private or loopback target needs <strong>both</strong> <code>brench mcp --allow-private</code> when the server starts <strong>and</strong> <code>"allowPrivate": true</code> in the tool call. Either one alone is refused, so an agent cannot quietly widen what you allowed.</p>
+<p><code>run_benchmark</code> also takes the client options brench serve's API takes: <code>tls</code> <code>{insecure, sni, minVersion, caPem}</code>, <code>http</code> <code>{version: "auto"|"1.1"|"2"}</code> and <code>connection</code> <code>{resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive, proxy}</code>, with the same meaning as in a <a href="config.html#tls-and-connections">config file</a>. <code>proxy</code> takes a URL (not <code>env</code>); without <code>allowPrivate</code> brench resolves each target itself and gives the proxy only checked public IPs, and the proxy must be public. File paths (<code>caFile</code>, <code>certFile</code>, <code>keyFile</code>) are local-only: the call is refused with a message saying so, and a CA goes inline as <code>caPem</code> (at most 64 KiB). A <code>resolve</code> or <code>connectTo</code> entry that points at a private or loopback address needs the same two keys as a private target.</p>
+<pre><code class="language-json">{"url": "https://staging.example.com/health", "durationSeconds": 30, "requestsPerSecond": 50,
+ "tls": {"sni": "staging.example.com", "minVersion": "1.3"}, "http": {"version": "2"},
+ "connection": {"connectTimeoutMs": 2000, "maxConns": 32}}</code></pre>
 <p>To let an agent use a token without seeing it, start the server with <code>brench mcp --expand-env --env-allow TOKEN</code> and have it send <code>"headers": {"Authorization": "Bearer ${env:TOKEN}"}</code> to <code>run_benchmark</code>. Only the listed variables are filled; any other name is refused without being read, and results keep the placeholder. Without <code>--expand-env</code> the text is sent as written. Details: <a href="import.html#brench-serve-and-brench-mcp">Import</a>.</p>
 <h2 id="setup">Setup</h2>
 <p>Make sure <code>brench</code> is on your <code>PATH</code> (<code>brench version</code> works in a new terminal). Then add it to your client.</p>
@@ -197,7 +203,7 @@ brench vs "$A" "$B" --json - 2&gt;/dev/null | jq '{winner, verdict}'</code></pre
 <p>The report fields are documented in <a href="reference/report-schema.html">report-schema.md</a>. The repository also has an <code>llms.txt</code> describing brench for language models.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/mcp.md">docs/guide/mcp.md</a></p>
 </article>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="grpc.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">gRPC</span></a><a class="pager-next" href="distributed.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Distributed load</span></a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="grpc.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">gRPC</span></a><a class="pager-next" href="metrics.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Metrics export</span></a></nav>
 </main>
 </div>
 <footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../docs/case-studies/index.html">Case studies</a> · <a href="../gallery/index.html">Gallery</a></div></footer>

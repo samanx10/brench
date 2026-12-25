@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 )
 
 func isSuccess(code int) bool { return code >= 200 && code < 400 }
@@ -43,11 +44,24 @@ func categorizeError(err error) string {
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 		return "network error: connection closed by server"
 	}
-	msg := innermost(err).Error()
+	msg := withoutServerBytes(innermost(err).Error())
 	if len(msg) > 120 {
 		msg = msg[:120]
 	}
 	return "network error: " + msg
+}
+
+// withoutServerBytes drops the quoted text an error repeats from the server
+// (net/http's `malformed HTTP status code "2x17"`): it can be anything the
+// server sent, and a value that changes per response made one error kind per
+// request in the report.
+func withoutServerBytes(msg string) string {
+	i := strings.IndexByte(msg, '"')
+	j := strings.LastIndexByte(msg, '"')
+	if i < 0 || j <= i {
+		return msg
+	}
+	return msg[:i] + `"…"` + msg[j+1:]
 }
 
 // innermost unwraps to the root cause. *url.Error and *net.OpError wrap the

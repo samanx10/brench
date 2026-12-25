@@ -31,7 +31,7 @@ Examples:
 func (a *App) completion(args []string) int {
 	if len(args) != 1 || isHelpArg(args[0]) {
 		if len(args) == 1 {
-			fmt.Fprint(a.stdout, completionHelp)
+			a.showHelp(completionHelp)
 			return ExitOK
 		}
 		fmt.Fprint(a.stderr, "brench completion: name one shell: bash, zsh, fish or powershell\n\n"+completionHelp)
@@ -62,7 +62,7 @@ func commandHelp() map[string]string {
 		"share-server": shareServerHelp, "vs": vsHelp + runHelp, "doctor": doctorHelp, "curl": curlHelp + runHelp,
 		"import": importHelp, "ws": wsHelp + runHelp + distRunHelp, "grpc": grpcHelp + runHelp + distRunHelp,
 		"init": initHelp, "quickstart": quickstartHelp, "demo": quickstartHelp,
-		"completion": completionHelp, "version": "", "help": "",
+		"completion": completionHelp, "version": versionHelp, "help": "",
 	}
 }
 
@@ -100,13 +100,20 @@ type completionCmd struct {
 func completionCommands() []completionCmd {
 	help := commandHelp()
 	var out []completionCmd
-	drop := map[string]bool{"-n": true, "-o": true}
-	for _, f := range runOnlyFlags {
-		drop["--"+f] = true
+	refused := func(list []string, short ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, f := range short {
+			m[f] = true
+		}
+		for _, f := range list {
+			m["--"+f] = true
+		}
+		return m
 	}
+	drops := map[string]map[string]bool{"gate": refused(runOnlyFlags, "-n", "-o"), "vs": refused(vsRefusedFlags, "-n")}
 	for _, n := range commandNames {
 		flags := helpFlags(help[n])
-		if n == "vs" || n == "gate" {
+		if drop, ok := drops[n]; ok {
 			// run-only flags these commands refuse
 			kept := flags[:0]
 			for _, f := range flags {
@@ -125,7 +132,7 @@ func completionCommands() []completionCmd {
 var subWords = map[string][]string{
 	"import":     {"har", "openapi"},
 	"completion": {"bash", "zsh", "fish", "powershell"},
-	"help":       nil, // filled with the command names
+	"help":       {"glossary", "stages", "slo", "checks", "data", "metrics", "baseline"}, // and the command names
 }
 
 func bashCompletion(cmds []completionCmd) string {
@@ -138,7 +145,7 @@ func bashCompletion(cmds []completionCmd) string {
 	b.WriteString("  local cur prev cmd\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n  cmd=\"${COMP_WORDS[1]}\"\n")
 	fmt.Fprintf(&b, "  if [ \"$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n    return\n  fi\n", strings.Join(names, " "))
 	b.WriteString("  case \"$prev\" in\n    -f|--config|--body-file|--header-file|--cacert|--cert|--key|--json|--junit|--md|--html|--csv|--share-dir|--proto|--protoset|--data-file|--message-file|--prompt-file|--baseline|--current|--save-baseline)\n      COMPREPLY=( $(compgen -f -- \"$cur\") ); return ;;\n")
-	b.WriteString("    -o|--output) COMPREPLY=( $(compgen -W \"json md junit html csv text quiet\" -f -- \"$cur\") ); return ;;\n")
+	b.WriteString("    -o|--output) COMPREPLY=( $(compgen -W \"json md junit html csv csv:steps text quiet\" -f -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --executor) COMPREPLY=( $(compgen -W \"closed constant-rate\" -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --tls-min) COMPREPLY=( $(compgen -W \"1.0 1.1 1.2 1.3\" -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --mode) COMPREPLY=( $(compgen -W \"echo connect subscribe\" -- \"$cur\") ); return ;;\n  esac\n")
@@ -146,7 +153,7 @@ func bashCompletion(cmds []completionCmd) string {
 	for _, c := range cmds {
 		words := c.flags
 		if c.name == "help" {
-			words = names
+			words = append(append([]string{}, names...), subWords["help"]...)
 		} else if w, ok := subWords[c.name]; ok {
 			words = append(append([]string{}, w...), words...)
 		}
@@ -168,6 +175,9 @@ func fishCompletion(cmds []completionCmd) string {
 	fmt.Fprintf(&b, "complete -c brench -n '__fish_use_subcommand' -a '%s'\n", strings.Join(names, " "))
 	for _, c := range cmds {
 		if w, ok := subWords[c.name]; ok && len(w) > 0 {
+			if c.name == "help" {
+				w = append(append([]string{}, names...), w...)
+			}
 			fmt.Fprintf(&b, "complete -c brench -n '__fish_seen_subcommand_from %s' -a '%s'\n", c.name, strings.Join(w, " "))
 		}
 		for _, f := range c.flags {
@@ -206,7 +216,7 @@ func powershellCompletion(cmds []completionCmd) string {
     $list = $brenchCommands
   } elseif ($brenchFlags.ContainsKey($words[1])) {
     $list = $brenchFlags[$words[1]]
-    if ($words[1] -eq 'help') { $list = $brenchCommands }
+    if ($words[1] -eq 'help') { $list = $brenchCommands + $brenchFlags['help'] }
   } else {
     $list = $brenchFlags['run']
   }

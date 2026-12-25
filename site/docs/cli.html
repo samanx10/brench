@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -163,35 +165,14 @@ brench init [URL] [flags]     answer a few questions, get a commented brench.yam
 brench quickstart [flags]     a 5-second demo on a built-in server, explained (also: brench demo)
 brench completion SHELL       shell completion script for bash, zsh, fish or powershell
 brench version                print version, commit, build date, Go version and platform
-brench help [command]         help for a command</code></pre>
-<p>Running <code>brench</code> with no arguments prints a short start screen (quickstart, init, one URL); <code>brench help</code> lists every command and <code>brench help glossary</code> explains the words in a report. <code>brench --version</code> and <code>brench -v</code> work like <code>brench version</code>. A first argument that contains <code>://</code> or starts with <code>-</code> is treated as <code>brench run</code>. A bare host such as <code>brench example.com</code> is an error (exit 2) with a hint to add the scheme.</p>
+brench help [command|topic]   help for a command, or a topic: stages, slo, checks, data, metrics, baseline, glossary</code></pre>
+<p>Running <code>brench</code> with no arguments prints a short start screen (quickstart, init, one URL); <code>brench help</code> lists every command and the help topics, and <code>brench help glossary</code> explains the words in a report. <code>brench help run</code>, <code>ws</code>, <code>grpc</code> and <code>llm</code> group their flags (Basics, Load shape, Output, Safety, ...); ws and grpc list the run flags that matter most for them and point at <code>brench help run</code> for the rest. Short topic pages cover the features that span several flags: <code>brench help stages</code>, <code>slo</code>, <code>checks</code>, <code>data</code>, <code>metrics</code> and <code>baseline</code> (each with examples). A mistyped command, flag or help topic gets a suggestion (<code>brench help slos</code> → did you mean <code>brench help slo</code>?).</p>
+<p><strong>Terminal width.</strong> On an interactive terminal, errors, notes and hints wrap on words at the terminal's width (continuation lines indented two columns), and help pages and reports re-wrap below 80 columns: flag descriptions and report sentences wrap under their own column. Example commands and the <code>brench ...</code> lines to copy are never broken (the terminal wraps them, so copying still gives one line). A URL or path longer than a continuation line gets a line of its own, moved left to fit when that is enough, and is never split; one wider than the terminal starts at column 0 and the terminal breaks it at the edge, which still copies whole. <code>TERM=dumb</code> (Emacs shell, some IDE consoles) is laid out for 80 columns, without colours or redraws. Output to a file, a pipe or CI is never re-wrapped. <code>brench --version</code> and <code>brench -v</code> work like <code>brench version</code>. A first argument that contains <code>://</code> or starts with <code>-</code> is treated as <code>brench run</code>. A bare host such as <code>brench example.com</code> is an error (exit 2) with a hint to add the scheme.</p>
 <h2 id="brench-run">brench run</h2>
 <pre><code class="language-text">brench run [URL] [flags]
 brench &lt;URL&gt; [flags]</code></pre>
 <p>Flags and the URL can come in any order. Give either a URL or a config file with <code>-f</code>; flags override values from the file.</p>
-<h3 id="load">Load</h3>
-<div class="table-wrap"><table>
-<thead><tr>
-<th>Flag</th>
-<th>Default</th>
-<th>Meaning</th>
-</tr></thead><tbody>
-<tr><td><code>-c, --concurrency N</code></td><td>10</td><td>Closed loop: number of connections. Fixed rate: the default in-flight limit.</td></tr>
-<tr><td><code>-d, --duration D</code></td><td>10s</td><td>How long to measure. <code>10s</code>, <code>2m</code>, <code>1m30s</code> or plain seconds. Fractions round up to whole seconds, with a note.</td></tr>
-<tr><td><code>-n, --requests N</code></td><td></td><td>Stop after N measured requests (closed loop, like <code>hey -n</code>/<code>oha -n</code>). Without <code>-d</code> the duration becomes a cap of <code>MAX_DURATION_SECONDS</code> (3600 s); with <code>-d</code> whichever comes first ends the run, and brench notes when the duration did. The run counts as completed and its measured window ends with the last of the N requests, so throughput is N over that time. With <code>--rate</code>, N must be a multiple of the rate (no <code>--ramp</code>): the duration becomes N / rate, because a fixed schedule sends rate x duration requests. Not with <code>vs</code>, <code>gate</code>, <code>--agents</code> or <code>ws --mode subscribe</code>.</td></tr>
-<tr><td><code>-r, --rate N</code></td><td>0 (off)</td><td>Requests per second on a fixed schedule. Selects the constant-rate executor.</td></tr>
-<tr><td><code>--max-rate N</code></td><td></td><td>Closed loop capped at N requests per second in total (the same as <code>--executor closed --rate N</code>). This is a throttle, not a schedule: when the server slows down brench sends less, so queueing is not measured. Use <code>--rate</code> for that. Not with <code>--rate</code>.</td></tr>
-<tr><td><code>--stages LIST</code></td><td></td><td>Arrival rate over time, as <code>DURATION:RATE</code> pairs: <code>30s:100,1m:100,30s:0</code> ramps from 0 to 100 req/s over 30 s, holds 100 for a minute and ramps down to 0 over 30 s (each stage moves linearly from the previous rate, like k6 stages). Sets the duration (the sum) and <code>--rate</code> (the peak) and selects constant-rate, so latency counts from each intended send time. The report's <code>targetRps</code> is the average the schedule asked for over the measured window. In a config file: <code>stages: [{durationSeconds: 30, rate: 100}, ...]</code>. Not with <code>--rate</code>, <code>--max-rate</code>, <code>--ramp</code>, <code>--warmup</code>, <code>-n</code>, <code>vs</code>, <code>gate</code> or <code>--agents</code>.</td></tr>
-<tr><td><code>--executor E</code></td><td>auto</td><td><code>closed</code> or <code>constant-rate</code>. Auto means constant-rate when a rate is set, otherwise closed. <code>--executor closed --rate N</code> throttles the connections instead.</td></tr>
-<tr><td><code>--max-in-flight N</code></td><td>see note</td><td>Constant rate: most requests open at once. More arrivals are counted as dropped.</td></tr>
-<tr><td><code>--max-dials-per-sec N</code></td><td>500 on Windows, no limit elsewhere</td><td>New connections per second after a burst of 50; <code>0</code> = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to <code>vs</code>, <code>gate</code> and <code>run --agents</code> (split across agents like the rate); in a config file or the API it is <code>maxDialsPerSec</code> (<code>-1</code> = no limit). See <a href="faq.html">FAQ</a>.</td></tr>
-<tr><td><code>--warmup D</code></td><td>0</td><td>Send load for D first and leave it out of every number.</td></tr>
-<tr><td><code>--ramp D</code></td><td>0</td><td>Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration.</td></tr>
-<tr><td><code>--timeout D</code></td><td>10s</td><td>Per-request timeout, 1 to 60 seconds.</td></tr>
-<tr><td><code>--seed N</code></td><td>random</td><td>Seed each worker's random numbers (weighted step picks, <code>{{.RandInt}}</code>), so worker i draws the same sequence every run. Which worker sends which request still depends on timing. <code>{{randInt lo hi}}</code> stays random.</td></tr>
-</tbody></table></div>
-<p><code>--max-in-flight</code> default: with <code>--rate</code> and neither <code>-c</code> nor <code>--max-in-flight</code>, brench allows 1,000 requests in flight (or <code>MAX_WORKERS</code> if that is lower). With <code>-c N</code> it allows N. <code>--executor constant-rate</code> without a rate is a usage error.</p>
-<h3 id="request">Request</h3>
+<h3 id="basics-the-request">Basics (the request)</h3>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -210,8 +191,42 @@ brench &lt;URL&gt; [flags]</code></pre>
 <tr><td><code>--name S</code></td><td></td><td>Label for the run in reports and history.</td></tr>
 </tbody></table></div>
 <p><code>Host</code>, <code>Content-Length</code> and <code>Connection</code> headers are dropped, because Go's HTTP client sets them. Authorization values never reach a report (see <a href="#writing-to-stdout">Writing to stdout</a>).</p>
-<p>The URL, header values and body can use templates: <code>{{.RandInt}}</code> (a random number per request), <code>{{randInt 1 100}}</code>, <code>{{upper .Vars.name}}</code> and values that earlier steps extract (<code>{{.Vars.token}}</code>). See <a href="config.html">Config files</a>.</p>
-<h3 id="tls">TLS</h3>
+<p>The URL, header values and body can use templates: <code>{{.RandInt}}</code> (a random number per request), <code>{{randInt 1 100}}</code>, <code>{{randString 12}}</code>, <code>{{uuid}}</code>, <code>{{randItem "a" "b"}}</code>, <code>{{upper .Vars.name}}</code> and values that earlier steps extract (<code>{{.Vars.token}}</code>). See <a href="config.html">Config files</a>.</p>
+<h3 id="load-shape">Load shape</h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>-c, --concurrency N</code></td><td>10</td><td>Closed loop: number of connections. Fixed rate: the default in-flight limit.</td></tr>
+<tr><td><code>-d, --duration D</code></td><td>10s</td><td>How long to measure. <code>10s</code>, <code>2m</code>, <code>1m30s</code> or plain seconds. Fractions round up to whole seconds, with a note.</td></tr>
+<tr><td><code>-n, --requests N</code></td><td></td><td>Stop after N measured requests (closed loop, like <code>hey -n</code>/<code>oha -n</code>). Without <code>-d</code> the duration becomes a cap of <code>MAX_DURATION_SECONDS</code> (3600 s); with <code>-d</code> whichever comes first ends the run, and brench notes when the duration did. The run counts as completed and its measured window ends with the last of the N requests, so throughput is N over that time. With <code>--rate</code> (and <code>--ramp</code>, <code>--warmup</code>) the schedule sends exactly N measured requests and the measured window ends when request N+1 would have been due, so any N works: <code>-n 250 --rate 100</code> runs 2.5 s, its windows are 100/100/50 and the last half second's throughput is still 100/s. Without <code>-d</code> the duration becomes what the schedule needs; a smaller <code>-d</code> is refused (<code>needs 2.5s, but -d is 2s</code>). A request of the N that could not be sent in time is dropped as usual, so latency still counts from each intended send time. With <code>--stages</code> (rates) the schedule ends after N requests and the duration stays the stages' sum: <code>--stages 1s:40,1s:40 -n 30</code> sends 20 then 10 and ends at 1.25 s; an N above what the stages schedule is refused with the total (<code>the stages schedule only 60 requests in all</code>). With worker stages the run ends after N requests or when the stages end, whichever comes first. With <code>--agents</code> a fixed-rate <code>-n</code> runs like stages (every agent an interleaved share of the same N slots, so the merged windows are the single-machine ones) and a closed-loop <code>-n</code> is split like workers (at least 1 per agent). Not with <code>vs</code>, <code>gate</code> or <code>ws --mode subscribe</code>.</td></tr>
+<tr><td><code>-r, --rate N</code></td><td>0 (off)</td><td>Requests per second on a fixed schedule. Selects the constant-rate executor.</td></tr>
+<tr><td><code>--max-rate N</code></td><td></td><td>Closed loop capped at N requests per second in total (the same as <code>--executor closed --rate N</code>). This is a throttle, not a schedule: when the server slows down brench sends less, so queueing is not measured. Use <code>--rate</code> for that. With worker stages (<code>--stages 30s:10w,1m:50w --max-rate 500</code>) it caps the workers running at the time, together; with rate stages it is refused (they already set the rate). In a config file the same cap is <code>requestsPerSecond</code> next to worker stages. Not with <code>--rate</code>.</td></tr>
+<tr><td><code>--stages LIST</code></td><td></td><td>Arrival rate over time, as <code>DURATION:RATE</code> pairs: <code>30s:100,1m:100,30s:0</code> ramps from 0 to 100 req/s over 30 s, holds 100 for a minute and ramps down to 0 over 30 s (each stage moves linearly from the previous rate, like k6 stages). Sets the duration (the sum) and <code>--rate</code> (the peak) and selects constant-rate, so latency counts from each intended send time. The report's <code>targetRps</code> is the average the schedule asked for over the measured window. In a config file: <code>stages: [{durationSeconds: 30, rate: 100}, ...]</code>. <strong>Worker stages</strong> shape a closed loop's concurrency instead: <code>--stages 30s:10w,1m:50w,30s:0w</code> ramps from 0 to 10 workers over 30 s, then to 50 over a minute, then down to 0 (<code>DURATION:WORKERSw</code>; the rate stays the default unit and one run uses one unit, <code>1s:10,1s:4w</code> is refused). Worker g runs while the staged count is above g, so on a ramp from 0 to 10 over 10 s worker g starts at g seconds and on the way down stops at 10-g seconds; a stopping worker finishes its request in flight and sends no other. Sets <code>-d</code> (the sum), <code>-c</code> (the peak) and the closed executor; each window's <code>workers</code> field (and the CSV/JSON windows) shows the average number of workers scheduled in that second. Config: <code>stages: [{durationSeconds: 30, workers: 10}, ...]</code> with <code>executor: closed</code>. With <code>--agents</code> each agent runs an interleaved share (see <a href="distributed.html">Distributed runs</a>). <code>-n</code> ends a rate schedule after N requests (or a worker-staged run at N); <code>--max-rate</code> caps worker stages (refused with rate stages). Not with <code>--rate</code>, <code>--ramp</code>, <code>--warmup</code>, <code>vs</code> or <code>gate</code>.</td></tr>
+<tr><td><code>--executor E</code></td><td>auto</td><td><code>closed</code> or <code>constant-rate</code>. Auto means constant-rate when a rate is set, otherwise closed. <code>--executor closed --rate N</code> throttles the connections instead.</td></tr>
+<tr><td><code>--max-in-flight N</code></td><td>see note</td><td>Constant rate: most requests open at once. More arrivals are counted as dropped.</td></tr>
+<tr><td><code>--max-dials-per-sec N</code></td><td>500 on Windows, no limit elsewhere</td><td>New connections per second after a burst of 50; <code>0</code> = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to <code>vs</code>, <code>gate</code> and <code>run --agents</code> (split across agents like the rate); in a config file or the API it is <code>maxDialsPerSec</code> (<code>-1</code> = no limit). See <a href="faq.html">FAQ</a>.</td></tr>
+<tr><td><code>--warmup D</code></td><td>0</td><td>Send load for D first and leave it out of every number.</td></tr>
+<tr><td><code>--ramp D</code></td><td>0</td><td>Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration.</td></tr>
+<tr><td><code>--timeout D</code></td><td>10s</td><td>Per-request timeout, 1 to 60 seconds.</td></tr>
+<tr><td><code>--seed N</code></td><td>random</td><td>Seed each worker's random numbers: weighted step picks, <code>{{.RandInt}}</code>, <code>{{randInt lo hi}}</code>, <code>{{randString N}}</code>, <code>{{uuid}}</code> and <code>{{randItem ...}}</code>. Worker i draws the same sequence every run (from the seed and its index) and different workers draw independent sequences; which worker sends which request still depends on timing, so a one-worker run (<code>-c 1 -n N</code>) repeats request for request. The seed is recorded in the report (<code>environment.seed</code>) and printed in the footer (<code>seed 42 (--seed 42 repeats the random picks)</code>). Without <code>--seed</code> every run is random and nothing is recorded. With <code>--agents</code>, agent i is seeded with N+i (see <a href="distributed.html">Distributed runs</a>).</td></tr>
+</tbody></table></div>
+<p><code>--max-in-flight</code> default: with <code>--rate</code> and neither <code>-c</code> nor <code>--max-in-flight</code>, brench allows 1,000 requests in flight (or <code>MAX_WORKERS</code> if that is lower). With <code>-c N</code> it allows N. <code>--executor constant-rate</code> without a rate is a usage error.</p>
+<h3 id="test-data-and-checks">Test data and checks</h3>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--data FILE</code></td><td></td><td>Rows for <code>{{.Data.COLUMN}}</code>: a CSV with a header row, a <code>.tsv</code>, a JSON array of objects, or a text file (one row per line, <code>{{.Data.line}}</code>). Replaces the config file's <code>data.file</code> and keeps its other settings. Values never reach a report. See <a href="config.html#test-data">Test data</a>.</td></tr>
+<tr><td><code>--data-mode M</code></td><td>sequential</td><td><code>sequential</code> (rows in order, shared by every worker, wrapping), <code>random</code> (repeatable with <code>--seed</code>), <code>unique</code> (each row once in the whole run, then the run ends) or <code>per-worker</code> (worker i uses row i).</td></tr>
+<tr><td><code>--check K=V</code></td><td></td><td>A response check on every request, repeatable: <code>status=2xx</code> (or <code>200</code>, <code>200,201</code>, <code>200-299</code>), <code>contains=TEXT</code>, <code>not-contains=TEXT</code>, <code>matches=REGEX</code>, <code>header=NAME</code> or <code>header=NAME~TEXT</code>, <code>json=PATH</code> or <code>json=PATH=VALUE</code>, <code>max-ms=500</code>. Counted per check in every report; a failed check is not a failed request. Gate with <code>--slo 'checks&gt;99%'</code>. See <a href="config.html#checks">Checks</a>.</td></tr>
+</tbody></table></div>
+<pre><code class="language-bash">brench 'https://api.example.com/users/{{.Data.line}}' --data ids.txt --data-mode random --seed 1 --check status=200</code></pre>
+<h3 id="advanced-tls">Advanced: TLS</h3>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -228,7 +243,7 @@ brench &lt;URL&gt; [flags]</code></pre>
 <p>The TLS flags work for <code>run</code>, <code>curl</code>, <code>ws</code> (wss://), <code>grpc</code> (the TLS default; not with <code>--plaintext</code>), <code>vs</code> and <code>gate</code>. A run whose requests fail with "TLS failure" prints a hint to use <code>--cacert</code> or <code>-k</code>. <code>brench curl</code> turns curl's <code>-k</code> into <code>--insecure</code>.</p>
 <pre><code class="language-bash">brench https://localhost:8443/ --allow-private --cacert ./dev-ca.pem
 brench https://api.internal/ --cert client.pem --key client-key.pem --cacert corp-ca.pem</code></pre>
-<h3 id="connection">Connection</h3>
+<h3 id="advanced-connection">Advanced: connection</h3>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -237,14 +252,14 @@ brench https://api.internal/ --cert client.pem --key client-key.pem --cacert cor
 </tr></thead><tbody>
 <tr><td><code>--http1</code></td><td></td><td>HTTP/1.1 only: h2 is not offered in the TLS handshake.</td></tr>
 <tr><td><code>--http2</code></td><td></td><td>HTTP/2 only: h2 over TLS (a server without h2 fails every request), h2c with prior knowledge over <code>http://</code>.</td></tr>
-<tr><td><code>-x, --proxy URL</code></td><td>none</td><td>Send requests through an <code>http://</code>, <code>https://</code> or <code>socks5://</code> proxy. <code>--proxy env</code> uses <code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. Without <code>--proxy</code> brench never uses a proxy, even when those variables are set, because a proxy changes what is measured. A loopback or private proxy needs <code>--allow-private</code>.</td></tr>
+<tr><td><code>-x, --proxy URL</code></td><td>none</td><td>Send requests through an <code>http://</code>, <code>https://</code> or <code>socks5://</code> proxy. <code>--proxy env</code> uses <code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. Without <code>--proxy</code> brench never uses a proxy, even when those variables are set, because a proxy changes what is measured. A loopback or private proxy needs <code>--allow-private</code>. Without <code>--allow-private</code>, brench resolves each target itself, refuses private addresses and gives the proxy only the checked IP (CONNECT to the IP for https, the IP in the request line for http, an IP over SOCKS5), so the proxy never resolves a name for you; <code>--proxy env</code> is not guarded this way.</td></tr>
 <tr><td><code>--resolve HOST:PORT:ADDR</code></td><td></td><td>Connect to the IP ADDR for HOST:PORT, like <code>curl --resolve</code>. The URL, <code>Host</code> header, TLS name and certificate check keep HOST. Repeatable.</td></tr>
 <tr><td><code>--connect-to HOST:PORT:HOST2:PORT2</code></td><td></td><td>Connect to HOST2:PORT2 for HOST:PORT, like <code>curl --connect-to</code>; an empty HOST2 keeps HOST. Repeatable.</td></tr>
 <tr><td><code>--connect-timeout D</code></td><td>10s</td><td>Timeout for each TCP connect: <code>500ms</code>, <code>2s</code> or seconds.</td></tr>
 <tr><td><code>--max-conns N</code></td><td>no cap</td><td>At most N connections per host, open and idle. Requests wait for a free one, and the wait counts in latency.</td></tr>
 <tr><td><code>--disable-keepalive</code></td><td></td><td>A new connection (and TLS handshake) for every request. Not with <code>--max-conns</code>.</td></tr>
 </tbody></table></div>
-<p><code>--resolve</code> and <code>--connect-to</code> keep the private-address guard: the address actually dialled must be public unless <code>--allow-private</code> is set. They and <code>--connect-timeout</code> also apply to <code>ws</code> and <code>grpc</code>; the other connection flags are HTTP only. <code>--http2</code>, <code>--proxy</code>, <code>--max-conns</code> and <code>--disable-keepalive</code> send every request through Go's net/http client instead of brench's direct HTTP/1.1 path (see <code>BRENCH_HTTP_CLIENT</code> below). The TLS and connection flags configure this machine's client, so <code>run --agents</code> refuses them: each agent uses its own defaults.</p>
+<p><code>--resolve</code> and <code>--connect-to</code> keep the private-address guard: the address actually dialled must be public unless <code>--allow-private</code> is set. They and <code>--connect-timeout</code> also apply to <code>ws</code> and <code>grpc</code>; the other connection flags are HTTP only. <code>--http2</code>, <code>--proxy</code>, <code>--max-conns</code> and <code>--disable-keepalive</code> send every request through Go's net/http client instead of brench's direct HTTP/1.1 path (see <code>BRENCH_HTTP_CLIENT</code> below). With <code>run --agents</code> the TLS and connection flags travel to every agent in the config's <code>tls</code>, <code>http</code> and <code>connection</code> sections (see <a href="config.html#tls-and-connections">Config files</a>), flags winning over the file: <code>--cacert</code> and <code>tls.caFile</code> are read here and sent inline, a proxy URL is sent to the agents (each applies the proxy guard under its own <code>--allow-private</code>; agents from before Sprint 13, without the <code>proxy1</code> capability, are refused), and a client key (<code>--cert</code>/<code>--key</code>) or <code>--proxy env</code> is refused, from a flag or the file alike. <code>connection.maxConns</code> (<code>--max-conns</code>) is per agent.</p>
 <h3 id="thresholds---slo">Thresholds (<code>--slo</code>)</h3>
 <p><code>--slo LIST</code> checks the finished run against service-level objectives and exits 1 when one is missed:</p>
 <pre><code class="language-bash">brench https://api.example.com/ --rate 500 -d 1m --slo 'p99&lt;250ms,error-rate&lt;0.1%,rps&gt;=490'</code></pre>
@@ -258,8 +273,24 @@ brench https://api.internal/ --cert client.pem --key client-key.pem --cacert cor
 <tr><td><code>error-rate</code>, <code>success-rate</code></td><td><code>%</code> (default)</td><td>Failed or successful requests over all measured requests.</td></tr>
 <tr><td><code>rps</code></td><td>requests per second</td><td>Measured-window throughput.</td></tr>
 <tr><td><code>requests</code>, <code>failed</code>, <code>dropped</code></td><td>count</td><td>Totals.</td></tr>
+<tr><td><code>checks</code></td><td><code>%</code> (default)</td><td>The share of response checks (<code>--check</code>, <code>check:</code>) that passed, over every check of every request. Not measured (the check fails) when the run has no checks.</td></tr>
 </tbody></table></div>
 <p>Operators are <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>; checks are separated by commas, spaces are ignored. Aliases: <code>median</code> (p50), <code>p99.9</code> (p999), <code>mean</code> (avg), <code>errors</code> (error-rate), <code>throughput</code> (rps). <code>--slo</code> is repeatable and beats <code>slo:</code> in a config file. A run that measured no requests fails every rate and latency check ("not measured"). The terminal report gets an SLO section, <code>--quiet</code> says <code>SLO met</code> or <code>SLO MISSED (...)</code>, Markdown gets a table and JUnit a failure. The JSON report gets <code>slo</code> (see <a href="reference/report-schema.html">report schema</a>). Not with <code>vs</code> or <code>gate</code>; <code>brench gate</code> judges regressions instead.</p>
+<h3 id="baseline---baseline">Baseline (<code>--baseline</code>)</h3>
+<p>Compare this run with a saved result and fail on a regression (<a href="ci.html#baseline-regression-brench-run---baseline">CI guide</a>):</p>
+<pre><code class="language-bash">brench run -f bench.yaml --baseline base.json --fail-on-regression p99:10%,rps:-5% --save-baseline base.json</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--baseline FILE</code></td><td>A result from <code>--save-baseline</code>, <code>--json</code> or <code>brench gate --save-baseline</code>. Prints a line per metric (p50, p95, p99, rps, error rate) such as <code>p99 +12% vs baseline (significant)</code>, and adds <code>baseline</code> to the JSON report. A missing FILE is a note.</td></tr>
+<tr><td><code>--save-baseline FILE</code></td><td>Save this run as the next baseline (after comparing; can be the same file).</td></tr>
+<tr><td><code>--fail-on-regression LIMITS</code></td><td>Exit 1 when a metric got worse by more than its limit: <code>10%</code> (p50, p95, p99, rps) or <code>p99:10%,rps:-5%,error-rate:1</code> (error rate in percentage points). Needs <code>--baseline</code>.</td></tr>
+</tbody></table></div>
+<p>Significance is tested over per-second windows (5 or more a side, Mann–Whitney, Holm-adjusted): medium confidence, since the two runs were measured at different times. Shorter runs get the change only, labelled low confidence. Not with <code>vs</code> or <code>gate</code>.</p>
+<h3 id="ci-output">CI output</h3>
+<p>Inside GitHub Actions (<code>GITHUB_ACTIONS=true</code>) run, vs and gate append their Markdown summary to <code>$GITHUB_STEP_SUMMARY</code>, write <code>p50_ms</code>, <code>p99_ms</code>, <code>rps</code>, <code>error_rate</code>, <code>slo_pass</code> and more to <code>$GITHUB_OUTPUT</code>, and print <code>::error</code> annotations for missed SLO checks and regressions (<a href="ci.html#automatic-ci-output">CI guide</a>). <code>--github-summary FILE</code> writes the summary to FILE anywhere; <code>--no-ci-output</code> or <code>BRENCH_CI_OUTPUT=off</code> turns it all off.</p>
 <h3 id="output">Output</h3>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -272,13 +303,32 @@ brench https://api.internal/ --cert client.pem --key client-key.pem --cacert cor
 <tr><td><code>--junit PATH</code></td><td></td><td>Write JUnit XML: one test case, failed when an assertion or SLO check fails.</td></tr>
 <tr><td><code>--md PATH</code></td><td></td><td>Write a Markdown summary for a PR comment or a CI job summary.</td></tr>
 <tr><td><code>--html PATH</code></td><td></td><td>Write the self-contained HTML report (the same as <code>brench report --html</code>).</td></tr>
-<tr><td><code>--csv PATH</code></td><td></td><td>Write the per-second windows as CSV: <code>t_s,requests,throughput_per_s,ok,failed,p50_ms,p95_ms,p99_ms,max_ms,in_flight,dropped</code> (columns in <a href="reading-results.html">reading results</a>).</td></tr>
+<tr><td><code>--csv PATH</code></td><td></td><td>Write the per-second windows as CSV: <code>t_s,requests,throughput_per_s,ok,failed,p50_ms,p95_ms,p99_ms,max_ms,in_flight,dropped</code>, plus <code>workers</code> for a run with worker stages (columns in <a href="reading-results.html">reading results</a>).</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td></td><td>Write the HTML report, posters, badge and JSON into DIR. See <a href="share.html">Share</a>.</td></tr>
 <tr><td><code>-q, --quiet</code></td><td></td><td>Print one summary line instead of the full report.</td></tr>
 <tr><td><code>--no-color</code></td><td></td><td>No ANSI colours. Also off with <code>NO_COLOR</code>, <code>TERM=dumb</code>, or when output is not a terminal.</td></tr>
 <tr><td><code>--live</code></td><td>on at a terminal</td><td>Draw the live dashboard on stderr (see below).</td></tr>
 <tr><td><code>--no-live</code></td><td></td><td>Use the one-line progress instead of the dashboard.</td></tr>
 </tbody></table></div>
+<h3 id="metrics-export">Metrics export</h3>
+<p>Watch the run in Prometheus, Grafana, an OpenTelemetry collector or InfluxDB. Details, metric names and a ready dashboard: <a href="metrics.html">Metrics export</a>.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Flag</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>--prometheus ADDR</code></td><td></td><td>Serve <code>/metrics</code> (Prometheus text format) during the run, e.g. <code>127.0.0.1:9464</code> or <code>9464</code>. Loopback only unless <code>--prometheus-public</code>.</td></tr>
+<tr><td><code>--prometheus-public</code></td><td>off</td><td>Allow a non-loopback <code>--prometheus</code> address. Anyone who reaches it can read the run's numbers.</td></tr>
+<tr><td><code>--metrics-linger D</code></td><td><code>0</code></td><td>Keep <code>/metrics</code> up for D after the run so the last scrape sees the final numbers (at most 1h; Ctrl-C ends it).</td></tr>
+<tr><td><code>--otlp URL</code></td><td></td><td>Push OTLP/HTTP JSON metrics to a collector; a bare host gets <code>/v1/metrics</code>.</td></tr>
+<tr><td><code>--influx URL</code></td><td></td><td>Push InfluxDB line protocol to a write URL (<code>/api/v2/write?org=..&amp;bucket=..</code> or v1 <code>/write?db=..</code>).</td></tr>
+<tr><td><code>--metrics-interval D</code></td><td><code>10s</code></td><td>How often <code>--otlp</code>/<code>--influx</code> push (at least 1s). A final push always follows the run.</td></tr>
+<tr><td><code>--metrics-header H</code></td><td></td><td><code>Name: value</code> header on every push, repeatable (for example <code>Authorization: Token $INFLUX_TOKEN</code>). Never printed.</td></tr>
+<tr><td><code>--metrics-label K=V</code></td><td></td><td>Extra label on every series, repeatable.</td></tr>
+<tr><td><code>--metrics-buckets L</code></td><td>0.5ms to 30s</td><td>Latency histogram bounds, e.g. <code>1ms,10ms,100ms,1s</code>.</td></tr>
+</tbody></table></div>
+<p>These flags are CLI-only: they are not config-file or API fields, so <code>brench serve</code>, MCP and agents can never be told to send numbers anywhere. With <code>--agents</code> the controller exports the merged view. <code>brench vs</code> and <code>brench gate</code> refuse them.</p>
 <h3 id="safety-and-distribution">Safety and distribution</h3>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -324,7 +374,7 @@ brench run -f bench.yaml --md - &gt;&gt; "$GITHUB_STEP_SUMMARY"</code></pre>
   errors  none
   Ctrl-C stops early and still prints the report</code></pre>
 <p>How to read it:</p>
-<ul><li><strong>Progress</strong>: share of the measured window done, elapsed and remaining. During <code>--warmup</code> the bar is yellow and says nothing is recorded yet.</li><li><strong>rate</strong>: requests completed over the last second, against the target rate for <code>--rate</code> runs. It turns yellow when it falls below 95% of the target.</li><li><strong>in flight</strong>: requests on the wire now, out of <code>--max-in-flight</code> (or <code>-c</code>).</li><li><strong>backlog</strong> (<code>--rate</code> runs only): requests that are due on the schedule but not sent yet because every sender is busy. A growing backlog is coordinated omission happening live: those requests are still measured from when they were due.</li><li><strong>latency</strong>: p50, p99 and p99.9 so far. For <code>--rate</code> runs, <em>corrected</em> is measured from each scheduled send time (what users wait) and <em>service</em> from the actual send (what a closed-loop tool reports). The yellow line explains a gap. For closed-loop runs there is one row and a reminder that queueing is hidden. The sample above was captured on Windows before brench timed latency with <code>QueryPerformanceCounter</code>, so its service times below about 0.4 ms read as 0 ms; current builds measure them (see <a href="reference/timing.html">timing.md</a>).</li><li><strong>p99 /s</strong> and <strong>req /s</strong>: one bar per closed 1 s window (by scheduled send time), newest on the right. A window is shown once nothing can still land in it, so during a backlog they lag a little.</li><li><strong>spread</strong>: the latency distribution so far on a log scale from the fastest to the slowest request; in colour, the body (up to p50), p50 to p99 and the tail beyond p99 are tinted differently.</li><li><strong>errors</strong>: counts by class (timeout, connection refused, <code>HTTP 503</code>, <code>cut off at end of run</code>, ...).</li></ul>
+<ul><li><strong>Progress</strong>: share of the measured window done, elapsed and remaining. During <code>--warmup</code> the bar is yellow and says nothing is recorded yet.</li><li><strong>rate</strong>: requests completed over the last second, against the target rate for <code>--rate</code> runs. It turns yellow when it falls below 95% of the target.</li><li><strong>in flight</strong>: requests on the wire now, out of <code>--max-in-flight</code> (or <code>-c</code>).</li><li><strong>backlog</strong> (<code>--rate</code> runs only): requests that are due on the schedule but not sent yet because every sender is busy. A growing backlog is coordinated omission happening live: those requests are still measured from when they were due.</li><li><strong>latency</strong>: p50, p99 and p99.9 so far. For <code>--rate</code> runs, <em>corrected</em> is measured from each scheduled send time (what users wait) and <em>service</em> from the actual send (what a closed-loop tool reports). The yellow line explains a gap. For closed-loop runs there is one row and a reminder that queueing is hidden. The sample above was captured on Windows before brench timed latency with <code>QueryPerformanceCounter</code>, so its service times below about 0.4 ms read as 0 ms; current builds measure them (see <a href="reference/timing.html">timing.md</a>).</li><li><strong>p99 /s</strong> and <strong>req /s</strong>: one bar per closed 1 s window (by scheduled send time), newest on the right. A window is shown once nothing can still land in it, so during a backlog they lag a little.</li><li><strong>spread</strong>: the latency distribution so far on a log scale from the fastest to the slowest request; in colour, the body (up to p50), p50 to p99 and the tail beyond p99 are tinted differently.</li><li><strong>checks</strong> (runs with <code>--check</code> or test data only): the share of check evaluations passed so far (never rounded up to 100% with a failure), how many failed, which checks are failing, and how many rows of each data source were used or that it ran out. In a distributed run the agents stream these live (older agents' counts arrive at the end, marked <em>some agents report at the end</em>).</li><li><strong>errors</strong>: counts by class (timeout, connection refused, <code>HTTP 503</code>, <code>cut off at end of run</code>, ...).</li></ul>
 <p>The dashboard is on by default only when nothing machine-readable goes to stdout (<code>--json -</code> and friends turn it off), <code>--quiet</code> is off and <code>NO_COLOR</code> is unset. <code>--live</code> turns it on whenever stderr is a terminal, even when stdout is piped (with <code>NO_COLOR</code> it is drawn without colours). <code>--no-live</code> always turns it off. When stderr is not a terminal or <code>TERM=dumb</code>, brench never draws it: on a terminal it redraws one progress line four times a second, otherwise it prints one plain line every 5 seconds. A captured frame is in <a href="reference/samples/terminal-live.txt">docs/samples/terminal-live.txt</a> (<code>terminal-live.ansi</code> has the colours: <code>cat</code> it in a terminal).</p>
 <p><code>brench vs</code> shows the same kind of view: overall progress, the side-round running now with its live req/s and p99, and the running medians of p50, p99 and req/s for each side over the rounds finished so far with the B/A ratio, plus each round's p99 on a shared scale. The verdict (Mann–Whitney U and a bootstrap CI) is computed only at the end. <code>brench llm</code> shows one row per concurrency level with its progress, requests, errors, TTFT p50/p99 and output tokens per second (marked ≈ while the level runs; the final report recomputes it exactly).</p>
 <h3 id="ctrl-c">Ctrl-C</h3>
@@ -447,6 +497,7 @@ brench grpc HOST:PORT --list [-H "key: value"] [--plaintext | --insecure] [--all
 <tr><td><code>--max-duration N</code></td><td><code>MAX_DURATION_SECONDS</code></td><td>3600</td><td>Safety cap on duration, in seconds.</td></tr>
 <tr><td><code>--max-rps N</code></td><td><code>MAX_REQUESTS_PER_SECOND</code></td><td>10000</td><td>Safety cap on requests per second.</td></tr>
 <tr><td><code>--cors ORIGINS</code></td><td><code>CORS_ALLOW_ORIGINS</code></td><td>(same origin)</td><td>Other origins (comma-separated, or <code>*</code>) that may call the API from a browser. Without it, POSTs and WebSocket upgrades from another origin get 403, and a loopback server refuses a <code>Host</code> that is not a loopback name.</td></tr>
+<tr><td><code>--allowed-hosts LIST</code></td><td><code>ALLOWED_HOSTS</code></td><td>(loopback names on a loopback listener, any otherwise)</td><td><code>Host</code> names the UI and API answer to, comma-separated: names or IPs, <code>loopback</code> (localhost, <code>*.localhost</code>, loopback IPs) or <code>*</code>. Others get 403, which stops DNS-rebinding pages. Set it whenever you use <code>--host 0.0.0.0</code>; the container image sets <code>loopback</code>. On a loopback listener the list adds names (a reverse proxy's) and loopback names keep working. <code>*</code> turns the guard off (serve logs a warning): only behind a proxy that checks <code>Host</code> itself. The list never opens state-changing requests from other origins: those still need <code>--cors</code>. <code>GET /health</code> and <code>/readyz</code> answer any <code>Host</code> so probes work; the <code>/demo</code> target answers this machine only (loopback or the listener's own address), whatever the list says.</td></tr>
 <tr><td><code>--pprof</code></td><td><code>ENABLE_PPROF</code></td><td>false</td><td>Expose <code>/debug/pprof</code>.</td></tr>
 <tr><td><code>--shutdown-timeout D</code></td><td><code>SHUTDOWN_TIMEOUT</code></td><td>10s</td><td>Graceful shutdown timeout.</td></tr>
 <tr><td><code>--expand-env</code></td><td></td><td>false</td><td>Fill <code>${env:NAME}</code> placeholders in configs sent to <code>POST /api/tests</code>, for <code>--env-allow</code> names only. Off: placeholders are sent as written.</td></tr>
@@ -455,7 +506,7 @@ brench grpc HOST:PORT --list [-H "key: value"] [--plaintext | --insecure] [--all
 <p>A flag beats its environment variable. brench warns if you listen on a non-loopback address with private targets allowed.</p>
 <h2 id="brench-vs">brench vs</h2>
 <pre><code class="language-text">brench vs A B [flags]</code></pre>
-<p>Benchmarks two targets in interleaved rounds and prints a verdict with a confidence interval and a p-value. It takes every <code>brench run</code> flag as the shared base config (<code>-d</code> is ignored: each round lasts <code>--round</code>; <code>--junit</code> is refused), plus:</p>
+<p>Benchmarks two targets in interleaved rounds and prints a verdict with a confidence interval and a p-value. It takes every <code>brench run</code> flag as the shared base config (<code>-d</code> is ignored: each round lasts <code>--round</code>; <code>--junit</code>, <code>--slo</code>, <code>-n</code>, <code>--stages</code>, the baseline flags and the metrics exporters (<code>--prometheus</code>, <code>--otlp</code>, <code>--influx</code>, <code>--metrics-*</code>) are refused), plus:</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -467,14 +518,17 @@ brench grpc HOST:PORT --list [-H "key: value"] [--plaintext | --insecure] [--all
 <tr><td><code>--label-a S</code>, <code>--label-b S</code></td><td>A, B</td><td>Names for the two sides in reports.</td></tr>
 <tr><td><code>--alpha X</code></td><td>0.05</td><td>Significance level for the Mann–Whitney U test.</td></tr>
 <tr><td><code>--min-change X</code></td><td>5%</td><td>Smallest median change that counts as a difference: <code>0.05</code> or <code>5%</code>.</td></tr>
+<tr><td><code>-o, --output F</code></td><td>text</td><td>Like <code>run</code>: a format to print to stdout (<code>json</code>, <code>md</code>, <code>html</code>, <code>csv</code> for the metrics table, <code>csv:rounds</code> for one row per round of each side, <code>text</code>, <code>quiet</code>), or a file whose extension names it (<code>.json</code>, <code>.md</code>, <code>.html</code>, <code>.csv</code>, <code>.rounds.csv</code>).</td></tr>
 <tr><td><code>--json PATH</code>, <code>--md PATH</code></td><td></td><td>Comparison as JSON or Markdown. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--html PATH</code></td><td></td><td>Self-contained HTML report: the verdict, every metric with its CI and p, the rounds (chart and table) and the setup. The same file as <code>brench report --html</code>.</td></tr>
+<tr><td><code>--csv PATH</code></td><td></td><td>The metrics table as CSV: <code>metric,unit,lower_is_better,a,b,ratio_b_over_a,ci_low,ci_high,p,significant,better</code>. The rounds table (<code>-o FILE.rounds.csv</code>) has <code>side,label,round,started_at,throughput_per_s,error_rate_pct,p50_ms,p90_ms,p95_ms,p99_ms,p999_ms,max_ms</code>.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td></td><td>Write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> for the comparison into DIR.</td></tr>
 <tr><td><code>-q, --quiet</code></td><td></td><td>Print only the verdict line.</td></tr>
 <tr><td><code>--live</code>, <code>--no-live</code></td><td>on at a terminal</td><td>Live dashboard with running A/B medians, or the plain round lines.</td></tr>
 </tbody></table></div>
 <p><code>--warmup</code> runs once per side before its first round. Exit codes: 0 whenever the comparison ran, whatever the verdict; 2 usage error; 3 a round failed or an output could not be written; 130 interrupted (finished rounds are reported). Use <code>brench gate</code> for pass or fail. Guide: <a href="compare.html">Compare two targets</a>.</p>
 <h2 id="brench-report">brench report</h2>
-<pre><code class="language-text">brench report &lt;result.json&gt; [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--badge-png out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]]</code></pre>
+<pre><code class="language-text">brench report &lt;result.json&gt; [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--badge-png out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]] [--prometheus-textfile out.prom]</code></pre>
 <p>Reads a saved JSON file (<code>brench run --json</code>, <code>brench vs --json</code> or <code>brench llm --json</code>; <code>-</code> reads stdin) and detects whether it is a run, a comparison or an LLM run. With no output flags it prints the summary to the terminal. At most one output can use <code>-</code> (stdout).</p>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -493,6 +547,7 @@ brench grpc HOST:PORT --list [-H "key: value"] [--plaintext | --insecure] [--all
 <tr><td><code>--site DIR</code></td><td>Static site: <code>index.html</code> with Open Graph tags, PNG/SVG cards, badge, JSON.</td></tr>
 <tr><td><code>--base-url URL</code></td><td>Where <code>--site</code> is served; makes <code>og:image</code> absolute.</td></tr>
 <tr><td><code>--theme T</code></td><td>Poster theme: <code>dark</code> (default) or <code>light</code>.</td></tr>
+<tr><td><code>--prometheus-textfile PATH</code></td><td>A run's final numbers in the Prometheus text format for the node_exporter textfile collector, written atomically (<code>-</code> for stdout). Add <code>--metrics-label K=V</code> for extra labels. See <a href="metrics.html#final-results-node_exporter-textfile">Metrics export</a>.</td></tr>
 </tbody></table></div>
 <p>Guide: <a href="share.html">Share and badges</a>.</p>
 <h2 id="brench-share">brench share</h2>
@@ -535,7 +590,7 @@ brench gate --save-baseline out.json [--runs N] &lt;run flags ...&gt;</code></pr
 <tr><td><code>--md PATH</code>, <code>--json PATH</code></td><td></td><td>PR-comment Markdown or JSON. <code>-</code> writes to stdout.</td></tr>
 <tr><td><code>--ref S</code></td><td></td><td>Label stored in a saved baseline, for example a commit.</td></tr>
 </tbody></table></div>
-<p>Every other flag is a <code>brench run</code> flag (<code>-f bench.yaml</code>, <code>-c</code>, <code>--rate</code>, ...) and applies to each run or round. Exit codes: 0 no regression (or too noisy to judge, without <code>--fail-on-noise</code>), 1 regression, 2 usage error, 3 a run failed, 130 interrupted. Guide: <a href="ci.html">CI gate</a>.</p>
+<p>Every other flag is a <code>brench run</code> flag (<code>-f bench.yaml</code>, <code>-c</code>, <code>--rate</code>, ...) and applies to each run or round. Exit codes: 0 no regression (or too noisy to judge, without <code>--fail-on-noise</code>), 1 regression, 2 usage error, 3 a run failed, 130 interrupted. Guide: <a href="ci.html">CI and load gates</a>.</p>
 <h2 id="brench-llm">brench llm</h2>
 <pre><code class="language-text">brench llm --base-url URL --model NAME [flags]</code></pre>
 <p>Benchmarks an OpenAI-compatible streaming chat endpoint (<code>POST {base}/chat/completions</code>, <code>stream: true</code>): time to first token, inter-token latency and tokens per second, across a concurrency sweep.</p>
@@ -559,7 +614,10 @@ brench gate --save-baseline out.json [--runs N] &lt;run flags ...&gt;</code></pr
 <tr><td><code>--api-key-env NAME</code></td><td></td><td>Read the API key from environment variable NAME. Never stored or printed.</td></tr>
 <tr><td><code>--no-usage</code></td><td></td><td>Do not ask for <code>stream_options.include_usage</code>, for servers that reject it.</td></tr>
 <tr><td><code>--allow-private</code></td><td></td><td>Needed for a model server on your own machine, such as Ollama.</td></tr>
+<tr><td><code>-o, --output F</code></td><td>text</td><td>Like <code>run</code>: a format to print to stdout (<code>json</code>, <code>md</code>, <code>html</code>, <code>csv</code>, <code>text</code>), or a file whose extension names it (<code>.json</code>, <code>.md</code>, <code>.html</code>, <code>.csv</code>).</td></tr>
 <tr><td><code>--json PATH</code>, <code>--md PATH</code></td><td></td><td>Report as JSON or Markdown. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--html PATH</code></td><td></td><td>Self-contained HTML report: charts against the concurrency levels, failure reasons, the per-level table, the setup (endpoint by host only, no prompt text).</td></tr>
+<tr><td><code>--csv PATH</code></td><td></td><td>One row per concurrency level, lowest first: <code>concurrency,requests,failed,ttft_p50_ms,ttft_p99_ms,itl_p50_ms,itl_p99_ms,e2e_p50_ms,e2e_p99_ms,output_tok_per_s,stream_tok_per_s_p50,output_tokens,prompt_tokens,tokens_estimated,wall_s</code>.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td></td><td>Write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR.</td></tr>
 <tr><td><code>--name S</code></td><td></td><td>Label stored with the result.</td></tr>
 <tr><td><code>--live</code>, <code>--no-live</code></td><td>on at a terminal</td><td>Live per-level dashboard (TTFT, tok/s), or the plain progress line.</td></tr>
@@ -608,7 +666,7 @@ brench agent --stdio                             # talk over stdin/stdout (used 
 brench doctor https://api.example.com/health     # also: connect once and read the answer
 brench doctor http://127.0.0.1:3000/ --allow-private
 brench doctor --offline --json                   # resolve only, machine-readable</code></pre>
-<p>Checks the things that quietly distort a benchmark, or make it fail, and says what to do about each. It changes nothing. With a URL it resolves the host and, unless <code>--offline</code>, connects once: TCP, the TLS handshake for <code>https://</code> (version, HTTP/2, certificate expiry) and one GET, so a wrong port, an untrusted certificate or a 401 shows up before the benchmark does. Private and loopback targets are contacted only with <code>--allow-private</code>. Each check is <code>ok</code>, <code>warn</code> (fix it, or say so next to the number), <code>info</code>, <code>unknown</code> (could not be checked on this OS) or <code>fail</code> (a benchmark would fail). Exit code: 0 when nothing failed (warnings do not fail it), 1 when a check failed, 2 for bad arguments.</p>
+<p>Checks the things that quietly distort a benchmark, or make it fail, and says what to do about each. It changes nothing. With a URL it resolves the host and, unless <code>--offline</code>, connects once: TCP, the TLS handshake for <code>https://</code> (version, HTTP/2, certificate expiry) and one GET, so a wrong port, an untrusted certificate or a 401 shows up before the benchmark does. Private and loopback targets are contacted only with <code>--allow-private</code>. Each check is <code>ok</code>, <code>warn</code> (fix it, or say so next to the number), <code>info</code>, <code>unknown</code> (could not be checked on this OS) or <code>fail</code> (a benchmark would fail). Exit code: 0 when nothing failed (warnings do not fail it), 1 when a check failed, 2 for bad arguments. On a terminal, findings and advice wrap under their own column. The text output ends with the next command to run: check a target, contact your own server once with <code>--allow-private</code>, or a first benchmark of the target.</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -647,6 +705,7 @@ brench init https://old.example.com --mode compare --url-b https://new.example.c
 brench init --mode har --har session.har -y
 brench init 127.0.0.1:50051 --mode grpc --grpc-method pkg.Svc/Get --plaintext -y</code></pre>
 <p>Asks what you want to test and writes a commented config file (<code>brench.yaml</code>) plus the exact command to run it. On a terminal it asks questions; with <code>--yes</code>, or when stdin is not a terminal (CI, scripts, pipes), it uses the flags and defaults and asks nothing (<code>--ask</code> forces the questions, for Git Bash/mintty on Windows). The file is checked with the same rules <code>brench run -f</code> uses before it is written, an existing file is not overwritten without <code>--force</code>, and nothing is sent to the target. Printed commands carry <code>--allow-private</code> when the target needs it.</p>
+<p>At a question, Enter takes the <code>[default]</code>, and the left and right arrows and Backspace edit the answer. Keys a line prompt cannot use (up and down, function keys) are dropped from the answer; on Windows the console's up arrow recalls an earlier answer, as in any console program. Ctrl-C quits without writing anything (exit 130); Ctrl-D (Ctrl-Z then Enter on Windows) ends the questions with "nothing was written" (exit 2).</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Flag</th>
@@ -693,13 +752,13 @@ brench quickstart --both     # the same server closed-loop too: coordinated omis
 <th>Meaning</th>
 </tr></thead><tbody>
 <tr><td>0</td><td>The run finished and every assertion and SLO check passed, or there were none.</td></tr>
-<tr><td>1</td><td>The run finished and at least one assertion or <code>--slo</code> check failed. <code>brench gate</code>: a regression was found.</td></tr>
+<tr><td>1</td><td>The run finished and at least one assertion or <code>--slo</code> check failed, or <code>--fail-on-regression</code> found a regression against <code>--baseline</code>. <code>brench gate</code>: a regression was found.</td></tr>
 <tr><td>2</td><td>Usage or config error, including a target the safety rules block.</td></tr>
 <tr><td>3</td><td>The run could not start or failed, or an output file could not be written. A distributed run where some agents did not report also exits 3.</td></tr>
 <tr><td>130</td><td>Stopped with Ctrl-C. The partial report is still printed and written.</td></tr>
 </tbody></table></div>
 <h2 id="shell-completion">Shell completion</h2>
-<p><code>brench completion bash|zsh|fish|powershell</code> prints a completion script for commands and flags (taken from each command's help, so every documented flag completes):</p>
+<p><code>brench completion bash|zsh|fish|powershell</code> prints a completion script for commands and flags (taken from each command's help, so every documented flag completes; after <code>brench help</code> it offers the commands and the help topics):</p>
 <pre><code class="language-bash">echo 'source &lt;(brench completion bash)' &gt;&gt; ~/.bashrc
 echo 'source &lt;(brench completion zsh)' &gt;&gt; ~/.zshrc
 brench completion fish &gt; ~/.config/fish/completions/brench.fish
@@ -721,11 +780,13 @@ brench completion powershell | Out-String | Invoke-Expression   # add to $PROFIL
 <tr><td><code>DEFAULT_TIMEOUT_SECONDS</code></td><td>10</td><td>Timeout when none is given.</td></tr>
 <tr><td><code>NO_COLOR</code></td><td></td><td>Any value turns colours off.</td></tr>
 <tr><td><code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code>, <code>NO_PROXY</code></td><td></td><td>Read only with <code>--proxy env</code>.</td></tr>
+<tr><td><code>BRENCH_CI_OUTPUT</code></td><td></td><td><code>off</code> (or <code>0</code>, <code>false</code>, <code>no</code>) is <code>--no-ci-output</code>: no job summary, step outputs or annotations in CI.</td></tr>
+<tr><td><code>GITHUB_STEP_SUMMARY</code>, <code>GITHUB_OUTPUT</code>, <code>GITHUB_ACTIONS</code></td><td></td><td>Set by GitHub Actions; brench writes its summary, outputs and annotations there (<a href="#ci-output">CI output</a>).</td></tr>
 <tr><td><code>BRENCH_SHARE_SERVER</code></td><td></td><td>Default <code>--server</code> for <code>brench share</code>.</td></tr>
 <tr><td><code>BRENCH_SHARE_TOKEN</code></td><td></td><td>Upload token for <code>brench share</code>, <code>--share</code> and the default <code>--token</code> of <code>brench share-server</code>.</td></tr>
 <tr><td><code>BRENCH_HTTP_CLIENT</code></td><td></td><td><code>nethttp</code> sends every HTTP request through Go's net/http client. By default HTTP/1.1 requests use brench's own HTTP/1.1 path, which costs about half the CPU per request; the numbers measured are the same. That covers <code>http://</code> and <code>https://</code> with any method and a body up to 64 KiB. A request that may have reached the server is never resent, the same rule net/http uses. An <code>https://</code> host takes the direct path only if a handshake before the run shows it picks HTTP/1.1, so a server that speaks HTTP/2 still gets HTTP/2. <code>Expect: 100-continue</code>, larger bodies, WebSocket and gRPC always use net/http. Use it for an A/B or to rule the direct path out. Read when each run starts.</td></tr>
 </tbody></table></div>
-<p><code>brench serve</code> also reads <code>HOST</code>, <code>PORT</code>, <code>STORE_PATH</code>, <code>MAX_HISTORY</code>, <code>CORS_ALLOW_ORIGINS</code>, <code>ENABLE_PPROF</code> and <code>SHUTDOWN_TIMEOUT</code> (table above).</p>
+<p><code>brench serve</code> also reads <code>HOST</code>, <code>PORT</code>, <code>STORE_PATH</code>, <code>MAX_HISTORY</code>, <code>CORS_ALLOW_ORIGINS</code>, <code>ALLOWED_HOSTS</code>, <code>ENABLE_PPROF</code> and <code>SHUTDOWN_TIMEOUT</code> (table above).</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/cli.md">docs/guide/cli.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="reading-results.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Reading results</span></a><a class="pager-next" href="config.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Config files</span></a></nav>

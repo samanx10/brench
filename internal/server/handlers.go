@@ -15,6 +15,7 @@ import (
 	"github.com/samanx10/brench/internal/buildinfo"
 	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/metrics"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -175,7 +176,9 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":     id,
 		"status": engine.Status(),
-		"config": loadtest.RedactProtocol(shown),
+		// the caller's own config, redacted like history (headers, proxy
+		// login, caPem): responses end up in logs and browser devtools
+		"config": loadtest.RedactCredentials(loadtest.RedactProtocol(shown)),
 	})
 }
 
@@ -321,6 +324,10 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			s.serveReportHTML(w, r, result)
 			return
 		}
+		if len(parts) == 2 && parts[1] == "csv" && r.Method == http.MethodGet {
+			serveCSV(w, r, s.shownResult(engine))
+			return
+		}
 		if len(parts) == 1 && r.Method == http.MethodGet {
 			snap := engine.MetricsSnapshot()
 			writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -346,6 +353,10 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {
 				s.serveReportHTML(w, r, fr)
+				return
+			}
+			if len(parts) == 2 && parts[1] == "csv" && r.Method == http.MethodGet {
+				serveCSV(w, r, fr)
 				return
 			}
 			if len(parts) == 1 && r.Method == http.MethodGet {
@@ -381,28 +392,41 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
+// handleMetrics publishes the current run in the Prometheus text format
+// with the same families and labels as brench run --prometheus
+// (internal/metrics), plus a test_id label naming the run in the history.
+// Without a run it writes a comment only.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	current := s.current
 	s.mu.Unlock()
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	fmt.Fprintln(w, "# HELP brench_requests_total Total requests by test")
-	fmt.Fprintln(w, "# TYPE brench_requests_total counter")
-	if current != nil {
-		snap := current.MetricsSnapshot()
-		fmt.Fprintf(w, "brench_requests_total{test_id=\"%s\",status=\"success\"} %d\n", current.ID(), snap.SuccessfulRequests)
-		fmt.Fprintf(w, "brench_requests_total{test_id=\"%s\",status=\"failed\"} %d\n", current.ID(), snap.FailedRequests)
-		fmt.Fprintf(w, "# HELP brench_rps Current RPS\n")
-		fmt.Fprintln(w, "# TYPE brench_rps gauge")
-		fmt.Fprintf(w, "brench_rps{test_id=\"%s\"} %f\n", current.ID(), snap.RequestsPerSecond)
-		fmt.Fprintf(w, "# HELP brench_latency_ms Latency\n")
-		fmt.Fprintln(w, "# TYPE brench_latency_ms gauge")
-		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.5\"} %f\n", current.ID(), snap.P50LatencyMs)
-		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.95\"} %f\n", current.ID(), snap.P95LatencyMs)
-		fmt.Fprintf(w, "brench_latency_ms{test_id=\"%s\",quantile=\"0.99\"} %f\n", current.ID(), snap.P99LatencyMs)
-	} else {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	if current == nil {
 		fmt.Fprintln(w, "# no active test")
+		return
 	}
+	fams, _ := serveCollector(current).Collect()
+	if err := metrics.WriteProm(w, fams); err != nil {
+		slog.Warn("metrics", "err", err)
+	}
+}
+
+// serveCollector reads one engine the way brench run --prometheus does.
+func serveCollector(e *loadtest.Engine) *metrics.Collector {
+	cfg := e.Config()
+	proto := cfg.Protocol
+	if proto == "" {
+		proto = models.ProtocolHTTP
+	}
+	executor := cfg.Executor
+	if executor == "" {
+		executor = models.ExecutorClosed
+		if cfg.RequestsPerSecond > 0 {
+			executor = models.ExecutorConstantRate
+		}
+	}
+	src := func() metrics.Snapshot { return metrics.FromEngine(e.MetricsView(), executor) }
+	return metrics.NewCollector(src, metrics.Options{Run: cfg.Name, Protocol: proto, Labels: []metrics.Label{{Name: "test_id", Value: e.ID()}}, Version: buildinfo.Current().Version})
 }
 
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {

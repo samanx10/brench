@@ -82,7 +82,8 @@ Flags:
 Put it behind a TLS reverse proxy to expose it, and pass that proxy's address
 with --trusted-proxies so the rate limit sees real client addresses.
 
-Example:
+Examples:
+  brench share-server --data ./shares                 local only, links on http://127.0.0.1:8090
   brench share-server --data ./shares --public-url https://bench.example.com \
     --token "$TOKEN" --trusted-proxies 127.0.0.1 --max-age 30d
 `
@@ -170,7 +171,7 @@ func (a *App) shareServer(args []string) int {
 	fs.BoolVar(&quiet, "quiet", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(a.stdout, shareServerHelp)
+			a.showHelp(shareServerHelp)
 			return ExitOK
 		}
 		return a.usageFail("share-server", flagx.Explain(err, fs))
@@ -870,16 +871,48 @@ func newIPLimiter(l rate.Limit, burst int) *ipLimiter {
 	return &ipLimiter{limit: l, burst: burst, m: map[string]*rate.Limiter{}}
 }
 
+// maxLimiterKeys bounds the buckets an ipLimiter keeps.
+const maxLimiterKeys = 10000
+
+// allow takes a token from ip's bucket. IPv6 clients are keyed by their /64
+// (one host usually owns the whole /64, so per-address buckets let it rotate
+// addresses past the limit). When the table is full, buckets that have
+// refilled are dropped (a new bucket is the same); if every bucket is still
+// in use, new addresses are refused rather than everyone being reset.
 func (l *ipLimiter) allow(ip string) bool {
+	key := limiterKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	lim, ok := l.m[ip]
+	lim, ok := l.m[key]
 	if !ok {
-		if len(l.m) > 10000 { // bound memory; buckets refill anyway
-			l.m = map[string]*rate.Limiter{}
+		if len(l.m) >= maxLimiterKeys {
+			for k, b := range l.m {
+				if b.Tokens() >= float64(l.burst) {
+					delete(l.m, k)
+				}
+			}
+			if len(l.m) >= maxLimiterKeys {
+				return false
+			}
 		}
 		lim = rate.NewLimiter(l.limit, l.burst)
-		l.m[ip] = lim
+		l.m[key] = lim
 	}
 	return lim.Allow()
+}
+
+func limiterKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }

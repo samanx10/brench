@@ -29,6 +29,10 @@ type requestRecord struct {
 	// proto: a WebSocket or gRPC request; success is errCat == "", and
 	// status is noStatus unless an HTTP status is known (upgrade).
 	proto bool
+	// checks are the request's check outcomes (true = passed), for the
+	// plan's checks checkBase, checkBase+1, ...; nil without checks.
+	checks    []bool
+	checkBase int
 }
 
 func (r *requestRecord) ok() bool { return r.errCat == "" && (r.proto || isSuccess(r.status)) }
@@ -62,7 +66,8 @@ type shard struct {
 	lateStarts    int64
 	backlogged    int64
 	maxQueueDelay time.Duration
-	steps         []stepAcc // per scenario step, nil for single-URL runs
+	steps         []stepAcc  // per scenario step, nil for single-URL runs
+	checks        []checkAcc // per check of the plan (plan.checks), nil without
 
 	rng     *rand.Rand // reservoir keys; used under mu
 	samples sampleReservoir
@@ -76,6 +81,20 @@ type shard struct {
 	lateWindow int64 // requests that arrived for an already published window
 
 	_ [64]byte // keep neighbouring shards' hot fields off this cache line
+}
+
+// checkAcc counts one response check.
+type checkAcc struct{ pass, fail int64 }
+
+// initChecks gives every shard room for n checks. Call it before any
+// request is recorded.
+func (r *recorder) initChecks(n int) {
+	if n == 0 {
+		return
+	}
+	for _, sh := range r.shards {
+		sh.checks = make([]checkAcc, n)
+	}
 }
 
 // stepAcc accumulates one scenario step in a shard.
@@ -166,7 +185,7 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 		sh.statusOther[rec.status]++
 	}
 	if rec.errCat != "" {
-		sh.errors[rec.errCat]++
+		countError(sh.errors, rec.errCat)
 	}
 	if queue > lateStartThreshold {
 		sh.lateStarts++
@@ -187,7 +206,16 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 		}
 		st.status[rec.status]++
 		if rec.errCat != "" {
-			st.errors[rec.errCat]++
+			countError(st.errors, rec.errCat)
+		}
+	}
+	for j, passed := range rec.checks {
+		if k := rec.checkBase + j; k < len(sh.checks) {
+			if passed {
+				sh.checks[k].pass++
+			} else {
+				sh.checks[k].fail++
+			}
 		}
 	}
 	r.recordWindow(sh, offset, corrected, ok)
@@ -326,6 +354,7 @@ type totals struct {
 	maxQueueDelay time.Duration
 	lateWindow    int64
 	steps         []stepAcc
+	checks        []checkAcc
 	samples       []models.Sample
 }
 
@@ -343,6 +372,13 @@ func (r *recorder) totals() *totals {
 		t.lateWindow += sh.lateWindow
 		for i := range t.steps {
 			t.steps[i].merge(&sh.steps[i])
+		}
+		if t.checks == nil && len(sh.checks) > 0 {
+			t.checks = make([]checkAcc, len(sh.checks))
+		}
+		for i := range sh.checks {
+			t.checks[i].pass += sh.checks[i].pass
+			t.checks[i].fail += sh.checks[i].fail
 		}
 		cp := sampleReservoir{k: sh.samples.k, heap: append([]sampleItem(nil), sh.samples.heap...)}
 		reservoirs = append(reservoirs, &cp)
@@ -373,4 +409,32 @@ func (t *totals) stepStats(names []string) []models.StepStats {
 		}
 	}
 	return out
+}
+
+// checkStats fills names (the plan's checks) with the counts.
+func (t *totals) checkStats(names []models.CheckStat) []models.CheckStat {
+	if len(names) == 0 {
+		return nil
+	}
+	out := append([]models.CheckStat(nil), names...)
+	for i := range out {
+		if i < len(t.checks) {
+			out[i].Passes, out[i].Fails = t.checks[i].pass, t.checks[i].fail
+		}
+	}
+	return out
+}
+
+// maxErrorKinds bounds the distinct error kinds one shard (or step) keeps;
+// later new kinds count as errOtherKinds. Kinds are short fixed texts, so
+// this only trips when error texts vary per request.
+const maxErrorKinds = 64
+
+const errOtherKinds = "network error: other kinds (too many distinct errors)"
+
+func countError(m map[string]int64, kind string) {
+	if _, ok := m[kind]; !ok && len(m) >= maxErrorKinds {
+		kind = errOtherKinds
+	}
+	m[kind]++
 }

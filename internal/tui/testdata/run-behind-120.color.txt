@@ -9,14 +9,14 @@
   [2mlatency            p50        p99      p99.9[0m
   corrected  [1m     560 ms[0m[1m     1.49 s[0m[1m     1.52 s[0m   [2mfrom each scheduled send[0m
   service        24.1 ms    60.5 ms    70.2 ms   [2mfrom the actual send[0m
-  [33m▲ queueing adds 1.43 s to p99: requests waited for a free sender[0m
+  [33m▲[0m [1mqueueing adds 1.43 s to p99: requests waited for a free sender[0m
 
   p99 /s  [35m▂▄▆█                                                                                               [0m     1.52 s
   req /s  [36m████                                                                                               [0m      398.0
   [2m        last 4 s · peak p99 1.52 s · peak 398.0 req/s[0m
 
-  spread  [36m▂[0m[36m▆[0m[36m█[0m[34m▇[0m[34m▄[0m[34m▂[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m [0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▁[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m▂[0m
+  spread  [36m▂[0m[36m▆[0m[36m█[0m[94m▇[0m[94m▄[0m[94m▂[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m [0m[94m▁[0m[94m▁[0m[94m▁[0m[94m▁[0m[94m▁[0m[94m▁[0m[94m▂[0m[94m▂[0m[94m▂[0m[35m▂[0m
           [2m0.210 ms                            log scale                             501 ms[0m
 
   errors  [2mnone[0m
-  [33m▲ below target: 398 of 2,000 req/s for 2 s; target or --max-in-flight too slow[0m
+  [33m▲[0m [1mbelow target: 398 of 2,000 req/s for 2 s; target or --max-in-flight too slow[0m

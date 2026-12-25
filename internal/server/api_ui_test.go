@@ -54,7 +54,9 @@ func TestDemoTarget(t *testing.T) {
 	s := newTestServer()
 	get := func(path, method string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"x":1}`)))
+		req := httptest.NewRequest(method, path, strings.NewReader(`{"x":1}`))
+		req.RemoteAddr = "127.0.0.1:40000" // the demo answers this machine only
+		s.Handler().ServeHTTP(w, req)
 		return w
 	}
 	w := get("/demo", http.MethodGet)

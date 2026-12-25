@@ -150,6 +150,7 @@ func distFrame(cfg models.TestConfig, l dist.Live, now time.Time) tui.RunFrame {
 		MaxMs:       l.Latency.Max,
 		Stream:      l.Stream,
 		Words:       protowords.Of(cfg, nil, l.Stream),
+		Checks:      l.Checks, Data: l.Data, ChecksPartial: l.ChecksPartial,
 	}
 	if open {
 		f.TargetRPS = float64(cfg.RequestsPerSecond)

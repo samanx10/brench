@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html" aria-current="page">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html" aria-current="page">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -149,6 +151,9 @@ brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
 <tr><td><code>--min-change X</code></td><td>5%</td><td>Smallest change in the median ratio that counts: <code>0.05</code> or <code>5%</code>.</td></tr>
 <tr><td><code>--json PATH</code></td><td></td><td>Comparison as JSON. <code>-</code> writes to stdout.</td></tr>
 <tr><td><code>--md PATH</code></td><td></td><td>Markdown summary for a pull request. <code>-</code> writes to stdout.</td></tr>
+<tr><td><code>--html PATH</code></td><td></td><td>Self-contained HTML report: verdict, every metric with its 95% CI and p, the rounds as a chart and a table, the setup.</td></tr>
+<tr><td><code>--csv PATH</code></td><td></td><td>One row per metric as CSV (<code>-o FILE.rounds.csv</code> or <code>-o csv:rounds</code>: one row per round of each side).</td></tr>
+<tr><td><code>-o, --output F</code></td><td>text</td><td>Like <code>run</code>: <code>json</code>, <code>md</code>, <code>html</code>, <code>csv</code>, <code>csv:rounds</code>, <code>text</code> or <code>quiet</code> to stdout, or a file by its extension.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td></td><td>Poster, social card, badge, HTML report, Markdown and JSON in DIR. See <a href="share.html">Share</a>.</td></tr>
 <tr><td><code>-q, --quiet</code></td><td></td><td>Print only the verdict line.</td></tr>
 </tbody></table></div>
@@ -184,7 +189,7 @@ brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
 <p><code>POST /api/compare</code> starts a comparison with the same safety rules and limits as a test, and shares the one-active-run slot with tests. <code>GET /api/compare/{id}</code> returns the <code>Comparison</code>, <code>GET /api/compare</code> lists them, <code>POST /api/compare/{id}/stop</code> stops one, <code>DELETE /api/compare/{id}</code> deletes one and <code>/ws/compare/{id}</code> streams progress. The web UI shows comparisons in history with side-by-side numbers, ratio bars with confidence whiskers and per-round dots.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/compare.md">docs/guide/compare.md</a></p>
 </article>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="web-ui.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Web UI and API</span></a><a class="pager-next" href="ci.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">CI gate</span></a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="web-ui.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">Web UI and API</span></a><a class="pager-next" href="ci.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">CI and load gates</span></a></nav>
 </main>
 </div>
 <footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../docs/case-studies/index.html">Case studies</a> · <a href="../gallery/index.html">Gallery</a></div></footer>

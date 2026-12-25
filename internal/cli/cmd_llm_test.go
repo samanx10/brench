@@ -75,6 +75,52 @@ func TestLLMCommand(t *testing.T) {
 	}
 }
 
+// llm writes CSV and the HTML report like run does: -o FORMAT to stdout,
+// -o FILE by extension, --html/--csv PATH; the endpoint's login never.
+func TestLLMCommandCSVAndHTML(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	base := strings.Replace(srv.URL, "http://", "http://user:pw-hidden@", 1) + "/v1"
+	dir := t.TempDir()
+	a, out, errb := llmApp(nil)
+	code := a.Main([]string{"llm", "--base-url", base, "--model", "m", "--allow-private", "-c", "1,2", "-n", "2", "--name", "my sweep",
+		"-o", "csv", "--html", filepath.Join(dir, "r.html"), "--json", filepath.Join(dir, "r.json")})
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "concurrency,requests,failed,ttft_p50_ms") || !strings.HasPrefix(lines[1], "1,2,0,") || !strings.HasPrefix(lines[2], "2,2,0,") {
+		t.Fatalf("stdout csv:\n%s", out)
+	}
+	if !strings.Contains(errb.String(), "TTFT p50") {
+		t.Error("human report should go to stderr with -o csv")
+	}
+	page, _ := os.ReadFile(filepath.Join(dir, "r.html"))
+	js, _ := os.ReadFile(filepath.Join(dir, "r.json"))
+	if !strings.Contains(string(page), "brench llm report") || !strings.Contains(string(page), "my sweep") || !strings.Contains(string(page), "Per concurrency level") {
+		t.Errorf("html report:\n%.300s", page)
+	}
+	if strings.Contains(string(page)+string(js), "pw-hidden") {
+		t.Error("the endpoint's password reached a written report")
+	}
+	// -o FILE.csv by extension
+	a, _, errb = llmApp(nil)
+	if code := a.Main([]string{"llm", "--base-url", srv.URL + "/v1", "--model", "m", "--allow-private", "-n", "1", "-o", filepath.Join(dir, "levels.csv")}); code != ExitOK {
+		t.Fatalf("-o FILE.csv: exit %d %s", code, errb)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "levels.csv")); !strings.HasPrefix(string(b), "concurrency,") {
+		t.Errorf("levels.csv: %s", b)
+	}
+	for _, args := range [][]string{{"-o", "x.pdf"}, {"-o", "csv", "--json", "-"}} {
+		a, _, errb := llmApp(nil)
+		if code := a.Main(append([]string{"llm", "--base-url", srv.URL + "/v1", "--model", "m", "--allow-private", "-n", "1"}, args...)); code != ExitUsage {
+			t.Errorf("%v: exit %d %s", args, code, errb)
+		}
+	}
+}
+
 func TestLLMCommandUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"llm", "--model", "m"},

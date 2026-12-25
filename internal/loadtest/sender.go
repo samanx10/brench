@@ -56,9 +56,13 @@ type sender struct {
 	prev map[string]any // legacy extractor values, kept across iterations
 	vars map[string]any // extract values of the current iteration (sequence mode)
 	data map[string]any // template data, rebuilt per templated request
-	buf  bytes.Buffer   // template output
-	body []byte         // response body buffer when a step extracts from it
-	jar  http.CookieJar // scenario cookies: true; nil otherwise
+	// tmpls holds this sender's copy of each template, its random functions
+	// bound to rng (see randFuncs); made on first use.
+	tmpls map[*template.Template]*template.Template
+	buf   bytes.Buffer   // template output
+	uw    urlWriter      // writes into buf, escaping URL values (urlescape.go)
+	body  []byte         // response body buffer when a step extracts from it
+	jar   http.CookieJar // scenario cookies: true; nil otherwise
 	// jarNames holds the names of the cookies the jar holds (any host or
 	// path), for steps that need a cookie (Step.NeedsCookies).
 	jarNames map[string]bool
@@ -66,6 +70,15 @@ type sender struct {
 	// per request (no template, no cookie jar); built on first use.
 	static []*http.Request
 	wire   [][]byte // wire[i]: static[i] as Request.Write formats it, for h1
+
+	idx int // worker index (per-worker data)
+	// Test data: topRow is this iteration's row of plan.data, stepRow the
+	// current step's row of its own data (-1: none). rows[i] is step i's
+	// {{.Data}} map, made on first use and refilled in place per request.
+	topRow, stepRow int
+	rows            []map[string]string
+	js              jsonCache // the response body decoded once (extract, checks)
+	checkRes        []bool    // the current request's check outcomes
 }
 
 func (e *Engine) newSender(i int) *sender {
@@ -87,6 +100,7 @@ func (e *Engine) newSender(i int) *sender {
 		rng:   e.senderRand(i),
 		prev:  make(map[string]any),
 		vars:  make(map[string]any),
+		idx:   i,
 	}
 	s.client = e.client
 	if e.h1 != nil {
@@ -145,6 +159,14 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		return
 	}
 	p := s.e.plan
+	if p.data != nil {
+		row, ok := p.data.next(s)
+		if !ok {
+			s.e.dataExhausted(p.data)
+			return
+		}
+		s.topRow = row
+	}
 	if !p.sequence {
 		i := p.pick(s.rng)
 		if p.deferring {
@@ -170,8 +192,7 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		if i > 0 {
 			intended = time.Time{}
 		}
-		s.exec(i, intended, measured)
-		if s.ctx.Err() != nil {
+		if !s.exec(i, intended, measured) || s.ctx.Err() != nil {
 			return
 		}
 		if tt := p.steps[i].thinkTime; tt > 0 && !sleepUntil(s.ctx, clock.Now().Add(tt)) {
@@ -180,17 +201,28 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 	}
 }
 
-// exec sends one request of step i and records it.
-func (s *sender) exec(i int, intended time.Time, measured bool) {
+// exec sends one request of step i and records it. It returns false when
+// the step's own data ran out (the run is ending: stop the iteration).
+func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 	st := &s.e.plan.steps[i]
+	s.stepRow = -1
+	if st.data != nil {
+		row, ok := st.data.next(s)
+		if !ok {
+			s.e.dataExhausted(st.data)
+			return false
+		}
+		s.stepRow = row
+	}
 	req, err := s.newRequest(i, st)
 	if err != nil {
 		if measured {
 			now := clock.Now()
 			s.rec.phases = phaseTimes{d: [numPhases]time.Duration{-1, -1, -1, -1, -1}}
+			s.checkAll(i, st, nil, 0)
 			s.finish(i, intended, now, now, 0, "invalid request")
 		}
-		return
+		return true
 	}
 
 	s.tr.reset()
@@ -207,7 +239,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	if err != nil {
 		if s.ctx.Err() != nil && !s.e.drainCut.Load() { // run stopped: an aborted request is not a target error
 			s.state.busy.Store(false)
-			return
+			return true
 		}
 		errCat = s.abortedOr(err)
 	} else {
@@ -220,7 +252,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 		if rerr := s.readBody(resp, st.needsBody()); rerr != nil {
 			if s.ctx.Err() != nil && !s.e.drainCut.Load() {
 				s.state.busy.Store(false)
-				return
+				return true
 			}
 			errCat = s.abortedOr(rerr)
 		}
@@ -228,12 +260,54 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	end := clock.Now()
 	s.state.busy.Store(false)
 
+	if st.bodyNeed {
+		s.js.reset(s.body)
+	}
 	if errCat == "" && (len(st.extract) > 0 || st.extractor != "") {
 		s.extract(st, resp.Header)
 	}
 	if measured {
+		if len(st.checks) > 0 {
+			var r *checkResp
+			if errCat == "" {
+				r = &checkResp{status: status, header: resp.Header}
+			}
+			s.checkAll(i, st, r, end.Sub(intended))
+		}
 		s.tr.result(end, &s.rec.phases)
 		s.finish(i, intended, start, end, status, errCat)
+	}
+	return true
+}
+
+// checkResp is the part of a response checks read besides the body.
+type checkResp struct {
+	status int
+	header http.Header
+}
+
+// checkAll evaluates step st's checks into s.checkRes (all fail when r is
+// nil: no response) for finish to record.
+func (s *sender) checkAll(i int, st *preparedStep, r *checkResp, latency time.Duration) {
+	n := len(st.checks)
+	if n == 0 {
+		return
+	}
+	if cap(s.checkRes) < n {
+		s.checkRes = make([]bool, n)
+	}
+	s.checkRes = s.checkRes[:n]
+	in := checkInput{failed: r == nil, latency: latency, body: s.body, json: &s.js}
+	if r != nil {
+		in.status, in.header = r.status, r.header
+	}
+	if st.checksTemplated {
+		// Values extracted by this very response count ({{.Vars.x}}).
+		s.fillTemplateData(i, st)
+		in.render = s.renderCopy
+	}
+	for j := range st.checks {
+		s.checkRes[j] = st.checks[j].eval(&in)
 	}
 }
 
@@ -258,6 +332,10 @@ func (s *sender) finish(step int, intended, start, end time.Time, status int, er
 	r.backlogged = s.backlogged && !intended.Equal(start) && intended.Before(start)
 	if s.e.plan.scenario {
 		r.step = step
+	}
+	r.checks, r.checkBase = nil, 0
+	if st := &s.e.plan.steps[step]; len(st.checks) > 0 && !r.proto {
+		r.checks, r.checkBase = s.checkRes[:len(st.checks)], st.checkBase
 	}
 	s.e.rec.record(s.sh, r)
 }
@@ -286,17 +364,18 @@ func (s *sender) readBody(resp *http.Response, keep bool) error {
 // then renders "<no value>", which makes the dependent request visibly wrong
 // instead of silently reusing a stale value.
 func (s *sender) extract(st *preparedStep, h http.Header) {
-	var v any
-	decoded, ok := false, false
 	for i := range st.extract {
 		x := &st.extract[i]
 		switch x.kind {
 		case extractJSON:
-			if !decoded {
-				v, ok = decodeJSON(s.body)
-				decoded = true
-			}
+			v, ok := s.js.get()
 			if !ok {
+				continue
+			}
+			if x.multi {
+				if vals := lookupAll(v, x.path, nil); len(vals) > 0 {
+					s.vars[x.name] = vals
+				}
 				continue
 			}
 			if val, found := lookupPath(v, x.path); found {
@@ -319,9 +398,7 @@ func (s *sender) extract(st *preparedStep, h http.Header) {
 	if st.extractor == "" {
 		return
 	}
-	if !decoded {
-		v, ok = decodeJSON(s.body)
-	}
+	v, ok := s.js.get()
 	if !ok {
 		return
 	}
@@ -343,7 +420,7 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 		return s.staticRequest(i, st)
 	}
 	if st.templated() {
-		s.fillTemplateData()
+		s.fillTemplateData(i, st)
 	}
 	rawURL := st.url
 	if st.urlTmpl != nil {
@@ -440,7 +517,7 @@ func formatRequest(req *http.Request) []byte {
 	return b.Bytes()
 }
 
-func (s *sender) fillTemplateData() {
+func (s *sender) fillTemplateData(i int, st *preparedStep) {
 	if s.data == nil {
 		s.data = make(map[string]any, 8)
 	}
@@ -452,13 +529,81 @@ func (s *sender) fillTemplateData() {
 	s.data["RandInt"] = s.rng.IntN(1_000_000)
 	s.data["Prev"] = s.prev
 	s.data["Vars"] = s.vars
+	if row := s.dataRow(i, st); row != nil {
+		s.data["Data"] = row
+	}
+}
+
+// dataRow fills step i's {{.Data}} map with the iteration's row of the
+// run's data and the step's own row (its columns win). The map is made once
+// per step with every column, then refilled in place: no allocation.
+func (s *sender) dataRow(i int, st *preparedStep) map[string]string {
+	top := s.e.plan.data
+	if top == nil && st.data == nil {
+		return nil
+	}
+	if s.rows == nil {
+		s.rows = make([]map[string]string, len(s.e.plan.steps))
+	}
+	m := s.rows[i]
+	if m == nil {
+		n := 0
+		for _, d := range []*dataSource{top, st.data} {
+			if d != nil {
+				n += len(d.set.cols)
+			}
+		}
+		m = make(map[string]string, n)
+		s.rows[i] = m
+	}
+	for _, d := range []*dataSource{top, st.data} {
+		row := s.topRow
+		if d == st.data {
+			row = s.stepRow
+		}
+		if d == nil || row < 0 || row >= len(d.set.rows) {
+			continue
+		}
+		vals := d.set.rows[row]
+		for j, c := range d.set.cols {
+			m[c] = vals[j]
+		}
+	}
+	return m
+}
+
+// renderCopy is render for a check value: a copy, since s.buf is reused.
+func (s *sender) renderCopy(t *template.Template, raw string) string {
+	return strings.Clone(s.render(t, raw))
 }
 
 // render executes t; on error the raw text is sent, as older versions did.
 func (s *sender) render(t *template.Template, raw string) string {
+	t = s.own(t)
 	s.buf.Reset()
-	if err := t.Execute(&s.buf, s.data); err != nil {
+	s.uw = urlWriter{buf: &s.buf}
+	if err := t.Execute(&s.uw, s.data); err != nil {
 		return raw
 	}
 	return s.buf.String()
+}
+
+// own returns the sender's copy of t, whose random functions draw from the
+// sender's own source: worker i repeats its draws under --seed, and workers
+// never share (or contend on) a source.
+func (s *sender) own(t *template.Template) *template.Template {
+	if c, ok := s.tmpls[t]; ok {
+		return c
+	}
+	c, err := t.Clone()
+	if err != nil {
+		c = t
+	} else {
+		c.Funcs(randFuncs(s.rng))
+	}
+	if s.tmpls == nil {
+		s.tmpls = make(map[*template.Template]*template.Template, 4)
+	}
+	s.tmpls[t] = c
+	return c
 }

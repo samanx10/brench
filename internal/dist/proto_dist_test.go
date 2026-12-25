@@ -229,7 +229,7 @@ func TestProgressStreamIsOptional(t *testing.T) {
 	}
 	s := &liveState{}
 	s.apply(m.Snapshot)
-	if l := mergeLive([]*liveState{s}, []string{"a"}, []string{"a"}); l.Stream != nil {
+	if l := mergeLive([]*liveState{s}, []string{"a"}, []string{"a"}, false); l.Stream != nil {
 		t.Fatalf("old agent progress made stream rows: %+v", l.Stream)
 	}
 	// A newer agent's stream block, then a progress without one: the last
@@ -239,7 +239,7 @@ func TestProgressStreamIsOptional(t *testing.T) {
 	enc := h.Encode()
 	s.apply(&Progress{Elapsed: 2, Stream: &loadtest.PartialStream{Kind: models.GRPCServerStream, Streams: 4, Messages: 12, First: enc, Gap: enc, AfterClose: (&loadtest.Histogram{}).Encode()}})
 	s.apply(&Progress{Elapsed: 3})
-	l := mergeLive([]*liveState{s, {}}, []string{"a", "b"}, []string{"a", "b"})
+	l := mergeLive([]*liveState{s, {}}, []string{"a", "b"}, []string{"a", "b"}, false)
 	if l.Stream == nil || l.Stream.Streams != 4 || l.Stream.Messages != 12 || l.Stream.MessagesPerSecond != 4 {
 		t.Fatalf("stream %+v", l.Stream)
 	}

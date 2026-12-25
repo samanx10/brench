@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -169,7 +171,7 @@
 <h2 id="success-rate-errors">Success rate, errors</h2>
 <p>The share of responses with a 2xx or 3xx status. Network errors (refused, timeout, reset) and 4xx/5xx statuses are listed by kind. Fast failures can make latency look good, so fix errors before reading latency.</p>
 <h2 id="assertions">Assertions</h2>
-<p>Pass/fail rules in a config file (<code>maxP99Ms</code>, <code>maxErrorRate</code>, <code>minRps</code>, ...). When one fails, brench exits with code 1, so a CI job fails. See <a href="ci.html">CI gate</a>.</p>
+<p>Pass/fail rules in a config file (<code>maxP99Ms</code>, <code>maxErrorRate</code>, <code>minRps</code>, ...). When one fails, brench exits with code 1, so a CI job fails. See <a href="ci.html">CI and load gates</a>.</p>
 <h2 id="significant-brench-vs-brench-gate">Significant (<code>brench vs</code>, <code>brench gate</code>)</h2>
 <p>The difference between A and B is unlikely to be noise. brench runs both sides in interleaved rounds and tests them (<code>vs</code>: Mann–Whitney U and a bootstrap 95% confidence interval; <code>gate</code>: a Wilcoxon signed-rank test on interleaved rounds or Mann–Whitney U against a baseline, Holm-corrected across the gated metrics), at p &lt; 0.05 by default. "No significant difference" is an answer, not a failure: it means the change is smaller than this run can detect.</p>
 <h2 id="confidence-interval-ci">Confidence interval (CI)</h2>

@@ -203,7 +203,7 @@ func (s *Server) handleListCompares(w http.ResponseWriter, r *http.Request) {
 		list = list[:limit]
 	}
 	for i := range list {
-		list[i] = listItem(list[i])
+		list[i] = listItem(compare.Redact(list[i])) // stored before redaction covered the targets
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"comparisons": list, "total": total + len(live), "limit": limit, "offset": offset})
 }
@@ -218,10 +218,13 @@ func (s *Server) lookupCompare(id string) (*compare.Runner, models.Comparison, b
 		return rn, compare.Redact(rn.Result()), true
 	}
 	c, ok := cs.store.Get(id)
-	return nil, c, ok
+	return nil, compare.Redact(c), ok // old history may predate today's redaction
 }
 
-// GET /api/compare/{id}, POST /api/compare/{id}/stop, DELETE /api/compare/{id}.
+// GET /api/compare/{id}, GET /api/compare/{id}/report.html[?download=1],
+// GET /api/compare/{id}/csv[?kind=metrics|rounds], POST /api/compare/{id}/stop,
+// DELETE /api/compare/{id}. The report and CSV read the redacted comparison
+// (lookupCompare), like the JSON.
 func (s *Server) handleCompareByID(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/compare/"), "/")
 	id, action, _ := strings.Cut(rest, "/")
@@ -237,6 +240,10 @@ func (s *Server) handleCompareByID(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case action == "" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, c)
+	case action == "report.html" && r.Method == http.MethodGet:
+		serveCompareReportHTML(w, r, c)
+	case action == "csv" && r.Method == http.MethodGet:
+		serveCompareCSV(w, r, c)
 	case action == "stop" && r.Method == http.MethodPost:
 		if rn != nil {
 			rn.Stop()

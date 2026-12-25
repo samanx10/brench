@@ -23,8 +23,12 @@ type Config struct {
 	ShutdownTimeout  time.Duration
 	EnablePprof      bool
 	CORSAllowOrigins string // "*" or comma-separated list
-	StorePath        string // file for history persistence (empty = memory only)
-	MaxHistory       int    // max runs to keep (default 1000)
+	// AllowedHosts, when set, lists the Host header names the server answers
+	// to (comma-separated; "loopback" = localhost and loopback IPs, "*" =
+	// any). Empty: loopback names on a loopback listener, any otherwise.
+	AllowedHosts string
+	StorePath    string // file for history persistence (empty = memory only)
+	MaxHistory   int    // max runs to keep (default 1000)
 
 	// ExpandEnv fills ${env:NAME} placeholders in configs submitted to the
 	// API, but only for the names in EnvAllow (opt-in; default literal).
@@ -61,6 +65,7 @@ func LoadFromEnvFunc(getenv func(string) string) Config {
 	c.ShutdownTimeout = e.duration("SHUTDOWN_TIMEOUT", c.ShutdownTimeout)
 	c.EnablePprof = e.bool("ENABLE_PPROF", c.EnablePprof)
 	c.CORSAllowOrigins = e.str("CORS_ALLOW_ORIGINS", c.CORSAllowOrigins)
+	c.AllowedHosts = e.str("ALLOWED_HOSTS", c.AllowedHosts)
 	c.StorePath = e.str("STORE_PATH", c.StorePath)
 	c.MaxHistory = e.int("MAX_HISTORY", c.MaxHistory)
 
@@ -87,6 +92,7 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 	fs.DurationVar(&c.ShutdownTimeout, "shutdown-timeout", c.ShutdownTimeout, "graceful shutdown timeout")
 	fs.BoolVar(&c.EnablePprof, "pprof", c.EnablePprof, "enable pprof on /debug/pprof (env ENABLE_PPROF)")
 	fs.StringVar(&c.CORSAllowOrigins, "cors", c.CORSAllowOrigins, "CORS allow origins (env CORS_ALLOW_ORIGINS)")
+	fs.StringVar(&c.AllowedHosts, "allowed-hosts", c.AllowedHosts, "Host names to answer to (env ALLOWED_HOSTS)")
 	fs.IntVar(&c.Limits.MaxWorkers, "max-workers", c.Limits.MaxWorkers, "max workers (env MAX_WORKERS)")
 	fs.IntVar(&c.Limits.MaxDurationSeconds, "max-duration", c.Limits.MaxDurationSeconds, "max duration seconds (env MAX_DURATION_SECONDS)")
 	fs.IntVar(&c.Limits.MaxRPS, "max-rps", c.Limits.MaxRPS, "max RPS (env MAX_REQUESTS_PER_SECOND)")

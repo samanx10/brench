@@ -16,7 +16,7 @@ export class LiveRun {
     if (kind === 'bidi-streaming' && g.streamRate > 0 && !(cfg.requestsPerSecond > 0)) cfg = bidiSchedule(cfg, g.streamRate * (cfg.workers || 1));
     this.root = root; this.cfg = cfg; this.onFinal = onFinal; this.announce = announce;
     this.series = []; this.lastT = -1; this.phase = ''; this.derived = false; this.prev = null; this.done = false;
-    this.sawInterval = false; this.phaseStart = 0; this.meter = [];
+    this.sawInterval = false; this.phaseStart = 0; this.meter = []; this.lineId = ''; this.lineText = '';
     this.executor = cfg.executor || (cfg.requestsPerSecond > 0 ? 'constant-rate' : 'closed');
     this.words = protoOf(cfg, kind ? { protocol: `grpc ${kind}` } : null);
     // A hand-typed method was never discovered: its kind is unknown until the engine
@@ -62,6 +62,7 @@ export class LiveRun {
         <h2>${c.name || target}</h2>
         ${c.name ? html`<p class="target">${target}</p>` : ''}
         <div class="progress" id="lv-prog"><i></i></div>
+        <p class="live-line is-wait" id="lv-line"><span class="ll-dot" aria-hidden="true"></span><span class="ll-text">${c.warmupSeconds ? 'The reading starts after the warmup.' : 'Reading the first second…'}</span></p>
         <p class="hint" id="lv-note">${c.warmupSeconds ? `${c.warmupSeconds}\u202Fs warmup first. ${HINT.warmup}` : 'Connecting…'}</p>
       </header>
       <div class="readouts" role="group" aria-label="Live readings">
@@ -90,6 +91,8 @@ export class LiveRun {
 
   snapshot(s) {
     if (this.done || !s || !s.testId) return;
+    // another view (an error, a report) has replaced this one: stop listening
+    if (!this.root.querySelector('#lv-prog')) { this.close(); return; }
     this.adoptKind(s);
     this.adoptTarget(s);
     const c = this.cfg;
@@ -137,6 +140,7 @@ export class LiveRun {
       if (sub) sub.textContent = `second ${fmtInt(this.lastT)}`;
       this.root.querySelector('#lv-note').textContent = `Charts show closed seconds; latest: ${fmtSec(Math.round(this.lastT))}, ${behind ? `${fmtSec(behind)} behind the clock` : 'level with the clock'}. A second closes once every request due in it has finished. The full report follows when the run ends.`;
     }
+    if (s.live) this.liveLine(s.live);
     if (this.executor === 'constant-rate' && isNum(s.totalRequests)) this.completed(s.totalRequests);
     // the tile shows this second; the running total sits under it so the two never disagree
     if (isNum(s.failedRequests)) { const el = this.root.querySelector('.lv-err .sub'); if (el) el.textContent = `${fmtInt(s.failedRequests)} so far`; }
@@ -146,6 +150,11 @@ export class LiveRun {
     this.root.querySelector('#lv-total').textContent = (s.totalRequests ? `So far: ${fmtInt(s.totalRequests)} ${this.words.many} · ${fmtPct(ok)} succeeded · p99 ${fmtLat(s.p99LatencyMs)}\u202Fms over the whole window.` : `No ${this.words.one} has finished in the measured window yet.`)
       + (this.derived ? ' This engine sends no per-second windows: throughput is derived from totals and latency lines are running values.' : (this.sawInterval ? '' : ' The first one-second window appears about two seconds in.'));
   }
+
+  // The server's plain-English reading of the last seconds (insights.LiveStatus in the
+  // snapshot's `live`): shown as sent, touched only when it changes, and announced to
+  // screen readers only when the rule changes (not every second's new numbers).
+  liveLine(l) { applyLiveLine(this, this.root.querySelector('#lv-line'), l, this.announce); }
 
   // Fixed rate: the tile counts completions over the last second as they happen, the way
   // the terminal dashboard does. A per-second window counts requests by when they were
@@ -215,6 +224,25 @@ export class LiveRun {
       this.snapshot({ testId: 'fixture', status: 'running', phase: 'measure', elapsedSeconds: iv.t, totalRequests: tot, successfulRequests: okN, failedRequests: fail,
         p99LatencyMs: result.latency.p99, inFlight: iv.inFlight, droppedIterations: drop, interval: iv });
     }, speedMs);
+  }
+}
+
+// The live line's tone as a class suffix; anything unknown reads as neutral.
+export const liveTone = (t) => (['ok', 'info', 'warn', 'bad'].includes(t) ? t : 'info');
+
+// Puts a live line into el (the #lv-line paragraph) for state st ({ lineId, lineText }).
+// Text and class are written only when they change, so nothing flickers; a screen
+// reader hears the line when the rule changes, and the very first line only when it
+// is a problem.
+export function applyLiveLine(st, el, l, announce) {
+  if (!el || !l || !l.text) return;
+  if (l.text !== st.lineText) { st.lineText = l.text; el.querySelector('.ll-text').textContent = l.text; }
+  const cls = `live-line is-${liveTone(l.tone)}`;
+  if (el.className !== cls) el.className = cls;
+  if (l.id !== st.lineId) {
+    const first = st.lineId === '';
+    st.lineId = l.id;
+    if (!first || l.tone === 'warn' || l.tone === 'bad') announce(l.text);
   }
 }
 

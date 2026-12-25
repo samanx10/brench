@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -121,10 +123,13 @@
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#a-first-config-file">A first config file</a></li>
 <li><a href="#top-level-fields">Top-level fields</a></li>
+<li><a href="#tls-and-connections">TLS and connections</a></li>
 <li><a href="#choosing-the-load-model">Choosing the load model</a></li>
 <li><a href="#assertions">Assertions</a></li>
 <li><a href="#scenarios">Scenarios</a></li>
 <li><a href="#templates">Templates</a></li>
+<li><a href="#test-data">Test data</a></li>
+<li><a href="#checks">Checks</a></li>
 <li><a href="#the-same-config-in-json">The same config in JSON</a></li>
 <li><a href="#secrets-in-configs">Secrets in configs</a></li>
 </ul></nav>
@@ -174,11 +179,55 @@ brench run -f bench.yaml -d 10s     # a flag overrides the file</code></pre>
 <tr><td><code>rampUpSeconds</code></td><td>0</td><td>Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most <code>durationSeconds</code>.</td></tr>
 <tr><td><code>timeoutSeconds</code></td><td>10</td><td>Per request, 1 to 60.</td></tr>
 <tr><td><code>assertions</code></td><td></td><td>Pass or fail gates. See below.</td></tr>
-<tr><td><code>stages</code></td><td></td><td>A rate that changes over time: a list of <code>{durationSeconds, rate}</code>, the same as <code>--stages</code>. Each stage moves linearly from the previous rate (0 before the first). <code>durationSeconds</code> and <code>requestsPerSecond</code> can be left out: they become the sum and the peak.</td></tr>
+<tr><td><code>stages</code></td><td></td><td>A rate that changes over time: a list of <code>{durationSeconds, rate}</code>, the same as <code>--stages</code>. Each stage moves linearly from the previous rate (0 before the first). <code>durationSeconds</code> and <code>requestsPerSecond</code> can be left out: they become the sum and the peak. Or a worker count that changes over time (closed loop): <code>{durationSeconds, workers}</code> with <code>executor: closed</code>, the same as <code>--stages 30s:10w</code>; <code>workers</code> becomes the peak and there is no <code>requestsPerSecond</code>. Every stage uses the same unit.</td></tr>
 <tr><td><code>slo</code></td><td></td><td>Service-level checks as one string, the same as <code>--slo</code>: <code>"p99&lt;200ms,error-rate&lt;1%,rps&gt;1000"</code>. A missed check exits 1. See <a href="cli.html#thresholds---slo">Thresholds</a>.</td></tr>
 <tr><td><code>scenario</code></td><td></td><td>Several steps instead of one <code>url</code>. See below.</td></tr>
+<tr><td><code>data</code></td><td></td><td>Rows from a CSV, JSON or text file (or inline) for <code>{{.Data.&lt;column&gt;}}</code>. See <a href="#test-data">Test data</a>.</td></tr>
+<tr><td><code>check</code></td><td></td><td>Response checks on every request, counted per check. See <a href="#checks">Checks</a>.</td></tr>
+<tr><td><code>tls</code></td><td></td><td>Client TLS: <code>insecure</code>, <code>sni</code>, <code>minVersion</code>, <code>caFile</code>, <code>caPem</code>, <code>certFile</code>, <code>keyFile</code>. See <a href="#tls-and-connections">TLS and connections</a>.</td></tr>
+<tr><td><code>http</code></td><td></td><td><code>version</code>: <code>auto</code>, <code>1.1</code> or <code>2</code>.</td></tr>
+<tr><td><code>connection</code></td><td></td><td><code>proxy</code>, <code>resolve</code>, <code>connectTo</code>, <code>connectTimeoutMs</code>, <code>maxConns</code>, <code>disableKeepAlive</code>.</td></tr>
 </tbody></table></div>
 <p>Limits that apply to every config, from the <a href="cli.html#environment-variables">environment variables</a>: <code>workers</code> at most <code>MAX_WORKERS</code> (1000), <code>requestsPerSecond</code> at most <code>MAX_REQUESTS_PER_SECOND</code> (10000), <code>maxInFlight</code> at most 10 times <code>MAX_WORKERS</code> (10000 by default).</p>
+<h2 id="tls-and-connections">TLS and connections</h2>
+<p>The config-file form of the <a href="cli.html#advanced-tls">TLS and connection flags</a>. Flags given on the command line win, field by field: <code>--http2</code> beats <code>http.version: "1.1"</code>, and a flag that contradicts a file value (<code>-k</code> against <code>tls.caFile</code>, <code>--disable-keepalive</code> against <code>connection.maxConns</code>) drops the file value instead of failing. Leave a section out for the defaults.</p>
+<pre><code class="language-yaml">url: https://api.internal:8443/health
+tls:
+  caFile: ./dev-ca.pem        # --cacert: trust this CA as well as the system roots
+  certFile: ./client.pem      # --cert/--key: mutual TLS (a PEM holding both needs no keyFile)
+  keyFile: ./client-key.pem
+  sni: api.internal           # --sni
+  minVersion: "1.3"           # --tls-min: 1.0, 1.1, 1.2 (default) or 1.3
+http:
+  version: "2"                # auto (default), 1.1 (--http1) or 2 (--http2: h2 over TLS, h2c over http://)
+connection:
+  resolve: ["api.internal:8443:203.0.113.7"]           # --resolve host:port:address
+  connectTo: ["api.internal:8443:edge.example:443"]    # --connect-to host:port:host2:port2
+  connectTimeoutMs: 2000      # --connect-timeout (default 10 s, at most 60 s)
+  maxConns: 64                # --max-conns, per host, HTTP only
+  disableKeepAlive: false     # --disable-keepalive, HTTP only
+  # proxy: http://127.0.0.1:3128   # --proxy URL, or "env"; HTTP only</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>tls.insecure</code></td><td>Skip certificate checks: self-signed test servers only. Not with <code>caFile</code>/<code>caPem</code>.</td></tr>
+<tr><td><code>tls.sni</code></td><td>Server name sent in the handshake and checked against the certificate (default: the URL's host).</td></tr>
+<tr><td><code>tls.minVersion</code></td><td>Lowest TLS version accepted.</td></tr>
+<tr><td><code>tls.caFile</code> / <code>tls.caPem</code></td><td>Extra trusted CA certificates, as a PEM file path or inline PEM text (at most 64 KiB). Reports and history keep only the file's base name, and only the size and a SHA-256 fingerprint of inline PEM (<code>[redacted: N bytes, sha256 ...]</code>); a config holding that placeholder is refused with a message asking for the CA.</td></tr>
+<tr><td><code>tls.certFile</code> / <code>tls.keyFile</code></td><td>Client certificate and key for mutual TLS.</td></tr>
+<tr><td><code>http.version</code></td><td>Force HTTP/1.1 or HTTP/2.</td></tr>
+<tr><td><code>connection.proxy</code></td><td>Send HTTP requests through this proxy (<code>http://</code>, <code>https://</code>, <code>socks5://</code>); <code>env</code> uses <code>HTTP_PROXY</code>/<code>HTTPS_PROXY</code>/<code>NO_PROXY</code> (CLI only). Without it brench never uses a proxy. Reports hide the proxy's user and password. Unless private targets are allowed, brench resolves each target itself (after <code>resolve</code>/<code>connectTo</code>), refuses private and loopback addresses, and gives the proxy only the checked IP (<code>CONNECT 203.0.113.7:443</code> for https, with TLS still checked against the URL's host; <code>GET http://203.0.113.7/path</code> with the original <code>Host</code> header for http; an IP address over SOCKS5), so a proxy cannot reach an internal name for you. Each target name keeps one checked address (IPv4 first) for 30 s, then is resolved and checked again, so a name that changes to a private address mid-run (DNS rebinding) is refused from then on; if the proxy cannot open a tunnel to that address, the next connection uses the name's next checked address. A name that does not resolve on this machine then fails as a DNS error. The proxy itself must be a public address unless private targets are allowed.</td></tr>
+<tr><td><code>connection.resolve</code></td><td>Connect to ADDRESS for HOST:PORT. The URL, <code>Host</code> header and TLS name keep HOST.</td></tr>
+<tr><td><code>connection.connectTo</code></td><td>Connect to HOST2:PORT2 for HOST:PORT (an empty HOST2 keeps the host).</td></tr>
+<tr><td><code>connection.connectTimeoutMs</code></td><td>Per TCP connect.</td></tr>
+<tr><td><code>connection.maxConns</code></td><td>Cap on connections per host; requests wait for one and the wait counts in latency. Per agent in a distributed run.</td></tr>
+<tr><td><code>connection.disableKeepAlive</code></td><td>A new connection (and TLS handshake) for every request. Not with <code>maxConns</code>.</td></tr>
+</tbody></table></div>
+<p>Relative file paths in a config file (<code>tls.caFile</code>, <code>tls.certFile</code>, <code>tls.keyFile</code>, <code>grpc.protoset</code>, <code>grpc.protoFiles</code>, <code>grpc.importPaths</code>, <code>data.file</code>) are relative to the config file's directory, so <code>brench run -f conf/bench.yaml</code> reads <code>conf/dev-ca.pem</code> from wherever you run it. Absolute paths are used as written. <code>grpc.protoFiles</code> without <code>importPaths</code> look for their imports in the config file's directory. Paths given as flags (<code>--cacert</code>, <code>--proto</code>, <code>--data</code>, <code>--body-file</code>) stay relative to where you run brench. Reports keep only base names.</p>
+<p><code>resolve</code> and <code>connectTo</code> follow the private-address rule like a target: a loopback or private destination needs <code>--allow-private</code> (<code>ALLOW_PRIVATE</code> for <code>brench serve</code>). <code>connectTimeoutMs</code>, <code>resolve</code>, <code>connectTo</code> and <code>tls</code> also apply to WebSocket and gRPC runs; <code>http.version</code>, <code>proxy</code>, <code>maxConns</code> and <code>disableKeepAlive</code> are HTTP only.</p>
+<p><strong>From the API, MCP and agents.</strong> A config that arrives over the network (<code>brench serve</code>'s API and compare, <code>brench mcp</code>, a controller talking to an agent) may set <code>tls.insecure</code>, <code>tls.sni</code>, <code>tls.minVersion</code>, <code>tls.caPem</code>, <code>http.version</code>, <code>connection.resolve</code>, <code>connection.connectTo</code>, <code>connection.connectTimeoutMs</code>, <code>connection.maxConns</code>, <code>connection.disableKeepAlive</code> and <code>connection.proxy</code> as a URL. File paths (<code>tls.caFile</code>, <code>certFile</code>, <code>keyFile</code>) and <code>connection.proxy: env</code> (that machine's proxy variables) are refused with a message that names the field. A proxy URL is safe to take from the network because of the proxy guard above: the server's own private-address rule (<code>ALLOW_PRIVATE</code>, <code>--allow-private</code> on an agent) decides, as for a target. <code>brench run --agents</code> reads <code>tls.caFile</code> on the controller and sends it as <code>tls.caPem</code>, and sends a proxy URL to the agents, which each apply the guard; a client certificate or <code>--proxy env</code> stops the run before any agent is dialled.</p>
 <h2 id="choosing-the-load-model">Choosing the load model</h2>
 <pre><code class="language-yaml"># Closed loop: 20 connections, each waits for its answer before sending again.
 url: https://staging.example.com/
@@ -276,6 +325,8 @@ scenario:
 <tr><td><code>extract</code></td><td></td><td>Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, <code>_</code>).</td></tr>
 <tr><td><code>thinkTimeMs</code></td><td>0</td><td>Sequence mode: pause after this step, 0 to 60000 ms.</td></tr>
 <tr><td><code>needsCookies</code></td><td>none</td><td>Weighted mode with <code>cookies: true</code>: cookie names this step waits for (see below).</td></tr>
+<tr><td><code>data</code></td><td></td><td>The step's own <a href="#test-data">test data</a>: a row is taken every time the step runs.</td></tr>
+<tr><td><code>check</code></td><td></td><td><a href="#checks">Response checks</a> for this step.</td></tr>
 <tr><td><code>extractor</code></td><td></td><td>Older single dot path, read back as <code>{{.Prev.&lt;field&gt;}}</code>. Still works; prefer <code>extract</code>.</td></tr>
 </tbody></table></div>
 <p>Extracted values are visible to <strong>later steps of the same iteration</strong> as <code>{{.Vars.&lt;name&gt;}}</code>. In weighted mode a worker keeps its values for the whole run, so a step sees what another step last extracted for that virtual user.</p>
@@ -290,7 +341,9 @@ scenario:
 <tr><td><code>header:NAME</code></td><td>a response header</td><td><code>header:Location</code></td></tr>
 <tr><td><code>cookie:NAME</code></td><td>a cookie the response sets with <code>Set-Cookie</code></td><td><code>cookie:XSRF-TOKEN</code></td></tr>
 <tr><td><code>regex:PATTERN</code></td><td>a Go regular expression over the body: the capture group if it has one, else the whole match</td><td><code>regex:name="csrf" value="([^"]+)"</code></td></tr>
+<tr><td><code>items[*].id</code> (or <code>items.*.id</code>)</td><td>every match of a JSON path with a <code>*</code> segment, as a <strong>list</strong></td><td><code>{{index .Vars.ids 0}}</code>, <code>{{randItem .Vars.ids}}</code>, <code>{{len .Vars.ids}}</code></td></tr>
 </tbody></table></div>
+<p>A list is how a step picks "a random product from the listing": extract <code>ids: items[*].id</code> in the listing step, then use <code>{{randItem .Vars.ids}}</code> in the next one. <code>*</code> over an object takes its values in key order.</p>
 <p>A rule that finds nothing leaves the variable unset, and a template that uses it renders <code>&lt;no value&gt;</code>, so the dependent request fails visibly instead of reusing an old value. A pattern may have at most one capture group; use <code>(?:...)</code> for grouping. Only steps with a JSON or regex rule keep the response body; header and cookie rules do not read it.</p>
 <h3 id="cookies">Cookies</h3>
 <pre><code class="language-yaml">scenario:
@@ -306,15 +359,102 @@ scenario:
 </tr></thead><tbody>
 <tr><td><code>{{.RandInt}}</code></td><td>A random integer from 0 to 999,999, new for each request.</td></tr>
 <tr><td><code>{{.Vars.name}}</code></td><td>A value pulled out by <code>extract</code> in an earlier step.</td></tr>
+<tr><td><code>{{.Data.column}}</code></td><td>The current row of the run's <a href="#test-data">test data</a>.</td></tr>
 <tr><td><code>{{.Prev.field}}</code></td><td>The value from the older <code>extractor</code> field.</td></tr>
 <tr><td><code>{{randInt 1 100}}</code></td><td>A random integer from the first number up to, but not including, the second.</td></tr>
+<tr><td><code>{{randString 12}}</code></td><td>12 random letters and digits (at most 4096).</td></tr>
+<tr><td><code>{{uuid}}</code></td><td>A random version 4 UUID.</td></tr>
+<tr><td><code>{{randItem "a" "b" "c"}}</code></td><td>One of the values, picked uniformly. Given one list (<code>{{randItem .Vars.ids}}</code>), one of its items.</td></tr>
 <tr><td><code>{{upper .Vars.name}}</code>, <code>{{lower .Vars.name}}</code></td><td>Upper- or lower-case a value.</td></tr>
-<tr><td><code>{{urlquery .Vars.name}}</code></td><td>The value URL-encoded, for query strings and form bodies.</td></tr>
+<tr><td><code>{{urlquery .Vars.name}}</code>, <code>{{queryescape .Vars.name}}</code></td><td>The value encoded as a query value (a space becomes <code>+</code>), for form bodies. URLs do this by themselves (below).</td></tr>
+<tr><td><code>{{pathescape .Vars.name}}</code></td><td>The value encoded as one path segment (a space becomes <code>%20</code>, <code>/</code> becomes <code>%2F</code>).</td></tr>
+<tr><td><code>{{raw .Vars.name}}</code></td><td>The value as it is, not escaped, in a URL too: for a value that already is URL text, such as a whole query string <code>a=1&amp;b=2</code> or a path <code>items/42</code>.</td></tr>
 <tr><td><code>{{slice .Vars.name 1}}</code></td><td>The value without its first character, for example a Location of <code>/items/42</code> after a URL's own <code>/</code>.</td></tr>
 <tr><td><code>{{relpath .Vars.name}}</code></td><td>The path and query of a URL, absolute or not, without the leading <code>/</code>: <code>https://api.example.com/items/42?x=1</code> and <code>/items/42?x=1</code> both give <code>items/42?x=1</code>.</td></tr>
 <tr><td><code>{{(or .Vars.name `fallback`)}}</code></td><td>The value, or the fallback text while it is not set. In weighted mode a step that uses a value only through <code>or</code> does not wait for it.</td></tr>
 </tbody></table></div>
+<p>Every random value (<code>{{.RandInt}}</code>, <code>randInt</code>, <code>randString</code>, <code>uuid</code>, <code>randItem</code>, and the weighted step pick) comes from the worker's own random source: <code>brench run --seed N</code> makes each worker repeat its draws (see the <a href="cli.html">CLI reference</a>).</p>
+<p><strong>URL values are escaped.</strong> A value that a template puts into a URL is text, not URL syntax, so brench escapes it for where it stands: in the path as one segment (<code>/users/{{.Data.name}}</code> with <code>Ann Lee</code> sends <code>/users/Ann%20Lee</code>, and <code>a/b</code> sends <code>a%2Fb</code>), in the query as a key or value (<code>?q={{.Data.q}}</code> with <code>shoes &amp; socks</code> sends <code>?q=shoes+%26+socks</code>, so the <code>&amp;</code> does not start a new parameter). Headers and bodies get the value as it is. An action that already picks an encoding is left alone: <code>urlquery</code>, <code>queryescape</code>, <code>pathescape</code>, <code>relpath</code>, <code>slice</code> (both give a ready path, as for a <code>Location</code>) and <code>raw</code>, which inserts the value unescaped (<code>?{{raw .Data.query}}</code> for a whole query string, <code>/{{raw .Data.path}}</code> for several path segments). Before Sprint 14 values went into URLs unescaped; a config that relied on that (a column holding <code>a=1&amp;b=2</code> or <code>items/42</code>) needs <code>raw</code>. <code>brench import</code> writes <code>raw</code> where the recording sent a value unescaped.</p>
 <p>The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in <code>https://api.example.com/{{slice .Vars.location 1}}</code>, or <code>https://api.example.com/{{relpath .Vars.location}}</code> for a <code>Location</code> the server writes as a full URL.</p>
+<h2 id="test-data">Test data</h2>
+<p>Test data feeds rows from a file into your requests: a list of users to log in as, product ids to fetch, payloads to post. Each iteration takes one row, and templates read its columns as <code>{{.Data.&lt;column&gt;}}</code>.</p>
+<pre><code class="language-yaml">data:
+  file: users.csv          # header row: email,password
+  mode: unique             # each user once, then the run ends
+url: https://staging.example.com/login
+method: POST
+body: '{"email": "{{.Data.email}}", "password": "{{.Data.password}}"}'</code></pre>
+<p>From the command line: <code>brench run URL --data users.csv</code> (and <code>--data-mode unique</code>). A <code>--data</code> path is relative to where you run brench; a <code>file:</code> in a config file is relative to the config file.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Field</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr></thead><tbody>
+<tr><td><code>file</code></td><td></td><td>A CSV file (the first row names the columns), a <code>.tsv</code> file, a JSON array of objects (<code>[{"email": "a@x"}]</code>; an array of plain values gives the column <code>value</code>), or a text file with one row per line (the column <code>line</code>; empty lines are skipped).</td></tr>
+<tr><td><code>format</code></td><td>from the extension</td><td><code>csv</code>, <code>tsv</code>, <code>json</code> or <code>text</code>, for a file whose extension says otherwise.</td></tr>
+<tr><td><code>rows</code></td><td></td><td>Inline rows instead of a file: <code>rows: [{email: a@x, password: p1}, ...]</code>. The serve API and MCP take at most 10,000 rows (1 MiB).</td></tr>
+<tr><td><code>mode</code></td><td><code>sequential</code></td><td>How an iteration picks its row (table below).</td></tr>
+<tr><td><code>onEnd</code></td><td><code>wrap</code></td><td>Sequential only: <code>wrap</code> starts again at the first row, <code>stop</code> ends the run.</td></tr>
+<tr><td><code>public</code></td><td>none</td><td>Columns of inline <code>rows</code> whose values may stay in saved reports (a region, a plan).</td></tr>
+<tr><td><code>name</code></td><td>the file name</td><td>Label in reports.</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Mode</th>
+<th>Each iteration gets</th>
+<th>Runs out?</th>
+</tr></thead><tbody>
+<tr><td><code>sequential</code></td><td>the next row in file order, from one cursor shared by every worker</td><td>wraps, or ends the run with <code>onEnd: stop</code></td></tr>
+<tr><td><code>random</code></td><td>a random row from the worker's own random source: <code>--seed N</code> repeats the picks</td><td>never</td></tr>
+<tr><td><code>unique</code></td><td>a row no other iteration had, in the whole run (and across all agents of a distributed run)</td><td>ends the run when every row was used</td></tr>
+<tr><td><code>per-worker</code></td><td>worker <em>i</em> always gets row <em>i</em> (row <em>i mod rows</em> when there are more workers than rows): one virtual user, one identity</td><td>never</td></tr>
+</tbody></table></div>
+<p>In a sequence scenario the whole iteration (login, browse, logout) uses the same row. A step may also have its own <code>data:</code> (same fields): it takes a row every time it runs, and its columns join the run's row in <code>{{.Data}}</code>, its own winning when both have a column. Warmup iterations take rows too.</p>
+<p><strong>When the rows run out</strong> (<code>unique</code>, or <code>onEnd: stop</code>), workers stop taking new iterations, requests in flight finish, and the measured window ends at that moment: the run is <code>completed</code>, throughput is over the time it really ran, and the report says "all 500 rows of users.csv were used once each (unique): the run ended after 12.4 s". It is not a failure. If that happened during warmup, the report says so.</p>
+<p><strong>Privacy.</strong> Row values never appear in a saved, shared or printed report (<code>--json</code>, <code>--share-dir</code>, history in <code>brench serve</code>, MCP results): a report keeps the file name (no directory), the row count, the column names and how many rows were used (<code>data</code> in the <a href="reference/report-schema.html">report schema</a>). Inline <code>rows</code> are dropped from the stored config, except the columns named in <code>public</code>.</p>
+<p><strong>Where files are read.</strong> Only <code>brench run</code> (and <code>vs</code>, <code>gate</code>) on your machine reads a data file. The serve API, MCP and agents refuse <code>data.file</code> and take inline <code>rows</code> only. A distributed run (<code>--agents</code>) reads the file on the controller and sends rows: <code>sequential</code> and <code>unique</code> rows are dealt out (row <em>i</em> to agent <em>i mod agents</em>, so no row runs on two agents, and <code>unique</code> needs at least one row per agent), <code>random</code> and <code>per-worker</code> data goes to every agent whole (per-worker counts workers across the whole run). Each agent takes at most 12 MiB of rows.</p>
+<p><strong>Memory.</strong> The file is read once before the run's clock starts, streamed row by row into one table: memory is about the file's size plus ~40 bytes a row (a 100 MB CSV of 1M rows needs roughly 150 MB), and a JSON file somewhat more while it is parsed. Files up to 1 GiB are accepted. Taking a row and filling <code>{{.Data}}</code> allocates nothing per request. For very large sets prefer CSV or text over JSON.</p>
+<p><strong>Column names</strong> are used as written in <code>{{.Data.name}}</code>; a name with spaces or dashes needs <code>{{index .Data "first name"}}</code>.</p>
+<h2 id="checks">Checks</h2>
+<p>Checks look at every response: its status, a header, the body or a JSON field, or its latency. Each check is counted (passes and fails) and shown in every report; a failed check does <strong>not</strong> make the request a failure, so latency and error numbers stay comparable. To make a run fail on its checks, add <code>--slo 'checks&gt;99%'</code> (the share of all checks that passed) or the <code>slo:</code> field.</p>
+<pre><code class="language-yaml">check:                        # applies to every request (every step)
+  - status: 2xx
+scenario:
+  mode: sequence
+  steps:
+    - name: login
+      method: POST
+      url: https://staging.example.com/login
+      body: '{"email": "{{.Data.email}}"}'
+      check:
+        - json: user.email
+          equals: "{{.Data.email}}"     # templates work in equals and contains
+        - header: Content-Type
+          contains: json
+        - maxMs: 300
+    - name: search
+      url: https://staging.example.com/search?q=shoes
+      check:
+        - json: results.0.price
+          gt: 0
+        - contains: "results"
+        - notContains: "error"
+        - name: has a next page
+          matches: '"next":\s*"[^"]+"'</code></pre>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Check</th>
+<th>Passes when</th>
+</tr></thead><tbody>
+<tr><td><code>status: 200</code></td><td>the status is 200; also <code>2xx</code>, <code>200,201</code> (any of) and <code>200-299</code></td></tr>
+<tr><td><code>header: NAME</code></td><td>the header is present; with <code>contains</code>, <code>matches</code> or <code>equals</code>, its value matches; <code>exists: false</code> passes when it is absent</td></tr>
+<tr><td><code>json: PATH</code></td><td>the JSON path (as in <code>extract</code>: <code>data.id</code>, <code>items.0.price</code>) is present; with <code>equals</code>, <code>contains</code>, <code>matches</code>, <code>lt</code>, <code>lte</code>, <code>gt</code> or <code>gte</code> (numbers), its value matches; <code>exists: false</code> passes when it is absent</td></tr>
+<tr><td><code>contains</code>, <code>notContains</code>, <code>matches</code> alone</td><td>the body contains the text, does not contain it, or matches the Go regular expression</td></tr>
+<tr><td><code>maxMs: 500</code></td><td>the request took at most 500 ms, from its intended start (the latency the report shows)</td></tr>
+</tbody></table></div>
+<p>Each check tests one thing; write several for several. <code>name:</code> labels a check in reports (by default it is written from the check, such as <code>status is 2xx</code> or <code>json user.email is "{{.Data.email}}"</code>). A request that got no response (timeout, connection refused) fails every check. Checks on the body keep the response body (up to <code>MAX_RESPONSE_BODY_BYTES</code>), which costs a little throughput, like a JSON <code>extract</code>. The run's top-level <code>check:</code> applies before each step's own. From the command line: <code>--check status=200</code>, <code>--check contains=welcome</code>, <code>--check not-contains=error</code>, <code>--check 'matches=^\{'</code>, <code>--check header=ETag</code>, <code>--check header=Content-Type~json</code>, <code>--check json=data.id</code>, <code>--check json=status=ok</code> and <code>--check max-ms=500</code>, repeatable.</p>
+<p>The terminal, Markdown and HTML reports have a Checks table; the JUnit file has one test case per check (failed when any evaluation failed); the JSON report has <code>checks</code> with <code>passes</code> and <code>fails</code> per check. <code>assertions</code> and <code>slo</code> still judge the whole run; checks are per response.</p>
 <h2 id="the-same-config-in-json">The same config in JSON</h2>
 <pre><code class="language-json">{
   "name": "simple-json",

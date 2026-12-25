@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -77,7 +78,33 @@ func (o *runOptions) outputTargets() ([]outputTarget, error) {
 	if stdout > 1 {
 		return nil, usagef("only one output can go to stdout (-o FORMAT or a flag with -): send the others to files")
 	}
+	for _, t := range out {
+		if t.path != "-" && o.configPath != "" && samePath(t.path, o.configPath) {
+			return nil, usagef("%s %s would overwrite the config file the run reads (-f %s): write the result to another file", t.flag, t.path, o.configPath)
+		}
+	}
 	return out, nil
+}
+
+// samePath reports whether a and b are the same existing file.
+func samePath(a, b string) bool {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	return err == nil && os.SameFile(ia, ib)
+}
+
+// mdPaths are the paths of the Markdown targets ("-" is stdout).
+func mdPaths(targets []outputTarget) []string {
+	var out []string
+	for _, t := range targets {
+		if t.format == "md" {
+			out = append(out, t.path)
+		}
+	}
+	return out
 }
 
 // toStdout reports whether one of targets writes to stdout (the human report
@@ -152,6 +179,8 @@ func exitFor(res models.FinalResult, outputs int, interrupted bool) int {
 	case res.Assertions != nil && !res.Assertions.Passed:
 		return ExitAssertions
 	case res.SLO != nil && !res.SLO.Pass:
+		return ExitAssertions
+	case res.Baseline != nil && res.Baseline.Regressed:
 		return ExitAssertions
 	}
 	return ExitOK

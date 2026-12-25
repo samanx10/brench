@@ -1,0 +1,29 @@
+# Prometheus + Grafana for watching brench runs. Not needed by brench itself.
+#
+#   docker compose -f examples/grafana/compose.yaml up -d
+#   brench run https://staging.example.com/ --rate 500 -d 5m \
+#     --prometheus 0.0.0.0:9464 --prometheus-public --metrics-linger 30s
+#   open http://127.0.0.1:3000  (dashboard "brench run", login admin/admin)
+#
+# Prometheus scrapes the brench process on the host, so brench must listen
+# where the container can reach it: 0.0.0.0 with --prometheus-public. Keep
+# the host firewalled, or bind a docker bridge address instead.
+# Ports are published on 127.0.0.1 only.
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "admin" # local only; change it if you expose Grafana
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/brench.json
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./brench-dashboard.json:/var/lib/grafana/dashboards/brench.json:ro
+    depends_on: [prometheus]

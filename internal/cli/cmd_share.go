@@ -80,7 +80,7 @@ func (a *App) shareCmd(args []string) int {
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprint(a.stdout, shareHelp)
+				a.showHelp(shareHelp)
 				return ExitOK
 			}
 			return a.usageFail("share", flagx.Explain(err, fs))

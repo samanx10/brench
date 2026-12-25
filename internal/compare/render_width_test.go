@@ -87,3 +87,33 @@ func TestRenderTextWidthGolden(t *testing.T) {
 		}
 	}
 }
+
+// At 60 columns the table drops the 95% CI and p columns and says so, and
+// no line is wider than the terminal.
+func TestRenderTextNarrowGolden(t *testing.T) {
+	c := widthFixture(t)
+	var buf bytes.Buffer
+	RenderText(&buf, c, TextOptions{Width: 59})
+	got := buf.String()
+	name := filepath.Join("testdata", "vs-text-60.txt")
+	if *updateGolden {
+		if err := os.WriteFile(name, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatalf("%v (run go test ./internal/compare -run NarrowGolden -update)", err)
+	}
+	if got != string(want) {
+		t.Errorf("%s differs from golden:\n%s", name, got)
+	}
+	for _, l := range strings.Split(got, "\n") {
+		if n := runeLen(l); n > 59 {
+			t.Errorf("line is %d wide: %q", n, l)
+		}
+	}
+	if strings.Contains(got, "95% CI  ") || !strings.Contains(got, "need 76 columns") {
+		t.Errorf("narrow table should leave out the CI column and say so:\n%s", got)
+	}
+}

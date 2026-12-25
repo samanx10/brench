@@ -22,14 +22,17 @@ Loopback is blocked by default, so local runs need `--allow-private`. The script
 | [Authenticated POST](#authenticated-post) | `auth.yaml` | 15 s |
 | [Ramp up the rate](#ramp-up-the-rate) | `ramp-up.yaml` | 20 s |
 | [Replay a browser recording (HAR)](#replay-a-browser-recording-har) | `har/local-session.har` | 30 s |
+| [Log in as CSV users, with checks](#log-in-as-csv-users-with-checks) | `data-login.yaml`, `data/users.csv` | 10 s |
 | [gRPC unary and streaming](#grpc-unary-and-streaming) | `grpc-unary.yaml`, `grpc-stream.yaml` | 10 s each |
 | [WebSocket echo](#websocket-echo) | `websocket-echo.yaml` | 10 s |
+| [HTTPS with a private CA](#https-with-a-private-ca) | `tls-connection.yaml` | 10 s |
 | [CI thresholds](#ci-thresholds) | `ci-thresholds.yaml` | 18 s |
 | [Is v2 slower than v1?](#is-v2-slower-than-v1) | `vs/two-versions.sh`, `compare.yaml` | about 1 min |
 | [CI regression gate](#ci-regression-gate) | `ci/gate-local.sh`, `ci/perf.yml` | about 1.5 min |
 | [LLM sweep (fakellm or Ollama)](#llm-sweep-fakellm-or-ollama) | `llm/sweep.sh` | about 1 min |
 | [Load from several machines over ssh](#load-from-several-machines-over-ssh) | (commands below) | |
 | [brench in Claude Code (MCP)](#brench-in-claude-code-mcp) | `mcp/mcp.json`, `mcp/smoke.sh` | 10 s |
+| [Watch a run in Grafana](#watch-a-run-in-grafana) | `grafana/compose.yaml`, `grafana/brench-dashboard.json` | 1 min |
 
 The simplest configs, `simple.yaml` and `simple.json`, are the same 20-connection closed-loop run in two formats.
 
@@ -94,6 +97,18 @@ brench run -f examples/ramp-up.yaml --allow-private
 
 Checked with `-d 12`: 3,500 requests (10 s of ramp, 2 s at 500 req/s), p99 4.67 ms, exit 0.
 
+## Log in as CSV users, with checks
+
+Each iteration takes the next user of `data/users.csv` (`{{.Data.username}}`, `{{.Data.password}}`), signs in through a CSRF-protected form, creates an item, lists the user's items and opens a random one (`extract: ids: items[*].id`, then `{{randItem .Vars.ids}}`). Checks on every step are counted in the report; `--slo 'checks>99%'` fails the run on them. It runs against `scripts/sessionapp`, and `go test ./scripts/sessionapp` runs it with `--data-mode unique` and proves every user signed in exactly once.
+
+```bash
+go run ./scripts/sessionapp &      # http://127.0.0.1:18520
+brench run -f examples/data-login.yaml --allow-private --slo 'checks>99%'
+brench run -f examples/data-login.yaml --allow-private --data-mode unique   # each user once, then stop
+```
+
+User names and passwords never appear in the report: it keeps `users.csv`, 8 rows and the column names.
+
 ## Replay a browser recording (HAR)
 
 `har/local-session.har` is a hand-written recording of three requests to the test server: a page, a JSON call and a POST. Record your own in the browser (DevTools > Network > right-click > "Save all as HAR with content"), then turn it into a config:
@@ -126,6 +141,17 @@ brench run -f examples/websocket-echo.yaml --allow-private
 ```
 
 Checked with `-d 4`: 800 messages, p99 7.04 ms, exit 0.
+
+## HTTPS with a private CA
+
+`tls-connection.yaml` sets the `tls`, `http` and `connection` sections: TLS 1.3 at least, HTTP/1.1 only, a 2 s connect timeout and 20 connections per host. The local target writes its self-signed CA to a file, which `--cacert` trusts (in the file it is `tls.caFile`; through the API, MCP and agents it is inline `tls.caPem`):
+
+```bash
+go run ./scripts/target -tls-addr 127.0.0.1:18443 -tls-cert ca.pem &
+brench run -f examples/tls-connection.yaml --cacert ca.pem --allow-private
+```
+
+Without `--cacert` every request fails with a TLS error and the report says how to trust the server. `-k` works too, but the report then notes that certificate checks were off.
 
 ## CI thresholds
 
@@ -213,3 +239,17 @@ bash examples/mcp/smoke.sh
 ```
 
 It sends `initialize`, `tools/list` and one `run_benchmark` call (100 req/s for 5 s against the test server) over stdin, with a throwaway history file. Checked: it lists the seven tools (`run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs`, `get_run`) and returns a summary with p50/p99, the omission verdict and assertion results. Then ask your agent something like *"benchmark http://localhost:3000/health at 200 req/s for 30 s and tell me if p99 is under 50 ms"*. Setup for Claude Desktop, Cursor and Codex: [docs/agents.md](../docs/agents.md).
+
+## Watch a run in Grafana
+
+`grafana/` holds Prometheus and Grafana in one compose file, a scrape config and a ready dashboard. Docker is not needed by brench; this is only for watching.
+
+```bash
+docker compose -f examples/grafana/compose.yaml up -d
+go run ./scripts/target &
+brench http://127.0.0.1:18090/ --allow-private --rate 300 -d 1m --name demo \
+  --prometheus 0.0.0.0:9464 --prometheus-public --metrics-linger 30s
+# http://127.0.0.1:3000 (admin / admin), dashboard "brench run"
+```
+
+The containers reach brench on the host through `host.docker.internal`, hence `0.0.0.0` and `--prometheus-public`; keep the port firewalled. Without Docker, `--prometheus 127.0.0.1:9464` and `curl -s http://127.0.0.1:9464/metrics` show the same numbers. Every metric and the OTLP and InfluxDB pushes: [docs/guide/metrics.md](../docs/guide/metrics.md).

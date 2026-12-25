@@ -20,11 +20,16 @@ func (o *omap) set(k string, v any) {
 // operation a requestBody from body or formData parameters (consumes picks
 // the media type) and schema objects for the other parameters. produces
 // becomes an Accept header (x-brench-accept). The original sections stay,
-// so #/definitions/... refs keep working.
-func (s *spec) convertSwagger() {
+// so #/definitions/... refs keep working. Without schemes the scheme is the
+// one the document was fetched with (docPath), as Swagger 2.0 says; https
+// for a local file.
+func (s *spec) convertSwagger(docPath string) {
 	r := s.root
 	if host, ok := r.get("host").(string); ok && host != "" {
 		scheme := "https"
+		if strings.HasPrefix(strings.ToLower(docPath), "http://") {
+			scheme = "http"
+		}
 		if list, ok := r.get("schemes").([]any); ok && len(list) > 0 {
 			scheme = fmt.Sprint(list[0])
 			for _, x := range list {

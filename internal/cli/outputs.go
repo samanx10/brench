@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/samanx10/brench/internal/baseline"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -95,8 +96,24 @@ func WriteJUnit(w io.Writer, r models.FinalResult) error {
 		miss := sloMisses(r.SLO)
 		tc.Failure = &junitFailure{Message: "SLO missed: " + strings.Join(miss, "; "), Text: strings.Join(miss, "\n")}
 		suite.Failures = 1
+	} else if r.Baseline != nil && r.Baseline.Regressed {
+		regs := baseline.Regressions(*r.Baseline)
+		tc.Failure = &junitFailure{Message: "regression vs baseline: " + strings.Join(regs, "; "), Text: strings.Join(regs, "\n")}
+		suite.Failures = 1
 	}
 	suite.TestCases = []junitCase{tc}
+	// One test case per response check, failed when any evaluation failed.
+	for _, c := range r.Checks {
+		cc := junitCase{ClassName: "brench.checks", Name: checkLabel(c), Time: "0",
+			SystemOut: fmt.Sprintf("%d passed, %d failed", c.Passes, c.Fails)}
+		if c.Fails > 0 {
+			msg := fmt.Sprintf("%d of %d failed (%s passed)", c.Fails, c.Passes+c.Fails, fmtCheckPct(checkPct(c), c.Fails))
+			cc.Failure = &junitFailure{Message: msg, Text: msg}
+			suite.Failures++
+		}
+		suite.Tests++
+		suite.TestCases = append(suite.TestCases, cc)
+	}
 	if _, err := io.WriteString(w, xml.Header); err != nil {
 		return err
 	}
@@ -207,9 +224,7 @@ func redactResult(r models.FinalResult) models.FinalResult {
 	c := r.Test.Config
 	c.Headers = redactHeaders(c.Headers)
 	c.URL = loadtest.RedactURL(c.URL) // user:pass@ and ?token=
-	if c.Body != "" {
-		c.Body = fmt.Sprintf("[redacted: %d bytes]", len(c.Body))
-	}
+	c.Body = redactBody(c.Body)
 	c = redactProtocol(c)
 	if c.Scenario != nil {
 		sc := *c.Scenario
@@ -217,15 +232,39 @@ func redactResult(r models.FinalResult) models.FinalResult {
 		for i, st := range c.Scenario.Steps {
 			st.Headers = redactHeaders(st.Headers)
 			st.URL = loadtest.RedactURL(st.URL)
-			if st.Body != "" {
-				st.Body = fmt.Sprintf("[redacted: %d bytes]", len(st.Body))
-			}
+			st.Body = redactBody(st.Body)
 			sc.Steps[i] = st
 		}
 		c.Scenario = &sc
 	}
-	r.Test.Config = c
+	r.Test.Config = loadtest.RedactClientOptions(c)
 	return r
+}
+
+// redactBody replaces a body with its size. It is idempotent: a body that is
+// already a redaction marker (compare.Redact ran first) keeps its size.
+func redactBody(b string) string {
+	if b == "" || isRedactedBody(b) {
+		return b
+	}
+	return fmt.Sprintf("[redacted: %d bytes]", len(b))
+}
+
+func isRedactedBody(b string) bool {
+	n, ok := strings.CutPrefix(b, "[redacted: ")
+	if !ok {
+		return false
+	}
+	n, ok = strings.CutSuffix(n, " bytes]")
+	if !ok || n == "" {
+		return false
+	}
+	for _, r := range n {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // redactProtocol hides WebSocket messages and gRPC request data (size only)

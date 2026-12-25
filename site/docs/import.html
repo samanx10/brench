@@ -44,11 +44,12 @@
 <li><a href="import.html" aria-current="page">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html" aria-current="page">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -272,7 +274,7 @@ brench run -f api.yaml -c 20 -d 30s</code></pre>
 <ul><li>
 <p><strong>A spec from a URL</strong> is fetched with the same safety rules as a run: private and loopback addresses are refused, also after redirects and DNS, unless <code>--allow-private</code>; 10 s timeout; at most 4 MiB. Relative <code>$ref</code>s resolve against the URL, and those on the spec's own scheme and host are fetched without <code>--allow-remote-refs</code>; a <code>$ref</code> to another host still needs it. A relative server URL (<code>servers: [{url: /v1}]</code>, or a Swagger 2.0 spec without <code>host</code>) is resolved against the spec's URL. Only the command line fetches specs: <code>brench serve</code> and <code>brench mcp</code> have no import.</p></li><li>
 <p><strong><code>$ref</code>s</strong>: local ones (<code>#/components/...</code>, <code>#/definitions/...</code>) and ones to other files (<code>schemas/pet.yaml#/Pet</code>, <code>../common.yaml</code>), resolved relative to the file that holds them, with JSON pointers. Recursive schemas are fine: generation stops where a schema contains itself. <code>$ref</code>s to <code>http(s)</code> URLs are not fetched unless you pass <code>--allow-remote-refs</code>; then they are fetched with the same safety rules as a run (private and loopback addresses refused, also after redirects and DNS, unless <code>--allow-private</code>; 10 s timeout; 4 MiB per document; at most 50 documents).</p></li><li>
-<p><strong>Swagger 2.0</strong> is converted as it is read: <code>schemes</code> (https preferred), <code>host</code> and <code>basePath</code> give the target; <code>body</code> parameters become the request body and <code>formData</code> ones a form body (<code>multipart/form-data</code> when one is a <code>file</code>, else <code>consumes</code>, else urlencoded); query, path and header parameters keep their <code>type</code>, <code>format</code>, <code>enum</code> and bounds, <code>collectionFormat</code> csv (the default) gives <code>a,b</code>; <code>consumes</code> picks the body type and <code>produces</code> the <code>Accept</code> header (JSON when listed); <code>securityDefinitions</code> work like OpenAPI 3 security schemes.</p></li><li>
+<p><strong>Swagger 2.0</strong> is converted as it is read: <code>schemes</code> (https preferred; without it the scheme the spec was fetched with, https for a file), <code>host</code> and <code>basePath</code> give the target; <code>body</code> parameters become the request body and <code>formData</code> ones a form body (<code>multipart/form-data</code> when one is a <code>file</code>, else <code>consumes</code>, else urlencoded); query, path and header parameters keep their <code>type</code>, <code>format</code>, <code>enum</code> and bounds, <code>collectionFormat</code> csv (the default) gives <code>a,b</code>; <code>consumes</code> picks the body type and <code>produces</code> the <code>Accept</code> header (JSON when listed); <code>securityDefinitions</code> work like OpenAPI 3 security schemes.</p></li><li>
 <p><strong>One weighted step per GET operation</strong>, named by <code>operationId</code>, in the order of the spec. <code>--methods GET,POST,PUT</code> adds others. Every step has weight 1; edit the weights to match your traffic.</p></li><li>
 <p><strong>Target</strong>: <code>servers[0]</code>, with server variables set to their defaults, or <code>--base-url</code>. A relative server URL such as <code>/v1</code> needs <code>--base-url</code>, unless the spec came from a URL.</p></li><li>
 <p><strong>Parameters</strong>: path parameters and required query and header parameters are filled from, in order: <code>--param name=value</code>, the parameter's <code>example</code> or first <code>examples</code> value, the schema's <code>example</code>, <code>default</code>, first <code>examples</code> value, then first <code>enum</code> value. Optional parameters are left out unless you pass <code>--param</code> for them. Array examples become repeated query parameters (<code>fields=a&amp;fields=b</code>).</p></li><li>

@@ -151,7 +151,16 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	if err := validateScenarioShape(c.Scenario); err != nil {
 		return err
 	}
+	if err := validateDataConfig(c); err != nil {
+		return err
+	}
+	if err := validateChecks(c); err != nil {
+		return err
+	}
 	if err := validateStages(c); err != nil {
+		return err
+	}
+	if err := validateClientOptions(c, limits.AllowPrivate); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.SLO) != "" {

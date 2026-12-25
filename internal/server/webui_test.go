@@ -349,18 +349,20 @@ process.stdout.write(JSON.stringify(out));`)
 // send the placeholders as real values: the UI finds them and drops them.
 func TestWebRerunDropsRedactedCredentials(t *testing.T) {
 	cfg := loadtest.RedactCredentials(models.TestConfig{URL: "http://alice:pw@127.0.0.1:1/x?api_key=s3cret&q=1", Method: "GET",
-		Headers: map[string]string{"Authorization": "Bearer tok", "Cookie": "sid=1", "Accept": "application/json"}})
+		Headers: map[string]string{"Authorization": "Bearer tok", "Cookie": "sid=1", "Accept": "application/json"},
+		TLS:     &models.TLSOptions{CAPEM: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", SNI: "api.internal"}})
 	b, _ := json.Marshal(cfg)
 	got := runWebModule(t, `
 const c = await import('./js/config.js');
 const cfg = JSON.parse(Buffer.from('`+base64.StdEncoding.EncodeToString(b)+`', 'base64').toString('utf8'));
 const clean = c.withoutRedacted(cfg);
-process.stdout.write(JSON.stringify({ parts: c.redactedParts(cfg).map((p) => p.name), clean: { url: clean.url, headers: clean.headers }, none: c.redactedParts({ url: 'http://x/', headers: { A: 'b' } }).length }));`)
+process.stdout.write(JSON.stringify({ parts: c.redactedParts(cfg).map((p) => p.name), clean: { url: clean.url, headers: clean.headers, tls: clean.tls }, none: c.redactedParts({ url: 'http://x/', headers: { A: 'b' } }).length }));`)
 	var r struct {
 		Parts []string
 		Clean struct {
 			URL     string
 			Headers map[string]string
+			TLS     *models.TLSOptions
 		}
 		None int
 	}
@@ -368,10 +370,13 @@ process.stdout.write(JSON.stringify({ parts: c.redactedParts(cfg).map((p) => p.n
 		t.Fatalf("%v\n%s", err, got)
 	}
 	all := strings.Join(r.Parts, ",")
-	for _, want := range []string{"Authorization", "Cookie", "URL login", "URL secret query value"} {
+	for _, want := range []string{"Authorization", "Cookie", "URL login", "URL secret query value", "CA certificate"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("redacted parts %q lack %q", all, want)
 		}
+	}
+	if r.Clean.TLS == nil || r.Clean.TLS.CAPEM != "" || r.Clean.TLS.SNI != "api.internal" {
+		t.Errorf("clean tls = %+v, want the stored CA's placeholder dropped and sni kept", r.Clean.TLS)
 	}
 	if _, ok := r.Clean.Headers["Authorization"]; ok || r.Clean.Headers["Accept"] != "application/json" || strings.Contains(r.Clean.URL, "redacted@") {
 		t.Errorf("clean = %+v", r.Clean)

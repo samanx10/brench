@@ -6,13 +6,14 @@
 # tracks the latest push instead of one comment per push.
 #
 # Env: GH_TOKEN (or GITHUB_TOKEN), GITHUB_REPOSITORY (owner/repo), PR_NUMBER,
-#      BODY_FILE (Markdown written by `brench gate --md`),
+#      BODY_FILE (Markdown written by `brench gate --md`), MARKER (hidden
+#      first line that finds the comment again; default <!-- brench-gate -->),
 #      COMMENT_AUTHOR (login that owns the comment; default github-actions[bot],
 #      set it when GH_TOKEN is a personal or app token). Needs the gh CLI.
 # Exits 0 on success; non-zero if gh fails (the action treats that as a warning).
 set -euo pipefail
 
-marker='<!-- brench-gate -->'
+marker="${MARKER:-<!-- brench-gate -->}"
 : "${GITHUB_REPOSITORY:?}" "${PR_NUMBER:?}" "${BODY_FILE:?}"
 export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 author="${COMMENT_AUTHOR:-github-actions[bot]}"

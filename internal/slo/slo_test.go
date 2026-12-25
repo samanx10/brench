@@ -113,3 +113,22 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("describe = %q", got)
 	}
 }
+
+// "failed<1" passed a run that measured no requests (0 failed of 0), so a
+// dead target met its SLO; only a requests count may judge an empty run.
+func TestEmptyRunFailsCountChecks(t *testing.T) {
+	checks, err := Parse("failed<1,dropped<=0,requests<5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Evaluate(checks, models.FinalResult{})
+	if res.Pass {
+		t.Fatalf("empty run passed: %+v", res)
+	}
+	for _, c := range res.Checks {
+		want := c.Metric == "requests"
+		if c.Pass != want || c.Measured != want {
+			t.Errorf("%s: pass %v measured %v, want %v", c.Metric, c.Pass, c.Measured, want)
+		}
+	}
+}

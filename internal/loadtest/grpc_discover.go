@@ -45,6 +45,10 @@ type GRPCDiscoverOptions struct {
 	// list their methods only to authenticated clients (the same headers a
 	// run sends as metadata). Never stored or echoed back.
 	Metadata map[string]string
+	// TLS, when set, is the client TLS config (brench grpc --list
+	// --cacert/--cert/--sni/--tls-min); Insecure still applies. It is
+	// cloned, never changed.
+	TLS *tls.Config
 }
 
 // maxDiscoverMetadata bounds the metadata one discovery may send.
@@ -119,7 +123,14 @@ func DiscoverGRPC(ctx context.Context, limits models.Limits, o GRPCDiscoverOptio
 		ctx = metadata.NewOutgoingContext(ctx, md)
 	}
 
-	creds := credentials.NewTLS(&tls.Config{InsecureSkipVerify: o.Insecure, MinVersion: tls.VersionTLS12}) //nolint:gosec // opt-in for self-signed test servers
+	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.TLS != nil {
+		tc = o.TLS.Clone()
+	}
+	if o.Insecure {
+		tc.InsecureSkipVerify = true //nolint:gosec // opt-in for self-signed test servers
+	}
+	creds := credentials.NewTLS(tc)
 	if o.Plaintext {
 		creds = insecure.NewCredentials()
 	}

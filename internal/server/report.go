@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/baseline"
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
 )
@@ -28,7 +30,7 @@ func (s *Server) serveReportHTML(w http.ResponseWriter, r *http.Request, fr mode
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="brench-%s.html"`, rptSafeName(fr.Test.ID)))
+		w.Header().Set("Content-Disposition", attachment("brench-"+runFileName(fr)+".html"))
 	}
 	_, _ = w.Write(buf.Bytes())
 }
@@ -88,6 +90,26 @@ type rvPhase struct {
 	Flex                        float64
 	Skipped                     bool
 }
+
+// rvCheck is one response check row.
+// rvBaseline is FinalResult.baseline (brench run --baseline) as a table.
+type rvBaseline struct {
+	Source, Ref, Head, Note string
+	Regressed               bool
+	Rows                    []rvBaselineRow
+	Notes                   []string
+}
+
+type rvBaselineRow struct {
+	baseline.Row
+	Pill string // pill class: fail (regression), warn (worse), pass (better), "" otherwise
+}
+
+type rvCheck struct {
+	Name, Passed, Failed, Pct string
+	HasFailed                 bool
+}
+
 type rvStep struct {
 	Idx                                        int
 	Name, Requests, Failed, P50, P95, P99, Max string
@@ -111,6 +133,7 @@ type reportView struct {
 	Cumulative                                 bool
 	RateSVG, LatSVG, ScatterSVG, HistSVG       template.HTML
 	ErrSVG, InfSVG                             template.HTML
+	HasWorkers                                 bool // worker stages: the in-flight chart also draws scheduled workers
 	HasSeries, HasSamples, HasHist, HasDropped bool
 	SamplesNote, PctHint, AvgLine, LatHeader   string
 	Pcts                                       []rvPct
@@ -119,10 +142,14 @@ type reportView struct {
 	PhaseNote                                  string
 	Steps                                      []rvStep
 	StepSkipped                                bool
+	Baseline                                   *rvBaseline
+	Checks                                     []rvCheck
+	DataNotes                                  []string
 	StepNote                                   string
 	Codes                                      []rvCode
 	Errors                                     []rvErr
 	Setup                                      []rvKV
+	Agents                                     []rvAgent
 	Generated                                  string
 	Banners                                    []rvBanner
 	Open                                       bool
@@ -138,6 +165,40 @@ type reportView struct {
 	Stream *rvStream
 	// Insight: verdict card and Findings panel (internal/insights)
 	Insight *rvInsight
+}
+
+// rvAgent is one load agent of a distributed run (environment.agents).
+type rvAgent struct {
+	Label, Status, Error, Share, Requests, Offset, RTT, CPU string
+	Failed, CPUHot                                          bool
+}
+
+// rptAgents lists a distributed run's agents for the Setup panel.
+func rptAgents(e *models.Environment) []rvAgent {
+	if e == nil {
+		return nil
+	}
+	out := make([]rvAgent, 0, len(e.Agents))
+	for _, a := range e.Agents {
+		r := rvAgent{Label: a.Label, Status: llmOr(a.Status), Error: a.Error, Requests: rptFmtInt(a.Requests),
+			Offset: strconv.FormatFloat(a.ClockOffsetMs, 'f', 1, 64) + rptNN + "ms", RTT: strconv.FormatFloat(a.RTTMs, 'f', 1, 64) + rptNN + "ms",
+			Failed: a.Status == models.StatusFailed || a.Error != "", CPU: "—"}
+		switch {
+		case a.Schedule != "":
+			r.Share = a.Schedule
+		case a.Rate > 0:
+			r.Share = rptFmtInt(int64(a.Rate)) + rptNN + "req/s"
+		case a.Workers > 0:
+			r.Share = rptFmtInt(int64(a.Workers)) + " workers"
+		default:
+			r.Share = "—"
+		}
+		if a.ClientCPUPct > 0 {
+			r.CPU, r.CPUHot = rptCPU(a.ClientCPUPct), a.ClientCPUPct > insights.ClientCPUWarnPct
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // rvStream is the "Streams" panel of a gRPC streaming run.
@@ -547,7 +608,7 @@ func buildReportView(fr models.FinalResult) reportView {
 
 	// series
 	var ts []float64
-	var rps, p50, p95, p99, mx, drop, failedS, inflight []float64
+	var rps, p50, p95, p99, mx, drop, failedS, inflight, workers []float64
 	if len(fr.Intervals) > 0 {
 		for _, iv := range fr.Intervals {
 			ts = append(ts, iv.T)
@@ -559,6 +620,10 @@ func buildReportView(fr models.FinalResult) reportView {
 			drop = append(drop, float64(iv.Dropped))
 			failedS = append(failedS, float64(iv.Failed))
 			inflight = append(inflight, float64(iv.InFlight))
+			workers = append(workers, iv.Workers)
+			if iv.Workers > 0 {
+				v.HasWorkers = true
+			}
 		}
 	} else if len(fr.TimeSeries) > 0 {
 		v.Cumulative = true
@@ -603,7 +668,15 @@ func buildReportView(fr models.FinalResult) reportView {
 					break
 				}
 			}
-			v.InfSVG = rptTimeSVG(ts, []rptSvgSeries{{Name: "in flight", Color: "var(--inflight)", Vals: inflight, Width: 1.5, Int: true}}, xMax, 0, intf, "Requests in flight at the end of each second", 140)
+			infSer := []rptSvgSeries{{Name: "in flight", Color: "var(--inflight)", Vals: inflight, Width: 1.5, Int: true}}
+			infTitle := "Requests in flight at the end of each second"
+			if v.HasWorkers {
+				// Worker stages: scheduled workers (the stage plan) beside
+				// what was measured in flight.
+				infSer = append(infSer, rptSvgSeries{Name: "workers", Color: "var(--pmax)", Vals: workers, Width: 1.2, Dash: true, Int: true, Unit: "workers"})
+				infTitle = "Requests in flight and scheduled workers per second"
+			}
+			v.InfSVG = rptTimeSVG(ts, infSer, xMax, 0, intf, infTitle, 140)
 		}
 	}
 	if len(fr.Samples) > 0 {
@@ -752,6 +825,66 @@ func buildReportView(fr models.FinalResult) reportView {
 		}
 	}
 
+	if b := fr.Baseline; b != nil && len(b.Metrics) > 0 {
+		rb := &rvBaseline{Source: b.Source, Ref: b.Ref, Regressed: b.Regressed, Notes: b.Notes}
+		runs := "1 saved run"
+		if b.Runs != 1 {
+			runs = fmt.Sprintf("%d saved runs", b.Runs)
+		}
+		rb.Head = fmt.Sprintf("Against %s (%s)", b.Source, runs)
+		if b.Ref != "" {
+			rb.Head += ", ref " + b.Ref
+		}
+		if b.Method == "windows" {
+			rb.Note = fmt.Sprintf("Changes use the whole-run numbers; significance is a Mann-Whitney test over per-second windows with Holm correction (alpha %g). Confidence %s: the two runs were measured at different times.", b.Alpha, b.Confidence)
+		} else {
+			rb.Note = fmt.Sprintf("Too few per-second windows to test significance: changes only (confidence %s).", b.Confidence)
+		}
+		if b.FailOn != "" {
+			rb.Note += " Fails on: " + b.FailOn + "."
+		}
+		for _, r := range baseline.Rows(*b) {
+			pill := ""
+			switch r.Status {
+			case baseline.StatusRegression:
+				pill = "fail"
+			case baseline.StatusWorse:
+				pill = "warn"
+			case baseline.StatusBetter:
+				pill = "pass"
+			}
+			rb.Rows = append(rb.Rows, rvBaselineRow{Row: r, Pill: pill})
+		}
+		v.Baseline = rb
+	}
+
+	// response checks and test data (never values)
+	for _, c := range fr.Checks {
+		name := c.Name
+		if c.Step != "" {
+			name = c.Step + ": " + c.Name
+		}
+		pct := "n/a"
+		if n := c.Passes + c.Fails; n > 0 {
+			f := float64(c.Passes) / float64(n) * 100
+			pct = fmt.Sprintf("%.2f%%", f)
+			if c.Fails > 0 && f > 99.99 {
+				pct = ">99.99%"
+			}
+		}
+		v.Checks = append(v.Checks, rvCheck{Name: name, Passed: rptFmtInt(c.Passes), Failed: rptFmtInt(c.Fails), Pct: pct, HasFailed: c.Fails > 0})
+	}
+	for _, d := range fr.Data {
+		line := fmt.Sprintf("Test data %s: %s rows, %s.", d.Source, rptFmtInt(int64(d.Rows)), d.Mode)
+		if d.Step != "" {
+			line = fmt.Sprintf("Test data %s (step %s): %s rows, %s.", d.Source, d.Step, rptFmtInt(int64(d.Rows)), d.Mode)
+		}
+		if d.Note != "" {
+			line += " " + d.Note
+		}
+		v.DataNotes = append(v.DataNotes, line)
+	}
+
 	// status codes and errors
 	codes := fr.StatusCodes
 	if len(codes) == 0 {
@@ -854,6 +987,14 @@ func buildReportView(fr models.FinalResult) reportView {
 		add("Go", e.GoVersion)
 		add("OS / arch", e.OS+"/"+e.Arch)
 		add("CPUs · GOMAXPROCS", fmt.Sprintf("%d · %d", e.CPUs, e.GOMAXPROCS))
+		if e.ClientCPUPct > 0 {
+			pct := fmt.Sprintf("%.0f%%", e.ClientCPUPct)
+			if e.ClientCPUPct < 1 {
+				pct = "<1%"
+			}
+			add("brench CPU", pct+" of the CPUs it may use")
+		}
+		v.Agents = rptAgents(e)
 	} else {
 		add("Environment", "not recorded")
 	}
@@ -1345,7 +1486,8 @@ func rptHistSVGAt(z rptSize, buckets []models.HistogramBucket, lat models.Latenc
 }
 
 var reportTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
-	"pct": func(v float64) template.CSS { return template.CSS(strconv.FormatFloat(v, 'f', 2, 64) + "%") },
+	"cpuwarn": func() string { return strconv.FormatFloat(insights.ClientCPUWarnPct, 'f', -1, 64) },
+	"pct":     func(v float64) template.CSS { return template.CSS(strconv.FormatFloat(v, 'f', 2, 64) + "%") },
 	"flex": func(v float64) template.CSS {
 		return template.CSS("flex:" + strconv.FormatFloat(v, 'f', 4, 64))
 	},
@@ -1445,6 +1587,10 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 <p class="hl-v">{{.Verdict}}</p>{{if .Key}}<p class="hl-k num">{{.Key}}</p>{{end}}{{if .TrustWhy}}<p class="hint">Trust is {{.Trust}}: {{.TrustWhy}}.</p>{{end}}{{if .Next}}<p class="hl-n"><strong>Next:</strong> {{.Next}}</p>{{end}}</section>{{end}}
 
 <section class="readouts" aria-label="Summary">{{range .Summary}}<div class="ro{{if .Key}} key{{end}}"><span class="label">{{.Label}}</span><span class="v">{{.Value}}{{if .Unit}}<small>&#8239;{{.Unit}}</small>{{end}}</span>{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}<span class="hint">{{.Hint}}</span></div>{{end}}</section>
+{{with .Baseline}}<section class="panel" aria-label="Baseline comparison"><div class="chead"><h2>Compared with the baseline</h2>{{if .Regressed}}<span class="pill fail">regression</span>{{else}}<span class="pill pass">no regression</span>{{end}}</div><p class="hint">{{.Head}}. {{.Note}}</p>
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Metric</th><th class="r">Baseline</th><th class="r">This run</th><th class="r">Change</th><th>Test</th><th class="r">Limit</th><th>Status</th></tr></thead><tbody>
+{{range .Rows}}<tr><td class="c-head"><b>{{.Metric}}</b></td><td class="num r" data-label="Baseline">{{.Baseline}}</td><td class="num r" data-label="This run">{{.Current}}</td><td class="num r" data-label="Change"><b>{{.Change}}</b></td><td class="hint" data-label="Test">{{.Test}}</td><td class="num r" data-label="Limit">{{if .Limit}}{{.Limit}}{{else}}-{{end}}</td><td data-label="Status"><span class="pill {{.Pill}}">{{.Status}}</span></td></tr>{{end}}
+</tbody></table></div>{{range .Notes}}<p class="hint">{{.}}</p>{{end}}</section>{{end}}
 
 {{with .Om}}{{if .Corrected}}<section class="om{{if .Bad}} bad{{end}}">
   <h2>Coordinated omission check</h2>
@@ -1462,7 +1608,7 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{if .HasSeries}}<div class="g2" style="margin-top:12px"><div><div class="chead"><span class="label">Throughput, {{.RateUnit}}</span><span class="legend"><span><i class="ln" style="background:var(--accent)"></i>achieved</span>{{if .Open}}<span><i class="ln dash" style="color:var(--pmax)"></i>target</span>{{end}}{{if .HasDropped}}<span><i style="background:var(--c4xx)"></i>dropped (right axis)</span>{{end}}</span></div>{{.RateSVG}}</div>
 <div><div class="chead"><span class="label">{{.LatLabel}}</span><span class="legend"><span><i class="ln" style="background:var(--p50)"></i>p50</span><span><i class="ln" style="background:var(--accent)"></i>p95</span><span><i class="ln" style="background:var(--p99)"></i>p99</span><span><i class="ln dash" style="color:var(--pmax)"></i>max</span></span></div>{{.LatSVG}}</div></div>
 {{if .InfSVG}}<div class="g2" style="margin-top:20px"><div><div class="chead"><span class="label">Failed per second</span>{{if .ErrSVG}}<span class="legend"><span><i style="background:var(--c5xx)"></i>failed</span></span>{{end}}</div>{{if .ErrSVG}}{{.ErrSVG}}{{else}}<p class="zero">0 failed in every second.</p>{{end}}</div>
-<div><div class="chead"><span class="label">In flight</span><span class="legend"><span><i class="ln" style="background:var(--inflight)"></i>{{.InfLabel}}</span></span></div>{{.InfSVG}}</div></div>{{end}}
+<div><div class="chead"><span class="label">In flight</span><span class="legend"><span><i class="ln" style="background:var(--inflight)"></i>{{.InfLabel}}</span>{{if .HasWorkers}}<span><i class="ln dash" style="color:var(--pmax)"></i>workers scheduled</span>{{end}}</span></div>{{.InfSVG}}</div></div>{{end}}
 {{else}}<p class="empty" style="margin-top:12px">No time series was saved for this run.</p>{{end}}</section>
 
 <section class="panel"><div class="chead"><div><h2>Every {{.One}}, over time</h2><p class="hint">{{.ScatterHint}}</p></div>
@@ -1489,6 +1635,12 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{range .Steps}}<tr><td class="c-head"><span class="hint num">{{.Idx}}</span> <b>{{.Name}}</b></td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td><td class="num r" data-label="Max">{{na .Max}}</td>{{if $.StepSkipped}}<td class="num r" data-label="Skipped">{{.Skipped}}</td>{{end}}<td class="mono hint c-wide" data-label="Statuses">{{.Codes}}</td></tr>{{end}}
 </tbody></table></div></section>{{end}}
 
+{{if .Checks}}<section class="panel"><h2>Checks</h2><p class="hint">Response checks counted over the measured window. A failed check is not a failed request; gate on them with --slo checks&gt;99%.</p>
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Check</th><th class="r">Passed</th><th class="r">Failed</th><th class="r">Pass</th></tr></thead><tbody>
+{{range .Checks}}<tr><td class="c-head"><b>{{.Name}}</b></td><td class="num r" data-label="Passed">{{.Passed}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="Pass">{{.Pct}}</td></tr>{{end}}
+</tbody></table></div></section>{{end}}
+{{if .DataNotes}}<section class="panel"><h2>Test data</h2>{{range .DataNotes}}<p class="hint">{{.}}</p>{{end}}</section>{{end}}
+
 {{with .Stream}}<section class="panel"><h2>{{.Head}}</h2><p class="hint">{{.Hint}}</p><dl style="margin-top:8px">{{range .Totals}}<div><dt>{{.K}}</dt><dd class="num">{{.V}}</dd></div>{{end}}</dl>{{if .Rows}}<table class="cards" style="margin-top:8px"><thead><tr><th>Timing</th><th class="r">Count</th><th class="r">p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">max</th></tr></thead><tbody>
 {{range .Rows}}<tr><td class="c-head">{{.Name}}<br><span class="hint">{{.Hint}}</span></td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="p50">{{.P50}}</td><td class="num r" data-label="p90">{{.P90}}</td><td class="num r" data-label="p99">{{.P99}}</td><td class="num r" data-label="max">{{.Max}}</td></tr>{{end}}
 </tbody></table>{{end}}</section>{{end}}
@@ -1509,7 +1661,11 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 </div>{{end}}
 
 <section class="panel"><h2>Setup</h2><p class="hint" style="margin-bottom:12px">Compare runs only when these match. brench never records host names, user names or IPs; header values and bodies are never written to reports.</p>
-<dl>{{range .Setup}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>{{end}}</dl></section>
+<dl>{{range .Setup}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>{{end}}</dl>
+{{if .Agents}}<h2 style="margin-top:18px">Agents</h2><p class="hint">Each agent ran its share of the load; brench CPU is how busy that agent's own brench was (above {{cpuwarn}}% it may have been the bottleneck). Agents are named by number, never by host.</p>
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:8px"><thead><tr><th>Agent</th><th>Status</th><th>Share</th><th class="r">Requests</th><th class="r">Clock offset</th><th class="r">RTT</th><th class="r">brench CPU</th></tr></thead><tbody>
+{{range .Agents}}<tr><td class="c-head">{{.Label}}</td><td data-label="Status"{{if .Failed}} style="color:var(--fail)"{{end}}>{{.Status}}{{if .Error}}<br><span class="hint">{{.Error}}</span>{{end}}</td><td class="mono" data-label="Share">{{.Share}}</td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Clock offset">{{.Offset}}</td><td class="num r" data-label="RTT">{{.RTT}}</td><td class="num r" data-label="brench CPU"{{if .CPUHot}} style="color:var(--warn);font-weight:600"{{end}}>{{.CPU}}</td></tr>{{end}}
+</tbody></table></div>{{end}}</section>
 
 <footer><span>Generated by brench · {{.Generated}}</span><span>Self-contained: this file makes no network requests.</span></footer>
 </main></body></html>`

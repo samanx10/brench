@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/clock"
@@ -54,8 +55,12 @@ func (o TransportOptions) directH1() bool {
 		o.MaxConnsPerHost == 0 && !o.DisableKeepAlives
 }
 
-// apply sets the options on the run's net/http transport.
-func (o TransportOptions) apply(t *http.Transport) {
+// apply sets the options on the run's net/http transport and returns the
+// round tripper the run's client sends through: t itself, or, for a proxy
+// URL while private targets are blocked, t behind the proxy guard
+// (proxyguard.go), which resolves and checks every target here and gives
+// the proxy only IP addresses.
+func (o TransportOptions) apply(t *http.Transport, allowPrivate bool) http.RoundTripper {
 	switch o.HTTPVersion {
 	case HTTPVersion1:
 		p := new(http.Protocols)
@@ -68,19 +73,27 @@ func (o TransportOptions) apply(t *http.Transport) {
 		p.SetUnencryptedHTTP2(true)
 		t.Protocols = p
 	}
-	switch {
-	case o.Proxy != nil:
-		t.Proxy = http.ProxyURL(o.Proxy)
-	case o.ProxyFromEnv:
-		t.Proxy = http.ProxyFromEnvironment
-	}
 	if o.MaxConnsPerHost > 0 {
 		t.MaxConnsPerHost = o.MaxConnsPerHost
 	}
 	if o.DisableKeepAlives {
 		t.DisableKeepAlives = true
 	}
+	if o.Proxy != nil && !allowPrivate {
+		g := newProxyGuard(o.Proxy, t.DialContext, o.ConnectTo, t.TLSClientConfig)
+		t.Proxy = g.proxyFor
+		// connectTo is applied by the guard to the target, never to the proxy.
+		t.DialContext = TransportOptions{ConnectTimeout: o.ConnectTimeout}.wrapDial(g.dialContext)
+		return &guardedRoundTripper{g: g, next: t}
+	}
+	switch {
+	case o.Proxy != nil:
+		t.Proxy = http.ProxyURL(o.Proxy)
+	case o.ProxyFromEnv:
+		t.Proxy = http.ProxyFromEnvironment
+	}
 	t.DialContext = o.wrapDial(t.DialContext)
+	return t
 }
 
 // wrapDial applies ConnectTo and ConnectTimeout to a dial function (HTTP,
@@ -90,8 +103,14 @@ func (o TransportOptions) wrapDial(dial dialFunc) dialFunc {
 	if len(o.ConnectTo) == 0 && o.ConnectTimeout <= 0 {
 		return dial
 	}
+	// Host names match case-insensitively: net/http dials the URL's host as
+	// written (http://API.example.com/ dials "API.example.com:80").
+	connectTo := make(map[string]string, len(o.ConnectTo))
+	for from, to := range o.ConnectTo {
+		connectTo[strings.ToLower(from)] = to
+	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if to, ok := o.ConnectTo[addr]; ok {
+		if to, ok := connectTo[strings.ToLower(addr)]; ok {
 			addr = to
 		}
 		if o.ConnectTimeout > 0 {
@@ -107,19 +126,36 @@ func (o TransportOptions) wrapDial(dial dialFunc) dialFunc {
 // TransportOptions). Call it before Start.
 func (e *Engine) SetTransportOptions(o TransportOptions) { e.transportOpts = o }
 
-// SetMaxRequests ends a closed-model run once n measured requests (n
-// iterations of a sequence scenario) have been sent, or at the end of the
-// duration, whichever comes first. The run then counts as completed and its
-// measured window ends when the last of them finished. 0 = no count.
-// Constant-rate runs ignore it: their count is rate x duration. Call it
-// before Start.
+// SetMaxRequests ends a run after n measured requests (n iterations of a
+// sequence scenario), or at the end of the duration, whichever comes first.
+// A closed-model run stops once n have been sent and its measured window
+// ends when the last of them finished. A constant-rate run schedules
+// exactly n measured slots and its measured window ends when slot n+1
+// would have been due, so a count that is not a multiple of the rate ends
+// in a partial last second: throughput stays the rate, and a slot of the n
+// that could not be sent in time is dropped as usual. The run counts as
+// completed either way. 0 = no count. Call it before Start.
 func (e *Engine) SetMaxRequests(n int64) { e.maxRequests = n }
 
-// SetSeed makes the per-worker random numbers (weighted step picks and
-// {{.RandInt}}) repeat from run to run: worker i always draws the same
-// sequence. Which worker sends which request still depends on timing.
-// Call it before Start.
+// SetSeed makes the per-worker random numbers (weighted step picks,
+// {{.RandInt}} and the template functions randInt, randString, uuid and
+// randItem) repeat from run to run: worker i always draws the same
+// sequence, and different workers draw independent ones. Which worker sends
+// which request still depends on timing. The seed is recorded in the
+// result (environment.seed). Call it before Start.
 func (e *Engine) SetSeed(seed uint64) { e.seed, e.seeded = seed, true }
+
+// SetShare makes this engine share index (0-based) of of engines that run
+// the same staged config at the same time (distributed agents): it sends
+// the schedule's slots index, index+of, index+2*of, ... (rate stages) or
+// runs its workers index, index+of, ... (worker stages), so the engines'
+// load together is exactly the config's schedule. of <= 1 = the whole
+// schedule. Call it before Start.
+func (e *Engine) SetShare(index, of int) {
+	if of > 1 && index >= 0 && index < of {
+		e.shareIdx, e.shareOf = index, of
+	}
+}
 
 // senderRand is worker i's random source.
 func (e *Engine) senderRand(i int) *rand.Rand {
@@ -127,6 +163,25 @@ func (e *Engine) senderRand(i int) *rand.Rand {
 		return rand.New(rand.NewPCG(e.seed, uint64(i)))
 	}
 	return rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
+}
+
+// SetDataSets gives the run the data files brench run loaded on this
+// machine (LoadDataSets). Without it a config that names a data file fails
+// to start: the serve API, MCP and agents never read one. Call it before
+// Start.
+func (e *Engine) SetDataSets(sets DataSets) { e.dataSets = sets }
+
+// dataExhausted ends the run because d ran out of rows: workers stop taking
+// iterations, requests in flight finish, and the measured window ends now.
+func (e *Engine) dataExhausted(d *dataSource) {
+	if e.dataOut.Swap(true) {
+		return
+	}
+	now := clock.Now()
+	e.mu.Lock()
+	e.dataOutAt = now
+	e.dataWhich = d.set.name
+	e.mu.Unlock()
 }
 
 // claimRequest takes one request from the -n budget; false once it is spent.
@@ -140,6 +195,34 @@ func (e *Engine) claimRequest() bool {
 // countReached reports whether the -n budget has been used up.
 func (e *Engine) countReached() bool {
 	return e.maxRequests > 0 && e.requestBudget.Load() >= e.maxRequests
+}
+
+// checkPrivate refuses a --resolve/--connect-to address that is a private
+// IP or a localhost name unless private targets are allowed: the dialer
+// would refuse every connection, and the run would only measure refusals.
+func (o TransportOptions) checkPrivate(allowPrivate bool) error {
+	if allowPrivate {
+		return nil
+	}
+	if o.Proxy != nil {
+		// The dialer connects to the proxy, so a local proxy (mitmproxy on
+		// 127.0.0.1:8080) would fail every request as "blocked".
+		h := strings.ToLower(o.Proxy.Hostname())
+		if ip := net.ParseIP(h); (ip != nil && isPrivateIP(ip)) || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+			return &privateTargetError{host: "the proxy " + o.Proxy.Host}
+		}
+	}
+	for from, to := range o.ConnectTo {
+		host, _, err := net.SplitHostPort(to)
+		if err != nil {
+			continue
+		}
+		l := strings.ToLower(host)
+		if ip := net.ParseIP(host); (ip != nil && isPrivateIP(ip)) || l == "localhost" || strings.HasSuffix(l, ".localhost") {
+			return &privateTargetError{host: from + " (--resolve/--connect-to)", ip: host}
+		}
+	}
+	return nil
 }
 
 // ValidateTransportOptions reports options that cannot work together.

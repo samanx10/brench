@@ -321,6 +321,7 @@ Each run and comparison in the web UI has share buttons to download the poster, 
 | `GET /api/compare/{id}/badge.svg` | Comparison badge. |
 | `GET /api/llm/{id}/poster.svg`, `og.svg`, `badge.svg` | LLM run images. |
 | `GET /api/tests/{id}/report.html` | HTML report (`?download=1` to save it). |
+| `GET /api/compare/{id}/report.html`, `GET /api/llm/{id}/report.html` | Comparison and LLM run HTML reports (`?download=1` to save them), the same files as `brench vs --html` and `brench llm --html`. |
 
 The SVG routes take `?theme=light` or `?theme=dark`, and `?download=1` to save the file.
 

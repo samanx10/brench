@@ -1,0 +1,124 @@
+# Tests the brench GitHub Action (action.yml at the repo root) against
+# brench's own test server (scripts/target) on 127.0.0.1. The action's
+# default version (latest) downloads the newest release; while the repo has
+# no release it builds brench from this checkout instead, which is what runs
+# here today. One job pins version: source to test exactly this commit.
+name: action test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - action.yml
+      - scripts/action/**
+      - scripts/gate/**
+      - internal/cli/**
+      - internal/baseline/**
+      - .github/workflows/action-test.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  command:
+    name: command mode (${{ matrix.os }}, version ${{ matrix.version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        version: [latest, source]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start the test server
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/target${{ runner.os == 'Windows' && '.exe' || '' }}" ./scripts/target
+          "$RUNNER_TEMP/target" -addr 127.0.0.1:18095 &
+          for _ in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:18095/ >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "test server did not start"; exit 1
+
+      - name: brench run with an SLO and a saved baseline
+        id: run
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+          args: run http://127.0.0.1:18095/ -c 4 -d 6s --save-baseline base.json
+          slo: p99<2000ms,error-rate<1%
+          working-directory: ${{ runner.temp }}
+          allow-private: "true"
+          artifact-name: brench-${{ matrix.os }}-${{ matrix.version }}
+          setup-go: "false"
+
+      - name: check the outputs
+        shell: bash
+        env:
+          CODE: ${{ steps.run.outputs.exit-code }}
+          P99: ${{ steps.run.outputs.p99_ms }}
+          RPS: ${{ steps.run.outputs.rps }}
+          SLO_PASS: ${{ steps.run.outputs.slo_pass }}
+          JSON: ${{ steps.run.outputs.report-json }}
+          HTML: ${{ steps.run.outputs.report-html }}
+        run: |
+          echo "exit=$CODE p99=$P99 rps=$RPS slo_pass=$SLO_PASS"
+          [ "$CODE" = 0 ] && [ -n "$P99" ] && [ -n "$RPS" ] && [ "$SLO_PASS" = true ]
+          [ -s "$JSON" ] && [ -s "$HTML" ]
+          [ -s "$RUNNER_TEMP/base.json" ]
+
+      - name: brench run against the baseline, impossible SLO (must fail)
+        id: fail
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+          args: http://127.0.0.1:18095/ -c 4 -d 6s --baseline base.json --fail-on-regression p99:1000%
+          slo: p99<0.001ms
+          working-directory: ${{ runner.temp }}
+          allow-private: "true"
+          upload-artifact: "false"
+          setup-go: "false"
+
+      - name: check the failure
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.fail.outcome }}
+          CODE: ${{ steps.fail.outputs.exit-code }}
+          SLO_PASS: ${{ steps.fail.outputs.slo_pass }}
+          REGRESSED: ${{ steps.fail.outputs.baseline_regressed }}
+        run: |
+          echo "outcome=$OUTCOME exit=$CODE slo_pass=$SLO_PASS baseline_regressed=$REGRESSED"
+          [ "$OUTCOME" = failure ] && [ "$CODE" = 1 ] && [ "$SLO_PASS" = false ] && [ "$REGRESSED" = false ]
+
+      - name: brench vs (never fails the job)
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+          args: vs http://127.0.0.1:18095/ http://127.0.0.1:18095/sleep?ms=1 --rounds 4 --round 2s -c 2
+          allow-private: "true"
+          upload-artifact: "false"
+          setup-go: "false"
+
+  lint:
+    name: actionlint and shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: shellcheck the action scripts
+        run: shellcheck scripts/action/*.sh scripts/gate/*.sh

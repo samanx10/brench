@@ -95,12 +95,24 @@ type App struct {
 	// HomeHits counts GET /home: a replay that runs the recorded follow-up
 	// of the /welcome redirect as a step of its own sends it twice.
 	HomeHits atomic.Int64
+	logins   map[string]int // successful sign-ins per user name (Logins)
+}
+
+// Logins returns how many times each user name signed in.
+func (a *App) Logins() map[string]int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make(map[string]int, len(a.logins))
+	for k, v := range a.logins {
+		out[k] = v
+	}
+	return out
 }
 
 // NewApp returns the app's handler.
 func NewApp(password string) *App {
 	return &App{password: password, pre: map[string]string{}, sessions: map[string]session{},
-		tokens: map[string]string{}, items: map[string]item{}}
+		tokens: map[string]string{}, items: map[string]item{}, logins: map[string]int{}}
 }
 
 func randID(prefix string) string {
@@ -179,6 +191,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.sessions[sid] = session{user: user, csrf: csrf}
 		a.tokens[tok] = sid
+		a.logins[r.PostFormValue("username")]++
 		a.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "sid", Value: sid, Path: "/", HttpOnly: true})
 		writeJSON(w, http.StatusOK, map[string]any{"access_token": tok, "token_type": "Bearer",

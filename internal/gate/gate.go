@@ -311,6 +311,20 @@ func join(s []string) string {
 	return out
 }
 
+// LoadText names a config's load model in words: "constant rate 100/s,
+// 10 workers", "closed loop, 4 workers" or, with --max-rate, "closed loop,
+// 4 workers capped at 50/s" (never "rate=0" for a closed loop).
+func LoadText(c models.TestConfig) string {
+	fixed := c.Executor == models.ExecutorConstantRate || (c.Executor == "" && c.RequestsPerSecond > 0)
+	switch {
+	case fixed:
+		return fmt.Sprintf("constant rate %d/s, %d workers", c.RequestsPerSecond, c.Workers)
+	case c.RequestsPerSecond > 0:
+		return fmt.Sprintf("closed loop, %d workers capped at %d/s", c.Workers, c.RequestsPerSecond)
+	}
+	return fmt.Sprintf("closed loop, %d workers", c.Workers)
+}
+
 // configWarnings flags baseline/current runs that did not measure the same thing.
 func configWarnings(base, cur []models.FinalResult) []string {
 	if len(base) == 0 || len(cur) == 0 {
@@ -318,7 +332,7 @@ func configWarnings(base, cur []models.FinalResult) []string {
 	}
 	key := func(r models.FinalResult) string {
 		c := r.Test.Config
-		return fmt.Sprintf("%s %s executor=%s workers=%d rate=%d duration=%ds", c.Method, c.URL, c.Executor, c.Workers, c.RequestsPerSecond, c.DurationSeconds)
+		return fmt.Sprintf("%s %s, %s, %ds", c.Method, c.URL, LoadText(c), c.DurationSeconds)
 	}
 	b, c := key(base[0]), key(cur[0])
 	if b != c {

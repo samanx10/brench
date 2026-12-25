@@ -56,8 +56,9 @@ func New(build BuildInfo, stdout, stderr io.Writer) *App {
 
 // Main runs the command line and returns the process exit code.
 func (a *App) Main(args []string) int {
+	a.stderr = a.wrapStderr(a.stderr) // errors and notes wrap on words at the terminal width
 	if len(args) == 0 {
-		fmt.Fprint(a.stdout, firstRunHelp)
+		a.printReflowed(a.stdout, firstRunHelp)
 		return ExitOK
 	}
 	switch args[0] {
@@ -98,8 +99,7 @@ func (a *App) Main(args []string) int {
 	case "completion":
 		return a.completion(args[1:])
 	case "version", "--version", "-version", "-v":
-		fmt.Fprintln(a.stdout, a.build.Line())
-		return ExitOK
+		return a.version(args[1:])
 	case "help", "--help", "-help", "-h":
 		if len(args) > 1 {
 			return a.helpTopic(args[1])
@@ -128,62 +128,68 @@ var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "repo
 func (a *App) helpTopic(topic string) int {
 	switch topic {
 	case "run":
-		fmt.Fprint(a.stdout, runHelp+distRunHelp)
+		a.showHelp(runHelp + distRunHelp)
 	case "agent":
-		fmt.Fprint(a.stdout, agentHelp)
+		a.showHelp(agentHelp)
 	case "serve":
-		fmt.Fprint(a.stdout, serveHelp)
+		a.showHelp(serveHelp)
 	case "mcp":
-		fmt.Fprint(a.stdout, mcpHelp)
+		a.showHelp(mcpHelp)
 	case "gate":
-		fmt.Fprint(a.stdout, gateHelp)
+		a.showHelp(gateHelp)
 	case "llm":
-		fmt.Fprint(a.stdout, llmHelp)
+		a.showHelp(llmHelp)
 	case "report":
-		fmt.Fprint(a.stdout, reportHelp)
+		a.showHelp(reportHelp)
 	case "share":
-		fmt.Fprint(a.stdout, shareHelp)
+		a.showHelp(shareHelp)
 	case "share-server":
-		fmt.Fprint(a.stdout, shareServerHelp)
+		a.showHelp(shareServerHelp)
 	case "vs":
-		fmt.Fprint(a.stdout, vsHelp)
+		a.showHelp(vsHelp)
 	case "doctor":
-		fmt.Fprint(a.stdout, doctorHelp)
+		a.showHelp(doctorHelp)
 	case "init":
-		fmt.Fprint(a.stdout, initHelp)
+		a.showHelp(initHelp)
 	case "quickstart", "demo":
-		fmt.Fprint(a.stdout, quickstartHelp)
+		a.showHelp(quickstartHelp)
 	case "glossary", "terms":
-		fmt.Fprint(a.stdout, glossaryHelp)
+		a.showHelp(glossaryHelp)
 	case "curl":
-		fmt.Fprint(a.stdout, curlHelp)
+		a.showHelp(curlHelp)
 	case "import":
-		fmt.Fprint(a.stdout, importHelp)
+		a.showHelp(importHelp)
 	case "ws", "websocket":
-		fmt.Fprint(a.stdout, wsHelp)
+		a.showHelp(wsHelp)
 	case "grpc":
-		fmt.Fprint(a.stdout, grpcHelp)
+		a.showHelp(grpcHelp)
 	case "completion":
-		fmt.Fprint(a.stdout, completionHelp)
+		a.showHelp(completionHelp)
 	case "version":
-		fmt.Fprintln(a.stdout, "Usage: brench version\n\nPrints the brench version, commit, build date, Go version and platform.")
+		a.showHelp(versionHelp)
 	default:
-		fmt.Fprintf(a.stderr, "brench: no help for %q (try: init, quickstart, glossary, run, curl, import, ws, grpc, vs, report, share, share-server, gate, llm, mcp, agent, serve, doctor, completion, version)\n", topic)
-		return ExitUsage
+		if page, ok := featureTopics[topic]; ok {
+			a.showHelp(page)
+			return ExitOK
+		}
+		return a.unknownHelpTopic(topic)
 	}
 	return ExitOK
 }
 
 func (a *App) printHelp(w io.Writer) {
-	fmt.Fprint(w, mainHelp)
+	a.printReflowed(w, mainHelp)
 }
 
 const mainHelp = `brench: honest HTTP benchmarks from your terminal, your CI and your browser.
 
+New here? brench quickstart runs a 5-second demo and explains the report;
+brench init then writes a config for your own service.
+
 Usage:
   brench <URL> [flags]          benchmark a URL (same as brench run)
   brench run [URL] [flags]      benchmark a URL or a config file
-  brench curl -- curl ...        benchmark the request a curl command makes
+  brench curl -- curl ...       benchmark the request a curl command makes
   brench import har|openapi F   make a config from a browser HAR or an OpenAPI spec
   brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
   brench grpc HOST:PORT [flags] benchmark gRPC calls, unary or streaming
@@ -200,8 +206,14 @@ Usage:
   brench init [URL]             answer a few questions, get a commented brench.yaml
   brench quickstart             a 5-second demo on a built-in server, explained
   brench completion SHELL       shell completion for bash, zsh, fish or powershell
-  brench version                print version information
-  brench help [command]         show help for a command
+  brench version [--check]      print version information (--check: is there a newer release?)
+  brench help [command|topic]   show help for a command or a topic
+
+Help topics (brench help TOPIC):
+  glossary  the words in a report    stages    load that changes over time
+  slo       pass or fail a run       checks    look at every response
+  data      rows from a file         metrics   Prometheus, Grafana, OTel
+  baseline  catch a regression against a saved run
 
 Examples:
   brench https://example.com -c 50 -d 10s        50 connections for 10 seconds
@@ -222,26 +234,7 @@ const runHelp = `Usage:
   brench run [URL] [flags]
   brench <URL> [flags]
 
-Load:
-  -c, --concurrency N     connections (closed loop) or default max in flight (default 10)
-  -d, --duration D        how long to measure: 10s, 1m, or plain seconds (default 10s)
-  -n, --requests N        stop after N requests (closed loop; -d becomes a cap,
-                          default 3600s). With --rate, N must be a multiple of the rate
-  -r, --rate N            requests per second on a fixed schedule; implies --executor
-                          constant-rate (latency counts from the intended send time)
-      --max-rate N        closed loop capped at N requests/s in total;
-                          not a schedule, so queueing is not measured
-      --executor E        closed | constant-rate (default: constant-rate if --rate is set, else closed)
-      --max-in-flight N   constant-rate: most requests open at once; over it, arrivals
-                          are counted as dropped (default 1000)
-      --warmup D          run load first for D, leave it out of every number (default 0)
-      --ramp D            closed: start workers gradually; constant-rate: ramp the rate from 0
-      --stages LIST       rate over time, DURATION:RATE pairs: 30s:100,1m:100,30s:0
-                          ramps 0->100 in 30s, holds 1m, ramps down; sets -d and
-                          --rate (the peak); not with --ramp, --warmup or -n
-      --seed N            repeat each worker's random picks (weighted steps, {{.RandInt}})
-
-Request:
+Basics (the request):
   -m, -X, --method M      HTTP method (default GET)
   -H, --header "K: V"     request header, repeatable; beats --header-file
       --header-file PATH  headers from a file, one "Name: value" per line (# comments)
@@ -254,9 +247,44 @@ Request:
   -f, --config PATH       YAML or JSON config file (flags override its values)
       --name S            label for this run in reports and history
   Templates in the URL, headers and body: {{.RandInt}}, {{randInt 1 100}},
-  {{.Vars.NAME}} from extract rules (see docs/guide/config.md).
+  {{randString 12}}, {{uuid}}, {{randItem "a" "b"}}, {{.Vars.NAME}} from extract
+  rules (see docs/guide/config.md).
 
-TLS:
+Load shape:
+  -c, --concurrency N     connections (closed loop) or default max in flight (default 10)
+  -d, --duration D        how long to measure: 10s, 1m, or plain seconds (default 10s)
+  -n, --requests N        stop after N requests (closed loop; -d becomes a cap,
+                          default 3600s). With --rate, exactly N on the schedule
+  -r, --rate N            requests per second on a fixed schedule; implies --executor
+                          constant-rate (latency counts from the intended send time)
+      --max-rate N        closed loop capped at N requests/s in total (also caps
+                          worker stages); not a schedule, so queueing is not measured
+      --executor E        closed | constant-rate (default: constant-rate if --rate is set, else closed)
+      --max-in-flight N   constant-rate: most requests open at once; over it, arrivals
+                          are counted as dropped (default 1000)
+      --warmup D          run load first for D, leave it out of every number (default 0)
+      --ramp D            closed: start workers gradually; constant-rate: ramp the rate from 0
+      --stages LIST       rate over time, DURATION:RATE pairs: 30s:100,1m:100,30s:0
+                          ramps 0->100 in 30s, holds 1m, ramps down; sets -d and
+                          --rate (the peak); not with --ramp or --warmup. With
+                          -n the schedule ends after N requests.
+                          Workers instead (closed loop): 30s:10w,1m:50w,30s:0w
+      --seed N            repeat each worker's random picks (weighted steps,
+                          {{randInt}}, {{randString}}, {{uuid}}, {{randItem}})
+
+Test data and checks:
+      --data FILE         rows for {{.Data.COLUMN}}: a CSV with a header row, a
+                          JSON array of objects, or a text file ({{.Data.line}})
+      --data-mode M       sequential (default: in order, shared, wraps), random
+                          (repeatable with --seed), unique (each row once, then
+                          the run ends) or per-worker (worker i uses row i)
+      --check K=V         check every response, counted per check (repeatable):
+                          status=2xx  contains=TEXT  not-contains=TEXT
+                          matches=REGEX  header=NAME[~TEXT]  json=PATH[=VALUE]
+                          max-ms=500. A failed check is not a failed request:
+                          gate with --slo checks>99%
+
+Advanced: TLS:
       --cacert FILE       trust this PEM CA certificate too (self-signed or private CA; repeatable)
       --cert FILE         client certificate (PEM) for mutual TLS
       --key FILE          its private key (PEM; may be in the --cert file)
@@ -264,7 +292,7 @@ TLS:
       --sni NAME          TLS server name to send instead of the URL's host
       --tls-min V         lowest TLS version: 1.0, 1.1, 1.2 (default) or 1.3
 
-Connection:
+Advanced: connection:
       --http1             HTTP/1.1 only (no h2 in the TLS handshake)
       --http2             HTTP/2 only: h2 over TLS, h2c (prior knowledge) over http://
   -x, --proxy URL         send requests through an HTTP(S) or SOCKS5 proxy;
@@ -288,8 +316,20 @@ Thresholds:
       --slo LIST          checks for the finished run, e.g. 'p99<200ms,error-rate<1%,rps>1000';
                           metrics p50 p90 p95 p99 p999 avg min max (ms, s, us),
                           error-rate success-rate (%), rps, requests failed dropped
-                          (counts); ops < <= > >=. Repeatable; also slo: in a config.
+                          (counts), checks (% of response checks passed);
+                          ops < <= > >=. Repeatable; also slo: in a config.
                           A missed check exits 1 and is listed in every report
+
+Baseline:
+      --baseline FILE     compare this run with a saved result (--save-baseline or
+                          --json file; a brench gate baseline works too): p50, p95,
+                          p99, rps and error rate, e.g. "p99 +12% vs baseline
+                          (significant)". A missing FILE is a note, not an error
+      --save-baseline FILE  save this run as the next baseline (after comparing,
+                          so --baseline and --save-baseline can be the same file)
+      --fail-on-regression LIMITS  exit 1 when a metric got worse by more than
+                          its limit: 10% (p50, p95, p99 and rps) or a list such
+                          as p99:10%,rps:-5%,error-rate:1 (points). Needs --baseline
 
 Output:
   -o, --output F          print format F to stdout: json, md, junit, html, csv,
@@ -305,11 +345,15 @@ Output:
                           badge.svg/.png, summary.md and result.json into DIR (see brench help report)
       --share URL         upload the redacted result to a brench share server and
                           print the link (see brench help share)
+      --github-summary FILE  append the Markdown summary to FILE (default
+                          $GITHUB_STEP_SUMMARY in GitHub Actions, which also gets
+                          $GITHUB_OUTPUT values and ::error annotations)
+      --no-ci-output      none of that in CI (also BRENCH_CI_OUTPUT=off)
   -q, --quiet             print one summary line instead of the full report
       --no-color          no ANSI colours (also: NO_COLOR=1, or when stdout is not a terminal)
       --live              live dashboard on stderr (default on an interactive terminal)
       --no-live           plain progress line instead of the dashboard
-
+` + metricsHelp + `
 Safety:
       --allow-private     allow loopback, private and link-local targets (only ones you own)
 
@@ -320,14 +364,16 @@ Exit codes:
 
 Examples:
   brench https://example.com -c 50 -d 10s
-  brench https://example.com -n 10000 -c 100                  10,000 requests, then stop
-  brench https://example.com --stages 30s:200,2m:200,30s:0    ramp up, hold, ramp down
-  brench https://api.example.com/items --rate 500 -d 1m --warmup 5s --slo 'p99<250ms,error-rate<0.1%'
+  brench https://example.com -n 10000 -c 100  10,000 requests, then stop
+  brench https://example.com --stages 30s:200,2m:200,30s:0  ramp up, hold, down
+  brench https://example.com --rate 500 -d 1m --warmup 5s --slo 'p99<250ms'
   brench https://localhost:8443/ --allow-private --cacert dev-ca.pem --http2
-  brench https://api.example.com/orders -m POST --content-type application/json -b @order.json --bearer "$TOKEN"
-  brench https://api.example.com/ --resolve api.example.com:443:203.0.113.7    one backend, real name
-  brench run http://127.0.0.1:8080/ --allow-private -c 20 -d 5s -o json > out.json
+  brench 'https://example.com/{{.Data.line}}' --data ids.txt --check status=200
+  brench https://example.com/orders -m POST -b @order.json --bearer "$TOKEN"
+  brench https://example.com --resolve example.com:443:203.0.113.7  one backend
+  brench run http://127.0.0.1:8080/ --allow-private -d 5s -o json > out.json
   brench run -f examples/constant-rate.yaml --junit out.xml --md summary.md
+  brench run -f bench.yaml --baseline base.json --fail-on-regression p99:10%
 `
 
 const serveHelp = `Usage:
@@ -345,6 +391,10 @@ Flags:
       --max-duration N      safety cap on duration in seconds (default 3600, env MAX_DURATION_SECONDS)
       --max-rps N           safety cap on requests per second (default 10000, env MAX_REQUESTS_PER_SECOND)
       --cors ORIGINS        other origins allowed to call the API (default same origin, env CORS_ALLOW_ORIGINS)
+      --allowed-hosts LIST  Host names the UI answers to, e.g. loopback,bench.internal
+                            ("loopback" = localhost and 127.0.0.1; default: loopback
+                            names on a loopback listener; env ALLOWED_HOSTS). Set it
+                            with --host 0.0.0.0 so DNS-rebinding pages are refused
       --pprof               expose /debug/pprof (env ENABLE_PPROF)
       --shutdown-timeout D  graceful shutdown timeout (default 10s, env SHUTDOWN_TIMEOUT)
       --expand-env          fill ${env:NAME} placeholders in configs sent to the API

@@ -1,8 +1,11 @@
 package store
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,9 +36,11 @@ type FileStore struct {
 	// deleted holds ids this store deleted, so runs merged back from the
 	// file (another process's saves) do not bring them back.
 	deleted map[string]bool
-	// fileMod, fileSize: the file as this store last read or wrote it.
-	fileMod  time.Time
-	fileSize int64
+	// fileSum is the SHA-256 of the file as this store last read or wrote
+	// it. A modification time and size were not enough: two writes within
+	// one clock tick (about 15 ms on Windows) with the same size looked
+	// unchanged, and the next save erased the other writer's run.
+	fileSum [sha256.Size]byte
 }
 
 // NewFileStore creates or loads existing file. path may be empty for in-memory only.
@@ -53,7 +58,6 @@ func NewFileStore(path string, maxHistory int) (*FileStore, error) {
 		if err := s.load(); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		s.noteFile()
 	}
 	return s, nil
 }
@@ -175,9 +179,18 @@ func (s *FileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	if fi, err := os.Stat(s.path); err == nil && (!fi.ModTime().Equal(s.fileMod) || fi.Size() != s.fileSize) {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	// Between reading another writer's runs and the rename, a second
+	// process must not write: hold path.lock for that span.
+	defer lockFile(s.path + ".lock")()
+	// The file is read under the lock (the bytes this store then replaces),
+	// and parsed only when another writer changed it.
+	if data, err := os.ReadFile(s.path); err == nil && sha256.Sum256(data) != s.fileSum {
 		other := &FileStore{path: s.path, runs: make(map[string]models.FinalResult)}
-		if err := other.load(); err == nil {
+		if err := other.decode(data); err == nil {
 			for id, r := range other.runs {
 				if _, have := s.runs[id]; !have && !s.deleted[id] {
 					s.runs[id] = r
@@ -186,10 +199,6 @@ func (s *FileStore) persistLocked() error {
 		}
 	}
 	s.pruneLocked()
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
 	// collect sorted for deterministic file
 	all := make([]models.FinalResult, 0, len(s.runs))
 	for _, v := range s.runs {
@@ -200,22 +209,76 @@ func (s *FileStore) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0644); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return err
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
 	}
-	s.noteFile()
+	if werr == nil {
+		werr = os.Chmod(tmp, 0644)
+	}
+	if werr == nil {
+		werr = renameRetry(tmp, s.path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+		return werr
+	}
+	s.fileSum = sha256.Sum256(data)
 	return nil
 }
 
-// noteFile records the file's current modification time and size.
-func (s *FileStore) noteFile() {
-	if fi, err := os.Stat(s.path); err == nil {
-		s.fileMod, s.fileSize = fi.ModTime(), fi.Size()
+// Lock file timing: a writer waits up to lockWait for another process's
+// lock; a lock older than lockStale is left over from a crash and removed.
+const (
+	lockWait  = 3 * time.Second
+	lockStale = 15 * time.Second
+)
+
+// lockFile takes an exclusive lock file shared by every process that
+// writes the same history (brench serve and brench mcp), and returns its
+// release. When the lock cannot be taken (a read-only directory, or
+// another writer holding it past lockWait) it returns a no-op and the
+// write goes ahead as before: a save is never lost to the lock.
+func lockFile(path string) func() {
+	deadline := time.Now().Add(lockWait)
+	for {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(path) }
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return func() {}
+		}
+		if fi, e := os.Stat(path); e == nil && time.Since(fi.ModTime()) > lockStale {
+			_ = os.Remove(path)
+			continue
+		}
+		if time.Now().After(deadline) {
+			slog.Warn("history file is locked by another brench process; saving anyway", "lock", path)
+			return func() {}
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// renameRetry renames, retrying briefly on Windows, where the target
+// cannot be replaced while any process (a reader of the history, a virus
+// scanner) has it open: "Access is denied".
+func renameRetry(from, to string) error {
+	var err error
+	for i := 0; i < 50; i++ {
+		if err = os.Rename(from, to); err == nil || !errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }
 
 func (s *FileStore) load() error {
@@ -223,6 +286,12 @@ func (s *FileStore) load() error {
 	if err != nil {
 		return err
 	}
+	s.fileSum = sha256.Sum256(data)
+	return s.decode(data)
+}
+
+// decode adds the runs of a history file's bytes to s.runs.
+func (s *FileStore) decode(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -11,6 +12,8 @@ import (
 // Extract sources. A step's extract map is "variable: spec", where spec is
 //
 //	data.token, items.0.id, items[0].id   a JSON path into the body (the default)
+//	items[*].id, items.*.id               every match, as a list: {{index .Vars.ids 0}},
+//	                                      {{randItem .Vars.ids}}, {{len .Vars.ids}}
 //	header:Location                       a response header
 //	cookie:sid                            a cookie the response sets (Set-Cookie)
 //	regex:name="csrf" value="([^"]+)"     the first capture group (or the whole
@@ -31,6 +34,7 @@ type extractor struct {
 	path   []string       // JSON path segments
 	header string         // canonical header name or cookie name
 	re     *regexp.Regexp // extractRegex
+	multi  bool           // the JSON path has a * segment: the value is a []string
 }
 
 func (x *extractor) needsBody() bool { return x.kind == extractJSON || x.kind == extractRegex }
@@ -76,6 +80,7 @@ func parseExtract(name, spec string) (extractor, error) {
 				return x, fmt.Errorf("extract %q: empty segment in JSON path %q", name, spec)
 			}
 			x.path = append(x.path, p)
+			x.multi = x.multi || p == "*"
 		}
 		x.kind = extractJSON
 	}
@@ -102,6 +107,42 @@ func lookupPath(v any, path []string) (any, bool) {
 		}
 	}
 	return v, true
+}
+
+// lookupAll walks decoded JSON along path, where a "*" segment takes every
+// element of an array (or every value of an object, in key order), and
+// returns every value found, rendered as template text.
+func lookupAll(v any, path []string, out []string) []string {
+	if len(path) == 0 {
+		if v != nil {
+			out = append(out, jsonString(v))
+		}
+		return out
+	}
+	part, rest := path[0], path[1:]
+	if part != "*" {
+		next, ok := lookupPath(v, path[:1])
+		if !ok {
+			return out
+		}
+		return lookupAll(next, rest, out)
+	}
+	switch c := v.(type) {
+	case []any:
+		for _, e := range c {
+			out = lookupAll(e, rest, out)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(c))
+		for k := range c {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = lookupAll(c[k], rest, out)
+		}
+	}
+	return out
 }
 
 // responseCookie returns the value of the named cookie a response sets.

@@ -234,3 +234,46 @@ func TestRunFrameLiveHint(t *testing.T) {
 		t.Errorf("stall frame shows a hint:\n%s", got)
 	}
 }
+
+// Response checks and test data so far get one line above the errors (in a
+// distributed run they arrive live from agents with livechecks1); a run
+// without either keeps its frame unchanged.
+func TestRenderRunChecksLine(t *testing.T) {
+	f := distFrame()
+	f.Checks = []models.CheckStat{{Name: "status is 200", Passes: 1990, Fails: 10}, {Step: "login", Name: "json token exists", Passes: 500}}
+	f.Data = []models.DataReport{{Source: "users.csv", Mode: models.DataSequential, Rows: 500, Used: 120}}
+	f.ChecksPartial = true
+	for _, w := range []int{60, 80, 120} {
+		lines := strings.Split(RenderRun(f, Options{Width: w}), "\n")
+		var line string
+		for i, l := range lines {
+			if strings.HasPrefix(strings.TrimSpace(l), "checks") {
+				line = l
+				if i+1 >= len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[i+1]), "errors") {
+					t.Errorf("width %d: checks line not above the errors", w)
+				}
+			}
+			if n := len([]rune(l)); n > w {
+				t.Errorf("width %d: line of %d columns: %q", w, n, l)
+			}
+		}
+		if !strings.Contains(line, "99.6% passed · 10 of 2,500 failed") {
+			t.Errorf("width %d: checks line %q", w, line)
+		}
+		if w == 120 && (!strings.Contains(line, "failing: status is 200 · data users.csv 120 of 500 rows used · some agent")) {
+			t.Errorf("wide checks line %q", line)
+		}
+	}
+	f.Checks = []models.CheckStat{{Name: "ok", Passes: 3}}
+	f.Data, f.ChecksPartial = []models.DataReport{{Source: "u.csv", Exhausted: true}}, false
+	if got := RenderRun(f, Options{Width: 100}); !strings.Contains(got, "checks  all 3 passed · data u.csv ran out") {
+		t.Errorf("all passed:\n%s", got)
+	}
+	f.Checks = []models.CheckStat{{Name: "ok", Passes: 999999, Fails: 1}}
+	if got := RenderRun(f, Options{Width: 100}); !strings.Contains(got, "99.9% passed") {
+		t.Errorf("a failure must not round up to 100%%:\n%s", got)
+	}
+	if strings.Contains(RenderRun(distFrame(), Options{Width: 100}), "checks  ") {
+		t.Error("a run without checks got a checks line")
+	}
+}

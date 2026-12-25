@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -126,5 +127,16 @@ func TestStampEngineVersion(t *testing.T) {
 	stampEngineVersion("v1.2.3")
 	if loadtest.Version != "v1.2.3" || loadtest.Environment().BrenchVersion != "v1.2.3" {
 		t.Fatalf("version %q", loadtest.Environment().BrenchVersion)
+	}
+}
+
+func TestAppendLLMRunRedactsTheBaseURL(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "llm-runs.json")
+	if err := appendLLMRun(p, models.LLMRun{ID: "llm-1", Config: models.LLMConfig{BaseURL: "http://u:sekrit@127.0.0.1:11434/v1?api_key=sekrit"}}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	if bytes.Contains(b, []byte("sekrit")) || !bytes.Contains(b, []byte("127.0.0.1:11434")) {
+		t.Fatalf("llm-runs.json: %s", b)
 	}
 }

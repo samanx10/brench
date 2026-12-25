@@ -51,11 +51,22 @@ func (p pen) bold(t string) string    { return p.wrap("1", t) }
 func (p pen) dim(t string) string     { return p.wrap("2", t) }
 func (p pen) red(t string) string     { return p.wrap("31", t) }
 func (p pen) yellow(t string) string  { return p.wrap("33", t) }
-func (p pen) blue(t string) string    { return p.wrap("34", t) }
+func (p pen) blue(t string) string    { return p.wrap("94", t) } // bright: plain 34 is about 2.6:1 on a dark terminal
 func (p pen) magenta(t string) string { return p.wrap("35", t) }
 func (p pen) cyan(t string) string    { return p.wrap("36", t) }
 func (p pen) brand(t string) string   { return p.wrap("1;36", t) }
 func (p pen) label(t string) string   { return p.wrap("2", t) }
+
+// warn draws a "▲ ..." warning line: the triangle in yellow, the words bold
+// in the terminal's own colour. Yellow text is hard to read on a light
+// background (about 2:1 in common light themes); the default colour reads
+// on any theme.
+func (p pen) warn(t string) string {
+	if rest, ok := strings.CutPrefix(t, "▲ "); ok && p.on {
+		return p.yellow("▲") + " " + p.bold(rest)
+	}
+	return p.yellow(t)
+}
 
 // visible is the number of terminal columns s takes, ignoring SGR escapes.
 // Every glyph brench draws (blocks, braille, box drawing) is one column wide.

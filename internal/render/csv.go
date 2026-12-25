@@ -27,6 +27,22 @@ var ErrNoCSVData = errors.New("this result has no rows for that table")
 // throughput_per_s is in the run's unit (req/s, msg/s, calls/s, ...).
 var WindowsCSVHeader = []string{"t_s", "requests", "throughput_per_s", "ok", "failed", "p50_ms", "p95_ms", "p99_ms", "max_ms", "in_flight", "dropped"}
 
+// WindowsCSVWorkersColumn is appended to WindowsCSVHeader for a run with
+// worker stages: the average number of closed-loop workers scheduled in
+// the window (IntervalStat.Workers). Other runs keep the 11 columns.
+const WindowsCSVWorkersColumn = "workers"
+
+// HasWorkerWindows reports whether any window carries a scheduled worker
+// count (a run with worker stages).
+func HasWorkerWindows(r models.FinalResult) bool {
+	for _, x := range r.Intervals {
+		if x.Workers > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // StepsCSVHeader is the header row of StepsCSV.
 var StepsCSVHeader = []string{"step", "requests", "failed", "skipped", "min_ms", "avg_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "p999_ms", "max_ms"}
 
@@ -40,10 +56,19 @@ func WindowsCSV(w io.Writer, r models.FinalResult) error {
 		return ErrNoCSVData
 	}
 	cw := csv.NewWriter(w)
-	_ = cw.Write(WindowsCSVHeader)
+	workers := HasWorkerWindows(r)
+	header := WindowsCSVHeader
+	if workers {
+		header = append(append([]string(nil), WindowsCSVHeader...), WindowsCSVWorkersColumn)
+	}
+	_ = cw.Write(header)
 	for _, x := range r.Intervals {
-		_ = cw.Write([]string{csvFloat(x.T), csvInt(x.Requests), csvFloat(x.RPS), csvInt(x.OK), csvInt(x.Failed),
-			csvFloat(x.P50Ms), csvFloat(x.P95Ms), csvFloat(x.P99Ms), csvFloat(x.MaxMs), csvInt(x.InFlight), csvInt(x.Dropped)})
+		row := []string{csvFloat(x.T), csvInt(x.Requests), csvFloat(x.RPS), csvInt(x.OK), csvInt(x.Failed),
+			csvFloat(x.P50Ms), csvFloat(x.P95Ms), csvFloat(x.P99Ms), csvFloat(x.MaxMs), csvInt(x.InFlight), csvInt(x.Dropped)}
+		if workers {
+			row = append(row, csvFloat(x.Workers))
+		}
+		_ = cw.Write(row)
 	}
 	cw.Flush()
 	return cw.Error()

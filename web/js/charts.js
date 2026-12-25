@@ -179,7 +179,7 @@ export class TimeChart extends Base {
       const x = Math.round(X(best.t)) + 0.5;
       c.strokeStyle = cssVar('--line-strong'); c.lineWidth = 1; c.beginPath(); c.moveTo(x, P.t); c.lineTo(x, P.t + ph); c.stroke();
       const rows = this.series.map((s) => {
-        const v = best[s.key]; const f = s.axis === 'right' ? (o.rightFmt || fmtInt) : (o.yFmt || fmtRate);
+        const v = best[s.key]; const f = s.fmt || (s.axis === 'right' ? (o.rightFmt || fmtInt) : (o.yFmt || fmtRate));
         return `<div><i style="background:${col(s.color)}"></i>${escapeHtml(s.label)} <b>${escapeHtml(isNum(v) ? f(v) : '—')}</b>${escapeHtml(s.unit || o.unit || '')}</div>`;
       }).join('');
       this.showTip(`<div class="muted">second ${escapeHtml(Math.round(best.t))}</div>${rows}`, x, P.t + ph / 3);

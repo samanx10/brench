@@ -2,7 +2,9 @@ package server
 
 import (
 	"html/template"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/samanx10/brench/internal/insights"
@@ -88,6 +90,8 @@ func rptTip(s rptSvgSeries, v float64) string {
 	switch {
 	case s.Unit == "ms":
 		return rptFmtMs(v) + " ms"
+	case s.Unit == "workers":
+		return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
 	case s.Int || s.Unit == "":
 		return rptFmtThousands(v)
 	}

@@ -40,8 +40,10 @@ const (
 	RateMissRatio    = 0.95
 	RateMissCritical = 0.5
 
-	// ClientCPUWarnPct: load generator CPU at or above this (Extra only).
-	ClientCPUWarnPct = 90.0
+	// ClientCPUWarnPct: the load generator's own CPU share (Extra, else
+	// environment.clientCpuPct, or an agent's) above this means brench may
+	// have set the pace.
+	ClientCPUWarnPct = 85.0
 
 	// ChurnFactor and ChurnMinConns: more new connections than ChurnFactor
 	// per concurrent sender (and at least ChurnMinConns) means connections
@@ -67,6 +69,15 @@ const (
 	SaturationLatencyRise  = 1.5
 	SaturationRPSFlat      = 1.05
 
+	// WorkersMinRatio: a run with worker stages is read by comparing the
+	// seconds near its fewest scheduled workers with the seconds near its
+	// most (IntervalStat.Workers), when the most is at least this many times
+	// the fewest. Latency "rose with workers" when p50 rose by
+	// SaturationLatencyRise (and 1 ms); throughput "kept up" when it grew by
+	// at least WorkersScaleShare of the worker ratio.
+	WorkersMinRatio   = 2.0
+	WorkersScaleShare = 0.8
+
 	// ShortRunSec: measured windows shorter than this are short.
 	ShortRunSec = 10.0
 	// MinSamplesP99 and MinSamplesP999: below these counts p99 and p99.9
@@ -80,7 +91,66 @@ type rule func(*ctx) []Finding
 var rules = []rule{
 	ruleStatus, ruleErrors, ruleTimeouts, ruleAssertions, ruleSLO, ruleRateMissed, ruleOmission,
 	ruleTail, ruleSaturation, ruleChurn, ruleWarmup, ruleSamples, ruleShortRun, ruleClosedLoop,
-	ruleClientCPU, ruleInsecureTLS,
+	ruleClientCPU, ruleInsecureTLS, ruleWorkers, ruleBaseline,
+}
+
+// ruleWorkers reads a run with worker stages (--stages 30s:10w,...): did
+// latency rise and throughput stop growing as workers were added?
+func ruleWorkers(c *ctx) []Finding {
+	var lo, hi float64
+	for _, x := range c.r.Intervals {
+		if x.Workers <= 0 || x.Requests == 0 {
+			continue
+		}
+		if lo == 0 || x.Workers < lo {
+			lo = x.Workers
+		}
+		hi = max(hi, x.Workers)
+	}
+	if lo <= 0 || hi < WorkersMinRatio*lo {
+		return nil
+	}
+	band := (hi - lo) / 4
+	part := func(near func(float64) bool) (w, p50, rps float64, n int) {
+		var ws, ls, rs []float64
+		for _, x := range c.r.Intervals {
+			if x.Workers <= 0 || x.Requests == 0 || !near(x.Workers) {
+				continue
+			}
+			ws, ls, rs = append(ws, x.Workers), append(ls, x.P50Ms), append(rs, x.RPS)
+		}
+		return median(ws), median(ls), median(rs), len(ws)
+	}
+	w0, l0, r0, n0 := part(func(w float64) bool { return w <= lo+band })
+	w1, l1, r1, n1 := part(func(w float64) bool { return w >= hi-band })
+	if n0 == 0 || n1 == 0 || w0 <= 0 || l0 <= 0 || r0 <= 0 {
+		return nil
+	}
+	kept := r1 >= r0*(1+WorkersScaleShare*(w1/w0-1))
+	rose := l1 >= SaturationLatencyRise*l0 && l1-l0 >= 1
+	at := func(w float64) string { return strconv.FormatFloat(math.Round(w*10)/10, 'f', -1, 64) }
+	if !rose {
+		if !kept {
+			return nil
+		}
+		return one(Finding{ID: "workers", Severity: Info, score: w1 / w0,
+			Title: fmt.Sprintf("Throughput grew with workers (%s req/s at ~%s to %s at ~%s) and p50 held", fmtRate(r0), at(w0), fmtRate(r1), at(w1)),
+			Detail: fmt.Sprintf("p50 was %s near %s workers and %s near %s: the target absorbed the extra concurrency without queueing it.",
+				fmtMs(l0), at(w0), fmtMs(l1), at(w1))})
+	}
+	f := Finding{ID: "workers", Severity: Warning, score: l1 / l0,
+		Title: fmt.Sprintf("Latency rose with worker count (p50 %s at ~%s workers to %s at ~%s)", fmtMs(l0), at(w0), fmtMs(l1), at(w1))}
+	if kept {
+		f.Severity = Info
+		f.Detail = fmt.Sprintf("Throughput still grew (%s to %s req/s), so the target did more work, but each request waited longer: it is getting close to its limit.",
+			fmtRate(r0), fmtRate(r1))
+		f.Next = fmt.Sprintf("Add a stage above %s workers to find where throughput stops growing.", at(w1))
+	} else {
+		f.Detail = fmt.Sprintf("Throughput went from %s to %s req/s, much less than the %sx more workers: the extra requests queue inside the target instead of being served. Its limit is below ~%s concurrent requests.",
+			fmtRate(r0), fmtRate(r1), at(w1/w0), at(w1))
+		f.Next = fmt.Sprintf("Rerun at a fixed rate below the limit (--rate %d) to see what users would wait at that load.", niceRate(r1*0.8))
+	}
+	return one(f)
 }
 
 // ruleInsecureTLS notes a run that skipped certificate checks (-k).
@@ -101,8 +171,8 @@ func one(f Finding) []Finding { return []Finding{f} }
 func ruleStatus(c *ctx) []Finding {
 	var fs []Finding
 	r := c.r
-	target := c.cfg.URL
-	if target == "" {
+	target := shellWord(c.cfg.URL)
+	if c.cfg.URL == "" {
 		target = "URL"
 	}
 	switch {
@@ -379,13 +449,18 @@ func ruleRateMissed(c *ctx) []Finding {
 		return nil
 	}
 	expect := c.target
-	if ramp, d := float64(c.cfg.RampUpSeconds), c.r.DurationSec; ramp > 0 && d > 0 {
-		// the rate ramps linearly from 0, so the average over the window is lower
-		if ramp >= d {
-			expect = c.target * d / (2 * ramp)
-		} else {
-			expect = c.target * (1 - ramp/(2*d))
+	full := float64(c.cfg.RequestsPerSecond)
+	if ramp, w, d := float64(c.cfg.RampUpSeconds), float64(c.cfg.WarmupSeconds), c.r.DurationSec; ramp > w && d > 0 && len(c.cfg.Stages) == 0 && (c.r.TargetRPS == 0 || c.r.TargetRPS >= full) {
+		// An older result whose target is the full rate: the rate ramps
+		// linearly from 0 at the run start, so the average over the measured
+		// window [w, w+d] is lower. Newer results carry that average already.
+		due := func(t float64) float64 {
+			if t < ramp {
+				return c.target * t * t / (2 * ramp)
+			}
+			return c.target * (ramp/2 + t - ramp)
 		}
+		expect = (due(w+d) - due(w)) / d
 	}
 	got := c.r.Throughput
 	if got >= RateMissRatio*expect {
@@ -681,13 +756,35 @@ func ruleClosedLoop(c *ctx) []Finding {
 }
 
 func ruleClientCPU(c *ctx) []Finding {
-	if c.x.ClientCPUPct < ClientCPUWarnPct {
+	pct, who := c.x.ClientCPUPct, ""
+	if env := c.r.Environment; pct == 0 && env != nil {
+		pct = env.ClientCPUPct
+		for _, a := range env.Agents {
+			if a.ClientCPUPct > pct {
+				pct, who = a.ClientCPUPct, a.Label
+			}
+		}
+	}
+	if pct <= ClientCPUWarnPct {
 		return nil
 	}
-	return one(Finding{ID: "client-bottleneck", Severity: Warning, Trust: TrustMedium, score: c.x.ClientCPUPct / 100,
-		Title:  fmt.Sprintf("brench's machine was at %.0f%% CPU", c.x.ClientCPUPct),
-		Detail: "A saturated load generator sends late and measures late: part of the latency is brench waiting for CPU.",
-		Next:   "Close busy programs, lower -c or --rate, or split the load across machines with --agents."})
+	title := fmt.Sprintf("brench itself was busy: %.0f%% CPU", pct)
+	if who != "" {
+		title = fmt.Sprintf("%s was busy: %.0f%% CPU", who, pct)
+	}
+	fewer := "fewer workers (-c)"
+	switch {
+	case c.open:
+		fewer = "a lower --rate"
+	case c.cfg.Workers > 1:
+		fewer = fmt.Sprintf("fewer workers (-c %d)", max(1, c.cfg.Workers/2))
+	}
+	return one(Finding{ID: "client-bottleneck", Severity: Warning, Trust: TrustMedium, score: pct / 100, direct: true,
+		Title: title,
+		Detail: "The load generator used almost all the CPU it may use. A saturated generator sends late and reads responses late, " +
+			"so these numbers may be brench's limit, not the target's: throughput is a floor and latency may be too high.",
+		Next: "Rerun with " + fewer + " and compare; if the numbers hold, they are the target's. Close busy programs, " +
+			"or spread the load over more machines with --agents."})
 }
 
 func healthy(c *ctx) Finding {

@@ -3,7 +3,7 @@
 //   GET /api/llm        list -> [LLMRun] or {runs|items: [...], total}
 //   GET /api/llm/{id}   one  -> LLMRun
 import { html, render, icon, toast, fmtMs, fmtAxisMs, fmtLat, lat, NNBSP, fmtRate, fmtInt, whenTag, urlTag, fmtSec, isNum, cssVar, download, safeFileName, escapeHtml } from './util.js';
-import { getJson, times } from './share.js';
+import { getJson, times, exportMenuMarkup, wireExportMenu, mountShare } from './share.js';
 
 export const LHINT = {
   ttft: 'Time until the first token appears: how long the user stares at a blank reply.',
@@ -57,7 +57,8 @@ export async function loadLlmList() {
     return;
   }
   const rows = listOf(r.data);
-  render(root, html`<section class="panel" aria-labelledby="llm-list-h">
+  const running = rows.find((x) => x.status === 'running');
+  render(root, html`${llmFormMarkup(!rows.length, running)}<section class="panel" aria-labelledby="llm-list-h">
     <div class="panel-head"><div class="panel-title"><h2 id="llm-list-h">LLM runs</h2>
       <p class="hint">Streaming chat benchmarks: how the first token, the token gap and total tokens per second change as more users stream at once.</p></div>
       <button class="btn btn-sm" type="button" data-refresh>Refresh</button></div>
@@ -69,12 +70,174 @@ export async function loadLlmList() {
         <td class="num stk-row" style="white-space:nowrap" data-label="When">${whenTag(x.createdAt, { short: true })}</td>
         <td class="num stk-row" data-label="Levels">${x.config && x.config.concurrency ? x.config.concurrency.join(', ') : '—'}</td>
         <td class="cmp-list-verdict" data-label="Verdict">${x.verdict ? times(x.verdict) : html`<span class="muted">—</span>`}</td>
-        <td class="r stk-full"><button class="btn btn-sm" type="button" data-open="${x.id}">Open</button></td></tr>`)}</tbody></table></div>`
+        <td class="r stk-full"><button class="btn btn-sm" type="button" data-open="${x.id}" data-running="${x.status === 'running' ? '1' : ''}">${x.status === 'running' ? 'Follow' : 'Open'}</button></td></tr>`)}</tbody></table></div>`
       : html`<p class="hint">No LLM runs saved yet. <a href="?fixture=llm">See a sample</a>.</p>`}
-    ${rows.length ? '' : html`<div style="margin-top:var(--s-4)">${cliBlock()}</div>`}
   </section>`);
   root.querySelector('[data-refresh]').addEventListener('click', loadLlmList);
-  root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openLlm(b.dataset.open)));
+  root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => (b.dataset.running ? followLlm(b.dataset.open) : openLlm(b.dataset.open))));
+  wireLlmForm();
+}
+
+// ---------- new run (POST /api/llm) ----------
+// The form sends models.LLMConfig as the server reads it; the server fills the
+// same defaults as brench llm and refuses what the CLI refuses (llm.Validate), so
+// the page keeps no rules of its own beyond "the levels are numbers".
+const LLM_FORM_KEY = 'brench.llmForm';
+
+/** Parses "1, 4,16" into [1, 4, 16]; null when any part is not a whole number above 0. */
+export function parseLevels(s) {
+  const parts = String(s || '').split(/[\s,]+/).filter(Boolean);
+  if (!parts.length) return null;
+  const out = parts.map(Number);
+  return out.every((n) => Number.isInteger(n) && n > 0) ? out : null;
+}
+
+/** The terminal line for a form config (brench llm flags), API key never included. */
+export function llmCli(cfg) {
+  const q = (v) => (/^[\w@%+=:,./-]+$/.test(v) ? v : `'${String(v).replace(/'/g, "'\\''")}'`);
+  const a = ['brench llm', '--base-url', q(cfg.baseUrl || 'URL'), '--model', q(cfg.model || 'NAME')];
+  if (cfg.concurrency && cfg.concurrency.length && cfg.concurrency.join(',') !== '1') a.push('-c', cfg.concurrency.join(','));
+  if (cfg.requestsPerLevel) a.push('-n', String(cfg.requestsPerLevel));
+  else if (cfg.durationSeconds && cfg.durationSeconds !== 30) a.push('-d', `${cfg.durationSeconds}s`);
+  if (cfg.maxTokens && cfg.maxTokens !== 256) a.push('--max-tokens', String(cfg.maxTokens));
+  if (cfg.prompt) a.push('--prompt', q(cfg.prompt));
+  else if (cfg.promptSet && cfg.promptSet !== 'medium') a.push('--prompt-set', cfg.promptSet);
+  if (cfg.name) a.push('--name', q(cfg.name));
+  if (/^https?:\/\/(127\.|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(cfg.baseUrl || '')) a.push('--allow-private');
+  return a.join(' ');
+}
+
+function readLlmForm(f) {
+  const v = (n) => f.elements[n].value.trim();
+  const cfg = { baseUrl: v('baseUrl'), model: v('model'), concurrency: parseLevels(v('levels')) };
+  const per = Number(v('per'));
+  if (f.elements.perKind.value === 'requests') cfg.requestsPerLevel = per; else cfg.durationSeconds = per;
+  const mt = Number(v('maxTokens')); if (mt > 0) cfg.maxTokens = mt;
+  if (v('prompt')) cfg.prompt = v('prompt'); else cfg.promptSet = v('promptSet');
+  if (v('name')) cfg.name = v('name');
+  return cfg;
+}
+
+function llmFormMarkup(open, running) {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LLM_FORM_KEY) || '{}') || {}; } catch { /* private mode */ }
+  const val = (k, d) => (saved[k] !== undefined ? saved[k] : d);
+  return html`<details class="panel llm-new" ${open || running || saved.open ? 'open' : ''}>
+    <summary><span class="label">New LLM run</span><span class="hint">a concurrency sweep against an OpenAI-compatible streaming endpoint</span></summary>
+    ${running ? html`<div class="banner" role="status">${icon('info')}<p>An LLM run is going: <button class="btn btn-sm" type="button" data-follow="${running.id}">follow it</button>. One runs at a time.</p></div>` : ''}
+    <form id="llmForm" class="stack" novalidate style="gap:var(--s-3);margin-top:var(--s-3)">
+      <div class="grid2">
+        <label class="field"><span id="llm-l-base">Base URL</span><input name="baseUrl" aria-labelledby="llm-l-base" type="url" required placeholder="http://127.0.0.1:11434/v1" value="${val('baseUrl', '')}" autocomplete="off" spellcheck="false" aria-describedby="llm-h-base"><span class="hint" id="llm-h-base">The API root, ending in /v1: Ollama :11434, vLLM :8000, llama.cpp :8080.</span></label>
+        <label class="field"><span id="llm-l-model">Model</span><input name="model" aria-labelledby="llm-l-model" type="text" required placeholder="llama3.2" value="${val('model', '')}" autocomplete="off" spellcheck="false" aria-describedby="llm-h-model"><span class="hint" id="llm-h-model">A model the server has loaded (GET /v1/models lists them).</span></label>
+      </div>
+      <div class="grid2">
+        <label class="field"><span id="llm-l-levels">Concurrency levels</span><input name="levels" aria-labelledby="llm-l-levels" type="text" inputmode="numeric" value="${val('levels', '1,4,16')}" aria-describedby="llm-h-levels"><span class="hint" id="llm-h-levels">Streams open at once, one level after another, e.g. 1,4,16.</span></label>
+        <div class="field"><span id="llm-per-l">Each level runs for</span>
+          <div class="row llm-per" style="gap:var(--s-2)"><input name="per" type="number" min="1" value="${val('per', '10')}" aria-labelledby="llm-per-l" aria-describedby="llm-h-per">
+          <select name="perKind" aria-label="Unit"><option value="seconds" ${val('perKind', 'seconds') === 'seconds' ? 'selected' : ''}>seconds</option><option value="requests" ${val('perKind', '') === 'requests' ? 'selected' : ''}>requests</option></select></div>
+          <span class="hint" id="llm-h-per">A fixed number of requests gives every level the same sample.</span></div>
+      </div>
+      <div class="grid2">
+        <label class="field"><span id="llm-l-ps">Prompt</span><select name="promptSet" aria-labelledby="llm-l-ps" aria-describedby="llm-h-ps">${['short', 'medium', 'long'].map((p) => html`<option value="${p}" ${val('promptSet', 'medium') === p ? 'selected' : ''}>${p} built-in prompt</option>`)}</select><span class="hint" id="llm-h-ps">Or type your own below.</span></label>
+        <label class="field"><span id="llm-l-mt">Max tokens</span><input name="maxTokens" type="number" min="1" value="${val('maxTokens', '256')}" aria-labelledby="llm-l-mt" aria-describedby="llm-h-mt"><span class="hint" id="llm-h-mt">Longer answers measure the token gap better.</span></label>
+      </div>
+      <label class="field"><span>Your own prompt (optional)</span><textarea name="prompt" rows="2" placeholder="Explain HTTP keep-alive in three sentences.">${val('prompt', '')}</textarea></label>
+      <label class="field"><span>Name (optional)</span><input name="name" type="text" value="" placeholder="ollama on the laptop"></label>
+      <p class="hint">API keys are never sent from this page. For a hosted API, start brench serve with <code>BRENCH_LLM_API_KEY_ENV</code> and <code>BRENCH_LLM_API_KEY_HOSTS</code> (see the web UI guide), or use the terminal.</p>
+      <div class="cli-hint"><span class="label">Same run from a terminal</span><pre class="num"><code id="llmCli"></code></pre></div>
+      <p class="banner banner-warn" id="llmErr" role="alert" hidden></p>
+      <div class="row row-wrap"><button class="btn btn-primary" type="submit" id="llmStart">${icon('play')}Start LLM run</button></div>
+    </form>
+  </details>`;
+}
+
+// Run again: the next list view opens the form with this run's setup.
+function fillLlmForm(cfg) {
+  const keep = { baseUrl: cfg.baseUrl || '', model: cfg.model || '', levels: (cfg.concurrency || [1]).join(','),
+    per: String(cfg.requestsPerLevel || cfg.durationSeconds || 10), perKind: cfg.requestsPerLevel ? 'requests' : 'seconds',
+    promptSet: cfg.promptSet || 'medium', maxTokens: String(cfg.maxTokens || 256), prompt: cfg.prompt || '', open: true };
+  try { localStorage.setItem(LLM_FORM_KEY, JSON.stringify(keep)); } catch { /* private mode */ }
+}
+
+function wireLlmForm() {
+  const f = root.querySelector('#llmForm');
+  if (!f) return;
+  const cli = root.querySelector('#llmCli');
+  const err = root.querySelector('#llmErr');
+  const sync = () => {
+    const cfg = readLlmForm(f);
+    cli.textContent = llmCli({ ...cfg, concurrency: cfg.concurrency || [] });
+    const keep = { baseUrl: f.elements.baseUrl.value, model: f.elements.model.value, levels: f.elements.levels.value, per: f.elements.per.value, perKind: f.elements.perKind.value, promptSet: f.elements.promptSet.value, maxTokens: f.elements.maxTokens.value, prompt: f.elements.prompt.value };
+    try { localStorage.setItem(LLM_FORM_KEY, JSON.stringify(keep)); } catch { /* private mode */ }
+  };
+  f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
+  const follow = root.querySelector('[data-follow]');
+  if (follow) follow.addEventListener('click', () => followLlm(follow.dataset.follow));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cfg = readLlmForm(f);
+    const bad = (el, msg) => { err.textContent = msg; err.hidden = false; el.setAttribute('aria-invalid', 'true'); el.focus(); };
+    f.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+    err.hidden = true;
+    if (!cfg.baseUrl) return bad(f.elements.baseUrl, 'Give the API root, for example http://127.0.0.1:11434/v1 for Ollama.');
+    if (!cfg.model) return bad(f.elements.model, 'Name a model the server has loaded, for example llama3.2.');
+    if (!cfg.concurrency) return bad(f.elements.levels, 'Concurrency levels are whole numbers above 0, separated by commas: 1,4,16.');
+    if (!(Number(f.elements.per.value) > 0)) return bad(f.elements.per, 'Each level needs a length: seconds or a number of requests above 0.');
+    const btn = root.querySelector('#llmStart'); btn.disabled = true;
+    const r = await getJson('/api/llm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+    btn.disabled = false;
+    if (!r.ok) {
+      const fix = /private|loopback/i.test(r.message) ? ' Start brench serve with --allow-private to test a model on this machine.' : '';
+      err.textContent = `The LLM run did not start: ${r.message}.${fix}`; err.hidden = false;
+      return;
+    }
+    toast('LLM run started');
+    followLlm(r.data.id);
+  });
+}
+
+// A running sweep: the server fills in the levels when it ends, so this shows the
+// plan, the time so far, a Stop button, and opens the report once it is done.
+let followTimer = 0;
+export async function followLlm(id) {
+  if (!root || !id) return;
+  destroy(); state = 'follow'; clearTimeout(followTimer);
+  setUrl(id); // a reload comes back to this run
+  const r0 = await getJson(`/api/llm/${encodeURIComponent(id)}`);
+  // the clock counts from the server's start time, so it survives a reload
+  const t0 = r0.ok && Date.parse(r0.data.createdAt);
+  const started = Number.isFinite(t0) && t0 <= Date.now() ? performance.now() - (Date.now() - t0) : performance.now();
+  if (state !== 'follow') return;
+  if (!r0.ok) { toast(`Could not follow the LLM run: ${r0.message}`, true); loadLlmList(); return; }
+  if (r0.data.status !== 'running') { showLlm(r0.data); return; }
+  const cfg = r0.data.config || {};
+  const levels = (cfg.concurrency || [1]).length;
+  const plan = cfg.requestsPerLevel ? `${fmtInt(cfg.requestsPerLevel)} requests at each of ${levels} levels` : `${fmtSec(cfg.durationSeconds)} at each of ${levels} levels, about ${fmtSec(levels * cfg.durationSeconds)} in all`;
+  render(root, html`<section class="panel stack" aria-labelledby="llm-run-h" style="gap:var(--s-3)">
+    <div class="rhead-top"><span class="pill pill-live">running</span><span class="pill">brench llm</span></div>
+    <h2 id="llm-run-h" tabindex="-1">${r0.data.name || cfg.model}</h2>
+    <p class="target">${cfg.model} · ${host(cfg.baseUrl)} · concurrency <span class="num">${(cfg.concurrency || []).join(', ')}</span></p>
+    <p class="hint" role="status" id="llm-run-status">${plan}. The report opens here when the sweep ends.</p>
+    <p class="num" id="llm-run-clock" aria-hidden="true">0 s</p>
+    <div class="row row-wrap"><button class="btn" type="button" data-stop>Stop the run</button><button class="btn btn-ghost" type="button" data-list>All LLM runs</button></div>
+  </section>`);
+  root.querySelector('#llm-run-h').focus({ preventScroll: true }); // keyboard users land on the new view
+  root.querySelector('[data-list]').addEventListener('click', () => { clearTimeout(followTimer); loadLlmList(); });
+  root.querySelector('[data-stop]').addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    const s = await getJson(`/api/llm/${encodeURIComponent(id)}/stop`, { method: 'POST' });
+    if (!s.ok) toast(`Could not stop it: ${s.message}`, true);
+  });
+  const tick = async () => {
+    if (state !== 'follow') return;
+    const clock = root.querySelector('#llm-run-clock');
+    if (clock) clock.textContent = `${fmtSec(Math.round((performance.now() - started) / 1000))} so far`;
+    const r = await getJson(`/api/llm/${encodeURIComponent(id)}`);
+    if (state !== 'follow') return;
+    if (r.ok && r.data.status !== 'running') { showLlm(r.data); return; }
+    followTimer = setTimeout(tick, 1000);
+  };
+  followTimer = setTimeout(tick, 1000);
 }
 
 export async function openLlm(id) {
@@ -83,12 +246,57 @@ export async function openLlm(id) {
   render(root, html`<section class="panel"><p class="chart-empty">Loading the LLM run…</p></section>`);
   const r = await getJson(`/api/llm/${encodeURIComponent(id)}`);
   if (state !== 'loading') return;
-  if (r.ok) { showLlm(r.data); return; }
+  if (r.ok) { if (r.data.status === 'running') followLlm(id); else showLlm(r.data); return; }
   toast(r.missing && r.status === 404 ? 'That LLM run no longer exists' : `Could not open the LLM run: ${r.message}`, true);
   loadLlmList();
 }
 
 // ---------- detail ----------
+// Why streams failed, with what usually fixes each reason. Error kinds are
+// internal/llm classify(); status codes come from the level's statusCodes.
+const LLM_FIX = {
+  'connection refused': 'Nothing answered at the base URL. Check the model server is running and the port is right (Ollama :11434, vLLM :8000, llama.cpp :8080).',
+  timeout: 'No complete answer within the timeout. A big model or a long answer needs more time: lower Max tokens or the concurrency.',
+  'stream cut': 'The server closed streams part way. Check its log; it may be out of memory at this concurrency.',
+  'private address blocked': 'brench serve blocks local and private addresses: restart it with brench serve --allow-private if you own this server.',
+  'line too long': 'A streamed line was larger than brench accepts: is this an OpenAI-compatible streaming endpoint?',
+  network: 'A network error other than a refused connection: check the URL and that the host is reachable.',
+};
+const statusFix = (code) => (code === 404 ? 'Not found: the base URL should end in /v1, and the model must be one the server has loaded (GET /v1/models).'
+  : code === 401 || code === 403 ? 'The server wants an API key. Start brench serve with BRENCH_LLM_API_KEY_ENV and BRENCH_LLM_API_KEY_HOSTS, or run brench llm from a terminal.'
+    : code === 429 ? 'The server is rate limiting: lower the concurrency or wait between runs.'
+      : code >= 500 ? 'The server failed while answering: check its log.'
+        : code === 400 || code === 422 ? 'The server refused the request: check the model name and Max tokens.' : '');
+
+/**
+ * llmExportItems(run, served): the Share or download menu of an LLM run. A run
+ * this server holds downloads by GET (/api/llm/{id}/report.html, /csv); an
+ * opened file or the sample posts itself back (POST /api/report.html, /api/csv).
+ */
+export function llmExportItems(run, served) {
+  const id = encodeURIComponent(run.id || '');
+  const name = safeFileName(run.name || (run.config && run.config.model) || run.id || 'llm');
+  const hasLevels = Array.isArray(run.levels) && run.levels.length > 0;
+  return [
+    { id: 'html', group: 'share', label: 'HTML report', why: 'One file with the charts and the table. Anyone can open it in a browser; nothing is uploaded.', file: `brench-llm-${name}.html`,
+      href: served ? `/api/llm/${id}/report.html?download=1` : '', post: served ? null : { url: '/api/report.html?download=1' } },
+    { id: 'json', group: 'data', label: 'JSON', why: 'The whole run. History > Open a file reads it back.', file: `brench-llm-${name}.json` },
+    { id: 'csv', group: 'data', label: 'CSV', why: 'One row per concurrency level: TTFT, ITL, E2E and tokens per second.', file: `brench-llm-${name}.csv`,
+      href: served ? `/api/llm/${id}/csv` : '', post: served ? null : { url: '/api/csv' }, off: hasLevels ? '' : 'No level finished, so there are no rows' },
+  ];
+}
+
+/** failureReasons(levels) -> [{ reason, count, fix }], most frequent first (cancelled left out). */
+export function failureReasons(levels) {
+  const m = new Map();
+  const add = (k, n, fix) => { const o = m.get(k) || { reason: k, count: 0, fix }; o.count += n; m.set(k, o); };
+  (levels || []).forEach((l) => {
+    Object.entries(l.errors || {}).forEach(([k, n]) => { if (k !== 'cancelled') add(k, n, LLM_FIX[k] || ''); });
+    Object.entries(l.statusCodes || {}).forEach(([c, n]) => { const code = Number(c); if (code < 200 || code > 299) add(`HTTP ${code}`, n, statusFix(code)); });
+  });
+  return [...m.values()].sort((a, b) => b.count - a.count);
+}
+
 export function showLlm(run, ctx = {}) {
   if (!root || !run) return;
   destroy(); state = 'detail';
@@ -99,6 +307,10 @@ export function showLlm(run, ctx = {}) {
   const best = L.reduce((b, l) => (!b || l.outputTokensPerSec > b.outputTokensPerSec ? l : b), null);
   const first = L[0];
   const failed = L.reduce((s, l) => s + (l.failed || 0), 0);
+  const served = !ctx.fixture && !!run.id && run.status !== 'running';
+  const total = L.reduce((s, l) => s + (l.requests || 0), 0);
+  const allFailed = total > 0 && failed >= total;
+  const reasons = failed ? failureReasons(L) : [];
   const statusMap = { completed: 'pill', cancelled: 'pill pill-warn', failed: 'pill pill-fail' };
   const ro = (label, value, unit, sub, hint, extra = '') => html`<div class="${`readout ${extra}`}"><span class="label">${label}</span>
     <span class="val num">${value}${unit ? html`<small>${NNBSP}${unit}</small>` : ''}</span>${sub ? html`<span class="sub">${sub}</span>` : ''}<span class="hint">${hint}</span></div>`;
@@ -111,7 +323,9 @@ export function showLlm(run, ctx = {}) {
         ${estimated ? html`<span class="pill pill-warn">tokens estimated</span>` : ''}
         <div class="rhead-actions no-print">
           <button class="btn btn-sm" type="button" data-act="back">All LLM runs</button>
-          <button class="btn btn-sm" type="button" data-act="json">${icon('down')}JSON</button>
+          ${ctx.fixture ? '' : html`<button class="btn btn-sm" type="button" data-act="again">Run again…</button>`}
+          ${served ? html`<a class="btn btn-sm" href="${`/api/llm/${encodeURIComponent(run.id)}/report.html`}" target="_blank" rel="noopener" title="The HTML report in a new tab">${icon('doc')}Open report</a>` : ''}
+          ${exportMenuMarkup(llmExportItems(run, served))}
         </div>
       </div>
       <h2>${run.name || cfg.model || 'LLM run'}</h2>
@@ -136,7 +350,13 @@ export function showLlm(run, ctx = {}) {
       ${ro('Failed streams', fmtInt(failed), '', `of ${fmtInt(L.reduce((s, l) => s + l.requests, 0))}`, LHINT.failed)}
     </div>` : html`<p class="chart-empty">No levels finished.</p>`}
 
-    ${L.length ? html`<section class="panel" aria-labelledby="llm-c-h">
+    ${reasons.length ? html`<section class="${allFailed ? 'panel llm-why is-bad' : 'panel llm-why'}" aria-labelledby="llm-f-h">
+      <div class="panel-head"><div class="panel-title"><h2 id="llm-f-h">${allFailed ? 'Why every stream failed' : 'Why some streams failed'}</h2>
+        <p class="hint">${allFailed ? 'Nothing was measured, so there are no charts. Fix the first reason, then use Run again.' : 'Failed streams are left out of the latency and token numbers.'}</p></div></div>
+      <ul class="llm-why-list">${reasons.map((r) => html`<li><span class="num">${fmtInt(r.count)}</span><div><strong>${r.reason}</strong>${r.fix ? html`<p class="hint">${r.fix}</p>` : ''}</div></li>`)}</ul>
+    </section>` : ''}
+
+    ${L.length && !allFailed ? html`<section class="panel" aria-labelledby="llm-c-h">
       <div class="panel-head"><div class="panel-title"><h2 id="llm-c-h">As more users stream at once</h2>
         <p class="hint">x is the number of streams open at the same time. Look for the knee: where tokens per second stop growing but waiting keeps rising.</p></div></div>
       <div class="llm-charts">
@@ -192,8 +412,11 @@ export function showLlm(run, ctx = {}) {
     if (ctx.fixture) { location.href = `${location.pathname}?view=llm`; return; }
     loadLlmList();
   });
-  root.querySelector('[data-act="json"]').addEventListener('click', () => download(`brench-llm-${safeFileName(run.name || cfg.model)}.json`, JSON.stringify(run, null, 2), 'application/json'));
-  if (!L.length) return;
+  const again = root.querySelector('[data-act="again"]');
+  if (again) again.addEventListener('click', () => { fillLlmForm(cfg); loadLlmList(); });
+  wireExportMenu(root, llmExportItems(run, served), run);
+  mountShare(root.querySelector('.rhead-actions'), run, 'llm', { fixture: !!ctx.fixture });
+  if (!L.length || allFailed) return;
   const xs = L.map((l) => l.concurrency);
   charts.push(
     new XYChart(root.querySelector('#llm-ttft'), xs, [

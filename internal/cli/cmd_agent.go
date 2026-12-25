@@ -18,6 +18,7 @@ import (
 	"github.com/samanx10/brench/internal/dist"
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/metrics"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
 	share "github.com/samanx10/brench/internal/render"
@@ -87,7 +88,7 @@ func (a *App) agent(args []string) int {
 	keyFile := fs.String("tls-key", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(a.stdout, agentHelp)
+			a.showHelp(agentHelp)
 			return ExitOK
 		}
 		fmt.Fprintf(a.stderr, "brench agent: %v\nRun 'brench help agent' for usage.\n", flagx.Explain(err, fs))
@@ -289,7 +290,7 @@ func (a *App) runOrDist(args []string) int {
 		for _, x := range args {
 			if x == "-h" || x == "--help" || x == "-help" {
 				code := a.run(args)
-				fmt.Fprint(a.stdout, distRunHelp)
+				a.showHelp(distRunHelp)
 				return code
 			}
 		}
@@ -353,23 +354,65 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
-	if _, err := dist.SplitConfig(cfg, len(specs)); err != nil {
-		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		return ExitUsage
+	// The TLS and connection flags travel in the config's tls, http and
+	// connection sections; tls.caFile and --cacert are read here (inlined as
+	// tls.caPem); a client key or a proxy is refused before any agent is
+	// dialled, from a flag or the config file alike.
+	// Data files are read here too and travel as rows, dealt out per agent
+	// by the controller (loadtest.PartitionData); the largest share must
+	// fit an agent's limit.
+	if cfg, err = opts.withClientFlags(cfg); err == nil {
+		if cfg, err = inlineClientFiles(cfg); err == nil {
+			var sets loadtest.DataSets
+			if sets, err = loadtest.LoadDataSets(cfg); err == nil {
+				cfg, err = loadtest.InlineDataFiles(cfg, sets)
+			}
+			if err == nil {
+				var first models.TestConfig
+				if first, err = loadtest.PartitionData(cfg, 0, len(specs), 0); err == nil {
+					err = loadtest.CheckAgentConfig(first)
+				}
+			}
+			if err == nil {
+				err = loadtest.ValidateConfig(cfg, limits)
+			}
+		}
 	}
-	if err := opts.rejectFlags(transportFlags, "configures this machine's client, so it does not apply to --agents (each agent uses its own defaults)"); err != nil {
-		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		return ExitUsage
-	}
-	if len(cfg.Stages) > 0 {
-		fmt.Fprintln(a.stderr, "brench: stages are not split across --agents yet: run the stages on one machine, or give each agent a --rate")
-		return ExitUsage
-	}
-	targets, err := opts.outputTargets()
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	var seed *uint64
+	if opts.set["seed"] {
+		s, _ := strconv.ParseUint(opts.seed, 10, 64) // checked by testConfig
+		seed = &s
+	}
+	var maxRequests int64
+	if opts.set["requests"] {
+		maxRequests = int64(opts.requests)
+	}
+	if _, err := dist.SplitConfig(cfg, len(specs)); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if err := dist.CheckRequests(cfg, maxRequests, len(specs)); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	targets, err := opts.outputTargets()
+	if err == nil {
+		err = opts.checkMetricsFlags()
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	bl, err := loadRunBaseline(opts)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	ci := a.ciTargets(opts.githubSummary, opts.noCIOutput, mdPaths(targets)...)
 	human := a.stdout
 	if toStdout(targets) {
 		human = a.stderr
@@ -377,6 +420,26 @@ func (a *App) runDist(args []string, d distFlags) int {
 	for _, n := range notes {
 		fmt.Fprintf(a.stderr, "note: %s\n", n)
 	}
+	if bl != nil && bl.missing {
+		fmt.Fprintf(a.stderr, "note: %s\n", bl.missingNote())
+		ci.annotation("warning", "brench baseline", bl.missingNote())
+	}
+	// The controller exports the merged view of every agent (agents export
+	// nothing). It binds before any agent is dialled.
+	var lastLive atomic.Pointer[metrics.Snapshot]
+	mx, err := a.startMetrics(opts, cfg, func() metrics.Snapshot {
+		if s := lastLive.Load(); s != nil {
+			return *s
+		}
+		return metrics.Snapshot{Time: time.Now(), Phase: dist.AgentConnecting, Executor: effectiveExecutor(cfg)}
+	})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitRunFailed
+	}
+	defer mx.close()
+	var lingering atomic.Bool
+	lingerSig := make(chan os.Signal, 1)
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -396,17 +459,28 @@ func (a *App) runDist(args []string, d distFlags) int {
 		dash = newDistDashboard(a.stderr, caps, caps.Color && !opts.noColor, cfg)
 	}
 
+	var progressDrawn atomic.Bool // a progress line is on screen
 	sig := make(chan os.Signal, 2)
 	a.notify(sig)
 	defer a.stop(sig)
 	go func() {
 		n := 0
-		for range sig {
+		for s := range sig {
+			if lingering.Load() {
+				select {
+				case lingerSig <- s:
+				default:
+				}
+				continue
+			}
 			n++
 			if n == 1 {
 				if dash != nil {
 					dash.interrupt()
 				} else {
+					if progressDrawn.Swap(false) {
+						fmt.Fprint(a.stderr, "\r\x1b[2K") // the progress line, so the note starts at column 0
+					}
 					fmt.Fprintln(a.stderr, "Stopping agents… (Ctrl-C again to quit now)")
 				}
 				cancel()
@@ -420,17 +494,19 @@ func (a *App) runDist(args []string, d distFlags) int {
 	}()
 
 	id := fmt.Sprintf("dist-%d", time.Now().UnixNano())
-	var progressDrawn atomic.Bool // a progress line is on screen
-	runOpts := dist.Options{Token: d.token}
+	runOpts := dist.Options{Token: d.token, Seed: seed, MaxRequests: maxRequests}
 	if dash != nil {
 		runOpts.OnLive = dash.update
 		dash.start()
 	} else {
-		a.printWrapped(a.stderr, fmt.Sprintf("brench: %s from %d agents", methodURL(cfg), len(eps)))
+		a.printWrapped(a.stderr, fmt.Sprintf("brench: %s from %d %s", methodURL(cfg), len(eps), plural(len(eps), "agent", "agents")))
 		every := 5 * time.Second
 		// On a terminal too narrow for the dashboard, one line redrawn in
 		// place and cut to the width (a wrapped line stacks on every redraw).
 		width := a.lineWidth(a.stderr)
+		if !a.termCaps(a.stderr).TTY {
+			width = 0 // TERM=dumb: a width to wrap at, but no redraw
+		}
 		if a.isTTY(a.stderr) {
 			every = time.Second
 		}
@@ -445,7 +521,7 @@ func (a *App) runDist(args []string, d distFlags) int {
 				st = &models.StreamStats{Kind: p.Stream.Kind}
 			}
 			w := protowords.Of(cfg, nil, st)
-			line := fmt.Sprintf("brench: %s %.0fs  %.0f %s  %d %s  %d errors  (%d agents)", p.Phase, p.Elapsed, p.RPS, w.Rate, p.Requests, w.Many, p.Failed, n)
+			line := fmt.Sprintf("brench: %s %.0fs  %.0f %s  %d %s  %d errors%s  (%d %s)", p.Phase, p.Elapsed, p.RPS, w.Rate, p.Requests, w.Many, p.Failed, checksProgress(p.Checks), n, plural(n, "agent", "agents"))
 			if width > 0 {
 				fmt.Fprintf(a.stderr, "\r\x1b[2K%s", tui.TruncatePlain(line, width))
 				progressDrawn.Store(true)
@@ -454,7 +530,29 @@ func (a *App) runDist(args []string, d distFlags) int {
 			fmt.Fprintln(a.stderr, line)
 		}
 	}
+	if mx != nil {
+		show := runOpts.OnLive
+		runOpts.OnLive = func(l dist.Live) {
+			s := metrics.FromDist(l, effectiveExecutor(cfg))
+			lastLive.Store(&s)
+			if show != nil {
+				show(l)
+			}
+		}
+	}
 	res, err := dist.Run(ctx, id, cfg, eps, runOpts)
+	if mx != nil {
+		var last metrics.Snapshot
+		if s := lastLive.Load(); s != nil {
+			last = *s
+		}
+		if err == nil && res != nil {
+			mx.finish(a.stderr, metrics.FinalDist(res, last))
+		} else {
+			last.Phase, last.Done = "done", true
+			mx.finish(a.stderr, last)
+		}
+	}
 	if dash != nil {
 		dash.close()
 	}
@@ -471,8 +569,12 @@ func (a *App) runDist(args []string, d distFlags) int {
 			if ag.Error != "" {
 				state += ": " + ag.Error
 			}
-			fmt.Fprintf(a.stderr, "  %s  %-28s  share %s  clock %+.1f ms  rtt %.1f ms  %d %s  %s\n",
-				ag.Label, ag.Name, agentShareText(ag, w.Rate), ag.OffsetMs, ag.RTTMs, ag.Requests, w.Many, state)
+			cpu := ""
+			if ag.CPUPct > 0 {
+				cpu = "  cpu " + cpuText(ag.CPUPct)
+			}
+			fmt.Fprintf(a.stderr, "  %s  %-28s  share %s  clock %+.1f ms  rtt %.1f ms  %d %s  %s%s\n",
+				ag.Label, ag.Name, agentShareText(ag, w.Rate), ag.OffsetMs, ag.RTTMs, ag.Requests, w.Many, state, cpu)
 		}
 		for _, w := range res.Warnings {
 			fmt.Fprintf(a.stderr, "warning: %s\n", w)
@@ -491,8 +593,12 @@ func (a *App) runDist(args []string, d distFlags) int {
 	}
 	fr.Test.Config.SLO = cfg.SLO
 	evaluateSLO(&fr)
+	bl.apply(&fr)
 	safe := redactResult(fr)
 	code := a.writeRunOutputs(targets, safe)
+	if c := a.writeSave(bl, safe); c != ExitOK {
+		code = c
+	}
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -505,18 +611,32 @@ func (a *App) runDist(args []string, d distFlags) int {
 	if opts.quiet {
 		fmt.Fprintln(human, quietLine(fr))
 	} else {
-		RenderReport(human, fr, ReportOptions{Color: a.colorFor(human, opts.noColor), Interrupted: ctx.Err() != nil})
+		RenderReport(human, fr, ReportOptions{Color: a.colorFor(human, opts.noColor), Interrupted: ctx.Err() != nil, Width: a.lineWidth(human)})
 	}
+	a.printBaseline(human, fr, opts.quiet)
+	final := distExit(fr, code, res.Partial, ctx.Err() != nil)
+	a.ciRun(ci, safe, final)
+	if ctx.Err() == nil {
+		lingering.Store(true)
+		mx.lingerAndClose(a.stderr, lingerSig)
+	}
+	return final
+}
+
+// distExit is the exit code of a finished distributed run.
+func distExit(fr models.FinalResult, code int, partial, interrupted bool) int {
 	switch {
 	case code != ExitOK:
 		return code
-	case res.Partial:
+	case partial:
 		return ExitRunFailed
-	case ctx.Err() != nil:
+	case interrupted:
 		return ExitInterrupted
 	case fr.Assertions != nil && !fr.Assertions.Passed:
 		return ExitAssertions
 	case fr.SLO != nil && !fr.SLO.Pass:
+		return ExitAssertions
+	case fr.Baseline != nil && fr.Baseline.Regressed:
 		return ExitAssertions
 	}
 	return ExitOK
@@ -527,6 +647,9 @@ func (a *App) runDist(args []string, d distFlags) int {
 // its workers and the rate the agent measured ("0 req/s" was the unset
 // config field, not a measurement).
 func agentShareText(ag dist.AgentReport, rate string) string {
+	if ag.Schedule != "" {
+		return ag.Schedule
+	}
 	if ag.Share.RequestsPerSecond > 0 {
 		s := fmt.Sprintf("%d %s", ag.Share.RequestsPerSecond, rate)
 		if ag.Share.Workers > 0 {
@@ -538,4 +661,23 @@ func agentShareText(ag dist.AgentReport, rate string) string {
 		return fmt.Sprintf("%d workers, %.1f %s measured", ag.Share.Workers, ag.RPS, rate)
 	}
 	return fmt.Sprintf("%d workers", ag.Share.Workers)
+}
+
+// checksProgress is the plain progress line's check part: "  checks 98.5%
+// passed (12 failed)", "" without checks or before any was evaluated. A
+// failure never rounds up to 100%.
+func checksProgress(cs []models.CheckStat) string {
+	var pass, fail int64
+	for _, c := range cs {
+		pass += c.Passes
+		fail += c.Fails
+	}
+	n := pass + fail
+	if n == 0 {
+		return ""
+	}
+	if fail == 0 {
+		return fmt.Sprintf("  checks all %d passed", n)
+	}
+	return fmt.Sprintf("  checks %s passed (%d failed)", fmtCheckPct(float64(pass)/float64(n)*100, fail), fail)
 }

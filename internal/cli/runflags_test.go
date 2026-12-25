@@ -53,12 +53,18 @@ func TestRequestsFlag(t *testing.T) {
 	if code != ExitOK || fr.Metrics.TotalRequests != 40 || fr.Test.Status != models.StatusCompleted {
 		t.Fatalf("exit %d, %d requests, status %s: %s", code, fr.Metrics.TotalRequests, fr.Test.Status, errs)
 	}
-	// With --rate, a multiple of the rate sets the duration.
+	// With --rate, the count sets the duration.
 	fr, code, errs = runJSON(t, srv.URL, "-n", "20", "--rate", "20")
-	if code != ExitOK || fr.Test.Config.DurationSeconds != 1 || !strings.Contains(errs, "running 1s") {
+	if code != ExitOK || fr.Test.Config.DurationSeconds != 1 || !strings.Contains(errs, "sends 20 requests in 1s") {
 		t.Fatalf("exit %d, duration %d: %s", code, fr.Test.Config.DurationSeconds, errs)
 	}
-	usage(t, "multiple of the rate", srv.URL, "--allow-private", "-n", "25", "--rate", "20")
+	// Any count: 25 at 20/s is 1.25 s, a partial last second.
+	fr, code, errs = runJSON(t, srv.URL, "-n", "25", "--rate", "20")
+	if code != ExitOK || fr.Metrics.TotalRequests+fr.Metrics.DroppedIterations != 25 || fr.DurationSec != 1.25 || len(fr.Intervals) != 2 ||
+		fr.Intervals[1].Requests+fr.Intervals[1].Dropped != 5 || !strings.Contains(errs, "in 1.25s") {
+		t.Fatalf("exit %d, %d requests, %vs, windows %+v: %s", code, fr.Metrics.TotalRequests, fr.DurationSec, fr.Intervals, errs)
+	}
+	usage(t, "needs 1.25s, but -d is 1s", srv.URL, "--allow-private", "-n", "25", "--rate", "20", "-d", "1s")
 	usage(t, "at least 1", srv.URL, "--allow-private", "-n", "0")
 	usage(t, "--requests", "vs", srv.URL, srv.URL, "--allow-private", "-n", "10")
 }
@@ -224,7 +230,12 @@ func TestConnectionFlags(t *testing.T) {
 	usage(t, "whole number", srv.URL, "--allow-private", "--seed", "-1")
 	usage(t, "drop one", srv.URL, "--allow-private", "--disable-keepalive", "--max-conns", "2")
 	usage(t, "HTTP runs only", "ws", "ws://127.0.0.1:1/", "--allow-private", "--message", "x", "--http2")
-	usage(t, "does not apply to --agents", srv.URL, "--allow-private", "--agents", "127.0.0.1:1", "-k")
+	// --agents: TLS and connection flags travel in the config, under the
+	// remote rules (no environment proxy, no client key; a proxy URL goes
+	// to the agents, which apply the proxy guard).
+	usage(t, `connection.proxy "env"`, srv.URL, "--allow-private", "--agents", "127.0.0.1:1", "--proxy", "env")
+	usage(t, "tls.certFile names a file", srv.URL, "--allow-private", "--agents", "127.0.0.1:1", "--cert", "c.pem", "--key", "k.pem")
+	usage(t, "cannot be split across 2 agents", srv.URL, "--allow-private", "--agents", "127.0.0.1:1,127.0.0.1:2", "-n", "1")
 }
 
 func TestProxyFlag(t *testing.T) {
@@ -319,6 +330,9 @@ func TestCompletionScripts(t *testing.T) {
 				t.Errorf("%s completion lacks %s", sh, want)
 			}
 		}
+		if sh == "bash" && !strings.Contains(out.String(), "csv csv:steps") {
+			t.Error("bash completion of -o lacks csv:steps")
+		}
 	}
 	usage(t, "unknown shell", "completion", "tcsh")
 	usage(t, "name one shell", "completion")
@@ -404,6 +418,48 @@ func TestStagesFlag(t *testing.T) {
 	usage(t, "--stages", "vs", srv.URL, srv.URL, "--allow-private", "--stages", "1s:10")
 	if p, err := parseStages("30s:100, 1m:500/s,90:0"); err != nil || len(p) != 3 || p[1].DurationSeconds != 60 || p[1].Rate != 500 || p[2].DurationSeconds != 90 {
 		t.Fatalf("parseStages: %+v %v", p, err)
+	}
+}
+
+func TestWorkerStagesFlag(t *testing.T) {
+	srv := target(t)
+	fr, code, errs := runJSON(t, srv.URL, "--stages", "1s:4w,1s:4w,1s:0w")
+	cfg := fr.Test.Config
+	if code != ExitOK || cfg.Executor != models.ExecutorClosed || cfg.Workers != 4 || cfg.DurationSeconds != 3 || cfg.RequestsPerSecond != 0 || len(cfg.Stages) != 3 {
+		t.Fatalf("exit %d, config %+v: %s", code, cfg, errs)
+	}
+	var got []float64
+	for _, iv := range fr.Intervals {
+		got = append(got, iv.Workers)
+	}
+	if len(got) != 3 || got[0] != 2.5 || got[1] != 4 || got[2] != 2.5 {
+		t.Fatalf("workers per window %v", got)
+	}
+	if p, err := parseStages("30s:10W, 1m:50w,30s:0w"); err != nil || p[0].Workers != 10 || p[1].Workers != 50 || p[2].Workers != 0 || p[0].Rate != 0 {
+		t.Fatalf("parseStages: %+v %v", p, err)
+	}
+	if s := stagesText([]models.Stage{{DurationSeconds: 30, Workers: 10}, {DurationSeconds: 60}}); s != "30s:10w,1m:0w" {
+		t.Fatalf("stagesText %q", s)
+	}
+	usage(t, "mixes rates and workers", srv.URL, "--allow-private", "--stages", "1s:10,1s:4w")
+	usage(t, "drop -c", srv.URL, "--allow-private", "--stages", "1s:4w", "-c", "8")
+	usage(t, "drop --executor", srv.URL, "--allow-private", "--stages", "1s:4w", "--executor", "constant-rate")
+	usage(t, "whole number", srv.URL, "--allow-private", "--stages", "1s:-2w")
+	usage(t, "0 workers", srv.URL, "--allow-private", "--stages", "1s:0w")
+}
+
+func TestSeedInSummary(t *testing.T) {
+	srv := target(t)
+	fr, code, errs := runJSON(t, srv.URL, "-n", "10", "--seed", "99")
+	if code != ExitOK || fr.Environment == nil || fr.Environment.Seed == nil || *fr.Environment.Seed != 99 {
+		t.Fatalf("exit %d, env %+v: %s", code, fr.Environment, errs)
+	}
+	a, out, _, _ := testApp(t)
+	if code := a.Main([]string{srv.URL, "--allow-private", "--no-live", "-n", "10", "--seed", "99"}); code != ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(out.String(), "seed 99 (--seed 99 repeats the random picks)") {
+		t.Fatalf("summary has no seed:\n%s", out)
 	}
 }
 

@@ -11,6 +11,9 @@ services:
     ports: ["127.0.0.1:8080:8080"]
     environment:
       ALLOW_PRIVATE: "false"
+      # The image allows loopback Host headers only; Prometheus (monitoring
+      # profile) scrapes http://brench:8080/metrics by the service name.
+      ALLOWED_HOSTS: "loopback,brench"
       STORE_PATH: "/data/runs.json"
       MAX_HISTORY: "1000"
     volumes:

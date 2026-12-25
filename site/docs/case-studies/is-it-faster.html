@@ -44,11 +44,12 @@
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
-<li><a href="../ci.html">CI gate</a></li>
+<li><a href="../ci.html">CI and load gates</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
 <li><a href="../websocket.html">WebSocket</a></li>
 <li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
+<li><a href="../metrics.html">Metrics export</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
 <li><a href="../faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
-<li><a href="../ci.html">CI gate</a></li>
+<li><a href="../ci.html">CI and load gates</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
 <li><a href="../websocket.html">WebSocket</a></li>
 <li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
+<li><a href="../metrics.html">Metrics export</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
 <li><a href="../faq.html">FAQ and troubleshooting</a></li>
@@ -174,7 +176,7 @@ brench vs "http://127.0.0.1:18230/sleep?ms=10" "http://127.0.0.1:18231/sleep?ms=
 <p>We ran the 6-round 10% case once more later, through <a href="https://github.com/samanx10/brench/blob/main/examples/vs/two-versions.sh">examples/vs/two-versions.sh</a>, at a busier moment (p50 was around 17–21 ms instead of 11–12 ms). Result: p50 1.16x, 95% CI 0.92x–1.65x, p = 0.045, and verdict "no significant difference". The p-value was under 0.05, but the CI included 1.0, so brench did not count it. Same code, same servers, noisier machine, different answer. That is the honest behaviour: when noise grows, the tool should say less, not more.</p>
 <h2 id="why-interleaving-matters-two-gate-runs">Why interleaving matters: two gate runs</h2>
 <p><code>brench gate</code> answers the same question for CI. It has two modes (<a href="../reference/ci.html">docs/ci.md</a>): <strong>sequential</strong> (<code>--baseline</code> or <code>--baseline-url</code>: the baseline runs, then later the current build), and <strong>interleaved</strong> (<code>--baseline-target URL</code>), which measures the baseline and the current build in alternating paired rounds like <code>brench vs</code> and is the recommended mode. The two runs below are why. Both are real runs of <a href="https://github.com/samanx10/brench/blob/main/examples/ci/gate-local.sh">examples/ci/gate-local.sh</a>, which uses sequential mode (5 baseline runs, then 5 current runs, on the same target):</p>
-<ul><li><strong>First version of the script</strong> (closed loop, <code>-c 4 -d 3s</code>, PR 2 = 5 ms → 7 ms): the <strong>no-change</strong> PR failed the gate (p50 1.54x, CI 1.19x–2.87x, p = 0.008; throughput 0.61x), and the <strong>real slowdown passed</strong> (p50 1.01x, p = 0.548). The machine got busier between the baseline and the current runs, and nothing in a sequential design can separate that from a code change. Full output: <a href="is-it-faster/gate/sequential-run-1.txt">gate/sequential-run-1.txt</a>.</li><li><strong>Current script</strong> (open model <code>--rate 100 -d 4s</code>, PR 2 = 5 ms → 20 ms): the no-change PR passed (p50 1.13x, CI 0.57x–2.35x, p = 0.690) and the 4x slowdown failed (p50 2.01x, CI 1.29x–9.51x, p = 0.008). Full output: <a href="is-it-faster/gate/sequential-run-2.txt">gate/sequential-run-2.txt</a>.</li></ul>
+<ul><li><strong>First version of the script</strong> (closed loop, <code>-c 4 -d 3s</code>, PR 2 = 5 ms → 7 ms): the <strong>no-change</strong> PR failed the gate (p50 1.54x, CI 1.19x–2.87x, p = 0.008; throughput 0.61x), and the <strong>real slowdown passed</strong> (p50 1.01x, p = 0.548). The machine got busier between the baseline and the current runs, and nothing in a sequential design can separate that from a code change. Full output: <a href="is-it-faster/gate/sequential-run-1.txt">gate/sequential-run-1.txt</a>.</li><li><strong>Current script</strong> (open model <code>--rate 100 -d 4s</code>, PR 2 = 5 ms → 20 ms): the no-change PR passed (p50 1.13x, CI 0.57x–2.35x, p = 0.690) and the 4x slowdown failed (p50 2.01x, CI 1.29x–9.51x, p = 0.008). Full output: <a href="is-it-faster/gate/sequential-run-2.txt">gate/sequential-run-2.txt</a>. (Both files show the load warning in the wording brench prints now, "closed loop, 4 workers" rather than <code>executor=closed ... rate=0</code>; the numbers are as recorded.)</li></ul>
 <p>These runs were recorded before the gate gated on a subset of metrics with a multiple-comparison correction, so their p-values are each metric's own test. The statistics did their job in both: given 5 slow-looking runs and 5 fast-looking runs, p = 0.008 is the right answer. The design is what failed.</p>
 <p>What the gate does now:</p>
 <ul><li><strong>Interleaved mode</strong> (<code>--baseline-target</code>, <code>--rounds N</code>, default 8 with the default metrics) runs baseline and current right after each other in every round, alternating the order, and tests the paired per-round ratios current/baseline with an exact Wilcoxon signed-rank test. A slow stretch slows both sides of the rounds it hits, so drift cancels in the ratio.</li><li><strong>Gated metrics</strong> default to <strong>p50, throughput and errorRate</strong> (<code>--metrics</code>); p95 and p99 are measured and shown but marked "not gated". The gated p-values are <strong>Holm–Bonferroni adjusted</strong> together, and a gated metric fails only when its adjusted p &lt; <code>--alpha</code> (0.05) and the change is worse than <code>--max-regression</code>. With three gated metrics the smallest p must beat 0.05/3, which needs at least 7 paired rounds; the default of 8 leaves room for one round going the other way.</li></ul>

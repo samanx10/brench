@@ -34,6 +34,15 @@ $('themeBtn').addEventListener('click', () => {
   syncThemeBtn(); redrawAll();
 });
 syncThemeBtn();
+// Until the user picks a theme with the button, follow the system setting live
+// (a laptop switching to dark at sunset), not only the one read at page load.
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  let chosen = null;
+  try { chosen = localStorage.getItem('theme'); } catch { /* private mode */ }
+  if (chosen) return;
+  document.documentElement.classList.toggle('dark', e.matches);
+  syncThemeBtn(); redrawAll();
+});
 
 // ---------- tabs ----------
 const tabs = [$('tab-run'), $('tab-compare'), $('tab-llm'), $('tab-history')];
@@ -83,7 +92,8 @@ function rerun(cfg) {
     // brench never stored the secrets: fill the form without them and let the user re-enter them
     applyFromReport(cfg, 'Run again');
     const names = [...new Set(hidden.map((h) => h.name))].join(', ');
-    toast(`Not started: the saved setup hid ${names} (brench never stores credentials). Re-enter ${hidden.length === 1 ? 'it' : 'them'}, then press Start run.`, true);
+    const ca = hidden.some((h) => h.kind === 'ca') ? ' The form has no CA field: use Copy CLI and add --cacert FILE, or send tls.caPem through the API.' : '';
+    toast(`Not started: the saved setup hid ${names} (brench never stores credentials, test data values or CA certificates). Re-enter ${hidden.length === 1 ? 'it' : 'them'}, then press Start run.${ca}`, true);
     announce(`Rerun needs credentials re-entered: ${names}.`);
     return;
   }
@@ -105,6 +115,7 @@ async function start() {
   const cfg = collectConfig();
   const problem = validate(cfg);
   if (problem) { toast(problem, true); return; }
+  if (live && !live.done) { toast('A run is already going. Stop it first.', true); return; }
   setRunning(true);
   live = new LiveRun(main, cfg, { onFinal: finished, announce });
   announce('Run starting.');
@@ -146,6 +157,15 @@ initHistory($('history'), (result) => {
   openCompare: (id) => { selectTab($('tab-compare')); openComparison(id); window.scrollTo({ top: 0 }); },
   openLlm: (id) => { selectTab($('tab-llm')); openLlm(id); window.scrollTo({ top: 0 }); },
   rerun: (result) => { selectTab($('tab-run')); window.scrollTo({ top: 0 }); rerun(result.test.config); },
+  openFile: (d, kind, name) => {
+    const banner = html`<div class="banner no-print">${icon('info')}<p><strong>Opened from a file:</strong> <code>${name}</code>. Shown here only, not added to history.${kind === 'run' ? ' Share or download still gives you its HTML report and CSV.' : ''}</p></div>`;
+    if (kind === 'compare') { selectTab($('tab-compare')); showComparison(d, { banner, fixture: true }); }
+    else if (kind === 'llm') { selectTab($('tab-llm')); showLlm(d, { banner, fixture: true }); }
+    else { selectTab($('tab-run')); showReport(d, { banner, reportLink: false }); }
+    announce(`Opened ${name}.`);
+    main.focus({ preventScroll: true });
+    window.scrollTo({ top: 0 });
+  },
 });
 initCompare($('compare'), { announce });
 initLlm($('llm'));

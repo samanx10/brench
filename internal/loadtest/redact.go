@@ -12,8 +12,10 @@ import (
 // bodies are hidden (size only), and keeps only the file name of a protoset
 // and of .proto files, and drops import paths and inline descriptor sets
 // (a full path can name the user). gRPC metadata is in Headers. Values that
-// are already redacted are left as they are.
+// are already redacted are left as they are. Test data keeps only its file
+// name, row count and column names (RedactData).
 func RedactProtocol(c models.TestConfig) models.TestConfig {
+	c = RedactData(c)
 	if c.WebSocket != nil {
 		ws := *c.WebSocket
 		ws.Message = redactSize(ws.Message)
@@ -55,6 +57,7 @@ func redactSize(s string) string {
 // secret-looking header values (also in scenario steps), the userinfo of a
 // URL and secret-looking query values. Bodies are left as sent.
 func RedactCredentials(c models.TestConfig) models.TestConfig {
+	c = RedactData(c)
 	c.Headers = redactHeaderMap(c.Headers)
 	c.URL = RedactURL(c.URL)
 	if c.Scenario != nil {
@@ -67,7 +70,7 @@ func RedactCredentials(c models.TestConfig) models.TestConfig {
 		}
 		c.Scenario = &sc
 	}
-	return c
+	return RedactClientOptions(c)
 }
 
 // SensitiveHeader reports whether a header's value is a credential.
@@ -115,6 +118,22 @@ func sensitiveQuery(name string) bool {
 	return false
 }
 
+// statusLikeCode reports whether name=val is a "code" parameter holding a
+// short number (?code=503 on a status endpoint): kept, because it is the
+// meaning of the URL. An OAuth code or a one-time code is longer than three
+// digits or not a number, and stays redacted.
+func statusLikeCode(name, val string) bool {
+	if !strings.EqualFold(name, "code") || len(val) == 0 || len(val) > 3 {
+		return false
+	}
+	for _, c := range val {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // RedactURL replaces the userinfo of raw (user:pass@) and the values of
 // secret-looking query parameters with "redacted". The rest of the URL,
 // templates included, is kept byte for byte.
@@ -148,7 +167,7 @@ func RedactURL(raw string) string {
 		if un, err := url.QueryUnescape(name); err == nil {
 			name = un
 		}
-		if sensitiveQuery(name) {
+		if sensitiveQuery(name) && !statusLikeCode(name, val) {
 			parts[i] = p[:strings.IndexByte(p, '=')+1] + "redacted"
 			changed = true
 		}

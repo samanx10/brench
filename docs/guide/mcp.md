@@ -22,6 +22,14 @@ Tools return short, structured JSON: the headline numbers and a path to the full
 
 Each tool enforces the same safety limits as the CLI. A private or loopback target needs **both** `brench mcp --allow-private` when the server starts **and** `"allowPrivate": true` in the tool call. Either one alone is refused, so an agent cannot quietly widen what you allowed.
 
+`run_benchmark` also takes the client options brench serve's API takes: `tls` `{insecure, sni, minVersion, caPem}`, `http` `{version: "auto"|"1.1"|"2"}` and `connection` `{resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive, proxy}`, with the same meaning as in a [config file](config.md#tls-and-connections). `proxy` takes a URL (not `env`); without `allowPrivate` brench resolves each target itself and gives the proxy only checked public IPs, and the proxy must be public. File paths (`caFile`, `certFile`, `keyFile`) are local-only: the call is refused with a message saying so, and a CA goes inline as `caPem` (at most 64 KiB). A `resolve` or `connectTo` entry that points at a private or loopback address needs the same two keys as a private target.
+
+```json
+{"url": "https://staging.example.com/health", "durationSeconds": 30, "requestsPerSecond": 50,
+ "tls": {"sni": "staging.example.com", "minVersion": "1.3"}, "http": {"version": "2"},
+ "connection": {"connectTimeoutMs": 2000, "maxConns": 32}}
+```
+
 To let an agent use a token without seeing it, start the server with `brench mcp --expand-env --env-allow TOKEN` and have it send `"headers": {"Authorization": "Bearer ${env:TOKEN}"}` to `run_benchmark`. Only the listed variables are filled; any other name is refused without being read, and results keep the placeholder. Without `--expand-env` the text is sent as written. Details: [Import](import.md#brench-serve-and-brench-mcp).
 
 ## Setup

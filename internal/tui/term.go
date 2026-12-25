@@ -21,7 +21,7 @@ type Caps struct {
 // console (Windows Terminal has it on already; the classic console does not)
 // and reports no TTY if that fails.
 func Detect(w io.Writer, getenv func(string) string) Caps {
-	f, ok := w.(*os.File)
+	f, ok := File(w)
 	if !ok || !isCharDevice(f) || getenv("TERM") == "dumb" {
 		return Caps{}
 	}
@@ -41,4 +41,21 @@ func Detect(w io.Writer, getenv func(string) string) Caps {
 func isCharDevice(f *os.File) bool {
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// File returns the *os.File behind w: w itself, or the writer a wrapper
+// (anything with Unwrap() io.Writer, such as brench's word-wrapping stderr)
+// passes its output to.
+func File(w io.Writer) (*os.File, bool) {
+	for range 4 {
+		switch v := w.(type) {
+		case *os.File:
+			return v, true
+		case interface{ Unwrap() io.Writer }:
+			w = v.Unwrap()
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
 }

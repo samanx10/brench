@@ -396,6 +396,41 @@ func TestStatusRules(t *testing.T) {
 func TestClientCPU(t *testing.T) {
 	mustNot(t, AnalyzeWith(openRun(), Extra{ClientCPUPct: 50}), "client-bottleneck")
 	mustFind(t, AnalyzeWith(openRun(), Extra{ClientCPUPct: 97}), "client-bottleneck", Warning, "97% CPU")
+	// Recorded in the result: the engine's environment.clientCpuPct.
+	r := openRun()
+	r.Environment = &models.Environment{ClientCPUPct: 85}
+	mustNot(t, Analyze(r), "client-bottleneck")
+	r.Environment.ClientCPUPct = 91.5
+	f := mustFind(t, Analyze(r), "client-bottleneck", Warning, "brench itself was busy: 92% CPU", "a lower --rate", "--agents")
+	if f.Trust != TrustMedium {
+		t.Errorf("trust %v", f.Trust)
+	}
+	// A distributed run: the busiest agent.
+	r.Environment = &models.Environment{Agents: []models.AgentEnv{{Label: "agent 1", ClientCPUPct: 40}, {Label: "agent 2", ClientCPUPct: 96}}}
+	mustFind(t, Analyze(r), "client-bottleneck", Warning, "agent 2 was busy: 96% CPU")
+	r.Environment.Agents[1].ClientCPUPct = 60
+	mustNot(t, Analyze(r), "client-bottleneck")
+
+	// Late starts and a busy CPU: the measured CPU explains it and wins,
+	// ranked where the timing finding would have been.
+	r = openRun()
+	r.Latency.P99, r.Omission.CorrectedP99Ms, r.Omission.MaxQueueDelayMs, r.Omission.LateStartsPct = 480, 480, 0.3, 22
+	late := mustFind(t, Analyze(r), "client-bottleneck", Warning, "brench started requests late")
+	r.Environment = &models.Environment{ClientCPUPct: 99}
+	rep := Analyze(r)
+	f = mustFind(t, rep, "client-bottleneck", Warning, "brench itself was busy: 99% CPU")
+	if f.score != late.score {
+		t.Errorf("score %v, want the timing finding's %v", f.score, late.score)
+	}
+	n := 0
+	for _, x := range rep.Findings {
+		if x.ID == "client-bottleneck" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d client-bottleneck findings", n)
+	}
 }
 
 func TestProtocolWords(t *testing.T) {

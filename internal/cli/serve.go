@@ -20,7 +20,7 @@ import (
 func (a *App) serve(args []string) int {
 	cfg, err := config.ApplyFlags(config.LoadFromEnv(), args)
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprint(a.stdout, serveHelp)
+		a.showHelp(serveHelp)
 		return ExitOK
 	}
 	if err != nil {

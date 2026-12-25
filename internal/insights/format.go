@@ -27,6 +27,31 @@ func fmtMs(v float64) string {
 	return strconv.FormatFloat(v/1000, 'f', 1, 64) + " s"
 }
 
+// pageMs formats a latency in ms exactly like the web page's fmtMs
+// (web/js/util.js), so the live line and the tiles under it agree: four
+// significant digits from 1 ms, thousands separators from 1,000 ms, and
+// below 1 ms three significant digits without padding past the 1 µs unit.
+func pageMs(v float64) string {
+	a := math.Abs(v)
+	switch {
+	case math.IsNaN(v) || math.IsInf(v, 0):
+		return "n/a"
+	case v == 0:
+		return "0"
+	case a >= 1000:
+		return fmtInt(int64(math.Round(v)))
+	case a >= 1:
+		return strconv.FormatFloat(v, 'f', 3-int(math.Floor(math.Log10(a))), 64)
+	case a < 0.001:
+		return "< 0.001"
+	}
+	s := strconv.FormatFloat(v, 'f', 2-int(math.Floor(math.Log10(a))), 64)
+	for len(s)-strings.IndexByte(s, '.')-1 > 3 && strings.HasSuffix(s, "0") {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
 // fmtRate: one decimal below 100, thousands separators above.
 func fmtRate(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -86,6 +111,10 @@ func fmtSec(v float64) string {
 	return strconv.FormatFloat(v, 'f', 0, 64) + " s"
 }
 
+// NiceRate rounds a suggested rate down to 2 significant digits (at least
+// 1), the way every finding suggests a --rate.
+func NiceRate(v float64) int { return niceRate(v) }
+
 // niceRate rounds a suggested rate down to 2 significant digits (at least 1).
 func niceRate(v float64) int {
 	if v < 1 {
@@ -120,4 +149,21 @@ func plural(n int64, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// shellWord quotes s for a POSIX shell when it holds anything but letters,
+// digits and @%+=:,./_- : a URL with & or {a,b} printed bare in a suggested
+// command runs something else when pasted.
+func shellWord(s string) string {
+	if s == "" {
+		return "''"
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		safe := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("@%+=:,./_-", c) >= 0
+		if !safe {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
 }

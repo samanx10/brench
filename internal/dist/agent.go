@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samanx10/brench/internal/loadtest"
@@ -32,6 +33,11 @@ type AgentOptions struct {
 	HandshakeTimeout time.Duration
 	// Logger receives agent warnings; nil means slog.Default().
 	Logger *slog.Logger
+
+	// session, set by ListenAndServe, is called once the controller has
+	// authenticated and before ready: it waits for the agent's one session
+	// slot and returns its release.
+	session func(context.Context) (func(), error)
 }
 
 // testAgentTLS, set only by tests, is the TLS config agents' engines trust.
@@ -63,7 +69,7 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 	if hasDeadline {
 		_ = dl.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
 	}
-	if err := c.send(Message{Type: MsgHello, Agent: opts.Version, NeedAu: opts.Token != "", Caps: []string{CapProto}}); err != nil {
+	if err := c.send(Message{Type: MsgHello, Agent: opts.Version, NeedAu: opts.Token != "", Caps: agentCaps}); err != nil {
 		return err
 	}
 	if opts.Token != "" {
@@ -78,6 +84,21 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 		if m.Type != MsgAuth || subtle.ConstantTimeCompare([]byte(m.Token), []byte(opts.Token)) != 1 {
 			_ = c.send(Message{Type: MsgError, Error: "authentication failed"})
 			return errors.New("agent: authentication failed")
+		}
+	}
+	if opts.session != nil {
+		// Authenticated: wait (without the handshake deadline) for the
+		// session slot, so only a controller with the token can hold it.
+		if hasDeadline {
+			_ = dl.SetDeadline(time.Time{})
+		}
+		release, err := opts.session(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if hasDeadline {
+			_ = dl.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
 		}
 	}
 	if err := c.send(Message{Type: MsgReady}); err != nil {
@@ -144,7 +165,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 		return fail("run without a config")
 	}
 	cfg := *m.Config
-	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
+	if err := loadtest.CheckAgentConfig(cfg); err != nil {
 		return fail("agent refused the config: " + err.Error())
 	}
 	if err := loadtest.ValidateConfig(cfg, opts.Limits); err != nil {
@@ -195,6 +216,19 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 		eng.SetTLSConfig(testAgentTLS)
 	}
 	eng.KeepWindowHistograms()
+	if m.Share != nil {
+		shareable := len(cfg.Stages) > 0 || fixedRate(cfg) && m.MaxRequests > 0
+		if !shareable || m.Share.Of < 1 || m.Share.Index < 0 || m.Share.Index >= m.Share.Of {
+			return fail(fmt.Sprintf("agent refused the config: bad share %d of %d", m.Share.Index, m.Share.Of))
+		}
+		eng.SetShare(m.Share.Index, m.Share.Of)
+	}
+	if m.Seed != nil {
+		eng.SetSeed(*m.Seed)
+	}
+	if m.MaxRequests > 0 {
+		eng.SetMaxRequests(m.MaxRequests)
+	}
 	if err := eng.Start(ctx); err != nil {
 		return fail("engine failed to start: " + err.Error())
 	}
@@ -254,6 +288,9 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	return nil
 }
 
+// agentCaps are the capabilities this agent announces in hello.
+var agentCaps = []string{CapProto, CapStages, CapConn, CapSeedCount, CapData, CapStageCap, CapProxy, CapLiveChecks}
+
 // progressTracker builds progress messages: cumulative counters plus what
 // the histograms and the published windows gained since the last message.
 type progressTracker struct {
@@ -271,6 +308,7 @@ func (t *progressTracker) next(eng *loadtest.Engine) *Progress {
 	if s.Interval != nil {
 		p.RPS = s.Interval.RPS
 	}
+	p.Checks, p.Data = eng.LiveChecks()
 	if lat, svc := eng.LiveHistograms(); lat != nil {
 		dl, ok1 := lat.EncodeSince(t.lat)
 		ds, ok2 := svc.EncodeSince(t.svc)
@@ -332,7 +370,14 @@ func CheckListenAddr(addr string) (loopback bool, err error) {
 	return ip != nil && ip.IsLoopback(), nil
 }
 
-// ListenAndServe accepts controllers one at a time until ctx is cancelled.
+// maxPendingHandshakes bounds connections still in TLS, hello or auth; more
+// are closed at once.
+const maxPendingHandshakes = 32
+
+// ListenAndServe serves one controller session at a time until ctx is
+// cancelled. Handshakes (TLS, hello, auth) run concurrently, each within
+// HandshakeTimeout, and only an authenticated controller takes the session
+// slot: a peer without the token cannot keep a controller out.
 func ListenAndServe(ctx context.Context, opts ListenOptions) error {
 	if opts.Token == "" {
 		return errors.New("a TCP agent needs --token (or BRENCH_AGENT_TOKEN)")
@@ -359,6 +404,11 @@ func ListenAndServe(ctx context.Context, opts ListenOptions) error {
 	if opts.Ready != nil {
 		opts.Ready(ln.Addr())
 	}
+	// One session at a time: a load generator should not run two tests.
+	slot := make(chan struct{}, 1)
+	pending := make(chan struct{}, maxPendingHandshakes)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
@@ -367,24 +417,46 @@ func ListenAndServe(ctx context.Context, opts ListenOptions) error {
 			}
 			return err
 		}
-		// One session at a time: a load generator should not run two tests.
-		sctx, cancel := context.WithCancel(ctx)
-		go func() { <-sctx.Done(); nc.Close() }()
-		var rw io.ReadWriter = nc
-		if opts.Cert != nil && !opts.Insecure {
-			tc := tls.Server(nc, serverTLS(*opts.Cert))
-			_ = nc.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
-			if err := tc.HandshakeContext(sctx); err != nil {
-				opts.logger().Warn("agent: TLS handshake failed (a controller without TLS needs this agent to run with --insecure)", "err", err)
-				cancel()
-				continue
+		select {
+		case pending <- struct{}{}:
+		default:
+			opts.logger().Warn("agent: too many connections still authenticating; closing a new one")
+			nc.Close()
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var once sync.Once
+			donePending := func() { once.Do(func() { <-pending }) }
+			defer donePending()
+			sctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go func() { <-sctx.Done(); nc.Close() }()
+			var rw io.ReadWriter = nc
+			if opts.Cert != nil && !opts.Insecure {
+				tc := tls.Server(nc, serverTLS(*opts.Cert))
+				_ = nc.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
+				if err := tc.HandshakeContext(sctx); err != nil {
+					opts.logger().Warn("agent: TLS handshake failed (a controller without TLS needs this agent to run with --insecure)", "err", err)
+					return
+				}
+				rw = tc
 			}
-			rw = tc
-		}
-		if err := Serve(sctx, rw, opts.AgentOptions); err != nil {
-			opts.logger().Warn("agent session ended", "err", err)
-		}
-		cancel()
+			ao := opts.AgentOptions
+			ao.session = func(ctx context.Context) (func(), error) {
+				donePending()
+				select {
+				case slot <- struct{}{}:
+					return func() { <-slot }, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if err := Serve(sctx, rw, ao); err != nil {
+				opts.logger().Warn("agent session ended", "err", err)
+			}
+		}()
 	}
 }
 

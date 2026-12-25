@@ -7,8 +7,9 @@
 // The server may not have these yet: every miss shows a calm "use the CLI" state.
 import { html, render, icon, toast, trusted, fmtMs, fmtLat, fmtRate, fmtPct, fmtInt, whenTag, urlTag, isNum, download, safeFileName } from './util.js';
 import { HINT } from './hints.js';
-import { getJson, mountShare, fmtP, times } from './share.js';
-import { dialsVal, dialsError, clearDialsIfValid } from './config.js';
+import { sideCpuRows } from './results.js';
+import { getJson, mountShare, fmtP, times, capabilities, compareMarkdown, copyText, exportMenuMarkup, wireExportMenu } from './share.js';
+import { dialsVal, dialsError, clearDialsIfValid, applyConfig } from './config.js';
 import { initHelp } from './help.js';
 import { protoOf, wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, protoError, markInvalid, wsUrlError, grpcTargetError } from './proto.js';
 
@@ -113,7 +114,8 @@ function drawList() {
 function formMarkup() {
   return html`<section class="panel" aria-labelledby="cmp-new-h">
     <div class="panel-head"><div class="panel-title"><h2 id="cmp-new-h">New comparison</h2>
-      <p class="hint">Both targets get the same load. Rounds alternate A, B, B, A… so drift on this machine hits both. Only test systems you own or may test.</p></div></div>
+      <p class="hint">Both targets get the same load. Rounds alternate A, B, B, A… so drift on this machine hits both. Only test systems you own or may test.</p></div>
+      <button class="btn btn-sm" type="button" data-cmp-demo title="Fill both sides with brench's built-in demo target: 5 ms against 10 ms in 5 short rounds">${icon('play')}Try it on the demo target</button></div>
     <form class="cmp-form" id="cmpForm" novalidate>
       <fieldset class="seg seg3" style="margin:0">
         <legend class="sr-only">Protocol</legend>
@@ -244,6 +246,19 @@ function wireForm() {
   $f('cfCopyCli').addEventListener('click', () => navigator.clipboard.writeText($f('cfCli').textContent).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true)));
   f.querySelectorAll('input[name="cfProto"]').forEach((r) => r.addEventListener('change', sync));
   f.addEventListener('input', sync); sync();
+  const demoBtn = root.querySelector('[data-cmp-demo]');
+  if (demoBtn) demoBtn.addEventListener('click', async () => {
+    const caps = await capabilities();
+    if (!caps.demo || !caps.demo.url) { toast('This brench server has no demo target. Enter two URLs instead.', true); return; }
+    if (!caps.demo.usable) { toast('The demo runs on this machine, so the server must allow local targets: restart with brench serve --allow-private.', true); return; }
+    f.querySelector('input[name="cfProto"][value="http"]').checked = true;
+    f.querySelector('input[name="cfExec"][value="constant-rate"]').checked = true;
+    const set = { cfLabelA: 'fast', cfTargetA: `${caps.demo.url}?ms=5&jitter=2`, cfLabelB: 'slower', cfTargetB: `${caps.demo.url}?ms=10&jitter=2`, cfRate: 50, cfRounds: 5, cfRoundS: 3, cfWarm: 1 };
+    Object.entries(set).forEach(([id, v]) => { $f(id).value = v; });
+    f.dispatchEvent(new Event('input'));
+    toast('Both sides use the demo target (5 ms vs 10 ms, 5 short rounds). Press Start comparison.');
+    $f('cfStart').focus();
+  });
   $f('cfDials').addEventListener('input', () => clearDialsIfValid($f('cfDials')));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -297,6 +312,26 @@ function wireForm() {
 }
 
 // ---------- progress ----------
+/**
+ * progressLine(frame, cfg) -> { text, pct } | null for one /ws/compare frame
+ * ({ type: 'progress', progress: compare.Progress }) or a polled comparison
+ * ({ status }). Round is 1-based (0 before the first), step counts finished
+ * side-rounds out of 2 x rounds.
+ */
+export function progressLine(frame, cfg) {
+  if (!frame || typeof frame !== 'object') return null;
+  const m = frame.type === 'progress' && frame.progress ? frame.progress : frame;
+  const rounds = m.rounds || (cfg && cfg.rounds) || 0;
+  const steps = m.steps || rounds * 2;
+  const pct = steps && isNum(m.step) ? Math.min(100, (m.step / steps) * 100) : null;
+  const who = m.label || (m.side === 'a' ? cfg && cfg.labelA : m.side === 'b' ? cfg && cfg.labelB : '') || '';
+  if (m.status === 'stopping') return { text: 'Stopping after the current side…', pct };
+  if (m.warmup || (m.snapshot && m.snapshot.phase === 'warmup')) return { text: who ? `Warming up ${who} (not counted)…` : 'Warming up (not counted)…', pct };
+  if (isNum(m.round) && m.round > 0 && rounds) return { text: `Round ${Math.min(m.round, rounds)} of ${rounds}${who ? ` · measuring ${who}` : ''}`, pct };
+  if (m.status === 'running') return { text: who ? `Warming up ${who}…` : 'Starting…', pct };
+  return m.status ? { text: m.status, pct } : null;
+}
+
 function follow(id, cfg) {
   stopFollow(); state = 'running'; setUrl(id);
   announce('Comparison started.');
@@ -307,17 +342,29 @@ function follow(id, cfg) {
       <p class="rhead-meta" id="cmpProg" role="status" aria-live="polite">Starting…</p></div>
     <div class="progress" style="margin-top:var(--s-4)"><i id="cmpBar"></i></div>
     <p class="hint" style="margin-top:var(--s-3)">Rounds alternate between the two sides. The verdict appears when every round is done.</p>
+    <p style="margin-top:var(--s-4)"><button class="btn btn-stop btn-sm" type="button" data-cmp-stop>${icon('stop')}Stop</button></p>
   </section>`);
   const prog = root.querySelector('#cmpProg'), bar = root.querySelector('#cmpBar');
+  const stopBtn = root.querySelector('[data-cmp-stop]');
+  stopBtn.addEventListener('click', async () => {
+    stopBtn.disabled = true;
+    const r = await getJson(`/api/compare/${encodeURIComponent(id)}/stop`, { method: 'POST' });
+    if (!r.ok) { stopBtn.disabled = false; toast(`Could not stop: ${r.message}`, true); return; }
+    prog.textContent = 'Stopping after the current side…';
+  });
+  const meta = { ...(cfg || {}), rounds: (cfg && cfg.rounds) || totalRounds };
+  let lastText = '';
   const onMsg = (m) => {
     if (!m || typeof m !== 'object') return;
-    const round = m.round ?? m.roundIndex, rounds = m.rounds || m.totalRounds || totalRounds;
-    const side = m.side ? (m.side === 'a' ? cfg && cfg.labelA : m.side === 'b' ? cfg && cfg.labelB : m.side) : '';
-    if (isNum(round) && rounds) {
-      prog.textContent = `Round ${Math.min(round + 1, rounds)} of ${rounds}${side ? ` · measuring ${side}` : ''}`;
-      bar.style.width = `${Math.min(100, ((round + (m.side === 'b' ? 0.5 : 0)) / rounds) * 100)}%`;
-    } else if (m.phase || m.status) prog.textContent = `${m.phase || m.status}${side ? ` · ${side}` : ''}`;
-    if (TERMINAL.includes(m.status)) { stopFollow(); fetchDone(id); }
+    if (m.type === 'result' && m.comparison) { stopFollow(); showComparison(m.comparison); announce('Comparison finished. Verdict ready.'); return; }
+    const line = progressLine(m, meta);
+    if (line) {
+      // the status region speaks only when the words change, not every 500 ms
+      if (line.text !== lastText) { lastText = line.text; prog.textContent = line.text; }
+      if (isNum(line.pct)) bar.style.width = `${line.pct}%`;
+    }
+    const st = m.type === 'progress' && m.progress ? m.progress.status : m.status;
+    if (TERMINAL.includes(st)) { stopFollow(); fetchDone(id); }
   };
   try {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -393,6 +440,72 @@ function phrase(m, la, lb) {
   return `${who} ${mag} ${m.lowerIsBetter ? 'lower' : 'higher'}`;
 }
 
+/**
+ * compareNext(c) -> [{ id, label, why, patch? }]: what to try after a comparison.
+ * 'more' and 'again' fill the Compare form (patch on the VsConfig), 'load'
+ * fills the Run form with one side at the comparison's load.
+ */
+export function compareNext(c) {
+  const cfg = c.config || {};
+  const rounds = cfg.rounds || 0;
+  const la = sideLabel(c, 'a'), lb = sideLabel(c, 'b');
+  const out = [];
+  if (!c.winner || c.winner === 'none' || c.winner === 'tie') {
+    if (rounds < 10) {
+      const r = Math.min(50, Math.max(rounds * 2, 6));
+      out.push({ id: 'more', label: `Run again with ${r} rounds`, why: 'No clear winner yet. More rounds narrow the confidence interval, so a real difference smaller than the noise can show.', patch: { rounds: r } });
+    } else {
+      out.push({ id: 'again', label: 'Run it again', why: 'With this many rounds, no difference usually means none worth having. A second run that agrees settles it.', patch: {} });
+    }
+  } else {
+    out.push({ id: 'again', label: 'Run it again to confirm', why: 'A second comparison that agrees is stronger evidence than one small p.', patch: {} });
+  }
+  const side = c.winner === 'b' ? 'b' : 'a';
+  const label = side === 'a' ? la : lb;
+  if (sideTarget(c, side)) out.push({ id: 'load', side, label: `Load-test ${label} on its own`, why: 'The Run tab gives the full report for one side: latency second by second, the omission check and where the time went.' });
+  return out;
+}
+
+/**
+ * cmpExportItems(c, served): the Share or download menu of a comparison (images
+ * join through mountShare). A comparison this server holds downloads by GET
+ * (/api/compare/{id}/report.html, /csv); an opened file or the sample posts
+ * itself back (POST /api/report.html, /api/csv).
+ */
+export function cmpExportItems(c, served) {
+  const id = encodeURIComponent(c.id || '');
+  const name = safeFileName(c.name || `${sideLabel(c, 'a')}-vs-${sideLabel(c, 'b')}`);
+  const noMetrics = (c.metrics || []).length ? '' : 'No round finished, so nothing was compared';
+  const noRounds = ((c.a && c.a.rounds) || []).length + ((c.b && c.b.rounds) || []).length ? '' : 'No round finished';
+  const get = (path) => (served ? `/api/compare/${id}/${path}` : '');
+  const post = (url) => (served ? null : { url });
+  return [
+    { id: 'html', group: 'share', label: 'HTML report', why: 'One file with the verdict, every metric and the rounds. Anyone can open it in a browser; nothing is uploaded.', file: `brench-vs-${name}.html`,
+      href: get('report.html?download=1'), post: post('/api/report.html?download=1') },
+    { id: 'md', group: 'share', label: 'Copy Markdown', why: 'The verdict and the metric table, for a pull request, an issue or a chat.' },
+    { id: 'json', group: 'data', label: 'JSON', why: 'The whole comparison, every round included. History > Open a file reads it back.', file: `brench-vs-${name}.json` },
+    { id: 'csv', group: 'data', label: 'CSV', why: 'One row per metric: both sides, B/A, the 95% CI and p (brench vs -o csv).', file: `brench-vs-${name}-metrics.csv`,
+      href: get('csv?kind=metrics'), post: post('/api/csv?kind=metrics'), off: noMetrics },
+    { id: 'rounds', group: 'data', label: 'Rounds CSV', why: 'One row per round of each side (brench vs -o csv:rounds).', file: `brench-vs-${name}-rounds.csv`,
+      href: get('csv?kind=rounds'), post: post('/api/csv?kind=rounds'), off: noRounds },
+  ];
+}
+
+// fill the Compare form from a comparison's config (HTTP fields; ws/gRPC keep the form's own)
+function fillCompareForm(cfg, patch = {}) {
+  const f = root.querySelector('#cmpForm');
+  if (!f) return;
+  const c = { ...cfg, ...patch };
+  const base = c.base || {};
+  const set = (id, v) => { const e = f.querySelector(`#${id}`); if (e && v !== undefined && v !== null && v !== '') e.value = v; };
+  set('cfTargetA', c.targetA); set('cfTargetB', c.targetB); set('cfLabelA', c.labelA); set('cfLabelB', c.labelB);
+  set('cfRounds', c.rounds); set('cfRoundS', c.roundSeconds); set('cfWarm', base.warmupSeconds ?? 0);
+  const closed = base.executor === 'closed';
+  const ex = f.querySelector(`input[name="cfExec"][value="${closed ? 'closed' : 'constant-rate'}"]`); if (ex) ex.checked = true;
+  if (closed) set('cfWorkers', base.workers); else set('cfRate', base.requestsPerSecond);
+  f.dispatchEvent(new Event('input'));
+}
+
 export function showComparison(c, ctx = {}) {
   if (!root || !c) return;
   stopFollow(); state = 'detail'; current = c;
@@ -405,8 +518,11 @@ export function showComparison(c, ctx = {}) {
   const winner = c.winner === 'a' ? la : c.winner === 'b' ? lb : '';
   const env = c.environment;
   const words = protoOf(base, env || c.a?.result?.environment);
+  const next = ctx.fixture ? [] : compareNext(c);
+  const served = !ctx.fixture && !!c.id && c.status !== 'running';
   cw = words;
-  const load = base.executor === 'closed'
+  // an API config without an executor and without a rate runs as a closed loop
+  const load = base.executor === 'closed' || (!base.executor && !base.requestsPerSecond)
     ? `${fmtInt(base.workers)} concurrent ${words.proto === 'http' ? 'clients' : 'connections'}${base.requestsPerSecond ? `, throttled to ${fmtInt(base.requestsPerSecond)}\u202F${words.rate}` : ''}`
     : `${fmtInt(base.requestsPerSecond)}\u202F${words.rate} fixed rate${words.proto === 'http' ? '' : ` · ${words.label}${base.grpc && base.grpc.method ? ` ${base.grpc.method}` : ''}`}`;
 
@@ -417,7 +533,8 @@ export function showComparison(c, ctx = {}) {
         ${statusPill(c.status)}<span class="pill">brench vs</span>
         <div class="rhead-actions no-print">
           <button class="btn btn-sm" type="button" data-act="back">All comparisons</button>
-          <button class="btn btn-sm" type="button" data-act="json">${icon('down')}JSON</button>
+          ${served ? html`<a class="btn btn-sm" href="${`/api/compare/${encodeURIComponent(c.id)}/report.html`}" target="_blank" rel="noopener" title="The HTML report in a new tab">${icon('doc')}Open report</a>` : ''}
+          ${exportMenuMarkup(cmpExportItems(c, served))}
         </div>
       </div>
       <h2>${c.name || `${la} vs ${lb}`}</h2>
@@ -441,6 +558,11 @@ export function showComparison(c, ctx = {}) {
         ? `Winner: ${tagged(c.winner.toUpperCase(), winner)}. Based on the metrics marked significant below; the ratio is always shown next to the raw numbers.`
         : 'Neither side won: no metric differed by more than run-to-run noise and the minimum change. That is a real result, not a failure.'}</p>
     </section>
+
+    ${next.length ? html`<section class="panel" aria-labelledby="cmp-n-h">
+      <div class="panel-head"><div class="panel-title"><h2 id="cmp-n-h">What next</h2><p class="hint">Suggestions fill a form; nothing starts until you press Start.</p></div></div>
+      <ul class="next-list cmp-next">${next.map((n) => html`<li><button class="next-btn" type="button" data-cnext="${n.id}"><span class="n-label">${n.label}</span><span class="n-why">${n.why}</span></button></li>`)}</ul>
+    </section>` : ''}
 
     <section class="panel" aria-labelledby="cmp-t-h">
       <div class="panel-head"><div class="panel-title"><h2 id="cmp-t-h">Side by side</h2>
@@ -484,6 +606,7 @@ export function showComparison(c, ctx = {}) {
               : html`<div><dt>Method</dt><dd>${base.method || 'GET'}</dd></div>`}
           ${env ? html`<div><dt>brench</dt><dd>${env.brenchVersion}</dd></div><div><dt>Go</dt><dd>${env.goVersion}</dd></div>
             <div><dt>OS / arch</dt><dd>${env.os}/${env.arch}</dd></div><div><dt>CPUs</dt><dd>${fmtInt(env.cpus)} (GOMAXPROCS ${fmtInt(env.gomaxprocs)})</dd></div>` : ''}
+          ${sideCpuRows(c, la, lb).map((r) => html`<div><dt>${r.k}</dt><dd>${r.v}</dd></div>`)}
         </dl>
       </div>
     </section>`);
@@ -492,8 +615,24 @@ export function showComparison(c, ctx = {}) {
     if (ctx.fixture) { location.href = `${location.pathname}?view=compare`; return; }
     loadList();
   });
-  root.querySelector('[data-act="json"]').addEventListener('click', () => download(`brench-vs-${safeFileName(c.name || `${la}-vs-${lb}`)}.json`, JSON.stringify(c, null, 2), 'application/json'));
+  wireExportMenu(root, cmpExportItems(c, served), c, { md: async () => toast(await copyText(compareMarkdown(c)) ? 'Markdown summary copied' : 'Could not copy. Your browser blocked the clipboard.', false) });
   mountShare(root.querySelector('.rhead-actions'), c, 'compare', { fixture: !!ctx.fixture });
+  root.querySelectorAll('[data-cnext]').forEach((b) => b.addEventListener('click', async () => {
+    const n = next.find((x) => x.id === b.dataset.cnext);
+    if (!n) return;
+    if (n.id === 'load') {
+      applyConfig({ ...base, url: sideTarget(c, n.side), name: `${sideLabel(c, n.side)} on its own`, durationSeconds: Math.max(30, cfg.roundSeconds || 0) });
+      const t = document.getElementById('tab-run'); if (t) t.click();
+      toast(`The Run form is set for ${sideLabel(c, n.side)}. Press Start run (R) when ready.`);
+      const s = document.getElementById('startBtn'); if (s) s.focus();
+      return;
+    }
+    await loadList();
+    fillCompareForm(cfg, n.patch);
+    const f = root.querySelector('#cmpForm');
+    if (f) { f.scrollIntoView({ block: 'start' }); const s = root.querySelector('#cfStart'); if (s) s.focus({ preventScroll: true }); }
+    toast(`${n.label}: the form is set. Press Start comparison when ready.`);
+  }));
 }
 
 // ---------- ratio bars on a log scale centred at 1× ----------

@@ -144,6 +144,7 @@ func MergeWindows(agents []AgentWindows, limit int) []models.IntervalStat {
 			o.Failed += iv.Failed
 			o.InFlight += iv.InFlight
 			o.Dropped += iv.Dropped
+			o.Workers = roundTo(o.Workers+iv.Workers, 2)
 			o.P50Ms = max(o.P50Ms, iv.P50Ms)
 			o.P95Ms = max(o.P95Ms, iv.P95Ms)
 			o.P99Ms = max(o.P99Ms, iv.P99Ms)

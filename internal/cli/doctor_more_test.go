@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -38,7 +39,7 @@ func TestDoctorReachable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := fakeDoctorEnv()
 			called := false
-			env.probe = func(string) probeResult { called = true; return tc.pr }
+			env.probe = func(string, bool) probeResult { called = true; return tc.pr }
 			c := checkReachable(env, "https://api.example.com/", tc.private, tc.allow, tc.offline)
 			if c.Status != tc.status || !strings.Contains(c.Finding+" "+c.Advice, tc.want) {
 				t.Fatalf("got %s %q / %q, want %s containing %q", c.Status, c.Finding, c.Advice, tc.status, tc.want)
@@ -144,12 +145,12 @@ func TestDoctorExitCodeOnFailure(t *testing.T) {
 	old := doctorEnvFor
 	defer func() { doctorEnvFor = old }()
 	env := fakeDoctorEnv()
-	env.probe = func(string) probeResult {
+	env.probe = func(string, bool) probeResult {
 		return probeResult{connectErr: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}
 	}
 	doctorEnvFor = func() doctorEnv { return env }
 	var out, errb bytes.Buffer
-	a := &App{stdout: &out, stderr: &errb, getenv: func(string) string { return "" }}
+	a := &App{stdout: &out, stderr: &errb, getenv: func(string) string { return "" }, isTTY: func(io.Writer) bool { return false }}
 	if code := a.Main([]string{"doctor", "https://api.example.com/"}); code != ExitAssertions {
 		t.Fatalf("exit %d, want %d\n%s", code, ExitAssertions, out.String())
 	}
@@ -159,5 +160,19 @@ func TestDoctorExitCodeOnFailure(t *testing.T) {
 	out.Reset()
 	if code := a.Main([]string{"doctor", "https://api.example.com/", "--offline"}); code != ExitOK {
 		t.Fatalf("--offline exit %d\n%s", code, out.String())
+	}
+}
+
+// A loopback connect takes well under a millisecond: doctor shows it, not
+// "0 ms".
+func TestShortMsSubMillisecond(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		210 * time.Microsecond: "0.210 ms",
+		0:                      "under 0.001 ms",
+		12 * time.Millisecond:  "12.0 ms",
+	} {
+		if got := shortMs(d); got != want {
+			t.Errorf("shortMs(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

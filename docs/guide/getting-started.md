@@ -15,11 +15,32 @@ brench version
 
 `go install` puts the binary in `$(go env GOPATH)/bin`. If your shell cannot find `brench`, add that folder to your `PATH`.
 
+**After the first release** (v0.2.0; **not published yet**, so until then use `go install` above) you will not need Go. Pick the line for your system:
+
+```bash
+# Linux or macOS: downloads the right build, checks its SHA-256, installs to ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell: installs to %LOCALAPPDATA%\Programs\brench and asks before changing PATH
+irm https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.ps1 | iex
+```
+
+```bash
+brew install samanx10/tap/brench                                                         # Homebrew
+scoop bucket add samanx10 https://github.com/samanx10/scoop-bucket; scoop install brench # Scoop
+docker run --rm ghcr.io/samanx10/brench version                                          # Docker
+```
+
+Want to see what a script would do first? Add `--dry-run` (`curl ... | sh -s -- --dry-run`, or `-DryRun` on Windows): it prints the download URL and the install folder and changes nothing.
+
 Other ways to get it:
 
 - **From source.** `git clone https://github.com/samanx10/brench && cd brench && make build` gives you `./brench` with the version stamped in (`go build -o brench .` without make).
 - **Docker, from source.** The image runs the web UI. Build it with `docker build -t brench .`, then publish the port on loopback only: `docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench`.
-- **Release builds.** Install scripts that check the SHA-256 (`scripts/install.sh` for Linux and macOS, `scripts/install.ps1` for Windows), archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image `ghcr.io/samanx10/brench` are all set up in the release pipeline, but **no release has been published yet**: they work from the first tagged release, v0.2.0. Until then use `go install` or build from source. [Install](../install.md) has every option and its status.
+
+[Install](../install.md) has every option, the script flags and uninstall steps. Later, `brench version --check` tells you whether a newer release exists (it asks GitHub only when you run it).
 
 Type `brench` with nothing after it for a short start screen, and `brench help` for every command.
 
@@ -36,13 +57,14 @@ The end of the output looks like this (numbers from a Windows laptop):
 ```text
 What these numbers mean
 
-  p50  1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
-  p99  189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
-                 slow end users notice: one page load makes dozens of requests.
+  p50          1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
+  p99          189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
+                         slow end users notice: one page load makes dozens of requests.
+  ...
 
   Measured just now on the same server:
     closed loop, 10 connections   p99 4.60 ms
-    fixed rate, 200   req/s       p99 189 ms
+    fixed rate, 200 req/s         p99 189 ms
 
 Can you trust this result?
 
@@ -98,7 +120,7 @@ brench blocks loopback and private addresses unless you say they are yours. This
 brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s
 ```
 
-Without the flag, brench exits with code 2 and tells you which flag to add.
+Without the flag, brench exits with code 2 and prints your command again with `--allow-private` added, ready to copy.
 
 The repository has a small test server you can practise on. It listens on `127.0.0.1:18090`:
 
@@ -204,7 +226,7 @@ Use `-` as the path to write to stdout. The human report then moves to stderr, s
 - [Import from curl, HAR and OpenAPI](import.md): start from a curl command, a browser recording or an API spec.
 - [Web UI](web-ui.md): `brench serve` for a local dashboard.
 - [Compare two targets](compare.md): `brench vs A B` with a statistical verdict.
-- [CI gate](ci.md): fail a pull request on a real regression, not on noise.
+- [CI and load gates](ci.md): fail a pull request on a real regression, not on noise.
 - [Case studies](../case-studies/README.md): real measurements with commands, posters and caveats.
 - [Gallery](../../site/gallery/index.html): real reports produced by brench.
 - [FAQ](faq.md): blocked targets, exit codes, noisy CI and more.

@@ -106,12 +106,12 @@ func (p *printer) verdict(r models.FinalResult) {
 	}
 	// Wrap between clauses first so a number never splits from its unit.
 	var lines []string
-	chunks := joinWrapped(strings.Split(v, "; "), "; ", textWidth-7)
+	chunks := joinWrapped(strings.Split(v, "; "), "; ", p.tw-7)
 	for i, l := range chunks {
 		if i < len(chunks)-1 {
 			l += ";"
 		}
-		lines = append(lines, wrapText(l, textWidth-6)...)
+		lines = append(lines, wrapText(l, p.tw-6)...)
 	}
 	for i, l := range lines {
 		label := padRight("", 10)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/metrics"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/server"
@@ -41,6 +42,11 @@ Outputs (use - as PATH for stdout, at most one):
       --base-url URL     where --site will be served, e.g.
                          https://you.github.io/bench; makes og:image absolute,
                          which link previews need
+      --prometheus-textfile PATH
+                         the run's final numbers in the Prometheus text format
+                         for the node_exporter textfile collector (written
+                         atomically; - for stdout). Runs only
+      --metrics-label K=V  extra label on every series, repeatable
       --theme T          poster theme: dark (default) or light
       --no-color         no ANSI colours in the terminal summary
 
@@ -64,6 +70,8 @@ type reportOptions struct {
 	png, ogPNG, badgePNG, site, baseURL string
 	theme                               string
 	noColor                             bool
+	promTextfile                        string
+	metricsLabels                       stringList
 }
 
 func parseReportArgs(args []string) (reportOptions, error) {
@@ -86,6 +94,8 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	fs.StringVar(&o.baseURL, "base-url", "", "")
 	fs.StringVar(&o.theme, "theme", "", "")
 	fs.BoolVar(&o.noColor, "no-color", false, "")
+	fs.StringVar(&o.promTextfile, "prometheus-textfile", "", "")
+	fs.Var(&o.metricsLabels, "metrics-label", "")
 
 	var positional []string
 	for {
@@ -114,7 +124,13 @@ func parseReportArgs(args []string) (reportOptions, error) {
 		return o, usagef("--theme must be dark or light, got %q", o.theme)
 	}
 	n := 0
-	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md, o.png, o.ogPNG, o.badgePNG} {
+	if len(o.metricsLabels) > 0 && o.promTextfile == "" {
+		return o, usagef("--metrics-label applies to --prometheus-textfile")
+	}
+	if _, err := metrics.ParseLabels(o.metricsLabels); err != nil {
+		return o, usageError{err}
+	}
+	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md, o.png, o.ogPNG, o.badgePNG, o.promTextfile} {
 		if p == "-" {
 			n++
 		}
@@ -144,7 +160,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 func (a *App) report(args []string) int {
 	o, err := parseReportArgs(args)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, reportHelp)
+		a.showHelp(reportHelp)
 		return ExitOK
 	}
 	if err != nil {
@@ -205,6 +221,13 @@ func (a *App) report(args []string) int {
 			fmt.Fprintf(a.stderr, "wrote %s\n", strings.Join(files, ", "))
 		}
 	}
+	if o.promTextfile != "" {
+		wrote = true
+		if err := a.writePromTextfile(o, doc); err != nil {
+			fmt.Fprintf(a.stderr, "brench: --prometheus-textfile %s: %v\n", o.promTextfile, err)
+			code = ExitRunFailed
+		}
+	}
 	if o.site != "" {
 		wrote = true
 		files, err := writeSite(o.site, o.baseURL, doc, ropts)
@@ -221,7 +244,7 @@ func (a *App) report(args []string) int {
 	if !wrote {
 		switch doc.Kind {
 		case share.KindRun:
-			RenderReport(a.stdout, *doc.Run, ReportOptions{Color: a.colorFor(a.stdout, o.noColor)})
+			RenderReport(a.stdout, *doc.Run, ReportOptions{Color: a.colorFor(a.stdout, o.noColor), Width: a.lineWidth(a.stdout)})
 		default:
 			if err := writeMarkdownDoc(a.stdout, doc); err != nil {
 				code = ExitRunFailed
@@ -229,6 +252,31 @@ func (a *App) report(args []string) int {
 		}
 	}
 	return code
+}
+
+// writePromTextfile writes a saved run's final numbers for the
+// node_exporter textfile collector.
+func (a *App) writePromTextfile(o reportOptions, doc share.Doc) error {
+	if doc.Kind != share.KindRun || doc.Run == nil {
+		return errors.New("only a run result (brench run --json) can be exported as metrics")
+	}
+	fr := *doc.Run
+	labels, _ := metrics.ParseLabels(o.metricsLabels)
+	proto := fr.Test.Config.Protocol
+	if proto == "" {
+		proto = models.ProtocolHTTP
+	}
+	snap := metrics.FromResult(fr)
+	version := ""
+	if fr.Environment != nil {
+		version = fr.Environment.BrenchVersion
+	}
+	c := metrics.NewCollector(func() metrics.Snapshot { return snap }, metrics.Options{Run: fr.Test.Config.Name, Protocol: proto, Labels: labels, Version: version})
+	fams, _ := c.Collect()
+	if o.promTextfile == "-" {
+		return metrics.WriteProm(a.stdout, fams)
+	}
+	return metrics.WriteTextfile(o.promTextfile, fams)
 }
 
 func writeString(w io.Writer, s string) error {
@@ -292,9 +340,9 @@ func writeBadgePNG(w io.Writer, d share.Doc) error {
 func writeHTML(w io.Writer, d share.Doc) error {
 	switch d.Kind {
 	case share.KindComparison:
-		return share.VsHTML(w, *d.Comparison)
+		return server.RenderCompareReport(w, *d.Comparison)
 	case share.KindLLM:
-		return share.LLMHTML(w, *d.LLM)
+		return server.RenderLLMReport(w, *d.LLM)
 	}
 	return server.RenderReport(w, *d.Run)
 }

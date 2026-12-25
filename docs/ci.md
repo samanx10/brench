@@ -198,7 +198,7 @@ jobs:
 
 | Input | Default | Meaning |
 |---|---|---|
-| `command` | required | `brench run` flags: URL or `-f config.yaml` plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file. |
+| `command` | empty (required in gate modes) | `brench run` flags: URL or `-f config.yaml` plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file. |
 | `baseline-target` | empty | Baseline build's URL. Setting it selects interleaved mode. |
 | `rounds` | empty | Paired rounds (interleaved). Empty uses brench's default (8 with the default metrics). |
 | `metrics` | empty | Metrics that can fail the gate (`--metrics`). Empty: p50, throughput, errorRate. |
@@ -213,7 +213,7 @@ jobs:
 | `comment` | `true` | Post/update the PR comment. |
 | `fail-on-regression` | `true` | Fail the job on a regression (set `false` to only report). |
 | `github-token` | `github.token` | Token for the comment. |
-| `version` | empty | `go install github.com/samanx10/brench@<version>`. Empty builds brench from the action checkout, i.e. exactly the ref in `uses:`. |
+| `version` | `latest` | `latest`: the release named by the `uses:` ref when that is a tag, else the newest release, checked against its `checksums.txt`; with no release, brench is built from the action checkout (exactly the ref in `uses:`). `vX.Y.Z`: that release (`go install` when it has no archive). `source`: always build from the checkout. |
 | `go-version` | empty | Go for the build; empty uses brench's `go.mod`. |
 | `setup-go` | `true` | Set `false` if the job already set up Go. |
 

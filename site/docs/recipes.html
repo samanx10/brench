@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -125,6 +127,7 @@
 <li><a href="#how-many-requests-per-second-can-it-take">How many requests per second can it take?</a></li>
 <li><a href="#ramp-up-instead-of-starting-at-full-load">Ramp up instead of starting at full load</a></li>
 <li><a href="#post-json-with-a-token">POST JSON with a token</a></li>
+<li><a href="#log-in-as-many-users-from-a-csv-file">Log in as many users from a CSV file</a></li>
 <li><a href="#i-already-have-a-curl-command">I already have a curl command</a></li>
 <li><a href="#replay-what-the-browser-does">Replay what the browser does</a></li>
 <li><a href="#test-every-route-in-an-openapi-spec">Test every route in an OpenAPI spec</a></li>
@@ -164,6 +167,12 @@ brench https://api.example.com/items -c 100 --ramp 20s -d 1m      # connections 
   -b '{"name":"x"}' --rate 50 -d 30s
 brench https://api.example.com/upload -m POST --body-file payload.json -H "Content-Type: application/json"</code></pre>
 <p>In a config file write <code>Authorization: ${env:TOKEN}</code>; brench fills it in when it loads the file, and reports never store it.</p>
+<h2 id="log-in-as-many-users-from-a-csv-file">Log in as many users from a CSV file</h2>
+<p>Put the users in a CSV with a header row and read the columns as <code>{{.Data.&lt;column&gt;}}</code>. <code>unique</code> gives each user to exactly one iteration and ends the run when they are used up; <code>per-worker</code> keeps one user per worker for the whole run.</p>
+<pre><code class="language-bash">brench https://api.example.com/login -m POST --content-type application/json \
+  -b '{"email": "{{.Data.email}}", "password": "{{.Data.password}}"}' \
+  --data users.csv --data-mode unique --check status=200 --check json=token --slo 'checks&gt;99%'</code></pre>
+<p>For a whole journey (log in, browse, pick a random item from a listing) see <a href="https://github.com/samanx10/brench/blob/main/examples/data-login.yaml">examples/data-login.yaml</a>, which runs against <code>go run ./scripts/sessionapp</code>. Row values never appear in reports, only the file name and the row count. More in <a href="config.html#test-data">Test data</a> and <a href="config.html#checks">Checks</a>.</p>
 <h2 id="i-already-have-a-curl-command">I already have a curl command</h2>
 <pre><code class="language-bash">brench curl -c 20 -d 30s -- curl https://api.example.com/items -H 'Accept: application/json'
 brench curl --print-config -- curl https://api.example.com/me -H "Authorization: Bearer $TOKEN" &gt; me.yaml</code></pre>
@@ -184,7 +193,7 @@ brench run -f examples/ci-thresholds.yaml --junit brench.xml --md "$GITHUB_STEP_
 
 # regression gate: the PR build against the base build, interleaved
 brench gate --baseline-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private -c 4 -d 5s</code></pre>
-<p>The GitHub Action and baseline files: <a href="ci.html">CI gate</a>.</p>
+<p>The GitHub Action and baseline files: <a href="ci.html">CI and load gates</a>.</p>
 <h2 id="share-a-result">Share a result</h2>
 <pre><code class="language-bash">brench https://api.example.com/ --rate 100 -d 30s --json run.json --share-dir share/   # HTML, posters, badge
 brench report run.json --html report.html

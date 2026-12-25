@@ -8,11 +8,23 @@
 
 ## Install
 
+Works today, with Go 1.27.5 or newer:
+
 ```bash
-go install github.com/samanx10/brench@latest     # Go 1.27.5 or newer; puts brench in $(go env GOPATH)/bin
+go install github.com/samanx10/brench@latest     # puts brench in $(go env GOPATH)/bin
 ```
 
-Prebuilt binaries, Homebrew, Scoop and Docker are set up for the first tagged release; until then use `go install` or build from source. [docs/install.md](docs/install.md) has every option and its status.
+After the first release (v0.2.0, not published yet), one command on any OS:
+
+| OS | Command |
+|---|---|
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.ps1 \| iex` |
+| Homebrew | `brew install samanx10/tap/brench` |
+| Scoop | `scoop bucket add samanx10 https://github.com/samanx10/scoop-bucket; scoop install brench` |
+| Docker | `docker run --rm ghcr.io/samanx10/brench version` |
+
+The scripts check the SHA-256 of what they download, send no telemetry, never use sudo unless you pass `--sudo`, and take `--dry-run` to show what they would do. Release archives also carry man pages and shell completions. [docs/install.md](docs/install.md) has every option; `brench version --check` tells you when a newer release is out.
 
 ## Your first benchmark in 30 seconds
 
@@ -76,6 +88,7 @@ All of these are good tools; this is how they differ as of December 2026, as far
 - [Compare two targets: brench vs](#compare-two-targets-brench-vs)
 - [Share: brench report and --share-dir](#share-brench-report-and---share-dir)
 - [Using brench in CI](#using-brench-in-ci)
+- [CI guide: GitHub Action, job summary and annotations, baseline regressions, GitLab, Jenkins](docs/guide/ci.md)
 - [LLM endpoints: brench llm](#llm-endpoints-brench-llm)
 - [Coding agents: brench mcp](#coding-agents-brench-mcp)
 - [Distributed load: brench agent](#distributed-load-brench-agent)
@@ -93,7 +106,7 @@ Install with Go 1.27.5 or newer:
 go install github.com/samanx10/brench@latest   # puts brench in $(go env GOPATH)/bin
 ```
 
-From the first tagged release (v0.2.0) there are also prebuilt binaries: an install script that checks the SHA-256 (`curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh`, or `scripts/install.ps1` on Windows), archives for Linux, macOS and Windows on amd64 and arm64, and the image `ghcr.io/samanx10/brench`. See [docs/install.md](docs/install.md) for every option.
+After the first tagged release (v0.2.0, not published yet) there are one-line installs for every OS: `curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh` on Linux and macOS, `irm https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.ps1 | iex` on Windows, Homebrew, Scoop and the image `ghcr.io/samanx10/brench`. See [Install](#install) and [docs/install.md](docs/install.md).
 
 ```bash
 brench quickstart                              # a 5 s demo on a built-in server, explained
@@ -425,7 +438,7 @@ Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. The re
           command: http://127.0.0.1:8081/api -c 10 -d 10s --warmup 2s --allow-private
 ```
 
-Inputs: `command` (required), `baseline-target`, `rounds`, `runs`, `max-regression`, `max-noise`, `fail-on-noise`, `max-error-increase`, `alpha`, `mode` (`auto`, `interleaved`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `noisy`, `status`, `exit-code`, `report-md`, `report-json`, `mode`. Details and a copy-paste workflow that builds both: [docs/ci.md](docs/ci.md).
+Inputs: `command` (the gate's run flags), `baseline-target`, `rounds`, `runs`, `max-regression`, `max-noise`, `fail-on-noise`, `max-error-increase`, `alpha`, `mode` (`auto`, `interleaved`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `noisy`, `status`, `exit-code`, `report-md`, `report-json`, `mode`. Details and a copy-paste workflow that builds both: [docs/ci.md](docs/ci.md). The same action also runs any brench command with `args:` (plus `slo`, `config`, an artifact and step outputs such as `p99_ms`): [docs/guide/ci.md](docs/guide/ci.md).
 
 ## LLM endpoints: brench llm
 
@@ -468,7 +481,7 @@ brench serve --port 9000 --allow-private
 
 The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print. Comparisons from `brench vs` and LLM runs are kept too (`compares.json` and `llm-runs.json` next to the history file). Guide: [docs/guide/web-ui.md](docs/guide/web-ui.md).
 
-`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, same origin only), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
+`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, same origin only), `--allowed-hosts` (`ALLOWED_HOSTS`, the `Host` names the UI answers to; the container image sets `loopback`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
 
 The UI talks to a small JSON API you can script against:
 
@@ -491,7 +504,7 @@ The UI talks to a small JSON API you can script against:
 | `GET /ws/tests/{id}` | WebSocket of live snapshots (about every 500 ms). |
 | `GET /ws/compare/{id}` | WebSocket of comparison progress. |
 | `GET /health`, `GET /readyz` | Liveness (`{"status":"ok","service":"brench"}`) and readiness. |
-| `GET /metrics` | Prometheus metrics for the current run, named `brench_*`. |
+| `GET /metrics` | Prometheus metrics for the current run: the same `brench_*` families as `brench run --prometheus` ([metrics guide](docs/guide/metrics.md)), plus a `test_id` label. |
 
 ## Safety model
 

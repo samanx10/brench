@@ -32,7 +32,7 @@ brench gate  PASS
   errorRate         0.00%        0.00% +0.00 pp            -  1.000  unchanged
 
   No regression: no metric changed by more than 10% with p < 0.05.
-  warning: baseline and current runs use different load: baseline "GET http://127.0.0.1:18237/sleep?ms=5 executor=closed workers=4 rate=0 duration=3s", current "GET http://127.0.0.1:18237/sleep?ms=7 executor=closed workers=4 rate=0 duration=3s"
+  warning: baseline and current runs use different load: baseline "GET http://127.0.0.1:18237/sleep?ms=5, closed loop, 4 workers, 3s", current "GET http://127.0.0.1:18237/sleep?ms=7, closed loop, 4 workers, 3s"
 
   baseline/current are medians of per-run values; ratio = current/baseline.
   A metric regresses only if Mann-Whitney p < alpha and the change exceeds

@@ -31,6 +31,18 @@ type Live struct {
 	// loadtest.LiveView.Stream for one engine (messages/s over the longest
 	// measured time so far); nil when no agent reports streams.
 	Stream *models.StreamStats
+	// LatencyHist and ServiceHist are the merged corrected-latency and
+	// service-time histograms behind Latency and Service (copies the caller
+	// owns), for metric exporters that publish buckets.
+	LatencyHist, ServiceHist *loadtest.Histogram
+	// Checks and Data are the agents' response check counts and test-data
+	// use so far, merged like the final result's (nil without either).
+	// ChecksPartial is set while an agent that runs checks or data does not
+	// stream them (no CapLiveChecks: an older brench): its counts join at
+	// the end, so the live numbers are a lower bound until then.
+	Checks        []models.CheckStat
+	Data          []models.DataReport
+	ChecksPartial bool
 
 	Agents []AgentLive
 }
@@ -78,6 +90,11 @@ type liveState struct {
 	// those seconds use the worst agent's percentiles.
 	winLatGap bool
 	stream    *loadtest.PartialStream // latest cumulative stream totals
+	// checks and data are the latest cumulative check counts and data use
+	// (CapLiveChecks); liveChecks says the agent streams them.
+	checks     []models.CheckStat
+	data       []models.DataReport
+	liveChecks bool
 }
 
 // apply folds one progress message into the agent's live state. A bad
@@ -92,6 +109,13 @@ func (s *liveState) apply(p *Progress) {
 		s.stream = p.Stream
 	}
 	s.prog.Stream = nil
+	if p.Checks != nil {
+		s.checks = p.Checks
+	}
+	if p.Data != nil {
+		s.data = p.Data
+	}
+	s.prog.Checks, s.prog.Data = nil, nil
 	if p.Phase != "" && s.status != AgentFailed && s.status != AgentDone {
 		s.status = p.Phase
 	}
@@ -127,8 +151,10 @@ func (s *liveState) apply(p *Progress) {
 	}
 }
 
-// mergeLive sums the agents' live states into one Live.
-func mergeLive(states []*liveState, labels, names []string) Live {
+// mergeLive sums the agents' live states into one Live. withChecks says
+// the run has response checks or test data (an agent without CapLiveChecks
+// then makes the live counts partial).
+func mergeLive(states []*liveState, labels, names []string, withChecks bool) Live {
 	l := Live{Errors: map[string]int64{}, StatusCodes: map[int]int64{}}
 	var lat, svc loadtest.Histogram
 	// Windows: only those every still-running agent has published, so the
@@ -150,7 +176,18 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 	l.Intervals = loadtest.MergeWindows(wins, max(nWin, 0))
 	var streams []*loadtest.PartialStream
 	var measured float64
+	var checks [][]models.CheckStat
+	var data [][]models.DataReport
 	for i, s := range states {
+		if s.checks != nil {
+			checks = append(checks, s.checks)
+		}
+		if s.data != nil {
+			data = append(data, s.data)
+		}
+		if withChecks && !s.liveChecks && s.status != AgentConnecting && s.status != AgentFailed && s.status != AgentDone {
+			l.ChecksPartial = true
+		}
 		if s.stream != nil {
 			streams = append(streams, s.stream)
 			measured = max(measured, s.prog.Elapsed)
@@ -184,7 +221,14 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 		})
 	}
 	l.Stream = loadtest.MergeStreamStats(streams, measured)
+	if len(checks) > 0 {
+		l.Checks = loadtest.MergeCheckStats(checks...)
+	}
+	if len(data) > 0 {
+		l.Data = loadtest.MergeDataReports(data...)
+	}
 	l.Latency, l.Service = lat.Stats(), svc.Stats()
+	l.LatencyHist, l.ServiceHist = &lat, &svc
 	l.Histogram = lat.Buckets(loadtest.LiveHistogramBars)
 	return l
 }

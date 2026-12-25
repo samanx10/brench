@@ -60,6 +60,7 @@ func (e *Engine) buildResult() models.FinalResult {
 		Error:     e.errMsg,
 	}
 	finished := !e.windowEnd.IsZero()
+	clientCPU := e.clientCPU
 	e.mu.Unlock()
 
 	fr := models.FinalResult{
@@ -72,8 +73,26 @@ func (e *Engine) buildResult() models.FinalResult {
 	fr.Metrics = models.MetricsSnapshot{
 		TestID: e.id, Status: test.Status, StatusCodes: fr.StatusCodes, Errors: fr.Errors, Timestamp: time.Now(),
 	}
+	if e.seeded {
+		env := *fr.Environment
+		seed := e.seed
+		env.Seed = &seed
+		fr.Environment = &env
+	}
+	if e.insecureTLS(test.Config) {
+		// Certificate checks were off (-k, tls.insecure) on a TLS run: true
+		// for run, vs, gate, serve and agents alike, wherever it was set.
+		env := *fr.Environment
+		env.InsecureTLS = true
+		fr.Environment = &env
+	}
 	if e.rec == nil { // failed before starting
 		return fr
+	}
+	if clientCPU > 0 {
+		env := *fr.Environment
+		env.ClientCPUPct = clientCPU
+		fr.Environment = &env
 	}
 
 	measured := e.measured()
@@ -117,6 +136,8 @@ func (e *Engine) buildResult() models.FinalResult {
 		fr.Stream = st.stats(measured.Seconds())
 	}
 	fr.Steps = t.stepStats(e.rec.stepNames)
+	fr.Checks = t.checkStats(e.plan.checks)
+	fr.Data = e.dataReports(measured)
 	fr.Intervals = e.intervalsCopy(finished)
 	if n := len(fr.Intervals); n > 0 {
 		last := fr.Intervals[n-1]
@@ -197,4 +218,49 @@ func EvaluateAssertions(a *models.Assertions, snap models.MetricsSnapshot, lat m
 		return &models.AssertionResult{Passed: true}
 	}
 	return &models.AssertionResult{Passed: false, Failures: failures}
+}
+
+// dataReports describes the plan's data sources; a source that ended the
+// run says when.
+func (e *Engine) dataReports(measured time.Duration) []models.DataReport {
+	if e.plan == nil || len(e.plan.sources) == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	outAt := e.dataOutAt
+	e.mu.Unlock()
+	out := make([]models.DataReport, 0, len(e.plan.sources))
+	for _, d := range e.plan.sources {
+		r := d.report()
+		if r.Exhausted && !outAt.IsZero() {
+			r.Note = dataNote(r, outAt.Before(e.measureStart), measured)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// dataNote is the sentence a report shows for a source that ran out.
+func dataNote(r models.DataReport, inWarmup bool, measured time.Duration) string {
+	what := fmt.Sprintf("all %d rows of %s were used", r.Rows, r.Source)
+	if r.Mode == models.DataUnique {
+		what = fmt.Sprintf("all %d rows of %s were used once each (unique)", r.Rows, r.Source)
+	}
+	if inWarmup {
+		return what + " during warmup: the run ended before the measured window; add rows or shorten --warmup"
+	}
+	return fmt.Sprintf("%s: the run ended %s (not a failure; add rows, use onEnd: wrap, or shorten -d)", what, measuredFor(measured))
+}
+
+// measuredFor says how long the measured window lasted before the rows ran
+// out: whole milliseconds under a second ("0.0 s" read like nothing ran),
+// one decimal of seconds above.
+func measuredFor(d time.Duration) string {
+	switch {
+	case d < time.Millisecond:
+		return "as the measured window started"
+	case d < time.Second:
+		return fmt.Sprintf("after %d ms of the measured window", d.Milliseconds())
+	}
+	return fmt.Sprintf("after %.1f s of the measured window", d.Seconds())
 }

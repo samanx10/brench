@@ -171,7 +171,7 @@ func TestQuietLine(t *testing.T) {
 func TestProgressPlainLines(t *testing.T) {
 	a, _, errb, _ := testApp(t)
 	cfg := models.TestConfig{URL: "https://example.com", Method: "GET", Workers: 5, DurationSeconds: 10}
-	p := a.newProgress(cfg, false, timeNowForTest())
+	p := a.newProgress(cfg, false, false, timeNowForTest())
 	p.start()
 	p.update(models.MetricsSnapshot{TotalRequests: 1234, FailedRequests: 2, Interval: &models.IntervalStat{RPS: 250, P99Ms: 4.2}})
 	p.clear()
@@ -210,7 +210,7 @@ func TestProgressLineFitsNarrowTerminals(t *testing.T) {
 	for _, cols := range []int{20, 30, 40, 50, 80, 200} {
 		a, _, errb, _ := ttyApp(t, true, true, map[string]string{"COLUMNS": strconv.Itoa(cols)})
 		cfg := models.TestConfig{URL: "https://example.com", Method: "GET", Workers: 5, DurationSeconds: 10, RequestsPerSecond: 2500}
-		p := a.newProgress(cfg, false, timeNowForTest())
+		p := a.newProgress(cfg, false, false, timeNowForTest())
 		p.update(snap)
 		out := errb.String()
 		line := out[strings.LastIndex(out, "\x1b[2K")+len("\x1b[2K"):]
@@ -227,7 +227,7 @@ func TestProgressLineFitsNarrowTerminals(t *testing.T) {
 func TestProgressLineSpeaksTheProtocol(t *testing.T) {
 	a, _, errb, _ := ttyApp(t, true, true, map[string]string{"COLUMNS": "120"})
 	cfg := models.TestConfig{Protocol: models.ProtocolWebSocket, URL: "ws://h/", Workers: 5, DurationSeconds: 10, RequestsPerSecond: 200}
-	p := a.newProgress(cfg, false, timeNowForTest())
+	p := a.newProgress(cfg, false, false, timeNowForTest())
 	p.update(models.MetricsSnapshot{TotalRequests: 10, Interval: &models.IntervalStat{RPS: 200, P99Ms: 4}})
 	if out := tui.StripANSI(errb.String()); !strings.Contains(out, "200.0 msg/s") || strings.Contains(out, "req/s") {
 		t.Errorf("progress line: %q", out)
@@ -288,4 +288,24 @@ func TestReportPercentileHintsUseProtocolWords(t *testing.T) {
 	r.Latency.Count = 50
 	r.Latency.P999 = 12
 	assertContains(t, render(r, ReportOptions{}), "needs 100+ calls", "needs 1,000+ calls")
+}
+
+// A closed-loop report suggests a rate a beginner can paste, below what
+// the run reached, not "--rate N".
+func TestClosedLoopSuggestsARate(t *testing.T) {
+	r := fixtureClosedScenario()
+	r.Throughput = 2847
+	var b strings.Builder
+	RenderReport(&b, r, ReportOptions{})
+	want := "rerun at a fixed rate: --rate 1900 (about 70% of the 2,847 req/s reached)"
+	if !strings.Contains(strings.Join(strings.Fields(b.String()), " "), want) {
+		t.Fatalf("no concrete rate in:\n%s", b.String())
+	}
+	// a run that mostly failed gets no rate to rerun at
+	r.Metrics.FailedRequests = r.Metrics.TotalRequests
+	b.Reset()
+	RenderReport(&b, r, ReportOptions{})
+	if strings.Contains(b.String(), "about 70%") {
+		t.Errorf("a failed run suggests a rate:\n%s", b.String())
+	}
 }

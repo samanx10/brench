@@ -34,12 +34,28 @@ type Live struct {
 	Errors      map[string]int64 // cumulative, to name the main failure
 	StatusCodes map[int]int64
 	Words       protowords.Words
+	// Running totals of the measured window, read by LiveStatus only.
+	Total, Failed int64
+	P99Ms         float64
+	// Completed is completions per second over about the last second (0 =
+	// unknown) and Lag how far the newest closed window trails the clock, in
+	// seconds. A fixed-rate window counts requests by when they were due, so
+	// while a backlog builds the windows still read the target; these two
+	// show it. Read by LiveStatus only.
+	Completed, Lag float64
 }
 
 // LiveHint returns one short line when something is clearly wrong in the
 // last seconds of a running test, else "". Errors come first, then a missed
 // rate, then climbing latency.
 func LiveHint(l Live) string {
+	_, h := liveProblem(l)
+	return h
+}
+
+// liveProblem is LiveHint with the rule that fired: "errors", "rate" or
+// "latency" (and "" with no hint).
+func liveProblem(l Live) (id, hint string) {
 	w := l.Words
 	if w.Proto == "" {
 		w = protowords.HTTP
@@ -47,7 +63,7 @@ func LiveHint(l Live) string {
 	iv := l.Intervals
 	n := len(iv)
 	if n < LiveWindows {
-		return ""
+		return "", ""
 	}
 	last := iv[n-LiveWindows:]
 
@@ -68,7 +84,7 @@ func LiveHint(l Live) string {
 		if top := topLiveFailure(l); top != "" {
 			s += " (mostly " + top + ")"
 		}
-		return s
+		return "errors", s
 	}
 
 	if l.OpenModel && l.TargetRPS > 0 {
@@ -80,7 +96,7 @@ func LiveHint(l Live) string {
 		}
 		if short {
 			x := last[len(last)-1]
-			return w.Say(fmt.Sprintf("below target: %s of %s req/s for %d s; target or --max-in-flight too slow",
+			return "rate", w.Say(fmt.Sprintf("below target: %s of %s req/s for %d s; target or --max-in-flight too slow",
 				fmtRate(x.RPS), fmtRate(l.TargetRPS), LiveWindows))
 		}
 	}
@@ -95,11 +111,11 @@ func LiveHint(l Live) string {
 		}
 		from, to := seg[0].P50Ms, seg[len(seg)-1].P50Ms
 		if climbing && from > 0 && to >= LiveLatencyRise*from && to-from >= 1 {
-			return fmt.Sprintf("latency climbing: p50 %s to %s in %d s; target may be saturating",
+			return "latency", fmt.Sprintf("latency climbing: p50 %s to %s in %d s; target may be saturating",
 				fmtMs(from), fmtMs(to), LiveClimbWindows)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func topLiveFailure(l Live) string {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,9 +32,70 @@ const (
 
 func (s *Server) uiRoutes() {
 	s.mux.HandleFunc("/api/capabilities", s.handleCapabilities)
-	s.mux.HandleFunc("/api/insights", s.handleInsights)
-	s.mux.HandleFunc(demoPath, handleDemo)
-	s.mux.HandleFunc(demoPath+"/", handleDemo)
+	s.mux.HandleFunc("/api/insights", s.bigPost(s.handleInsights))
+	s.mux.HandleFunc("/api/csv", s.bigPost(s.handlePostCSV))
+	s.mux.HandleFunc("/api/report.html", s.bigPost(s.handlePostReport))
+	s.mux.HandleFunc(demoPath, demoGuard(handleDemo))
+	s.mux.HandleFunc(demoPath+"/", demoGuard(handleDemo))
+}
+
+// maxBigPosts is how many result uploads (POST /api/insights, /api/csv,
+// /api/report.html: up to 16 MiB of JSON each, several times that once
+// decoded) are handled at once. More are answered 503 instead of letting a
+// burst of them take the server's memory.
+const maxBigPosts = 4
+
+func (s *Server) bigPost(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next(w, r)
+			return
+		}
+		select {
+		case s.bigPosts <- struct{}{}:
+			defer func() { <-s.bigPosts }()
+			next(w, r)
+		default:
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "busy: other results are being read; try again in a moment"})
+		}
+	}
+}
+
+// demoGuard keeps the demo target for this machine: it answers only a peer
+// on loopback or on the server's own address (brench's own engine, a browser
+// on this machine), whatever --allowed-hosts and --cors open, so a published
+// or public listener is not a free load sink for others.
+func demoGuard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !selfPeer(r) {
+			http.Error(w, "the demo target answers this machine only (brench's own runs and a browser here)", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// selfPeer reports whether r comes from loopback or from the address it
+// arrived on (a connection from this machine to its own LAN address).
+func selfPeer(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if ta, ok := la.(*net.TCPAddr); ok && ta.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -45,10 +107,14 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":      buildinfo.Current().Version,
 		"share":        true,
-		"features":     []string{"share", "demo", "grpc-discovery", "profiles", "compare", "llm", "insights", "slo", "stages"},
+		"features":     []string{"share", "demo", "grpc-discovery", "profiles", "compare", "llm", "insights", "slo", "stages", "export"},
 		"allowPrivate": l.AllowPrivate,
 		"demo": map[string]any{
 			"path": demoPath,
+			// url is where brench's own engine reaches the demo (loopback, or
+			// the listener's own address): the browser's origin may be a
+			// name the demo does not answer for (--allowed-hosts, a proxy).
+			"url": s.demoTargetURL(),
 			// usable: the server allows private targets, so a run against its
 			// own loopback address is not refused.
 			"usable": l.AllowPrivate,
@@ -131,4 +197,12 @@ func handleDemo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = w.Write([]byte(body))
 	}
+}
+
+// demoTargetURL is the demo's URL on this server's listener ("" before Serve).
+func (s *Server) demoTargetURL() string {
+	if v, ok := s.demoURL.Load().(string); ok {
+		return v
+	}
+	return ""
 }

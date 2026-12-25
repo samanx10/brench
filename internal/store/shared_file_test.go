@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -38,5 +40,42 @@ func TestStoresSharingAFileKeepEachOthersRuns(t *testing.T) {
 	reread, _ = NewFileStore(p, 1000)
 	if _, ok := reread.Get("from-mcp"); ok || reread.Count() != 2 {
 		t.Fatalf("deleted run came back: %d runs", reread.Count())
+	}
+}
+
+// Two writers saving at the same moment (serve and mcp in two processes,
+// here two stores) keep every run: the lock file covers read-merge-rename.
+func TestConcurrentWritersKeepEveryRun(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "runs.json")
+	a, _ := NewFileStore(p, 1000)
+	b, _ := NewFileStore(p, 1000)
+	now := time.Now()
+	done := make(chan error, 2)
+	for k, st := range []*FileStore{a, b} {
+		go func() {
+			for i := range 40 {
+				if err := st.Save(models.FinalResult{Test: models.Test{ID: fmt.Sprintf("w%d-%d", k, i), CreatedAt: now.Add(time.Duration(i) * time.Millisecond)}}); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	reread, _ := NewFileStore(p, 1000)
+	if n := reread.Count(); n != 80 {
+		t.Fatalf("file holds %d of 80 runs", n)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) > 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+	if _, err := os.Stat(p + ".lock"); !os.IsNotExist(err) {
+		t.Fatalf("lock file left: %v", err)
 	}
 }

@@ -137,6 +137,63 @@ they exist in the code; until then they live here. Dates are targets, not promis
      behaviour changes.
    - [ ] Open: see "Sprint 10 remaining" in `.agents/board.md`.
 
+8. **Sprint 11** (integrated on branch `sprint11`, not yet released): load
+   shapes, client options everywhere, second audit, UX.
+   - [x] Worker stages; `--seed` for template randomness; `-n` with any
+     `--rate`; stages, `--seed`, `-n` and the TLS/connection flags across
+     agents (exact interleaved shares).
+   - [x] `tls`/`http`/`connection` in config files, the API, MCP and agents
+     (safe subset), web Advanced > TLS & connection, server CSV endpoint.
+   - [x] Second audit: 18 fixes (agent session slot, vs redaction, error
+     kinds, exact small-n Mann-Whitney, ramp target, doctor guard, ...).
+   - [x] Web live line, keyboard help, LLM run form; init wizard in a real
+     ConPTY; reports re-wrap below 80 columns.
+   - [ ] Open: see "Sprint 11 remaining" in `.agents/board.md`.
+
+9. **Sprint 12** (integrated on branch `sprint12`, not yet released): test
+   data, checks, CI, metrics export, install.
+   - [x] Test data feeders (`--data`, CSV/JSON/text/inline, sequential,
+     random, unique, per-worker; across agents) and response checks
+     (`--check`, `checks` SLO metric), extract lists.
+   - [x] CI: `run --baseline/--save-baseline/--fail-on-regression`, automatic
+     GitHub summary, outputs and annotations, a general GitHub Action.
+   - [x] Metrics export: Prometheus, OTLP, InfluxDB, textfile, Grafana
+     example; serve `/metrics` uses the same names.
+   - [x] Install: `version --check`, man pages and completions, safer install
+     scripts, `--allowed-hosts`.
+   - [x] Web: Test data and Checks in the run form; baseline table in the
+     HTML and web reports.
+   - [ ] Open: see "Sprint 12 remaining" in `.agents/board.md`.
+
+10. **Sprint 13** (integrated on branch `sprint13`, not yet released): engine,
+   safety, web, terminal.
+   - [x] `-n` with `--stages`, `--max-rate` with worker stages (across
+     agents: `stagecap1`), client CPU in the report and the
+     `client-bottleneck` finding.
+   - [x] Safety: config-file paths relative to the file, stored `caPem` as
+     size and fingerprint, the `--proxy` private-address guard, proxy URLs
+     through the API, MCP, agents (`proxy1`) and the web form, store change
+     detection by content; LLM history without URL logins or keys.
+   - [x] Web: Share or download menu on every report, Open a file, POST
+     exports, LLM HTML report and CSV, compare warmup, Stop and What next.
+   - [x] Terminal: word wrapping for errors and report prose, `brench help
+     TOPIC`, grouped run help with tested examples, `--no-color` progress.
+   - [ ] Open: see "Sprint 13 remaining" in `.agents/board.md`.
+
+11. **Sprint 14** (integrated on branch `sprint14`, not yet released): safety,
+   reports, terminal, release.
+   - [x] Safety: URL template values escaped by place (`{{raw}}` to opt
+     out), proxy guard re-resolution and failover, create-response
+     redaction, LLM server limits, bounded uploads and saved setups.
+   - [x] Reports: comparison HTML report and CSV, `brench llm -o csv|html`,
+     live check counts across agents (`livechecks1`), brench CPU and agents
+     in reports.
+   - [x] Terminal: grouped ws/grpc/llm help, tested help links, TERM=dumb
+     wrapping, doctor next steps, the `--allow-private` retry line.
+   - [x] Release: https-only install scripts with tests, install.ps1 PATH
+     fix, exact owner steps and a local release dry run.
+   - [ ] Open: see "Sprint 14 remaining" in `.agents/board.md`.
+
 ## Later
 
 - **`brench cloud`.** Short-lived spot instances in your own AWS account as

@@ -43,12 +43,20 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	// The metric table is 50 fixed columns plus two value columns (as wide as
 	// the side labels, 11 at least) and the "better" column.
 	const tableFixed = 50
-	vw := max(11, min(max(runeLen(c.A.Label), runeLen(c.B.Label)), (width-tableFixed)/3))
-	bw := max(6, width-tableFixed-2*vw)
+	// Below 76 columns (a 60-column terminal) the table drops the 95% CI and
+	// p columns (the Markdown and HTML reports keep them) and the round
+	// table narrows, so every row still fits.
+	narrow := width < 76
+	tableW := tableFixed
+	if narrow {
+		tableW = 26
+	}
+	vw := max(11, min(max(runeLen(c.A.Label), runeLen(c.B.Label)), (width-tableW)/3))
+	bw := max(6, width-tableW-2*vw)
 	la, lb := clip(c.A.Label, vw), clip(c.B.Label, vw)
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s  %s vs %s\n", paint(ansiBold, "brench vs"), la, lb)
-	for _, line := range wrap(Method(c.Config), 74) {
+	for _, line := range wrap(Method(c.Config), min(74, width-4)) {
 		fmt.Fprintln(w, "  "+paint(ansiDim, line))
 	}
 	fa, fb := clip(c.A.Label, max(12, width/3)), clip(c.B.Label, max(12, width/3))
@@ -62,7 +70,8 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		status += " (interrupted: finished rounds only)"
 	}
 	fmt.Fprintf(w, "  Result   %s\n", status)
-	for i, line := range wrap(c.Verdict, 68) {
+	prose := min(68, width-12)
+	for i, line := range wrap(c.Verdict, prose) {
 		head := "  Verdict  "
 		if i > 0 {
 			head = "           "
@@ -71,14 +80,14 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	}
 	// The practical reading: by how much, in the metric's unit, and how sure.
 	rd := insights.ReadComparison(c)
-	for i, line := range wrap(rd.Headline, 68) {
+	for i, line := range wrap(rd.Headline, prose) {
 		head := "  In short "
 		if i > 0 {
 			head = "           "
 		}
 		fmt.Fprintln(w, head+line)
 	}
-	for i, line := range wrap(rd.Noise, 68) {
+	for i, line := range wrap(rd.Noise, prose) {
 		head := "  Noise    "
 		if i > 0 {
 			head = "           "
@@ -90,6 +99,10 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	// Side-by-side table. A side that sent no requests has no metrics: n/a.
 	emptyA, emptyB := noRequests(c.A), noRequests(c.B)
 	row := func(name, a, b, ratio, ci, p, better string) {
+		if narrow {
+			fmt.Fprintf(w, "  %s %s %s %s  %s\n", padR(name, 10), padL(a, vw), padL(b, vw), padL(ratio, 7), better)
+			return
+		}
 		fmt.Fprintf(w, "  %s %s %s %s %s %s  %s\n", padR(name, 10), padL(a, vw), padL(b, vw), padL(ratio, 7), padL(ci, 15), padL(p, 9), better)
 	}
 	row("metric", la, lb, "B/A", "95% CI", "p", "better")
@@ -101,12 +114,21 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		row(displayName(m.Name), sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB),
 			ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
-	fmt.Fprintln(w, paint(ansiDim, "  B/A is the median of per-round values; better needs p < alpha and a change"))
-	fmt.Fprintln(w, paint(ansiDim, fmt.Sprintf("  above %s. Values are all rounds merged.", pct(c.Config.MinChange))))
+	note := fmt.Sprintf("B/A is the median of per-round values; better needs p < alpha and a change above %s. Values are all rounds merged.", pct(c.Config.MinChange))
+	if narrow {
+		note += " The 95% CI and p columns need 76 columns; --md shows them too."
+	}
+	for _, line := range wrap(note, min(76, width-2)) {
+		fmt.Fprintln(w, paint(ansiDim, "  "+line))
+	}
 	fmt.Fprintln(w)
 
 	// Ratio bars: each pair scaled to the larger value.
-	fmt.Fprintln(w, "  Side by side                                   longer bar = larger value")
+	if narrow {
+		fmt.Fprintln(w, "  Side by side (longer bar = larger value)")
+	} else {
+		fmt.Fprintln(w, "  Side by side                                   longer bar = larger value")
+	}
 	for _, name := range []string{"p50", "p99", "throughput"} {
 		m, ok := metricByName(c.Metrics, name)
 		if !ok {
@@ -128,14 +150,18 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	// Per-round summaries, in run order. A round only one side finished
 	// (an interrupted run) is marked partial and is not compared.
 	if len(c.A.Rounds) > 0 || len(c.B.Rounds) > 0 {
-		fmt.Fprintf(w, "  Rounds   %-5s %10s %10s %11s %11s\n", "order", "p99 A", "p99 B", "req/s A", "req/s B")
+		rowFmt, headFmt := "  %5d    %-5s %10s %10s %11s %11s%s\n", "  Rounds   %-5s %10s %10s %11s %11s\n"
+		if narrow {
+			rowFmt, headFmt = "  %5d  %-5s %9s %9s %9s %9s%s\n", "  Round  %-5s %9s %9s %9s %9s\n"
+		}
+		fmt.Fprintf(w, headFmt, "order", "p99 A", "p99 B", "req/s A", "req/s B")
 		n := max(len(c.A.Rounds), len(c.B.Rounds))
 		for i := 0; i < n; i++ {
 			order := "A,B"
 			if i%2 == 1 {
 				order = "B,A"
 			}
-			fmt.Fprintf(w, "  %5d    %-5s %10s %10s %11s %11s%s\n", i+1, order,
+			fmt.Fprintf(w, rowFmt, i+1, order,
 				roundVal(c.A.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Latency.P99, "ms") }),
 				roundVal(c.B.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Latency.P99, "ms") }),
 				roundVal(c.A.Rounds, i, func(r models.RoundResult) string { return fmtValue(r.Throughput, "req/s") }),
@@ -152,7 +178,10 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	fmt.Fprintln(w)
 	if e := c.Environment; e != nil {
 		env := fmt.Sprintf("brench %s · %s · %s/%s · %d CPUs · both sides measured from this machine", e.BrenchVersion, e.GoVersion, e.OS, e.Arch, e.CPUs)
-		for _, line := range wrap(env, 76) {
+		if e.InsecureTLS {
+			env += " · certificate checks were off (-k): trust the CA with --cacert for numbers you will quote"
+		}
+		for _, line := range wrap(env, min(76, width-2)) {
 			fmt.Fprintln(w, "  "+paint(ansiDim, line))
 		}
 	}
@@ -232,6 +261,9 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 	sub := "status " + c.Status
 	if e := c.Environment; e != nil {
 		sub += fmt.Sprintf(" · brench %s · %s · %s/%s · %d CPUs", e.BrenchVersion, e.GoVersion, e.OS, e.Arch, e.CPUs)
+		if e.InsecureTLS {
+			sub += " · certificate checks were off (-k)"
+		}
 	}
 	fmt.Fprintf(&b, "<sub>%s</sub>\n", mdEscape(sub))
 	_, err := io.WriteString(w, b.String())

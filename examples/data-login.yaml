@@ -1,0 +1,66 @@
+# Test data: every iteration logs in as the next user of a CSV file, then
+# browses like that user. Columns of data/users.csv (header row: username,
+# password, plan) are {{.Data.username}}, {{.Data.password}}, {{.Data.plan}}.
+# The checks count per check in every report; --slo 'checks>99%' gates them.
+#   go run ./scripts/sessionapp            # the app, on 127.0.0.1:18520
+#   brench run -f examples/data-login.yaml --allow-private
+#   brench run -f examples/data-login.yaml --allow-private --data-mode unique   # each user once
+name: csv-users-login-browse
+workers: 4
+durationSeconds: 10
+timeoutSeconds: 10
+data:
+  file: data/users.csv     # relative to this file
+  mode: sequential         # rows in order, shared by all workers, wraps at the end
+check:
+  - status: 2xx            # every request of every step
+scenario:
+  name: login-browse
+  mode: sequence
+  cookies: true            # the app's psid and sid session cookies
+  steps:
+    - name: login form
+      url: http://127.0.0.1:18520/login
+      extract:
+        csrf: 'regex:name="csrf_token" value="([^"]+)"'
+    - name: sign in
+      method: POST
+      url: http://127.0.0.1:18520/login
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: username={{.Data.username}}&password={{.Data.password}}&csrf_token={{.Vars.csrf}}
+      extract:
+        token: access_token
+        user: user.id
+      check:
+        - json: access_token
+        - json: user.name
+          equals: "{{.Data.username}}"   # checks render templates too
+          name: signed in
+    - name: create item
+      method: POST
+      url: http://127.0.0.1:18520/api/items
+      headers:
+        Authorization: Bearer {{.Vars.token}}
+        X-CSRF-Token: "{{.Vars.csrf}}"
+      body: '{"name": "{{.Data.plan}}-{{randInt 1 1000}}"}'
+      check:
+        - status: 201
+    - name: list items
+      url: http://127.0.0.1:18520/api/items?owner={{.Vars.user}}
+      headers:
+        Authorization: Bearer {{.Vars.token}}
+      extract:
+        ids: items[*].id     # every id, as a list
+      check:
+        - json: items.0.id
+    - name: open one
+      url: http://127.0.0.1:18520/api/items/{{randItem .Vars.ids}}
+      headers:
+        Authorization: Bearer {{.Vars.token}}
+      check:
+        - json: item.name
+          matches: '^(free|pro|team)-[0-9]+$'
+        - maxMs: 500
+assertions:
+  maxErrorRate: 1

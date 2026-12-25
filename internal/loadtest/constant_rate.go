@@ -49,7 +49,7 @@ func (s *sender) openLoop(scheduleEnd time.Duration) {
 	for s.ctx.Err() == nil {
 		// Once the measured window is over, slots still in the backlog stay
 		// unsent and are reported as dropped.
-		if !clock.Now().Before(e.measureEnd) {
+		if !clock.Now().Before(e.measureEnd) || e.dataOut.Load() {
 			break
 		}
 		// Publish a lower bound on the slot about to be claimed before claiming
@@ -65,7 +65,7 @@ func (s *sender) openLoop(scheduleEnd time.Duration) {
 		intended := e.runStart.Add(due)
 		s.state.sec.Store(e.windowOf(intended))
 		s.backlogged = clock.Since(intended) > lateStartThreshold
-		if !sleepUntil(s.ctx, intended) {
+		if !sleepUntil(s.ctx, intended) || e.dataOut.Load() {
 			break
 		}
 		s.iteration(intended, !intended.Before(e.measureStart))

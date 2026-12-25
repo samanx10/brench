@@ -293,24 +293,22 @@ func golden(t *testing.T, name, got string) {
 	}
 }
 
-func TestMarkdownAndHTMLGolden(t *testing.T) {
+// The HTML reports of comparisons and LLM runs are internal/server's
+// (RenderCompareReport, RenderLLMReport); this package writes Markdown.
+func TestMarkdownGolden(t *testing.T) {
 	for _, f := range []string{"vs-node-rust", "vs-no-difference", "llm-ollama"} {
 		d := load(t, f+".json")
-		var md, page bytes.Buffer
-		var err1, err2 error
+		var md bytes.Buffer
+		var err error
 		if d.Kind == KindComparison {
-			err1, err2 = VsMarkdown(&md, *d.Comparison), VsHTML(&page, *d.Comparison)
+			err = VsMarkdown(&md, *d.Comparison)
 		} else {
-			err1, err2 = LLMMarkdown(&md, *d.LLM), LLMHTML(&page, *d.LLM)
+			err = LLMMarkdown(&md, *d.LLM)
 		}
-		if err1 != nil || err2 != nil {
-			t.Fatal(err1, err2)
+		if err != nil {
+			t.Fatal(err)
 		}
 		golden(t, f+".md", md.String())
-		golden(t, f+".html", page.String())
-		if strings.Count(page.String(), `id="t"`) != 1 {
-			t.Errorf("%s.html: duplicate element ids", f)
-		}
 	}
 }
 

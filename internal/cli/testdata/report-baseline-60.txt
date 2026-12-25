@@ -1,0 +1,18 @@
+  Baseline                this run against a saved result
+    base.json · 1 run · medium confidence · fail on
+    p99:10%
+    p50 +153% vs baseline (significant): 0.66 ms, was
+      0.26 ms
+    p99 +452% vs baseline (significant): 40.3 ms, was
+      7.31 ms, REGRESSION (limit +10%)
+    rps -79% vs baseline (significant): 438.6 req/s,
+      was 2052.7 req/s
+    error rate +0.00 pp vs baseline (not significant, p
+      = 1.0): 0.00%, was 0.00%
+    note: Significance is tested over the
+          per-second windows of runs measured at
+          different times: drift of the machine between
+          the runs, and the correlation of neighbouring
+          seconds, are not excluded.
+    result: REGRESSION, exit code 1
+

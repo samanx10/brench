@@ -32,14 +32,16 @@ func TestRenderSpeaksTheProtocol(t *testing.T) {
 	before := c.Metrics[0].Unit
 	c.Config.Base.Protocol = models.ProtocolWebSocket
 	c.Config.Base.WebSocket = &models.WebSocketConfig{Mode: models.WSModeEcho}
-	var html, md bytes.Buffer
-	if err := VsHTML(&html, c); err != nil {
-		t.Fatal(err)
-	}
+	var md bytes.Buffer
 	if err := VsMarkdown(&md, c); err != nil {
 		t.Fatal(err)
 	}
-	for name, s := range map[string]string{"poster": VsPoster(c, Options{}), "html": html.String(), "md": md.String()} {
+	rd := ReadVs(c)
+	words := rd.Method
+	for _, m := range rd.Metrics {
+		words += " " + m.A + " " + m.B
+	}
+	for name, s := range map[string]string{"poster": VsPoster(c, Options{}), "reading": words, "md": md.String()} {
 		if strings.Contains(s, "req/s") {
 			t.Errorf("ws vs %s says req/s", name)
 		}

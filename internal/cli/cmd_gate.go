@@ -81,6 +81,10 @@ Gate flags:
       --json PATH             write the gate report as JSON (- for stdout)
       --md PATH               write a Markdown PR comment (- for stdout)
       --ref S                 label stored in a saved baseline (for example a commit)
+      --github-summary FILE   append the Markdown report to FILE (default
+                              $GITHUB_STEP_SUMMARY inside GitHub Actions)
+      --no-ci-output          no job summary, step outputs or annotations in CI
+                              (also BRENCH_CI_OUTPUT=off)
 
 Every other flag is a run flag (see 'brench help run'); each of the N runs
 uses the same configuration. Output flags of 'run' (--junit) are not used.
@@ -112,6 +116,9 @@ type gateOptions struct {
 	rounds         int
 	failOnNoise    bool
 	maxRegSet      bool
+
+	githubSummary string // --github-summary FILE (ci.go)
+	noCI          bool   // --no-ci-output
 }
 
 func (g gateOptions) interleaved() bool { return g.baselineTarget != "" }
@@ -120,11 +127,12 @@ var gateValueFlags = map[string]bool{
 	"baseline": true, "baseline-url": true, "current": true, "runs": true, "save-baseline": true,
 	"max-regression": true, "max-error-increase": true, "alpha": true, "json": true, "md": true, "ref": true,
 	"baseline-target": true, "current-target": true, "rounds": true, "max-noise": true, "metrics": true,
+	"github-summary": true,
 }
 
 // gateFlagNames are every flag gate parses itself, for "did you mean".
 func gateFlagNames() []string {
-	names := []string{"fail-on-noise"}
+	names := []string{"fail-on-noise", "no-ci-output"}
 	for n := range gateValueFlags {
 		names = append(names, n)
 	}
@@ -146,14 +154,19 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			break
 		}
 		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if strings.HasPrefix(a, "-") && name == "fail-on-noise" {
-			g.failOnNoise = true
+		if strings.HasPrefix(a, "-") && (name == "fail-on-noise" || name == "no-ci-output") {
+			on := true
 			if hasVal {
 				b, err := strconv.ParseBool(val)
 				if err != nil {
-					return g, usagef("invalid value %q for --fail-on-noise", val)
+					return g, usagef("invalid value %q for --%s", val, name)
 				}
-				g.failOnNoise = b
+				on = b
+			}
+			if name == "fail-on-noise" {
+				g.failOnNoise = on
+			} else {
+				g.noCI = on
 			}
 			continue
 		}
@@ -214,6 +227,8 @@ func parseGateArgs(args []string) (gateOptions, error) {
 			g.mdOut = val
 		case "ref":
 			g.ref = val
+		case "github-summary":
+			g.githubSummary = val
 		}
 		if err != nil {
 			return g, usagef("invalid value %q for --%s: %v", val, name, err)
@@ -222,11 +237,13 @@ func parseGateArgs(args []string) (gateOptions, error) {
 	// An unknown flag is reported now, with suggestions from both the gate
 	// and the run flags, instead of after the baseline was read (or as
 	// "run flags are not used" next to --current).
-	if _, err := parseRunArgs(g.runArgs, gateFlagNames()...); err != nil {
+	if ro, err := parseRunArgs(g.runArgs, gateFlagNames()...); err != nil {
 		var u *flagx.UnknownFlagError
 		if errors.As(err, &u) {
 			return g, err
 		}
+	} else if ro.metrics.any() {
+		return g, usagef("--prometheus, --otlp and --influx export one run: use them with brench run, ws or grpc")
 	}
 	nb := len(g.baselines)
 	if g.baselineURL != "" {
@@ -292,7 +309,7 @@ func parseFraction(v string) (float64, error) {
 func (a *App) gate(args []string) int {
 	g, err := parseGateArgs(args)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, gateHelp)
+		a.showHelp(gateHelp)
 		return ExitOK
 	}
 	if err != nil {
@@ -391,13 +408,11 @@ func (a *App) gateReport(g gateOptions, rep gate.Report, human io.Writer) int {
 		}
 	}
 	_ = gate.WriteText(human, rep)
-	if code != ExitOK {
-		return code
+	if code == ExitOK && (rep.Regressed || (rep.Noisy && g.failOnNoise)) {
+		code = ExitAssertions
 	}
-	if rep.Regressed || (rep.Noisy && g.failOnNoise) {
-		return ExitAssertions
-	}
-	return ExitOK
+	a.ciGate(a.ciTargets(g.githubSummary, g.noCI, g.mdOut), rep, code)
+	return code
 }
 
 // gateFileErr explains a baseline or current file that cannot be used: a
@@ -440,7 +455,7 @@ func fetchBaseline(url string) (gate.Baseline, error) {
 func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 	opts, err := parseRunArgs(g.runArgs, gateFlagNames()...)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, gateHelp)
+		a.showHelp(gateHelp)
 		return nil, ExitUsage
 	}
 	if err != nil {
@@ -518,7 +533,7 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	opts, err := parseRunArgs(g.runArgs, gateFlagNames()...)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, gateHelp)
+		a.showHelp(gateHelp)
 		return ExitUsage
 	}
 	if err == nil && g.currentTarget != "" && opts.url != "" {

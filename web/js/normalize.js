@@ -54,6 +54,7 @@ export function normalize(r) {
   return {
     raw: r, schema, id: test.id || '', status: test.status || m.status || '', error: test.error || '',
     createdAt: test.createdAt, startedAt: test.startedAt, endedAt: test.endedAt,
+    hasWorkers: series.some((s) => s.workers > 0),
     cfg, name, target, executor, words, corrected: !!(r.omission && r.omission.corrected),
     durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0, plannedSec: cfg.durationSeconds || 0,
     total, ok, failed, successRate: isNum(r.successRate) ? r.successRate : (total ? ok / total * 100 : 0),
@@ -65,13 +66,4 @@ export function normalize(r) {
     statusCodes: r.statusCodes || m.statusCodes || {}, errors: r.errors || m.errors || {},
     series, cumulative, environment: r.environment || null, assertions: r.assertions || null, slo: r.slo || null, insights: r.insights || null,
   };
-}
-
-export function intervalsCsv(v) {
-  if (v.cumulative) {
-    const head = 'elapsedSeconds,cumulativeRps,p50Ms,p95Ms,p99Ms,maxMs,failedTotal\n';
-    return head + v.series.map((s) => [s.t, s.rps, s.p50Ms, s.p95Ms, s.p99Ms, s.maxMs, s.failed].join(',')).join('\n') + '\n';
-  }
-  const head = 't,requests,rps,ok,failed,p50Ms,p95Ms,p99Ms,maxMs,inFlight,dropped\n';
-  return head + v.series.map((s) => [s.t, s.requests, s.rps, s.ok, s.failed, s.p50Ms, s.p95Ms, s.p99Ms, s.maxMs, s.inFlight, s.dropped].join(',')).join('\n') + '\n';
 }

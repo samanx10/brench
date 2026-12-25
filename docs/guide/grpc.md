@@ -90,7 +90,7 @@ requestsPerSecond: 300
 durationSeconds: 30
 ```
 
-Run it with `brench run -f grpc.yaml`.
+Run it with `brench run -f grpc.yaml`. In a config file, `protoset`, `protoFiles` and `importPaths` are relative to the config file's directory (flags stay relative to where you run brench).
 
 ## Measured on the test server
 

@@ -80,6 +80,11 @@
 .cmp-form .cmp-adv .field { max-width: 520px; }
 
 /* ---------- LLM ---------- */
+.llm-why.is-bad { border-left: 3px solid var(--fail); }
+.llm-why-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.llm-why-list li { display: grid; grid-template-columns: minmax(4ch, auto) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; }
+.llm-why-list .num { color: var(--fail); font-weight: 600; text-align: right; }
+.llm-why-list p { margin-top: 2px; }
 .llm-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); }
 .llm-charts > div { min-width: 0; display: grid; gap: var(--s-2); align-content: start; }
 .llm-charts .chart { height: 220px; }
@@ -128,6 +133,7 @@
 .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--ink-inverse); }
 .chip .num { margin-left: 6px; opacity: 0.75; }
 .hist-bar { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; justify-content: space-between; }
+.hist-bar > .row { flex-wrap: wrap; }
 
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
@@ -210,6 +216,7 @@
 }
 /* a larger hit area than the drawn circle */
 .help-btn::after { content: ""; position: absolute; inset: -6px; }
+.has-help:focus-within > .help-btn { border-color: var(--line-strong); color: var(--ink); } /* the field you are in has a note: Ctrl+/ */
 .help-btn:hover, .help-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-subtle); }
 .check.has-help { padding-right: 28px; }
 .check.has-help > .help-btn { top: 50%; transform: translateY(-50%); }
@@ -226,7 +233,7 @@
 /* label rows sit at the top of a field: the note opens just under the label */
 label.has-help > .help-pop, div.has-help > .help-pop { top: 22px; }
 .help-try { color: var(--ink-muted); }
-.help-try::before { content: "Try: "; font-weight: 600; color: var(--ink); }
+.help-try > strong { font-weight: 600; color: var(--ink); }
 @keyframes help-in { from { opacity: 0; transform: translateY(-2px) scale(0.98); } }
 
 /* ---------- guided first run ---------- */
@@ -303,3 +310,16 @@ html.dark .trust-list .is-good::marker { color: var(--d-ok); }
 .hist-search input { min-height: 28px; width: min(240px, 52vw); font-size: var(--t-12); }
 @media print { .plain-next { display: none; } }
 .empty-grid > .measures { align-self: start; align-content: start; }
+
+/* ---------- LLM: new run form ---------- */
+.llm-new { margin-bottom: var(--s-4); }
+.llm-new > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); cursor: pointer; list-style: none; min-height: 32px; }
+.llm-new > summary::-webkit-details-marker { display: none; }
+.llm-new > summary::before { content: ""; width: 8px; height: 8px; border-right: 1.5px solid var(--ink-muted); border-bottom: 1.5px solid var(--ink-muted); transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out); align-self: center; }
+.llm-new[open] > summary::before { transform: rotate(45deg); }
+.llm-new > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-1); }
+.llm-new textarea { resize: vertical; }
+.llm-per > input { flex: 1 1 auto; min-width: 0; }
+.llm-per > select { flex: none; width: auto; }
+.llm-new form { max-width: 980px; }
+@media (max-width: 520px) { .llm-new .grid2 { grid-template-columns: 1fr; } }

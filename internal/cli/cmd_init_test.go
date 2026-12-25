@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
@@ -176,6 +178,9 @@ func TestInitStdout(t *testing.T) {
 	if !strings.Contains(errb.String(), "brench run -f brench.yaml") {
 		t.Fatalf("next steps go to stderr: %s", errb.String())
 	}
+	if !strings.Contains(errb.String(), "The config went to stdout. Saved as brench.yaml") {
+		t.Errorf("with -o - the next steps must not claim brench.yaml was written: %s", errb.String())
+	}
 }
 
 func TestInitInteractive(t *testing.T) {
@@ -222,7 +227,7 @@ func TestInitInteractive(t *testing.T) {
 	// Closed input never hangs: it fails with a hint.
 	a2, _, errb2, _ := testApp(t)
 	a2.stdin = strings.NewReader("")
-	if code := a2.Main([]string{"init", "-o", filepath.Join(dir, "x.yaml")}); code != ExitUsage || !strings.Contains(errb2.String(), "--yes") {
+	if code := a2.Main([]string{"init", "-o", filepath.Join(dir, "x.yaml")}); code != ExitUsage || !strings.Contains(errb2.String(), "nothing was written") {
 		t.Fatalf("closed stdin: exit %d %q", code, errb2.String())
 	}
 }
@@ -260,4 +265,102 @@ func TestInitThenRun(t *testing.T) {
 	if !strings.Contains(out.String(), "Latency") {
 		t.Fatalf("no report:\n%s", out.String())
 	}
+}
+
+// On a 60-column terminal the wizard wraps on words (a note or menu item
+// never breaks mid-word at the edge), a bad menu answer names the numbers,
+// and the "Run it" command stays whole so it can be copied.
+func TestInitWrapsToTerminal(t *testing.T) {
+	noLookup(t, nil)
+	old := initStdinTTY
+	initStdinTTY = func(io.Reader) bool { return true }
+	defer func() { initStdinTTY = old }()
+	path := filepath.Join(t.TempDir(), "narrow.yaml")
+	a, out, errb, _ := testApp(t)
+	a.isTTY = func(io.Writer) bool { return true }
+	a.getenv = func(k string) string {
+		if k == "COLUMNS" {
+			return "60"
+		}
+		return ""
+	}
+	a.stdin = strings.NewReader("9\n3\nhttp://127.0.0.1:9/\n250\n\n" + path + "\n")
+	if code := a.Main([]string{"init"}); code != ExitOK {
+		t.Fatalf("exit %d: %s\n%s", code, errb.String(), out.String())
+	}
+	s := out.String()
+	if !strings.Contains(s, "type a number from 1 to 7") {
+		t.Errorf("menu error does not name the numbers:\n%s", s)
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if strings.HasPrefix(l, "  brench run ") {
+			if !strings.Contains(l, "--allow-private") {
+				t.Errorf("run command split: %q", l)
+			}
+			continue
+		}
+		if strings.Contains(l, path) || strings.Contains(l, "]: ") {
+			continue // a long temp path is one word; unechoed answers join prompts here
+		}
+		if n := len([]rune(l)); n > 59 {
+			t.Errorf("%d runes at 60 columns: %q", n, l)
+		}
+	}
+	for _, want := range []string{"\n  3) Fixed rate: at N requests/s, what do users wait?\n     (SLO check)\n", "  note: this target is on your own machine: add\n        --allow-private when you run it", "\n  brench doctor            check this machine before\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("transcript lacks %q:\n%s", want, s)
+		}
+	}
+}
+
+// Ctrl-C in the middle of the questions says so, exits 130 and writes
+// nothing (it used to read as "no answer (input closed); use flags with
+// --yes instead", exit 2).
+func TestInitCtrlCWritesNothing(t *testing.T) {
+	noLookup(t, nil)
+	old := initStdinTTY
+	initStdinTTY = func(io.Reader) bool { return true }
+	defer func() { initStdinTTY = old }()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "never.yaml")
+	a, _, errb, interrupt := testApp(t)
+	out := &lockedBuf{}
+	a.stdout = out
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	a.stdin = pr
+	go func() {
+		pw.Write([]byte("3\n"))
+		for !strings.Contains(out.String(), "Target URL") {
+			time.Sleep(10 * time.Millisecond)
+		}
+		interrupt()
+	}()
+	if code := a.Main([]string{"init", "-o", path}); code != ExitInterrupted {
+		t.Fatalf("exit %d, want %d: %s", code, ExitInterrupted, errb.String())
+	}
+	if !strings.Contains(errb.String(), "cancelled; nothing was written") {
+		t.Errorf("stderr %q", errb.String())
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("files left behind: %v", ents)
+	}
+}
+
+// lockedBuf is a bytes.Buffer safe to read while the command writes to it.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

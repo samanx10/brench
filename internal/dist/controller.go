@@ -25,7 +25,8 @@ type Endpoint struct {
 // Options configure a distributed run.
 type Options struct {
 	Token string // sent to agents that ask for one
-	// OnProgress is called with the sum over agents about once a second.
+	// OnProgress is called with the sum over agents about once a second
+	// (Checks: the agents' check counts so far, merged).
 	OnProgress func(total Progress, agents int)
 	// OnLive is called with the merged live view every LiveEvery (default
 	// 500 ms), from the handshake until every agent has reported.
@@ -39,6 +40,47 @@ type Options struct {
 	SkewWarn time.Duration
 	// Grace is extra time after the expected end before an agent counts as lost (default 30 s).
 	Grace time.Duration
+	// Seed (--seed) seeds every agent: agent i gets Seed+i, so the run
+	// repeats and no two agents draw the same values. The merged
+	// environment.seed is Seed.
+	Seed *uint64
+	// MaxRequests (-n) ends the run after that many measured requests in
+	// total. A fixed-rate run is then sent like stages: every agent gets
+	// the whole rate and runs an interleaved share of its first n slots,
+	// so the agents together send exactly the single-machine schedule. A
+	// closed-loop run splits n like workers (CheckRequests).
+	MaxRequests int64
+}
+
+// CheckRequests reports whether -n n can be split across agents for cfg: a
+// closed-loop run gives every agent a part of n, and each needs at least 1.
+func CheckRequests(cfg models.TestConfig, n int64, agents int) error {
+	if n <= 0 || fixedRate(cfg) || n >= int64(agents) {
+		return nil
+	}
+	return fmt.Errorf("-n %d cannot be split across %d agents (each needs at least 1 request): use -n %d or more, or fewer agents", n, agents, agents)
+}
+
+// countShared reports whether a -n run is sent as interleaved shares of
+// one fixed-rate schedule.
+func countShared(cfg models.TestConfig, n int64) bool {
+	return n > 0 && !staged(cfg) && fixedRate(cfg)
+}
+
+// fixedRate reports whether cfg runs on a fixed schedule (an empty
+// executor with a rate is constant-rate, as the engine reads it).
+func fixedRate(cfg models.TestConfig) bool {
+	return cfg.Executor == models.ExecutorConstantRate || cfg.Executor == "" && cfg.RequestsPerSecond > 0
+}
+
+// partOf is agent i's part of total split across n agents (the first
+// agents get the remainder).
+func partOf(total int64, i, n int) int64 {
+	v := total / int64(n)
+	if int64(i) < total%int64(n) {
+		v++
+	}
+	return v
 }
 
 // AgentReport says what one agent did. Label is "agent N", safe for reports.
@@ -55,6 +97,15 @@ type AgentReport struct {
 	RPS    float64
 	Status string
 	Error  string
+	// Schedule describes a staged share (which slots or workers of the
+	// run's stages this agent ran); "" for an unstaged run.
+	Schedule string
+	// Workers is how many workers this agent ran when that differs from
+	// Share.Workers (worker stages: Share carries the run's peak).
+	Workers int
+	// CPUPct is how busy the agent's brench was during its measured
+	// window (its environment.clientCpuPct); 0 when it did not say.
+	CPUPct float64
 }
 
 // Result is the merged run plus per-agent detail and warnings.
@@ -63,13 +114,26 @@ type Result struct {
 	Agents   []AgentReport
 	Warnings []string
 	Partial  bool // at least one agent did not report
+	// Latency and Service are the agents' final corrected-latency and
+	// service-time histograms merged bucket by bucket (the numbers behind
+	// Final.Latency and Final.ServiceTime), for metric exporters.
+	Latency, Service *loadtest.Histogram
 }
 
 // SplitConfig divides rate, workers, maxInFlight and maxDialsPerSec across n agents as evenly
 // as possible (the first agents get the remainder).
+//
+// A staged config is not split this way: every agent gets the whole stages
+// (with the run's peak rate or workers) and runs share i of n of them
+// (Message.Share, Engine.SetShare), which interleaves the agents' slots or
+// workers so their sum is exactly the requested schedule, second by
+// second. maxInFlight, maxDialsPerSec and gRPC connections still split.
 func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 	if n <= 0 {
 		return nil, errors.New("no agents")
+	}
+	if staged(cfg) && cfg.Workers > 0 && cfg.Workers < n {
+		return nil, fmt.Errorf("the worker stages peak at %d workers, which cannot be split across %d agents (each needs at least 1): raise the peak to %d or more, or use fewer agents", cfg.Workers, n, n)
 	}
 	if cfg.RequestsPerSecond > 0 && cfg.RequestsPerSecond < n {
 		return nil, fmt.Errorf("rate %d/s is lower than the number of agents (%d)", cfg.RequestsPerSecond, n)
@@ -103,6 +167,15 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		c.Workers = part(cfg.Workers, i)
 		c.MaxInFlight = part(cfg.MaxInFlight, i)
 		c.MaxDialsPerSec = part(dials, i)
+		if staged(cfg) {
+			// The whole schedule; the agent runs its share of it. A rate
+			// cap on worker stages (--max-rate) stays split like the rate:
+			// each agent caps its own workers at its part.
+			c.Workers = cfg.Workers
+			if !workerStaged(cfg) {
+				c.RequestsPerSecond = cfg.RequestsPerSecond
+			}
+		}
 		if cfg.GRPC != nil {
 			// Every agent opens its own HTTP/2 connections: split the total.
 			g := *cfg.GRPC
@@ -112,6 +185,58 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		out[i] = c
 	}
 	return out, nil
+}
+
+// staged reports whether cfg has stages (rate or worker stages).
+func staged(cfg models.TestConfig) bool { return len(cfg.Stages) > 0 }
+
+// workerStaged reports whether cfg's stages are worker stages.
+func workerStaged(cfg models.TestConfig) bool {
+	for _, st := range cfg.Stages {
+		if st.Workers > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// shareWorkers is how many of peak workers agent i of n runs (workers
+// i, i+n, ...).
+func shareWorkers(peak, i, n int) int {
+	if peak <= i {
+		return 0
+	}
+	return (peak - i + n - 1) / n
+}
+
+// describeShare says which part of a staged schedule agent i of n runs.
+func describeShare(cfg models.TestConfig, i, n int) string {
+	st := stagesText(cfg.Stages)
+	if workerStaged(cfg) {
+		out := fmt.Sprintf("%d of %d workers of stages %s (worker %d of every %d)", shareWorkers(cfg.Workers, i, n), cfg.Workers, st, i+1, n)
+		if cfg.RequestsPerSecond > 0 {
+			out += fmt.Sprintf(", capped at %d of %d req/s", partOf(int64(cfg.RequestsPerSecond), i, n), cfg.RequestsPerSecond)
+		}
+		return out
+	}
+	return fmt.Sprintf("1/%d of stages %s (slot %d of every %d)", n, st, i+1, n)
+}
+
+// stagesText writes stages in --stages syntax (30s:100,1m:0 or 30s:10w).
+func stagesText(stages []models.Stage) string {
+	workers := false
+	for _, st := range stages {
+		workers = workers || st.Workers > 0
+	}
+	parts := make([]string, len(stages))
+	for i, st := range stages {
+		if workers {
+			parts[i] = fmt.Sprintf("%ds:%dw", st.DurationSeconds, st.Workers)
+		} else {
+			parts[i] = fmt.Sprintf("%ds:%d", st.DurationSeconds, st.Rate)
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // resolveShare records the schedule an agent actually ran. A bidi gRPC run
@@ -186,6 +311,7 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 	for i, ep := range eps {
 		agents[i] = &agentState{ep: ep, c: newConn(ep.RW), rep: AgentReport{Label: fmt.Sprintf("agent %d", i+1), Name: ep.Name}, live: liveState{status: AgentConnecting}}
 	}
+	withChecks := loadtest.HasData(cfg)
 	emitLive := func() {
 		mu.Lock()
 		states := make([]*liveState, len(agents))
@@ -195,7 +321,7 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			st := a.live
 			states[i], labels[i], names[i] = &st, a.rep.Label, a.ep.Name
 		}
-		l := mergeLive(states, labels, names)
+		l := mergeLive(states, labels, names, withChecks)
 		switch {
 		case finished:
 			l.Phase = "done"
@@ -218,11 +344,13 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		opts.OnLive(l)
 	}
 	if opts.OnLive != nil {
+		// The first frame (connecting) is drawn before any handshake, not
+		// whenever the ticker goroutine first runs.
+		emitLive()
 		go func() {
 			defer close(liveStopped)
 			t := time.NewTicker(opts.LiveEvery)
 			defer t.Stop()
-			emitLive()
 			for {
 				select {
 				case <-liveDone:
@@ -246,12 +374,59 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			err := withContext(hctx, a.ep.RW, func() error { return a.handshake(opts) })
+			if err == nil {
+				mu.Lock()
+				a.live.liveChecks = a.has(CapLiveChecks)
+				mu.Unlock()
+			}
+			if err == nil && staged(cfg) && !a.has(CapStages) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which cannot run its share of --stages: install the same brench version as the controller on every agent", v)
+			}
+			if err == nil && workerStaged(cfg) && cfg.RequestsPerSecond > 0 && !a.has(CapStageCap) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which cannot cap worker stages with --max-rate: install the same brench version as the controller on every agent", v)
+			}
+			if err == nil && cfg.Connection != nil && cfg.Connection.Proxy != "" && !a.has(CapProxy) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which does not send through a proxy (connection.proxy, --proxy): install the same brench version as the controller on every agent", v)
+			}
 			if err == nil && isProto(cfg) && !a.has(CapProto) {
 				v := a.rep.Version
 				if v == "" {
 					v = "an older version"
 				}
 				err = fmt.Errorf("agent runs brench %s, which cannot run distributed %s benchmarks: install the same brench version as the controller on every agent", v, cfg.Protocol)
+			}
+			if err == nil && (opts.Seed != nil || opts.MaxRequests > 0) && !a.has(CapSeedCount) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which does not apply --seed or -n: install the same brench version as the controller on every agent", v)
+			}
+			if err == nil && loadtest.HasData(cfg) && !a.has(CapData) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which does not run test data (data:, --data) or response checks (check:, --check): install the same brench version as the controller on every agent", v)
+			}
+			if err == nil && loadtest.HasClientOptions(cfg) && !a.has(CapConn) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which does not apply the config's tls, http and connection options: install the same brench version as the controller on every agent", v)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -289,9 +464,30 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		return res, errors.New("no agent could be reached")
 	}
 	shares, err := SplitConfig(cfg, len(live))
+	if err == nil {
+		err = CheckRequests(cfg, opts.MaxRequests, len(live))
+	}
 	if err != nil {
 		res.Agents = reports(agents)
 		return res, err
+	}
+	// Test data: sequential and unique rows are dealt out so no row runs on
+	// two agents; per-worker data learns each agent's first worker.
+	workerOffset := 0
+	for i := range shares {
+		var derr error
+		if shares[i], derr = loadtest.PartitionData(shares[i], i, len(live), workerOffset); derr != nil {
+			res.Agents = reports(agents)
+			return res, derr
+		}
+		workerOffset += shares[i].Workers
+	}
+	shared := countShared(cfg, opts.MaxRequests) && len(live) > 1
+	if shared {
+		for i := range shares {
+			// The whole schedule; the agent runs its slots of it.
+			shares[i].RequestsPerSecond = cfg.RequestsPerSecond
+		}
 	}
 
 	delay := max(opts.StartDelay, 4*maxRTT)
@@ -323,8 +519,12 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 					return
 				case <-progTick.C:
 					var sum Progress
+					var checks [][]models.CheckStat
 					mu.Lock()
 					for _, a := range live {
+						if a.live.checks != nil {
+							checks = append(checks, a.live.checks)
+						}
 						sum.Requests += a.prog.Requests
 						sum.Failed += a.prog.Failed
 						sum.RPS += a.prog.RPS
@@ -340,6 +540,10 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 						}
 					}
 					mu.Unlock()
+					// the agents' check counts so far (livechecks1), merged
+					if len(checks) > 0 {
+						sum.Checks = loadtest.MergeCheckStats(checks...)
+					}
 					opts.OnProgress(sum, len(live))
 				}
 			}
@@ -348,13 +552,43 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 
 	for i, a := range live {
 		a.rep.Share = shares[i]
+		var slots *Share
+		if staged(cfg) && len(live) > 1 {
+			slots = &Share{Index: i, Of: len(live)}
+			a.rep.Schedule = describeShare(cfg, i, len(live))
+			switch {
+			case opts.MaxRequests > 0 && workerStaged(cfg):
+				a.rep.Schedule += fmt.Sprintf("; ends after %d of the run's %d requests", partOf(opts.MaxRequests, i, len(live)), opts.MaxRequests)
+			case opts.MaxRequests > 0:
+				a.rep.Schedule += fmt.Sprintf("; the schedule ends after %d requests in all", opts.MaxRequests)
+			}
+			if workerStaged(cfg) {
+				a.rep.Workers = shareWorkers(cfg.Workers, i, len(live))
+			}
+		}
+		var budget int64
+		switch {
+		case shared:
+			slots = &Share{Index: i, Of: len(live)}
+			a.rep.Schedule = fmt.Sprintf("%d of %d requests at %d/s (slot %d of every %d)", partOf(opts.MaxRequests, i, len(live)), opts.MaxRequests, cfg.RequestsPerSecond, i+1, len(live))
+			budget = opts.MaxRequests
+		case opts.MaxRequests > 0 && fixedRate(cfg):
+			budget = opts.MaxRequests // one agent, or rate stages: n slots of the shared schedule
+		case opts.MaxRequests > 0:
+			budget = partOf(opts.MaxRequests, i, len(live))
+		}
+		var seed *uint64
+		if opts.Seed != nil {
+			s := *opts.Seed + uint64(i)
+			seed = &s
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			at := startAt.Add(a.offset).UnixNano()
 			share := shares[i]
 			err := withContext(rctx, a.ep.RW, func() error {
-				if err := a.c.send(Message{Type: MsgRun, RunID: fmt.Sprintf("%s-a%d", id, i+1), Config: &share, StartAtNs: at}); err != nil {
+				if err := a.c.send(Message{Type: MsgRun, RunID: fmt.Sprintf("%s-a%d", id, i+1), Config: &share, StartAtNs: at, Share: slots, Seed: seed, MaxRequests: budget}); err != nil {
 					return err
 				}
 				for {
@@ -380,6 +614,13 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 						mu.Lock()
 						a.part = m.Partial
 						a.live.status = AgentDone
+						// an agent without CapLiveChecks reports its counts here
+						if m.Partial.Checks != nil {
+							a.live.checks = m.Partial.Checks
+						}
+						if m.Partial.Data != nil {
+							a.live.data = m.Partial.Data
+						}
 						mu.Unlock()
 						return nil
 					case MsgError:
@@ -400,6 +641,9 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			a.rep.Requests = a.part.OK + a.part.Failed
 			if a.part.DurationSec > 0 {
 				a.rep.RPS = float64(a.rep.Requests) / a.part.DurationSec
+			}
+			if a.part.Environment != nil {
+				a.rep.CPUPct = a.part.Environment.ClientCPUPct
 			}
 			resolveShare(&a.rep.Share, a.part)
 		}()
@@ -453,7 +697,22 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 	}
 	fr.Partial = res.Partial
 	fr.Environment = withAgents(fr.Environment, agents)
+	if opts.Seed != nil {
+		s := *opts.Seed
+		fr.Environment.Seed = &s
+	} else {
+		fr.Environment.Seed = nil
+	}
 	res.Final = fr
+	res.Latency, res.Service = &loadtest.Histogram{}, &loadtest.Histogram{}
+	for _, p := range parts {
+		if h, err := loadtest.DecodeHistogram(p.Latency); err == nil {
+			res.Latency.Merge(h)
+		}
+		if h, err := loadtest.DecodeHistogram(p.Service); err == nil {
+			res.Service.Merge(h)
+		}
+	}
 	return res, nil
 }
 
@@ -465,7 +724,16 @@ func withAgents(env *models.Environment, agents []*agentState) *models.Environme
 	}
 	for _, a := range agents {
 		ae := models.AgentEnv{Label: a.rep.Label, BrenchVersion: a.rep.Version, ClockOffsetMs: a.rep.OffsetMs, RTTMs: a.rep.RTTMs,
-			Rate: a.rep.Share.RequestsPerSecond, Workers: a.rep.Share.Workers, Requests: a.rep.Requests, Status: a.rep.Status, Error: a.rep.Error}
+			Rate: a.rep.Share.RequestsPerSecond, Workers: a.rep.Share.Workers, Requests: a.rep.Requests, Status: a.rep.Status, Error: a.rep.Error,
+			Schedule: a.rep.Schedule, ClientCPUPct: a.rep.CPUPct}
+		if a.rep.Schedule != "" {
+			// A staged share's config carries the run's peak; the agent ran
+			// a part of it, which Schedule describes.
+			ae.Rate = 0
+			if a.rep.Workers > 0 {
+				ae.Workers = a.rep.Workers
+			}
+		}
 		if a.part != nil && a.part.Environment != nil {
 			ae.OS, ae.Arch, ae.CPUs = a.part.Environment.OS, a.part.Environment.Arch, a.part.Environment.CPUs
 			if ae.BrenchVersion == "" {

@@ -1,0 +1,45 @@
+
+  brench vs  baseline-m… vs candidate-…
+  50 connections (closed loop) · 6 rounds x 20s per side,
+  interleaved A,B,B,A · 5s warmup per side
+    A  baseline-main   http://127.0.0.1:9100/
+    B  candidate-pr42  http://127.0.0.1:9200/
+
+  Result   completed
+  Verdict  Rust is 2.6x faster at p99 (95% CI 2.4x–2.8x, p
+           = 0.002)
+  In short candidate-pr42 is 14.5 ms faster at p99 (62%
+           lower), very confident
+
+  metric     baseline-m… candidate-…     B/A  better
+  p50            15.3 ms     5.20 ms   0.34x  candidate-…
+  p95            20.3 ms     7.60 ms   0.37x  candidate-…
+  p99            23.4 ms     8.85 ms   0.38x  candidate-…
+  p99.9          37.4 ms     14.2 ms   0.38x  candidate-…
+  throughput     3,217/s     9,487/s    2.9x  candidate-…
+  errorRate        0.00%       0.00%   1.00x  -
+  B/A is the median of per-round values; better needs p <
+  alpha and a change above 5%. Values are all rounds
+  merged. The 95% CI and p columns need 76 columns; --md
+  shows them too.
+
+  Side by side (longer bar = larger value)
+    p50        A ██████████████████████████████ 15.3 ms
+               B ██████████░░░░░░░░░░░░░░░░░░░░ 5.20 ms
+    p99        A ██████████████████████████████ 23.4 ms
+               B ███████████░░░░░░░░░░░░░░░░░░░ 8.85 ms
+    throughput A ██████████░░░░░░░░░░░░░░░░░░░░ 3,217/s
+               B ██████████████████████████████ 9,487/s
+
+  Round  order     p99 A     p99 B   req/s A   req/s B
+      1  A,B     22.2 ms   8.39 ms   3,149/s   9,645/s
+      2  B,A     22.1 ms   8.65 ms   3,165/s   9,152/s
+      3  A,B     24.3 ms   9.06 ms   3,051/s   9,434/s
+      4  B,A     23.6 ms   9.09 ms   3,110/s   9,572/s
+      5  A,B     22.8 ms   9.12 ms   3,401/s  10,034/s
+      6  B,A     22.5 ms   9.13 ms   3,069/s   9,474/s
+
+  Requests  A 386,040 · B 1,138,440
+  brench v0.2.0 · go1.27.3 · linux/amd64 · 2 CPUs · both
+  sides measured from this machine
+  vs cmp-1766412000

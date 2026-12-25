@@ -126,7 +126,7 @@ Examples:
 // curl is `brench curl`.
 func (a *App) curl(args []string) int {
 	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
-		fmt.Fprint(a.stdout, curlHelp)
+		a.showHelp(curlHelp)
 		return ExitOK
 	}
 	var runArgs, curlArgs []string
@@ -158,7 +158,7 @@ func (a *App) curl(args []string) int {
 	runArgs, curlArgs = takeOwn(runArgs), takeOwn(curlArgs)
 	for _, x := range runArgs {
 		if isHelpArg(x) {
-			fmt.Fprint(a.stdout, curlHelp)
+			a.showHelp(curlHelp)
 			return ExitOK
 		}
 	}
@@ -334,18 +334,20 @@ func (p paramFlag) Set(v string) error {
 // importCmd is `brench import har|openapi`.
 func (a *App) importCmd(args []string) int {
 	if len(args) == 0 || isHelpArg(args[0]) {
-		fmt.Fprint(a.stdout, importHelp)
+		a.showHelp(importHelp)
 		return ExitOK
 	}
 	kind := args[0]
 	if kind != "har" && kind != "openapi" {
-		fmt.Fprintf(a.stderr, "brench import: unknown format %q", kind)
+		msg := fmt.Sprintf("brench import: unknown format %q", kind)
 		if s := flagx.Suggest(kind, []string{"har", "openapi"}); len(s) > 0 {
-			fmt.Fprintf(a.stderr, " (did you mean 'brench import %s'?)", s[0])
+			msg += fmt.Sprintf(" (did you mean 'brench import %s'?)", s[0])
 		} else if kind == "swagger" || kind == "oas" {
-			fmt.Fprint(a.stderr, " (did you mean 'brench import openapi'?)")
+			msg += " (did you mean 'brench import openapi'?)"
 		}
-		fmt.Fprintln(a.stderr, "\nRun 'brench help import' for usage.")
+		// one write per line, so the terminal wrapper can wrap it on words
+		fmt.Fprintln(a.stderr, msg)
+		fmt.Fprintln(a.stderr, "Run 'brench help import' for usage.")
 		return ExitUsage
 	}
 
@@ -395,7 +397,7 @@ func (a *App) importCmd(args []string) int {
 	for {
 		if err := fs.Parse(rest); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprint(a.stdout, importHelp)
+				a.showHelp(importHelp)
 				return ExitOK
 			}
 			fmt.Fprintf(a.stderr, "brench import %s: %v\nRun 'brench help import' for usage.\n", kind, flagx.Explain(err, fs))

@@ -23,6 +23,8 @@ import (
 //	GET    /api/llm        list runs, newest first (?limit=)
 //	GET    /api/llm/{id}   one run (status "running" while in progress)
 //	POST   /api/llm/{id}/stop  cancel a running sweep
+//	GET    /api/llm/{id}/report.html[?download=1]  self-contained HTML report
+//	GET    /api/llm/{id}/csv   one row per concurrency level (render.LLMLevelsCSV)
 //
 // API keys are not accepted over this API: the server reads one from the
 // environment variable named by BRENCH_LLM_API_KEY_ENV, if set, and sends it
@@ -62,7 +64,7 @@ func (a *llmAPI) load() {
 		return
 	}
 	for i := range runs {
-		r := runs[i]
+		r := redactLLM(runs[i]) // runs saved before the base URL was redacted
 		a.runs[r.ID] = &r
 		a.order = append(a.order, r.ID)
 	}
@@ -122,8 +124,8 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if max := a.srv.limits.MaxDurationSeconds; max > 0 && cfg.DurationSeconds*len(cfg.Concurrency) > max {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "total sweep duration exceeds the server limit of " + strconv.Itoa(max) + "s"})
+	if err := llm.CheckServerLimits(cfg, a.srv.limits); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	opt := llm.Options{AllowPrivate: allowPrivate}
@@ -140,7 +142,7 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := "llm-" + generateID()
-	run := &models.LLMRun{SchemaVersion: models.SchemaVersion, ID: id, Name: body.Name, CreatedAt: time.Now().UTC(), Status: "running", Config: cfg}
+	run := &models.LLMRun{SchemaVersion: models.SchemaVersion, ID: id, Name: body.Name, CreatedAt: time.Now().UTC(), Status: "running", Config: redactLLM(models.LLMRun{Config: cfg}).Config}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.runs[id], a.running, a.cancel = run, id, cancel
 	a.order = append(a.order, id)
@@ -148,8 +150,9 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		defer cancel()
-		res := llm.Run(ctx, cfg, opt)
+		res := llm.RunWithin(ctx, cfg, opt, a.srv.limits)
 		res.ID, res.Name, res.CreatedAt = id, body.Name, run.CreatedAt
+		res = redactLLM(res) // history, the API and llm-runs.json never hold the URL's login or key
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.runs[id] = &res
@@ -199,6 +202,10 @@ func (a *llmAPI) handleSub(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case action == "" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, cp)
+	case action == "report.html" && r.Method == http.MethodGet:
+		serveLLMReportHTML(w, r, redactLLM(cp))
+	case action == "csv" && r.Method == http.MethodGet:
+		serveLLMCSV(w, redactLLM(cp))
 	case action == "stop" && r.Method == http.MethodPost:
 		a.mu.Lock()
 		if a.running == id && a.cancel != nil {

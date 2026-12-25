@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"runtime/debug"
@@ -36,7 +37,7 @@ func fakeDoctorEnv() doctorEnv {
 		fdLimit:   func() (uint64, uint64, error) { return 1 << 20, 1 << 20, nil },
 		clockStep: func() time.Duration { return 100 * time.Nanosecond },
 		getenv:    func(string) string { return "" },
-		probe: func(string) probeResult {
+		probe: func(string, bool) probeResult {
 			return probeResult{connect: 3 * time.Millisecond, tlsVersion: "TLS 1.3", alpn: "h2", certDays: 60, status: 200, ttfb: 9 * time.Millisecond}
 		},
 	}
@@ -104,7 +105,7 @@ func TestDoctorWarnings(t *testing.T) {
 	if of := checkByName(t, rep, "open-files"); !strings.Contains(of.Advice, "ulimit -n 4096") {
 		t.Errorf("open-files advice %q", of.Advice)
 	}
-	if !strings.Contains(rep.Verdict, "6 warning(s)") {
+	if !strings.Contains(rep.Verdict, "6 warnings") {
 		t.Errorf("verdict %q", rep.Verdict)
 	}
 }
@@ -232,8 +233,8 @@ func TestDoctorWindowsClock(t *testing.T) {
 		status string
 		has    string
 	}{
-		{clock.Info{Source: "qpc", RuntimeStep: step, Reason: "time.Now's monotonic step is 332µs; using QueryPerformanceCounter (10000000 Hz)"}, docOK, "QueryPerformanceCounter (0.1 µs steps); Go's runtime clock steps 332µs here"},
-		{clock.Info{Source: "runtime", RuntimeStep: step, Reason: "forced by BRENCH_CLOCK=runtime"}, docWarn, "clock forced to the runtime clock, which steps 332µs"},
+		{clock.Info{Source: "qpc", RuntimeStep: step, Reason: "time.Now's monotonic step is 332µs; using QueryPerformanceCounter (10000000 Hz)"}, docOK, "QueryPerformanceCounter (0.1 µs steps); Go's runtime clock steps 0.332 ms here"},
+		{clock.Info{Source: "runtime", RuntimeStep: step, Reason: "forced by BRENCH_CLOCK=runtime"}, docWarn, "clock forced to the runtime clock, which steps 0.332 ms"},
 		{clock.Info{Source: "runtime", RuntimeStep: step, Reason: "QueryPerformanceCounter unavailable (boom); latencies are quantized to the runtime clock step"}, docWarn, "QueryPerformanceCounter unavailable (boom)"},
 		{clock.Info{Source: "runtime", RuntimeStep: time.Microsecond, Reason: "time.Now's monotonic step is 1µs, fine enough"}, docOK, "fine enough"},
 	} {
@@ -247,7 +248,7 @@ func TestDoctorWindowsClock(t *testing.T) {
 
 func TestDoctorCommandJSONAndArgs(t *testing.T) {
 	var out, errb bytes.Buffer
-	a := &App{stdout: &out, stderr: &errb, getenv: func(string) string { return "" }}
+	a := &App{stdout: &out, stderr: &errb, getenv: func(string) string { return "" }, isTTY: func(io.Writer) bool { return false }}
 	if code := a.Main([]string{"doctor", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
@@ -293,7 +294,7 @@ func TestDoctorCommandJSONAndArgs(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
 	s := out.String()
-	if !strings.Contains(s, "loopback") || !strings.Contains(s, "WARN") || !strings.Contains(s, "warning(s)") {
+	if !strings.Contains(s, "loopback") || !strings.Contains(s, "WARN") || !strings.Contains(s, "warning") {
 		t.Fatalf("human output:\n%s", s)
 	}
 }
@@ -307,5 +308,36 @@ func TestDoctorBuildNamesTheBinary(t *testing.T) {
 	env.build = &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-race", Value: "true"}}}
 	if c := checkBuild(env); c.Status != docWarn || !strings.Contains(c.Finding, "-race") {
 		t.Fatalf("race build = %+v, want a -race warning", c)
+	}
+}
+
+// On a terminal the findings wrap under their own column instead of
+// breaking mid-word at the edge, and doctor ends with the next command.
+func TestDoctorWrapsAndSaysWhatNext(t *testing.T) {
+	rep := runDoctor(fakeDoctorEnv(), "http://127.0.0.1:18200/")
+	var b strings.Builder
+	writeDoctor(&b, rep, 59, "http://127.0.0.1:18200/")
+	s := b.String()
+	for _, l := range strings.Split(s, "\n") {
+		if len([]rune(l)) > 59 && !strings.HasPrefix(l, "  brench ") {
+			t.Errorf("line wider than 59: %q", l)
+		}
+	}
+	if !strings.Contains(s, "Next, if the server is yours, contact it once:\n  brench doctor http://127.0.0.1:18200/ --allow-private\n") {
+		t.Errorf("no next step for a loopback target:\n%s", s)
+	}
+	var flat strings.Builder
+	writeDoctor(&flat, rep, 0, "")
+	for _, c := range rep.Checks {
+		if !strings.Contains(flat.String(), c.Finding) {
+			t.Errorf("without a width each finding stays on one line: %q", c.Finding)
+		}
+	}
+	if !strings.Contains(flat.String(), "Next: brench doctor URL checks a target too") {
+		t.Errorf("no next step without a target:\n%s", flat.String())
+	}
+	one := DoctorReport{Checks: []DoctorCheck{{Name: "target", Status: docOK}, {Name: "reachable", Status: docOK, Finding: "connected in 2 ms"}}}
+	if got := doctorNext(one, "https://api.example.com/?a=1&b=2"); got != "Next, a first benchmark (10 connections for 10 s):\n  brench 'https://api.example.com/?a=1&b=2'" {
+		t.Errorf("next for a reachable public target: %q", got)
 	}
 }

@@ -76,9 +76,11 @@ func TestVsRealRunWritesOutputs(t *testing.T) {
 	fast, slow := mk(0), mk(30*time.Millisecond)
 	dir := t.TempDir()
 	jsonPath, mdPath := filepath.Join(dir, "vs.json"), filepath.Join(dir, "vs.md")
+	htmlPath, csvPath, roundsPath := filepath.Join(dir, "vs.html"), filepath.Join(dir, "vs.csv"), filepath.Join(dir, "out", "vs.rounds.csv")
 	a, out, errb, _ := testApp(t)
 	code := a.Main([]string{"vs", fast.URL, slow.URL, "--allow-private", "-c", "2", "--rounds", "3", "--round", "1s",
-		"--label-a", "fast", "--label-b", "slow", "-H", "Authorization: Bearer secret", "--json", jsonPath, "--md", mdPath, "--share-dir", filepath.Join(dir, "share")})
+		"--label-a", "fast", "--label-b", "slow", "-H", "Authorization: Bearer secret", "--json", jsonPath, "--md", mdPath, "--share-dir", filepath.Join(dir, "share"),
+		"--html", htmlPath, "--csv", csvPath, "-o", roundsPath})
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, errb.String())
 	}
@@ -123,5 +125,73 @@ func TestVsRealRunWritesOutputs(t *testing.T) {
 	md, _ := os.ReadFile(mdPath)
 	if !strings.Contains(string(md), "### brench vs: fast vs slow") || !strings.Contains(string(md), "| p99 |") {
 		t.Fatalf("markdown:\n%s", md)
+	}
+	// --html: the comparison report (the same file --share-dir writes)
+	page, _ := os.ReadFile(htmlPath)
+	shared, _ := os.ReadFile(filepath.Join(dir, "share", "report.html"))
+	if !strings.Contains(string(page), "brench vs report") || !strings.Contains(string(page), "Round by round") || strings.Contains(string(page), "secret") ||
+		!strings.Contains(string(shared), "brench vs report") {
+		t.Errorf("--html report:\n%.400s", page)
+	}
+	// --csv: one row per metric; -o FILE.rounds.csv: one per round and side
+	for path, rows := range map[string]int{csvPath: 7, roundsPath: 7} {
+		b, err := os.ReadFile(path)
+		if n := strings.Count(string(b), "\n"); err != nil || n != rows {
+			t.Errorf("%s: %v, %d lines:\n%s", path, err, n, b)
+		}
+	}
+	if b, _ := os.ReadFile(roundsPath); !strings.HasPrefix(string(b), "side,label,round,") || !strings.Contains(string(b), "b,slow,3,") {
+		t.Errorf("rounds csv:\n%s", b)
+	}
+}
+
+// vs takes run's output flags: -o FORMAT, -o FILE, --html, --csv.
+func TestVsOutputTargets(t *testing.T) {
+	fixed := func(json, md, html, csv string) []outputTarget {
+		return []outputTarget{{"--json", "json", json}, {"--md", "md", md}, {"--html", "html", html}, {"--csv", "csv", csv}}
+	}
+	for _, c := range []struct {
+		fixed  []outputTarget
+		o      string
+		set    bool
+		want   string
+		quiet  bool
+		failed bool
+	}{
+		{fixed("", "", "", ""), "html", true, "html:-", false, false},
+		{fixed("", "", "", ""), "csv:rounds", true, "csv:rounds:-", false, false},
+		{fixed("", "", "", ""), "r.ROUNDS.csv", true, "csv:rounds:r.ROUNDS.csv", false, false},
+		{fixed("a.json", "", "r.html", ""), "m.csv", true, "json:a.json html:r.html csv:m.csv", false, false},
+		{fixed("", "", "", ""), "quiet", true, "", true, false},
+		{fixed("", "", "", ""), "text", true, "", false, false},
+		{fixed("-", "", "", ""), "md", true, "", false, true}, // two to stdout
+		{fixed("", "", "", ""), "report.pdf", true, "", false, true},
+		{fixed("", "", "", ""), "csv:steps", true, "", false, true},
+	} {
+		ts, quiet, err := docTargets(c.fixed, c.o, c.set, vsOutputFormats, true, vsOutputUsage)
+		if (err != nil) != c.failed {
+			t.Errorf("-o %q: err %v", c.o, err)
+			continue
+		}
+		var got []string
+		for _, t := range ts {
+			got = append(got, t.format+":"+t.path)
+		}
+		if !c.failed && (strings.Join(got, " ") != c.want || quiet != c.quiet) {
+			t.Errorf("-o %q: %q quiet=%v, want %q quiet=%v", c.o, got, quiet, c.want, c.quiet)
+		}
+	}
+	// llm has no rounds table: FILE.rounds.csv is just a CSV
+	ts, _, err := docTargets(nil, "x.rounds.csv", true, llmOutputFormats, false, llmOutputUsage)
+	if err != nil || len(ts) != 1 || ts[0].format != "csv" {
+		t.Errorf("llm -o x.rounds.csv: %v %v", ts, err)
+	}
+	if _, _, err := docTargets(nil, "quiet", true, llmOutputFormats, false, llmOutputUsage); err == nil {
+		t.Error("llm -o quiet accepted")
+	}
+	// vs refuses -o bad before running anything
+	a, _, errb, _ := testApp(t)
+	if code := a.Main([]string{"vs", "http://a.example/", "http://b.example/", "-o", "x.pdf"}); code != ExitUsage || !strings.Contains(errb.String(), "csv:rounds") {
+		t.Errorf("vs -o x.pdf: exit %d %s", code, errb)
 	}
 }

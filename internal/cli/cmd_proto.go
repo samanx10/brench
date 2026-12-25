@@ -121,7 +121,7 @@ func readValueOrFile(own map[string]string, name, fileName string, limit int) (s
 
 func (a *App) ws(args []string) int {
 	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
-		fmt.Fprint(a.stdout, wsHelp)
+		a.showHelp(wsHelp)
 		return ExitOK
 	}
 	own, rest, err := takeProtoFlags(args, wsFlags)
@@ -171,7 +171,7 @@ func (a *App) wsConfig(own map[string]string, rest []string) (models.TestConfig,
 
 func (a *App) grpc(args []string) int {
 	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
-		fmt.Fprint(a.stdout, grpcHelp)
+		a.showHelp(grpcHelp)
 		return ExitOK
 	}
 	own, rest, err := takeProtoFlags(args, grpcFlags)
@@ -233,7 +233,7 @@ func (a *App) runProto(cfg models.TestConfig, rest []string, fl []protoFlag, hel
 	cmd := protoCommand(cfg.Protocol)
 	for _, x := range rest {
 		if isHelpArg(x) && x != "help" {
-			fmt.Fprint(a.stdout, help)
+			a.showHelp(help)
 			return ExitOK
 		}
 	}
@@ -261,8 +261,8 @@ func (a *App) runProto(cfg models.TestConfig, rest []string, fl []protoFlag, hel
 const wsHelp = `Usage:
   brench ws URL [flags]          URL is ws:// or wss://
 
-Benchmarks a WebSocket server. Every run flag works (-c, -d, --rate, --warmup,
---json, --md, --allow-private, ...); -H headers go on the upgrade request.
+Benchmarks a WebSocket server with brench run's engine and report. The run
+flags that matter most for WebSocket are below.
 
 Modes (--mode):
   echo (default)   each of -c connections sends --message and waits for the
@@ -279,23 +279,42 @@ Modes (--mode):
                    per second and the latency rows are the gaps between
                    messages on a connection. No --rate.
 
-Flags:
+Basics (the messages):
       --mode M             echo | connect | subscribe (default echo)
       --message S          text to send (echo: every iteration; subscribe: once)
       --message-file PATH  read the message from a file
       --binary             send binary frames instead of text
       --expect S           every reply must contain S, else it counts as the
                            error "unexpected response"
+  -H, --header "K: V"      header on the upgrade request, repeatable
+
+Load shape:
+  -c, --concurrency N      connections (default 10)
+  -d, --duration D         how long to measure: 10s, 1m (default 10s)
+  -r, --rate N             echo: messages/s in total on a fixed schedule;
+                           connect: new connections per second
       --rate-per-conn N    echo: N messages/s on each connection (sets --rate to
                            N x connections and --max-in-flight to connections)
+      --warmup D           run first for D, leave it out of every number
+
+Output:
+      --json PATH          write the full report (schema v2) as JSON
+      --md PATH            write a Markdown summary
+  -o, --output F           print json, md, html, ... to stdout (see brench help run)
+
+Safety:
+      --allow-private      allow loopback and private targets (only ones you own)
+
+Every other run flag works too (--slo, --baseline, --share, --agents, ...),
+except -m, -b, --body-file and -f: see brench help run.
 
 Messages and replies are limited to MAX_BODY_BYTES and 1 MB (replies over the
 limit count as "message over the size limit").
 
 Examples:
   brench ws wss://echo.example.com/ --message ping -c 20 -d 30s
-  brench ws wss://echo.example.com/ --message ping --rate 500 -c 50 --json out.json
-  brench ws ws://127.0.0.1:18090/ws/echo --message hi --allow-private --rate-per-conn 10 -c 20
+  brench ws wss://example.com/ --message ping --rate 500 -c 50 --json out.json
+  brench ws wss://example.com/ --message hi --rate-per-conn 10 -c 20
   brench ws wss://feed.example.com/prices --mode subscribe -c 5 -d 1m
   brench ws wss://example.com/socket --mode connect --rate 50 -d 20s
 `
@@ -308,9 +327,8 @@ Benchmarks gRPC calls: unary, server streaming, client streaming and
 bidirectional streaming (the kind comes from the method's descriptor). The
 request is --data as protobuf JSON; brench finds the message types by server
 reflection (grpc.reflection.v1, falling back to v1alpha), from --proto
-sources or from --protoset. Every run flag works (-c, -d, --rate, --warmup,
---json, --md, --allow-private, --agents, ...); -H "key: value" sends gRPC
-metadata.
+sources or from --protoset. The run flags that matter most for gRPC are
+below.
 
 What one request is:
   unary             one call.
@@ -330,15 +348,16 @@ Errors are counted by gRPC status code ("grpc Unavailable", "grpc
 DeadlineExceeded", ...). statusCodes in the report stay empty: gRPC calls have
 no HTTP status.
 
-Flags:
-      --list              list the server's methods by reflection (kind, request and
-                          reply types, a JSON template) instead of running; takes
-                          -H metadata, --plaintext/--insecure and --allow-private
+Basics (the call):
       --method M          package.Service/Method (required unless --list)
       --data JSON         request message as JSON (default: empty message)
       --data-file PATH    read the request JSON from a file
-      --plaintext         HTTP/2 without TLS (h2c), for local and test servers
-      --insecure          TLS without certificate checks (self-signed servers)
+  -H, --header "K: V"     gRPC metadata, repeatable
+      --list              list the server's methods by reflection (kind, request and
+                          reply types, a JSON template) instead of running; takes
+                          -H metadata, --plaintext/--insecure and --allow-private
+
+Message types (when the server has no reflection):
       --protoset FILE     FileDescriptorSet instead of reflection:
                           protoc --descriptor_set_out=FILE --include_imports x.proto
                           (or buf build -o FILE)
@@ -346,6 +365,12 @@ Flags:
                           parsed in-process, no protoc needed)
       --import-path DIR   where --proto files and their imports are found
                           (repeatable; default the current directory)
+
+Load shape:
+  -c, --concurrency N     calls in flight at once; bidi: streams (default 10)
+  -d, --duration D        how long to measure: 10s, 1m (default 10s)
+  -r, --rate N            calls (bidi: round trips) per second on a fixed schedule
+      --warmup D          run first for D, leave it out of every number
       --connections N     HTTP/2 connections the workers share (default 1, max 64)
       --stream-messages N client streaming: messages per call (default 10);
                           server streaming: stop after N messages; bidi:
@@ -353,8 +378,23 @@ Flags:
       --stream-rate N     client streaming: messages/s inside a call; bidi:
                           round trips/s per stream (sets the schedule)
 
+Connection:
+      --plaintext         HTTP/2 without TLS (h2c), for local and test servers
+      --insecure          TLS without certificate checks (self-signed servers)
+
+Output:
+      --json PATH         write the full report (schema v2) as JSON
+      --md PATH           write a Markdown summary
+  -o, --output F          print json, md, html, ... to stdout (see brench help run)
+
+Safety:
+      --allow-private     allow loopback and private targets (only ones you own)
+
+Every other run flag works too (--slo, --baseline, --share, --agents, ...),
+except -m, -b, --body-file and -f: see brench help run.
+
 Examples:
-  brench grpc api.example.com:443 --method helloworld.Greeter/SayHello --data '{"name":"x"}' -c 20 -d 30s
+  brench grpc example.com:443 --method helloworld.Greeter/SayHello -c 20 -d 30s
   brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' --rate 300 -H "authorization: Bearer $TOKEN"
   brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200
   brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Stream --data '{"count":20,"intervalMs":5}' --rate 20

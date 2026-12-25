@@ -73,11 +73,11 @@ type MannWhitneyResult struct {
 	Z      float64 `json:"z"`      // normal approximation with tie correction and continuity correction
 	P      float64 `json:"p"`      // two-sided p-value
 	Effect float64 `json:"effect"` // common-language effect size: P(B > A) + 0.5 P(B == A), in [0,1]
-	Exact  bool    `json:"exact"`  // true when P came from exact enumeration (small samples, no ties)
+	Exact  bool    `json:"exact"`  // true when P came from exact enumeration (at most 10 per side, ties included)
 }
 
-// MannWhitney compares two independent samples. It uses the exact distribution
-// when both samples have at most 10 observations and there are no ties, and the
+// MannWhitney compares two independent samples. It uses the exact (permutation) distribution
+// when both samples have at most 10 observations (midranks when values tie), and the
 // tie-corrected normal approximation otherwise. With fewer than 3 observations
 // on either side it returns P = 1 (not enough evidence).
 func MannWhitney(a, b []float64) MannWhitneyResult {
@@ -142,6 +142,16 @@ func MannWhitney(a, b []float64) MannWhitneyResult {
 	}
 	if n1 <= 10 && n2 <= 10 && !ties {
 		res.P = exactP(n1, n2, u1)
+		res.Exact = true
+	} else if n1 <= 10 && n2 <= 10 {
+		// Ties at small n: the normal approximation is anti-conservative
+		// (4 vs 4 rounds {1,1,2,2} vs {2,3,3,3}: 0.047 against an exact
+		// 0.086), so count the permutation distribution of the midranks.
+		doubled := make([]int, len(ranks))
+		for i, r := range ranks {
+			doubled[i] = int(math.Round(2 * r))
+		}
+		res.P = exactPTies(doubled, n1, int(math.Round(2*r1)))
 		res.Exact = true
 	} else if sigma > 0 {
 		res.P = math.Min(1, 2*(1-normCDF(math.Abs(res.Z))))
@@ -211,6 +221,44 @@ func exactP(n1, n2 int, u float64) float64 {
 		if math.Abs(float64(k)-mu) >= dev-1e-9 {
 			tail += c
 		}
+	}
+	return math.Min(1, tail/total)
+}
+
+// exactPTies is the two-sided permutation p-value of A's rank sum when ranks
+// (doubled midranks, so integers) may tie: the share of all ways to pick n1
+// of the observations as A whose rank sum is at least as far from its mean
+// as the observed sum2 (also doubled).
+func exactPTies(ranks []int, n1 int, sum2 int) float64 {
+	maxS := 0
+	for _, r := range ranks {
+		maxS += r
+	}
+	// ways[j][s]: subsets of the items seen so far with j items and sum s
+	ways := make([][]float64, n1+1)
+	for j := range ways {
+		ways[j] = make([]float64, maxS+1)
+	}
+	ways[0][0] = 1
+	for _, r := range ranks {
+		for j := n1; j >= 1; j-- {
+			for s := maxS; s >= r; s-- {
+				ways[j][s] += ways[j-1][s-r]
+			}
+		}
+	}
+	n := len(ranks)
+	mean := float64(n1) * float64(maxS) / float64(n)
+	dev := math.Abs(float64(sum2) - mean)
+	var tail, total float64
+	for s, c := range ways[n1] {
+		total += c
+		if math.Abs(float64(s)-mean) >= dev-1e-9 {
+			tail += c
+		}
+	}
+	if total == 0 {
+		return 1
 	}
 	return math.Min(1, tail/total)
 }

@@ -11,14 +11,16 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/metrics"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
+	"github.com/samanx10/brench/internal/tui"
 )
 
 func (a *App) run(args []string) int {
 	opts, err := parseRunArgs(args)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, runHelp)
+		a.showHelp(runHelp)
 		return ExitOK
 	}
 	if err != nil {
@@ -33,6 +35,9 @@ func (a *App) run(args []string) int {
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		if errors.Is(err, loadtest.ErrPrivateAddress) && a.baseConfig == nil {
+			a.privateRetry(args)
+		}
 		return ExitUsage
 	}
 
@@ -44,10 +49,19 @@ func (a *App) run(args []string) int {
 		return ExitUsage
 	}
 	setup, err := opts.engineSetup(cfg)
+	if err == nil {
+		err = opts.checkMetricsFlags()
+	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	bl, err := loadRunBaseline(opts)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	ci := a.ciTargets(opts.githubSummary, opts.noCIOutput, mdPaths(targets)...)
 	human := a.stdout
 	if toStdout(targets) {
 		human = a.stderr
@@ -55,7 +69,11 @@ func (a *App) run(args []string) int {
 	color := a.colorFor(human, opts.noColor)
 
 	for _, n := range notes {
-		fmt.Fprintf(a.stderr, "note: %s\n", n)
+		a.printWrapped(a.stderr, "note: "+n)
+	}
+	if bl != nil && bl.missing {
+		a.printWrapped(a.stderr, "note: "+bl.missingNote())
+		ci.annotation("warning", "brench baseline", bl.missingNote())
 	}
 
 	// The engine logs through slog; keep the terminal for the report.
@@ -70,9 +88,22 @@ func (a *App) run(args []string) int {
 	if setup != nil {
 		setup(eng)
 	}
+	// Metric exporters bind before the load starts: a busy port stops the
+	// run before any request is sent.
+	mx, err := a.startMetrics(opts, cfg, func() metrics.Snapshot {
+		return metrics.FromEngine(eng.MetricsView(), eng.Config().Executor)
+	})
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitRunFailed
+	}
+	defer mx.close()
 	started := time.Now()
 	if err := eng.Start(context.Background()); err != nil {
 		fmt.Fprintf(a.stderr, "brench: run failed to start: %v\n", err)
+		if errors.Is(err, loadtest.ErrPrivateAddress) {
+			return ExitUsage // a target the safety rules block, like the URL check
+		}
 		return ExitRunFailed
 	}
 
@@ -116,6 +147,7 @@ loop:
 		res.Environment.BrenchVersion = a.build.Version
 	}
 	evaluateSLO(&res)
+	mx.finish(a.stderr, metrics.FromEngine(eng.MetricsView(), res.Test.Config.Executor))
 	if opts.insecure && res.Environment != nil && isTLSURL(cfg.URL) {
 		env := *res.Environment
 		env.InsecureTLS = true
@@ -124,9 +156,13 @@ loop:
 	if opts.set["requests"] && res.Test.Status == models.StatusCompleted && effectiveExecutor(cfg) == models.ExecutorClosed && res.Metrics.TotalRequests < int64(opts.requests) {
 		fmt.Fprintf(a.stderr, "note: -n %d: the %ds duration ended the run after %d requests (raise -d to send them all)\n", opts.requests, cfg.DurationSeconds, res.Metrics.TotalRequests)
 	}
+	bl.apply(&res)
 	safe := redactResult(res)
 
 	code := a.writeRunOutputs(targets, safe)
+	if c := a.writeSave(bl, safe); c != ExitOK {
+		code = c
+	}
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -139,13 +175,24 @@ loop:
 
 	if opts.quiet {
 		fmt.Fprintln(human, quietLine(res))
+		for _, d := range res.Data {
+			if d.Note != "" {
+				a.printWrapped(a.stderr, "note: "+d.Note)
+			}
+		}
 	} else {
-		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted})
+		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted, Width: a.lineWidth(human)})
 	}
+	a.printBaseline(human, res, opts.quiet)
 	for _, h := range runHints(res, opts) {
 		fmt.Fprintf(a.stderr, "hint: %s\n", h)
 	}
-	return exitFor(res, code, interrupted)
+	final := exitFor(res, code, interrupted)
+	a.ciRun(ci, safe, final)
+	if !interrupted {
+		mx.lingerAndClose(a.stderr, sig)
+	}
+	return final
 }
 
 // runHints suggests the flag that fixes a common failure.
@@ -174,7 +221,7 @@ func (a *App) colorFor(w io.Writer, noColor bool) bool {
 // isTerminal reports whether w is a character device (a terminal), using only
 // the standard library.
 func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
+	f, ok := tui.File(w)
 	if !ok {
 		return false
 	}
@@ -183,4 +230,16 @@ func isTerminal(w io.Writer) bool {
 		return false
 	}
 	return st.Mode()&os.ModeCharDevice != 0
+}
+
+// privateRetry prints the same run with --allow-private, ready to copy, after
+// a blocked private or loopback target: a beginner testing their own
+// machine should not have to work out where the flag goes.
+func (a *App) privateRetry(args []string) {
+	q := make([]string, 0, len(args)+3)
+	q = append(q, "brench", "run")
+	for _, x := range args {
+		q = append(q, shellQuote(x))
+	}
+	fmt.Fprintf(a.stderr, "If the server is yours:\n  %s --allow-private\n", strings.Join(q, " "))
 }

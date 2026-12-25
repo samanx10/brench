@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/llm"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/tui"
@@ -30,23 +30,30 @@ Measures per concurrency level:
   E2E         request sent to the end of the stream
   tok/s       all output tokens / level wall time, and per stream tokens / (E2E - TTFT)
 
-Flags:
+Basics (the request):
       --base-url URL       API base, e.g. http://127.0.0.1:11434/v1 (required)
       --model NAME         model name sent in the request (required)
-  -c, --concurrency LIST   concurrency sweep, e.g. 1,4,16 (default 1)
-  -d, --duration D         time per level, e.g. 30s (default 30s)
-  -n, --requests N         requests per level instead of a duration
-      --max-tokens N       max_tokens per request (default 256)
+      --api-key-env NAME   read the API key from this environment variable (never stored or printed)
       --prompt TEXT        prompt to send (default: the medium built-in prompt)
       --prompt-file FILE   read the prompt from a file
       --prompt-set NAME    built-in prompt: short, medium or long
+      --max-tokens N       max_tokens per request (default 256)
       --temperature F      sampling temperature (default 0)
       --timeout D          per-request timeout including the stream (default 120s)
-      --api-key-env NAME   read the API key from this environment variable (never stored or printed)
       --no-usage           do not ask for stream_options.include_usage (for servers that reject it)
-      --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
+
+Load shape:
+  -c, --concurrency LIST   concurrency sweep, e.g. 1,4,16 (default 1)
+  -d, --duration D         time per level, e.g. 30s (default 30s)
+  -n, --requests N         requests per level instead of a duration
+
+Output:
+  -o, --output F           print one format to stdout: json, md, html, csv (one row
+                           per level) or text; or write FILE.json, .md, .html or .csv
       --json FILE          write the LLMRun JSON (- for stdout)
       --md FILE            write a Markdown summary (- for stdout)
+      --html FILE          write the self-contained HTML report (- for stdout)
+      --csv FILE           write one row per concurrency level as CSV (- for stdout)
       --share-dir DIR      write report.html, poster.svg/.png, og.svg/.png,
                            badge.svg/.png, summary.md and result.json into DIR (see brench help report)
       --share URL          upload the redacted result to a brench share server and
@@ -54,6 +61,12 @@ Flags:
       --name NAME          a label stored with the result
       --no-color           no ANSI escapes in the terminal (also: NO_COLOR=1)
       --live / --no-live   live per-level dashboard on stderr (default on a terminal)
+
+Safety:
+      --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
+
+Unlike ws and grpc, llm has its own flags only: run flags such as --rate or
+--slo do not apply.
 
 Examples:
   brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
@@ -85,6 +98,7 @@ func (a *App) llm(args []string) int {
 	var (
 		cfg                                      models.LLMConfig
 		conc, promptFile, keyEnv, jsonOut, mdOut string
+		htmlOut, csvOut, output                  string
 		shareDir, shareURL                       string
 		dur, timeout                             time.Duration
 		allowPrivate, noUsage, help              bool
@@ -113,6 +127,10 @@ func (a *App) llm(args []string) int {
 	fs.BoolVar(&noLive, "no-live", false, "")
 	fs.StringVar(&jsonOut, "json", "", "")
 	fs.StringVar(&mdOut, "md", "", "")
+	fs.StringVar(&htmlOut, "html", "", "")
+	fs.StringVar(&csvOut, "csv", "", "")
+	fs.StringVar(&output, "output", "", "")
+	fs.StringVar(&output, "o", "", "")
 	fs.StringVar(&shareDir, "share-dir", "", "")
 	fs.StringVar(&shareURL, "share", "", "")
 	fs.StringVar(&cfg.Model, "m", "", "")
@@ -124,7 +142,7 @@ func (a *App) llm(args []string) int {
 		return ExitUsage
 	}
 	if help {
-		fmt.Fprint(a.stdout, llmHelp)
+		a.showHelp(llmHelp)
 		return ExitOK
 	}
 	if fs.NArg() > 0 && cfg.BaseURL == "" {
@@ -158,12 +176,16 @@ func (a *App) llm(args []string) int {
 		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
 		return ExitUsage
 	}
-	if jsonOut == "-" && mdOut == "-" {
-		fmt.Fprintln(a.stderr, "brench llm: only one of --json and --md can be - (stdout)")
+	outputSet := false
+	fs.Visit(func(f *flag.Flag) { outputSet = outputSet || f.Name == "output" || f.Name == "o" })
+	targets, _, err := docTargets([]outputTarget{{"--json", "json", jsonOut}, {"--md", "md", mdOut}, {"--html", "html", htmlOut}, {"--csv", "csv", csvOut}},
+		output, outputSet, llmOutputFormats, false, llmOutputUsage)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
 		return ExitUsage
 	}
 	human := a.stdout
-	if jsonOut == "-" || mdOut == "-" {
+	if toStdout(targets) {
 		human = a.stderr
 	}
 
@@ -183,7 +205,7 @@ func (a *App) llm(args []string) int {
 	}()
 	if dash != nil {
 		opt.Observe = dash.observe
-	} else if a.isTTY(human) {
+	} else if a.termCaps(human).TTY {
 		width := a.lineWidth(human)
 		opt.Progress = func(level, done, c int) {
 			line := fmt.Sprintf("  level %d/%d (concurrency %d): %d requests done", level+1, len(cfg.Concurrency), c, done)
@@ -214,19 +236,11 @@ func (a *App) llm(args []string) int {
 	case "cancelled":
 		code = ExitInterrupted
 	}
-	if jsonOut != "" {
-		if err := a.writeOutput(jsonOut, func(w io.Writer) error {
-			enc := json.NewEncoder(w)
-			enc.SetIndent("", "  ")
-			return enc.Encode(run)
-		}); err != nil {
-			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr("--json", jsonOut, err))
-			return ExitRunFailed
-		}
-	}
-	if mdOut != "" {
-		if err := a.writeOutput(mdOut, func(w io.Writer) error { llm.WriteMarkdown(w, run); return nil }); err != nil {
-			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr("--md", mdOut, err))
+	safe := run
+	safe.Config.BaseURL = loadtest.RedactURL(safe.Config.BaseURL) // written reports never hold the URL's login or key
+	for _, t := range targets {
+		if err := a.writeOutput(t.path, func(w io.Writer) error { return writeLLMOutput(w, t.format, safe) }); err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr(t.flag, t.path, err))
 			return ExitRunFailed
 		}
 	}

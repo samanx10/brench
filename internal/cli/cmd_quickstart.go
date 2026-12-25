@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/demotarget"
@@ -42,6 +43,11 @@ Flags:
       --no-live      plain progress line instead of the live dashboard
 
 Exit codes: 0 done, 2 bad flags, 3 the demo could not run.
+
+Examples:
+  brench quickstart                     5 seconds at 200 req/s, explained
+  brench quickstart --both              the same server closed-loop too: compare the p99s
+  brench quickstart -r 500 --stall-ms 0 --json demo.json
 
 Next: brench init (a config for your own service), brench doctor URL.
 `
@@ -110,7 +116,7 @@ func parseDurationArg(s string) (time.Duration, error) {
 func (a *App) quickstart(args []string) int {
 	o, err := parseQuickstart(args)
 	if errors.Is(err, errHelp) {
-		fmt.Fprint(a.stdout, quickstartHelp)
+		a.showHelp(quickstartHelp)
 		return ExitOK
 	}
 	if err != nil {
@@ -132,7 +138,7 @@ func (a *App) quickstart(args []string) int {
 
 	target := fmt.Sprintf("%s/stall?every=2&for=%d", srv.URL, o.stallMs)
 	secs := strconv.Itoa(int(o.duration / time.Second))
-	common := []string{target, "--allow-private", "-d", secs, "--name", "quickstart"}
+	common := []string{target, "--allow-private", "-d", secs, "--name", "quickstart", "--no-ci-output"}
 	if o.noColor {
 		common = append(common, "--no-color")
 	}
@@ -140,18 +146,21 @@ func (a *App) quickstart(args []string) int {
 		common = append(common, "--no-live")
 	}
 
-	fmt.Fprintf(a.stdout, "brench quickstart\n\n")
-	fmt.Fprintf(a.stdout, "  Started a demo server at %s (only this machine can reach it).\n", srv.URL)
+	// say prints to the terminal re-wrapped on words when it is narrower
+	// than a line (reflow), so nothing breaks mid-word at 60 columns.
+	say := func(format string, args ...any) { a.printReflowed(a.stdout, fmt.Sprintf(format, args...)) }
+	say("brench quickstart\n\n")
+	say("  Started a demo server at %s (only this machine can reach it).\n", srv.URL)
 	if o.stallMs > 0 {
-		fmt.Fprintf(a.stdout, "  It answers at once, but pauses for %d ms every 2 s, like a garbage-collection pause.\n", o.stallMs)
+		say("  It answers at once, but pauses for %d ms every 2 s, like a garbage-collection pause.\n", o.stallMs)
 	} else {
-		fmt.Fprintf(a.stdout, "  It answers at once, every time.\n")
+		say("  It answers at once, every time.\n")
 	}
 
 	var closed *models.FinalResult
 	if o.both {
-		fmt.Fprintf(a.stdout, "\n  Run 1 of 2: closed loop, 10 connections, each waits for its answer before asking again.\n")
-		fmt.Fprintf(a.stdout, "  Same as: brench %s -c 10 -d %s --allow-private\n\n", target, secs)
+		say("\n  Run 1 of 2: closed loop, 10 connections, each waits for its answer before asking again.\n")
+		say("  Same as:\n    brench %s -c 10 -d %s --allow-private\n\n", target, secs)
 		path := filepath.Join(dir, "closed.json")
 		if code := a.run(append(append([]string{}, common...), "-c", "10", "-q", "--json", path)); code != ExitOK {
 			return quickstartFailed(a, code)
@@ -162,12 +171,13 @@ func (a *App) quickstart(args []string) int {
 			return ExitRunFailed
 		}
 		closed = &r
-		fmt.Fprintf(a.stdout, "\n  Run 2 of 2: ")
-	} else {
-		fmt.Fprintf(a.stdout, "\n  Now: ")
 	}
-	fmt.Fprintf(a.stdout, "%d requests per second on a fixed schedule for %s, whether or not earlier ones came back.\n", o.rate, o.duration)
-	fmt.Fprintf(a.stdout, "  Same as: brench \"%s\" --rate %d -d %s --allow-private\n\n", target, o.rate, secs)
+	lead := "Now: "
+	if closed != nil {
+		lead = "Run 2 of 2: "
+	}
+	say("\n  %s%d requests per second on a fixed schedule for %s, whether or not earlier ones came back.\n", lead, o.rate, secs+" s")
+	say("  Same as:\n    brench \"%s\" --rate %d -d %s --allow-private\n\n", target, o.rate, secs)
 
 	path := filepath.Join(dir, "open.json")
 	if o.jsonOut != "" {
@@ -181,7 +191,9 @@ func (a *App) quickstart(args []string) int {
 		fmt.Fprintf(a.stderr, "brench quickstart: %v\n", err)
 		return ExitRunFailed
 	}
-	explainQuickstart(a.stdout, r, closed, o)
+	var b strings.Builder
+	explainQuickstart(&b, r, closed, o)
+	a.printReflowed(a.stdout, b.String())
 	return ExitOK
 }
 
@@ -213,12 +225,17 @@ func explainQuickstart(w io.Writer, r models.FinalResult, closed *models.FinalRe
 		n = r.Metrics.TotalRequests
 	}
 	fmt.Fprintf(w, "\nWhat these numbers mean\n\n")
-	fmt.Fprintf(w, "  p50  %-9s half of the %s requests finished faster than this: the typical request.\n", fmtMs(r.Latency.P50), fmtInt(n))
-	fmt.Fprintf(w, "  p99  %-9s 99 in 100 finished faster; 1 in 100 waited longer. This is the\n", fmtMs(r.Latency.P99))
-	fmt.Fprintf(w, "                 slow end users notice: one page load makes dozens of requests.\n")
-	fmt.Fprintf(w, "  req/s %-8s requests completed per second (throughput). brench aimed for %d.\n", strconv.FormatFloat(r.Throughput, 'f', 1, 64), o.rate)
+	// label, value and meaning in fixed columns, so the meanings line up
+	// (and re-wrap under their own column on a narrow terminal)
+	row := func(label, value, text string) {
+		fmt.Fprintf(w, "  %-13s%-10s%s\n", label, value, text)
+	}
+	row("p50", fmtMs(r.Latency.P50), fmt.Sprintf("half of the %s requests finished faster than this: the typical request.", fmtInt(n)))
+	row("p99", fmtMs(r.Latency.P99), "99 in 100 finished faster; 1 in 100 waited longer. This is the")
+	row("", "", "slow end users notice: one page load makes dozens of requests.")
+	row("req/s", strconv.FormatFloat(r.Throughput, 'f', 1, 64), fmt.Sprintf("requests completed per second (throughput). brench aimed for %d.", o.rate))
 	if r.ServiceTime != nil {
-		fmt.Fprintf(w, "  service p99 %s  the same p99 timed from when each request was actually sent.\n", fmtMs(r.ServiceTime.P99))
+		row("service p99", fmtMs(r.ServiceTime.P99), "the same p99 timed from when each request was actually sent.")
 	}
 
 	fmt.Fprintf(w, "\nWhy p99 is not p50\n\n")
@@ -239,8 +256,8 @@ func explainQuickstart(w io.Writer, r models.FinalResult, closed *models.FinalRe
 	fmt.Fprintf(w, "  looks far better than what users get.\n")
 	if closed != nil {
 		fmt.Fprintf(w, "\n  Measured just now on the same server:\n")
-		fmt.Fprintf(w, "    closed loop, 10 connections   p99 %s\n", fmtMs(closed.Latency.P99))
-		fmt.Fprintf(w, "    fixed rate, %-5d req/s       p99 %s\n", o.rate, fmtMs(r.Latency.P99))
+		fmt.Fprintf(w, "    %-30sp99 %s\n", "closed loop, 10 connections", fmtMs(closed.Latency.P99))
+		fmt.Fprintf(w, "    %-30sp99 %s\n", fmt.Sprintf("fixed rate, %d req/s", o.rate), fmtMs(r.Latency.P99))
 		if closed.Latency.P99 > 0 && r.Latency.P99 > 2*closed.Latency.P99 {
 			fmt.Fprintf(w, "    The closed-loop p99 is %s lower than what users waited: it sent fewer requests\n", fmtRatio(r.Latency.P99/closed.Latency.P99))
 			fmt.Fprintf(w, "    during each pause, so it barely saw them. Use --rate to ask \"what do users wait?\".\n")
@@ -260,6 +277,7 @@ func explainQuickstart(w io.Writer, r models.FinalResult, closed *models.FinalRe
 	fmt.Fprintf(w, "  brench init                          answer a few questions, get a config for your service\n")
 	fmt.Fprintf(w, "  brench doctor https://your.service   check this machine and the target first\n")
 	fmt.Fprintf(w, "  brench https://your.service --rate 50 -d 30s\n")
+	fmt.Fprintf(w, "      the same test on your own service (add --allow-private for localhost)\n")
 	fmt.Fprintf(w, "  brench help glossary                 p50, p99, open and closed load in one page\n")
 	if o.jsonOut != "" {
 		fmt.Fprintf(w, "\n  Saved the full report to %s (open it with: brench report %s --html report.html)\n", o.jsonOut, o.jsonOut)

@@ -8,7 +8,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/samanx10/brench/internal/insights"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 var upgrader = websocket.Upgrader{
@@ -83,15 +86,18 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	var lw liveWindows
 	for {
 		select {
 		case <-done:
 			return
 		case <-ticker.C:
 			snap := liveSnapshot{MetricsSnapshot: engine.MetricsSnapshot(), GRPCKind: engine.GRPCKind()}
-			if cfg := engine.Config(); cfg.Executor == models.ExecutorConstantRate {
+			cfg := engine.Config()
+			if cfg.Executor == models.ExecutorConstantRate {
 				snap.TargetRPS = float64(cfg.RequestsPerSecond)
 			}
+			snap.Live = lw.line(engine, cfg, snap)
 			// include final status; a client that stops reading must not
 			// block the handler forever
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -127,4 +133,103 @@ type liveSnapshot struct {
 	// server-streaming, client-streaming, bidi-streaming), so the live view
 	// names a method typed by hand once the run starts.
 	GRPCKind string `json:"grpcKind,omitempty"`
+	// Live is the plain-English live line (insights.LiveStatus) once a
+	// measured one-second window has closed.
+	Live *insights.LiveLine `json:"live,omitempty"`
+}
+
+// liveWindows keeps one connection's closed windows for the live line.
+type liveWindows struct {
+	iv          []models.IntervalStat
+	seeded      bool
+	stageTarget float64
+	pts         []donePoint // running totals over the last second
+	last        *insights.LiveLine
+}
+
+// donePoint is the completed total at one moment, for a completions rate.
+type donePoint struct {
+	at    time.Time
+	total int64
+}
+
+// maxLiveWindows is how many windows the live line looks back over (its
+// rules read the last few seconds).
+const maxLiveWindows = 16
+
+// line adds the snapshot's latest window and reads the live line. A
+// connection opened mid-run starts from the engine's published windows.
+func (lw *liveWindows) line(e *loadtest.Engine, cfg models.TestConfig, snap liveSnapshot) *insights.LiveLine {
+	if snap.Phase == "warmup" {
+		return nil
+	}
+	// completions over about the last second, like the page's Completed tile
+	now := time.Now()
+	lw.pts = append(lw.pts, donePoint{now, snap.TotalRequests})
+	for len(lw.pts) > 2 && now.Sub(lw.pts[1].at) >= time.Second {
+		lw.pts = lw.pts[1:]
+	}
+	if snap.Interval == nil || snap.Status != models.StatusRunning ||
+		(cfg.DurationSeconds > 0 && snap.ElapsedSeconds >= float64(cfg.DurationSeconds)) {
+		// a run that is stopping, draining or done keeps its last reading
+		return lw.last
+	}
+	if !lw.seeded {
+		lw.seeded = true
+		if snap.Interval.T > 1 {
+			lw.iv = append(lw.iv, e.Live().Intervals...)
+		}
+	}
+	fresh := false
+	if n := len(lw.iv); n == 0 || snap.Interval.T > lw.iv[n-1].T {
+		lw.iv = append(lw.iv, *snap.Interval)
+		fresh = true
+	}
+	if !fresh && lw.last != nil {
+		return lw.last // the reading changes once per closed window
+	}
+	if len(lw.iv) > maxLiveWindows {
+		lw.iv = append(lw.iv[:0], lw.iv[len(lw.iv)-maxLiveWindows:]...)
+	}
+	var env *models.Environment
+	if snap.GRPCKind != "" {
+		env = &models.Environment{Protocol: models.ProtocolGRPC + " " + snap.GRPCKind}
+	}
+	target := snap.TargetRPS
+	if target == 0 && cfg.Executor == models.ExecutorConstantRate {
+		target = float64(cfg.RequestsPerSecond)
+	}
+	if len(cfg.Stages) > 0 {
+		// a staged rate moves: compare with what the schedule asks for now,
+		// read once per new window
+		if fresh || lw.stageTarget == 0 {
+			lw.stageTarget = e.Live().TargetRPS
+		}
+		target = lw.stageTarget
+	}
+	l := insights.LiveStatus(insights.Live{
+		Intervals: lw.iv, OpenModel: cfg.Executor == models.ExecutorConstantRate, TargetRPS: target,
+		Errors: snap.Errors, StatusCodes: snap.StatusCodes, Words: protowords.Of(cfg, env, nil),
+		Total: snap.TotalRequests, Failed: snap.FailedRequests, P99Ms: snap.P99LatencyMs,
+		Completed: lw.completed(), Lag: snap.ElapsedSeconds - lw.iv[len(lw.iv)-1].T,
+	})
+	if l.Text == "" {
+		return nil
+	}
+	lw.last = &l
+	return &l
+}
+
+// completed is completions per second over the kept points, 0 until half a
+// second of history exists.
+func (lw *liveWindows) completed() float64 {
+	if len(lw.pts) < 2 {
+		return 0
+	}
+	a, b := lw.pts[0], lw.pts[len(lw.pts)-1]
+	dt := b.at.Sub(a.at).Seconds()
+	if dt < 0.5 {
+		return 0
+	}
+	return max(0, float64(b.total-a.total)/dt)
 }

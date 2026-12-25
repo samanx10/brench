@@ -126,6 +126,12 @@ func DefaultRounds(o Options) int { return MinPairsFor(o) + 1 }
 // false rejection at or below alpha, whatever the dependence between the
 // tests (and the gated metrics are strongly dependent).
 func holm(ps []float64) []float64 {
+	return Holm(ps)
+}
+
+// Holm is the Holm–Bonferroni adjustment of holm, for other packages
+// (brench run --baseline uses it across its tested metrics).
+func Holm(ps []float64) []float64 {
 	k := len(ps)
 	idx := make([]int, k)
 	for i := range idx {

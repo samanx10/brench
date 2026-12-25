@@ -15,6 +15,11 @@ func Redact(c models.Comparison) models.Comparison {
 	c.Config.Base = redactConfig(c.Config.Base)
 	c.A.Result.Test.Config = redactConfig(c.A.Result.Test.Config)
 	c.B.Result.Test.Config = redactConfig(c.B.Result.Test.Config)
+	// The targets themselves: URL userinfo and secret-looking query values.
+	c.Config.TargetA = loadtest.RedactURL(c.Config.TargetA)
+	c.Config.TargetB = loadtest.RedactURL(c.Config.TargetB)
+	c.A.Target = loadtest.RedactURL(c.A.Target)
+	c.B.Target = loadtest.RedactURL(c.B.Target)
 	return c
 }
 
@@ -29,10 +34,10 @@ func redactConfig(tc models.TestConfig) models.TestConfig {
 		}
 		tc.Headers = h
 	}
-	if tc.Body != "" {
+	if tc.Body != "" && !strings.HasPrefix(tc.Body, "[redacted: ") { // idempotent
 		tc.Body = fmt.Sprintf("[redacted: %d bytes]", len(tc.Body))
 	}
-	return loadtest.RedactProtocol(tc)
+	return loadtest.RedactProtocol(loadtest.RedactCredentials(tc))
 }
 
 func sensitive(name string) bool {

@@ -44,11 +44,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html" aria-current="page">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="web-ui.html">Web UI and API</a></li>
 <li><a href="compare.html">Compare two targets</a></li>
-<li><a href="ci.html">CI gate</a></li>
+<li><a href="ci.html">CI and load gates</a></li>
 <li><a href="llm.html">LLM endpoints</a></li>
 <li><a href="websocket.html">WebSocket</a></li>
 <li><a href="grpc.html" aria-current="page">gRPC</a></li>
 <li><a href="mcp.html">MCP and agents</a></li>
+<li><a href="metrics.html">Metrics export</a></li>
 <li><a href="distributed.html">Distributed load</a></li>
 <li><a href="share.html">Share and badges</a></li>
 <li><a href="faq.html">FAQ and troubleshooting</a></li>
@@ -186,7 +188,7 @@ headers:
   authorization: ${env:TOKEN}
 requestsPerSecond: 300
 durationSeconds: 30</code></pre>
-<p>Run it with <code>brench run -f grpc.yaml</code>.</p>
+<p>Run it with <code>brench run -f grpc.yaml</code>. In a config file, <code>protoset</code>, <code>protoFiles</code> and <code>importPaths</code> are relative to the config file's directory (flags stay relative to where you run brench).</p>
 <h2 id="measured-on-the-test-server">Measured on the test server</h2>
 <p><code>scripts/grpctarget</code> (127.0.0.1:18550, plaintext, reflection) serves <code>brench.target.Target/Echo</code> with <code>{"message", "delayMs", "code", "stallEveryS", "stallForMs"}</code>, and three streaming methods with the same request plus <code>count</code> and <code>intervalMs</code>: <code>Stream</code> (server streaming: first message after <code>delayMs</code>, then <code>count</code>-1 more <code>intervalMs</code> apart), <code>Collect</code> (client streaming: reads everything, waits the last message's <code>delayMs</code>, replies with the count) and <code>Chat</code> (bidi: replies to each message after its <code>delayMs</code>). Stalls hold every reply and streamed message; <code>-v1alpha-only</code> serves only the older reflection service. On a Windows 11 laptop (8 CPUs, Go 1.27.5, loopback, other work running):</p>
 <div class="table-wrap"><table>

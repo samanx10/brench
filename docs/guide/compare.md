@@ -30,6 +30,9 @@ Every `brench run` flag works and forms the **shared base config**: executor, ra
 | `--min-change X` | 5% | Smallest change in the median ratio that counts: `0.05` or `5%`. |
 | `--json PATH` | | Comparison as JSON. `-` writes to stdout. |
 | `--md PATH` | | Markdown summary for a pull request. `-` writes to stdout. |
+| `--html PATH` | | Self-contained HTML report: verdict, every metric with its 95% CI and p, the rounds as a chart and a table, the setup. |
+| `--csv PATH` | | One row per metric as CSV (`-o FILE.rounds.csv` or `-o csv:rounds`: one row per round of each side). |
+| `-o, --output F` | text | Like `run`: `json`, `md`, `html`, `csv`, `csv:rounds`, `text` or `quiet` to stdout, or a file by its extension. |
 | `--share-dir DIR` | | Poster, social card, badge, HTML report, Markdown and JSON in DIR. See [Share](share.md). |
 | `-q, --quiet` | | Print only the verdict line. |
 

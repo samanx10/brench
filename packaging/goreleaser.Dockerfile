@@ -11,8 +11,13 @@ COPY $TARGETPLATFORM/brench /usr/local/bin/brench
 COPY --from=dirs --chown=65532:65532 /data /data
 # Listen on all interfaces inside the container; publish on loopback only:
 #   docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data ghcr.io/samanx10/brench
+# Listening on 0.0.0.0 turns off the loopback-only Host check, so
+# ALLOWED_HOSTS=loopback keeps it: a page on another site cannot reach the UI
+# through DNS rebinding. Browsing to the container by another name (a LAN IP,
+# a hostname) needs that name added: -e ALLOWED_HOSTS=loopback,bench.internal
 ENV HOST=0.0.0.0 \
     PORT=8080 \
+    ALLOWED_HOSTS=loopback \
     STORE_PATH=/data/runs.json
 VOLUME ["/data"]
 EXPOSE 8080

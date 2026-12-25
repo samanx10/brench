@@ -44,11 +44,12 @@
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
-<li><a href="../ci.html">CI gate</a></li>
+<li><a href="../ci.html">CI and load gates</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
 <li><a href="../websocket.html">WebSocket</a></li>
 <li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
+<li><a href="../metrics.html">Metrics export</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
 <li><a href="../faq.html">FAQ and troubleshooting</a></li>
@@ -85,11 +86,12 @@
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
 <li><a href="../web-ui.html">Web UI and API</a></li>
 <li><a href="../compare.html">Compare two targets</a></li>
-<li><a href="../ci.html">CI gate</a></li>
+<li><a href="../ci.html">CI and load gates</a></li>
 <li><a href="../llm.html">LLM endpoints</a></li>
 <li><a href="../websocket.html">WebSocket</a></li>
 <li><a href="../grpc.html">gRPC</a></li>
 <li><a href="../mcp.html">MCP and agents</a></li>
+<li><a href="../metrics.html">Metrics export</a></li>
 <li><a href="../distributed.html">Distributed load</a></li>
 <li><a href="../share.html">Share and badges</a></li>
 <li><a href="../faq.html">FAQ and troubleshooting</a></li>
@@ -284,7 +286,7 @@ jobs:
 <th>Default</th>
 <th>Meaning</th>
 </tr></thead><tbody>
-<tr><td><code>command</code></td><td>required</td><td><code>brench run</code> flags: URL or <code>-f config.yaml</code> plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file.</td></tr>
+<tr><td><code>command</code></td><td>empty (required in gate modes)</td><td><code>brench run</code> flags: URL or <code>-f config.yaml</code> plus load flags. Split on whitespace without shell quoting, so put headers and bodies in a config file.</td></tr>
 <tr><td><code>baseline-target</code></td><td>empty</td><td>Baseline build's URL. Setting it selects interleaved mode.</td></tr>
 <tr><td><code>rounds</code></td><td>empty</td><td>Paired rounds (interleaved). Empty uses brench's default (8 with the default metrics).</td></tr>
 <tr><td><code>metrics</code></td><td>empty</td><td>Metrics that can fail the gate (<code>--metrics</code>). Empty: p50, throughput, errorRate.</td></tr>
@@ -299,7 +301,7 @@ jobs:
 <tr><td><code>comment</code></td><td><code>true</code></td><td>Post/update the PR comment.</td></tr>
 <tr><td><code>fail-on-regression</code></td><td><code>true</code></td><td>Fail the job on a regression (set <code>false</code> to only report).</td></tr>
 <tr><td><code>github-token</code></td><td><code>github.token</code></td><td>Token for the comment.</td></tr>
-<tr><td><code>version</code></td><td>empty</td><td><code>go install github.com/samanx10/brench@&lt;version&gt;</code>. Empty builds brench from the action checkout, i.e. exactly the ref in <code>uses:</code>.</td></tr>
+<tr><td><code>version</code></td><td><code>latest</code></td><td><code>latest</code>: the release named by the <code>uses:</code> ref when that is a tag, else the newest release, checked against its <code>checksums.txt</code>; with no release, brench is built from the action checkout (exactly the ref in <code>uses:</code>). <code>vX.Y.Z</code>: that release (<code>go install</code> when it has no archive). <code>source</code>: always build from the checkout.</td></tr>
 <tr><td><code>go-version</code></td><td>empty</td><td>Go for the build; empty uses brench's <code>go.mod</code>.</td></tr>
 <tr><td><code>setup-go</code></td><td><code>true</code></td><td>Set <code>false</code> if the job already set up Go.</td></tr>
 </tbody></table></div>

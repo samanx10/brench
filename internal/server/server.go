@@ -8,6 +8,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,7 @@ type Server struct {
 	webFS      fs.FS
 	store      store.Store
 	cmp        compareState // brench vs comparisons (api_compare.go)
+	profiles   *profileStore
 	// shownConfigs holds, per test id, the submitted config with its
 	// ${env:NAME} placeholders (--expand-env), shown instead of the values.
 	shownConfigs sync.Map
@@ -42,9 +44,14 @@ type Server struct {
 	// loopback is set by Serve when the listener is on a loopback address:
 	// requests must then name a loopback host (DNS rebinding guard).
 	loopback atomic.Bool
+	// demoURL is the loopback (or own-address) URL of the demo target,
+	// set by Serve from the listener.
+	demoURL atomic.Value // string
 	// testStarting: a test holds the slot but its engine has not started
 	// yet (guarded by mu).
 	testStarting bool
+	// bigPosts bounds the result uploads decoded at once (bigPost).
+	bigPosts chan struct{}
 }
 
 func New(limits models.Limits, webFS fs.FS) *Server {
@@ -60,20 +67,23 @@ func NewWithConfig(cfg config.Config, webFS fs.FS) *Server {
 		st, _ = store.NewMemoryStore(cfg.MaxHistory)
 	}
 	s := &Server{
-		config:  cfg,
-		limits:  cfg.Limits,
-		engines: make(map[string]*loadtest.Engine),
-		webFS:   webFS,
-		rlHits:  make(map[string][]time.Time),
-		store:   st,
+		config:   cfg,
+		limits:   cfg.Limits,
+		engines:  make(map[string]*loadtest.Engine),
+		webFS:    webFS,
+		rlHits:   make(map[string][]time.Time),
+		store:    st,
+		bigPosts: make(chan struct{}, maxBigPosts),
 	}
+	s.profiles = newProfileStore(cfg.StorePath)
 	mux := http.NewServeMux()
 	s.mux = mux
 	s.routes()
 	// wrap with middleware chain
 	var handler http.Handler = s.mux
-	handler = requestIDMiddleware(handler)
+	// The request ID wraps the logger so the access log line carries it.
 	handler = loggingMiddleware(handler)
+	handler = requestIDMiddleware(handler)
 	handler = securityHeadersMiddleware(handler)
 	handler = corsMiddleware(cfg.CORSAllowOrigins, handler)
 	handler = s.originGuard(handler)
@@ -137,8 +147,18 @@ func (s *Server) Start(host, port string) error {
 func (s *Server) Serve(ln net.Listener) error {
 	addr := ln.Addr().String()
 	s.httpServer.Addr = addr
-	if ta, ok := ln.Addr().(*net.TCPAddr); ok && ta.IP.IsLoopback() {
-		s.loopback.Store(true)
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok {
+		if ta.IP.IsLoopback() {
+			s.loopback.Store(true)
+		}
+		host := ta.IP.String()
+		if ta.IP.IsUnspecified() {
+			host = "127.0.0.1" // 0.0.0.0 and [::] also answer on loopback
+		}
+		s.demoURL.Store("http://" + net.JoinHostPort(host, strconv.Itoa(ta.Port)) + demoPath)
+	}
+	if strings.TrimSpace(s.config.AllowedHosts) == "*" {
+		slog.Warn("--allowed-hosts '*': any Host header is answered, so the DNS-rebinding guard is off; use it only behind a proxy that checks Host itself")
 	}
 	slog.Info("brench server listening", "addr", addr)
 	if !s.limits.AllowPrivate {
@@ -380,6 +400,30 @@ func loopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// hostAllowed reports whether hostport's host is in the comma-separated
+// list: an exact name or IP, "loopback" for any loopback name, "*" for any.
+// It is the DNS-rebinding guard for listeners that are not on loopback, such
+// as 0.0.0.0 inside a container whose port is published on the host's
+// loopback.
+func hostAllowed(list, hostport string) bool {
+	h := hostport
+	if hh, _, err := net.SplitHostPort(hostport); err == nil {
+		h = hh
+	}
+	h = strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+	for _, a := range strings.Split(list, ",") {
+		a = strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(a), "[]")), ".")
+		switch {
+		case a == "":
+		case a == "*", a == h:
+			return true
+		case a == "loopback" && loopbackHost(hostport):
+			return true
+		}
+	}
+	return false
+}
+
 // originGuard refuses what a hostile web page could make the browser send:
 // a state-changing request (POST, DELETE, ... and WebSocket upgrades) from
 // another origin, which a text/plain form POST does without any CORS
@@ -387,7 +431,18 @@ func loopbackHost(hostport string) bool {
 // loopback name (a DNS-rebinding page is "same origin" with its own name).
 func (s *Server) originGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.loopback.Load() && !loopbackHost(r.Host) {
+		if s.config.AllowedHosts != "" {
+			// Liveness probes (Kubernetes httpGet sends the pod IP as Host)
+			// still get the read-only health endpoints. On a loopback
+			// listener loopback names always pass: the list adds names (a
+			// reverse proxy's), it does not take localhost away.
+			probe := r.Method == http.MethodGet && (r.URL.Path == "/health" || r.URL.Path == "/readyz")
+			loopbackOK := s.loopback.Load() && loopbackHost(r.Host)
+			if !probe && !loopbackOK && !hostAllowed(s.config.AllowedHosts, r.Host) {
+				http.Error(w, "Host "+r.Host+" is not in --allowed-hosts (ALLOWED_HOSTS="+s.config.AllowedHosts+"): add the name you browse to", http.StatusForbidden)
+				return
+			}
+		} else if s.loopback.Load() && !loopbackHost(r.Host) {
 			http.Error(w, "brench serve listens on loopback: requests must use localhost or a loopback address (Host "+r.Host+" refused)", http.StatusForbidden)
 			return
 		}

@@ -11,6 +11,8 @@ project_name: brench
 before:
   hooks:
     - go mod verify
+    # Man pages and completions ship in the archives; fail if they are stale.
+    - go run ./scripts/mangen -check
 
 builds:
   - id: brench
@@ -45,6 +47,16 @@ archives:
       - src: README.md
         info: *docinfo
       - src: CHANGELOG.md
+        info: *docinfo
+      # man/brench.1 and one page per subcommand (scripts/mangen).
+      - src: packaging/man/*.1
+        dst: man
+        strip_parent: true
+        info: *docinfo
+      # completions/brench.bash, _brench (zsh), brench.fish, brench.ps1.
+      - src: packaging/completions/*
+        dst: completions
+        strip_parent: true
         info: *docinfo
 
 checksum:
@@ -117,6 +129,31 @@ homebrew_casks:
   - name: brench
     ids: [brench]
     binaries: [brench]
+    manpages:
+      - man/brench.1
+      - man/brench-run.1
+      - man/brench-curl.1
+      - man/brench-import.1
+      - man/brench-ws.1
+      - man/brench-grpc.1
+      - man/brench-gate.1
+      - man/brench-vs.1
+      - man/brench-serve.1
+      - man/brench-mcp.1
+      - man/brench-agent.1
+      - man/brench-llm.1
+      - man/brench-report.1
+      - man/brench-share.1
+      - man/brench-share-server.1
+      - man/brench-doctor.1
+      - man/brench-init.1
+      - man/brench-quickstart.1
+      - man/brench-completion.1
+      - man/brench-version.1
+    completions:
+      bash: completions/brench.bash
+      zsh: completions/_brench
+      fish: completions/brench.fish
     repository:
       owner: samanx10
       name: homebrew-tap

@@ -195,7 +195,7 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 		return cfg, nil, nil, err
 	}
 	if swagger {
-		s.convertSwagger()
+		s.convertSwagger(o.Path)
 	}
 	if !o.NoGenerate {
 		s.gen = newGen(s, o.Seed)

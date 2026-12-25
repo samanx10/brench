@@ -2,6 +2,7 @@
 /brench.exe
 /dist/
 data/
+!examples/data/
 *.tmp
 out.json
 out.xml

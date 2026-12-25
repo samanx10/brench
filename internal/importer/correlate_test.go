@@ -272,3 +272,19 @@ func TestCorrelateWeighted(t *testing.T) {
 		}
 	}
 }
+
+// A value the recording sent unescaped in a URL (a base64 token with + and
+// /) is inserted with raw: brench escapes URL template values by default,
+// and the recording shows the server takes it as written.
+func TestCorrelateUnescapedURLValueUsesRaw(t *testing.T) {
+	steps, corr := importSteps(t, []fakeEntry{
+		{method: "POST", url: "https://api.example.com/session",
+			respHeaders: map[string]string{"Content-Type": "application/json"},
+			respBody:    `{"ticket":"Zm9vYmFy+cXV4/YmF6"}`},
+		{method: "GET", url: "https://api.example.com/view?t=Zm9vYmFy+cXV4/YmF6"},
+		{method: "GET", url: "https://api.example.com/view?n=ord4711abc"},
+	})
+	if steps[1].URL != "https://api.example.com/view?t={{raw .Vars.ticket}}" {
+		t.Fatalf("url %q (%v)", steps[1].URL, corr)
+	}
+}

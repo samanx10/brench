@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/envexpand"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
 )
@@ -79,8 +80,34 @@ func (s *Server) registerAll() {
 			"assertions":        assertionsSchema(),
 			"scenario": map[string]any{
 				"type":        "object",
-				"description": "Multi-step scenario: {mode: \"weighted\" or \"sequence\", steps: [{name, url, method, headers, body, weight, extract, thinkTimeMs}]}. Same shape as a brench config file.",
+				"description": "Multi-step scenario: {mode: \"weighted\" or \"sequence\", steps: [{name, url, method, headers, body, weight, extract, thinkTimeMs, data, check}]}. Same shape as a brench config file.",
 			},
+			"data": map[string]any{
+				"type":        "object",
+				"description": fmt.Sprintf("Test data for templates, read as {{.Data.<column>}}: {rows: [{\"email\": \"a@example.com\", \"password\": \"...\"}, ...], mode: \"sequential\" (default, rows in order, wrap) | \"random\" | \"unique\" (each row once, then the run ends) | \"per-worker\" (worker i uses row i), onEnd: \"wrap\" | \"stop\"}. Inline rows only (at most %d rows, %d KiB); file paths are refused over MCP. Values never appear in results or history.", loadtest.MaxInlineDataRows, loadtest.MaxInlineDataBytes>>10),
+			},
+			"check": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "object"},
+				"description": "Response checks on every request (steps take their own as steps[].check): each one of {status: \"200\"|\"2xx\"|\"200,201\"}, {header: NAME, contains|matches|equals}, {json: PATH, equals|exists|lt|lte|gt|gte}, {contains|notContains|matches} on the body, {maxMs: N}. Counted per check in the result (checks); a failed check does not fail the request. Gate with slo checks>99%.",
+			},
+			"tls": obj(map[string]any{
+				"insecure":   boolean("Skip certificate checks (self-signed test servers only; the run then cannot detect an impostor)."),
+				"sni":        str("TLS server name to send and verify (default: the URL's host)."),
+				"minVersion": map[string]any{"type": "string", "enum": []string{"1.0", "1.1", "1.2", "1.3"}, "description": "Lowest TLS version accepted (default 1.2)."},
+				"caPem":      str(fmt.Sprintf("Extra trusted CA certificates as PEM text (max %d KiB), added to the system roots. File paths are not accepted over MCP.", loadtest.MaxCAPEMBytes>>10)),
+			}),
+			"http": obj(map[string]any{
+				"version": map[string]any{"type": "string", "enum": []string{"auto", "1.1", "2"}, "description": "Force the HTTP version: 1.1, or 2 (h2 over TLS, h2c over http://). Default auto."},
+			}),
+			"connection": obj(map[string]any{
+				"resolve":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "host:port:address entries, like curl --resolve. A private address needs allowPrivate."},
+				"connectTo":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "host:port:host2:port2 entries, like curl --connect-to. A private destination needs allowPrivate."},
+				"connectTimeoutMs": integer("TCP connect timeout in ms (default 10000).", 0, 60000),
+				"maxConns":         integer("Cap on connections per host (default 0: no cap beyond the workers). HTTP only.", 0, 0),
+				"disableKeepAlive": boolean("Open a new connection for every request. HTTP only."),
+				"proxy":            str("Send HTTP requests through this proxy: http://, https:// or socks5:// URL (user:password@ allowed, hidden in history). Without allowPrivate, brench resolves each target itself, refuses private addresses and gives the proxy only the checked IP; the proxy must be a public address. \"env\" (this machine's proxy variables) is refused."),
+			}),
 			"allowPrivate":     allowPrivateProp,
 			"includeHistogram": boolean("Also return the latency histogram buckets (larger output)."),
 			"includeIntervals": boolean("Also return per-second intervals (larger output)."),

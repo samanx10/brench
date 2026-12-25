@@ -2,7 +2,6 @@ package tui
 
 import (
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,7 +69,7 @@ func (s *Screen) Clear() {
 
 // cols is the terminal width behind the writer, 0 when unknown.
 func (s *Screen) cols() int {
-	if f, ok := s.w.(*os.File); ok {
+	if f, ok := File(s.w); ok {
 		c, _ := Size(f)
 		return c
 	}

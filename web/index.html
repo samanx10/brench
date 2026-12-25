@@ -26,6 +26,7 @@
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></g></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.3v.1"/></g></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L8 8m4-4l4 4"/><path d="M6 11H5v9h14v-9h-1"/></g></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></g></symbol>
   </defs>
 </svg>
@@ -135,6 +136,20 @@
                 <input id="maxDialsPerSec" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="maxDialsHint">
                 <span class="hint" id="maxDialsHint">Paces how fast the run opens connections, so a cold pool or a stall does not overflow the server's accept queue. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency.</span>
               </label>
+              <fieldset class="client-opts" id="clientOpts">
+                <legend>TLS &amp; connection</legend>
+                <label class="check" data-help="tlsInsecure"><input type="checkbox" id="tlsInsecure"><span>Skip certificate checks <span class="muted">(-k, self-signed test servers)</span></span></label>
+                <div class="banner banner-warn" id="tlsInsecureWarn" hidden><svg aria-hidden="true"><use href="#i-alert"/></svg><p>Certificate checks are off: brench cannot tell the real server from an impostor, and anything in the requests (tokens, bodies) goes to whoever answers. Use it only for a test server you own. For a private CA, run <code>brench run --cacert ca.pem</code> instead.</p></div>
+                <div class="grid2">
+                  <label class="field" data-help="tlsSni"><span>TLS server name <span class="muted">(SNI)</span></span><input id="tlsSni" type="text" autocomplete="off" spellcheck="false" placeholder="the URL's host"><span class="hint">Sent in the handshake, checked against the certificate.</span></label>
+                  <label class="field" data-help="tlsMin"><span>Minimum TLS</span><select id="tlsMin"><option value="">1.2 (default)</option><option value="1.0">1.0</option><option value="1.1">1.1</option><option value="1.2">1.2</option><option value="1.3">1.3</option></select><span class="hint">Older versions are refused.</span></label>
+                  <label class="field" id="httpVersionF" data-help="httpVersion"><span>HTTP version</span><select id="httpVersion"><option value="">Auto</option><option value="1.1">HTTP/1.1 only</option><option value="2">HTTP/2 only</option></select><span class="hint">Auto uses HTTP/2 when TLS offers it. HTTP/2 over http:// is h2c.</span></label>
+                  <label class="field" data-help="connectTimeoutMs"><span>Connect timeout (ms)</span><input id="connectTimeoutMs" type="number" min="0" max="60000" step="1" inputmode="numeric" placeholder="10000"><span class="hint">Per TCP connect. Empty = 10 s.</span></label>
+                  <label class="field" id="proxyF" data-help="proxy"><span>Proxy <span class="muted">(optional)</span></span><input id="proxy" type="text" autocomplete="off" spellcheck="false" placeholder="http://proxy.example:3128"><span class="hint">http://, https:// or socks5:// URL. The proxy's login is hidden in history.</span></label>
+                  <label class="field" id="maxConnsF" data-help="maxConns"><span>Max connections per host</span><input id="maxConns" type="number" min="0" max="100000" step="1" inputmode="numeric" placeholder="no cap"><span class="hint">Requests wait for a free connection; the wait counts in latency.</span></label>
+                </div>
+                <label class="check" id="keepAliveF" data-help="keepAlive"><input type="checkbox" id="keepAlive" checked><span>Reuse connections <span class="muted">(keep-alive; off = a new connection per request)</span></span></label>
+              </fieldset>
             </div>
           </details>
 
@@ -153,6 +168,30 @@
                 <div id="steps" class="stack"></div>
                 <div><button class="btn btn-sm" type="button" id="addStep"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add step</button></div>
               </div>
+            </div>
+          </details>
+
+          <details class="sect" id="dataSect">
+            <summary><span class="label">Test data</span><span class="sum-val" id="sumData">none</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="sect-body">
+              <p class="hint">Rows the requests read as <code>{{.Data.column}}</code> in the URL, headers or body, for example one user per iteration. Data files stay on the command line (<code>brench run --data users.csv</code>); here, paste the rows.</p>
+              <label class="field" data-help="dataRows"><span>Rows <span class="muted">(CSV with a header row)</span></span>
+                <textarea id="dataRows" rows="5" class="mono" autocomplete="off" spellcheck="false" placeholder="username,password&#10;ada,demo-pass&#10;grace,demo-pass" aria-describedby="dataInfo"></textarea>
+                <span class="hint" id="dataInfo">Up to 10,000 rows and 1 MiB. Values are never stored in history: only the row count and column names.</span></label>
+              <div class="grid2">
+                <label class="field" data-help="dataMode"><span>Order</span><select id="dataMode"><option value="">Sequential</option><option value="random">Random</option><option value="unique">Unique</option><option value="per-worker">Per worker</option></select></label>
+                <label class="field" data-help="dataOnEnd"><span>Rows run out</span><select id="dataOnEnd"><option value="">Start over</option><option value="stop">End the run</option></select></label>
+              </div>
+              <label class="field" data-help="dataPublic"><span>Columns to keep in history <span class="muted">(optional)</span></span><input id="dataPublic" type="text" autocomplete="off" spellcheck="false" placeholder="plan, region"></label>
+            </div>
+          </details>
+
+          <details class="sect" id="checksSect">
+            <summary><span class="label">Checks</span><span class="sum-val" id="sumChecks">none</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="sect-body">
+              <label class="field" data-help="checks"><span>Response checks <span class="muted">(one per line)</span></span>
+                <textarea id="checks" rows="4" class="mono" autocomplete="off" spellcheck="false" placeholder="status=2xx&#10;json=data.id&#10;contains=welcome&#10;max-ms=500" aria-describedby="checksHint"></textarea>
+                <span class="hint" id="checksHint">Like brench run --check KEY=VALUE: status, contains, not-contains, matches, header=Name~text, json=path or json=path=value, max-ms, or a JSON object for more options. A failed check is not a failed request; gate on them with an SLO such as checks&gt;99%.</span></label>
             </div>
           </details>
 
