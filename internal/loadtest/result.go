@@ -3,10 +3,12 @@ package loadtest
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/slo"
 )
 
 // measured returns how much of the measured window the run covered: all of
@@ -93,7 +95,7 @@ func (e *Engine) buildResult() models.FinalResult {
 	if test.Config.Executor == models.ExecutorConstantRate {
 		svc := t.service.Stats()
 		fr.ServiceTime = &svc
-		fr.TargetRPS = float64(test.Config.RequestsPerSecond)
+		fr.TargetRPS = e.targetRPS(test.Config)
 		if finished {
 			fr.Metrics.DroppedIterations, _ = e.droppedBySlot(e.windowCount())
 		}
@@ -104,9 +106,15 @@ func (e *Engine) buildResult() models.FinalResult {
 	fr.Phases = t.phases.stats()
 	if p := protocolName(test.Config); p != "" {
 		fr.Phases = nil // httptrace phases are HTTP only
+		if e.proto != nil {
+			p = e.proto.describe()
+		}
 		env := *fr.Environment
 		env.Protocol = p
 		fr.Environment = &env
+	}
+	if st := e.streamTotals(); st != nil {
+		fr.Stream = st.stats(measured.Seconds())
 	}
 	fr.Steps = t.stepStats(e.rec.stepNames)
 	fr.Intervals = e.intervalsCopy(finished)
@@ -118,7 +126,25 @@ func (e *Engine) buildResult() models.FinalResult {
 		slog.Warn("requests recorded after their window was published", "id", e.id, "count", t.lateWindow)
 	}
 	fr.Assertions = EvaluateAssertions(test.Config.Assertions, fr.Metrics, fr.Latency, fr.SuccessRate)
+	if finished {
+		fr.SLO = EvaluateSLO(test.Config.SLO, fr)
+	}
 	return fr
+}
+
+// EvaluateSLO checks a finished result against spec (TestConfig.SLO). It
+// returns nil when spec is empty or does not parse (ValidateConfig refuses
+// those before a run). Every run path (CLI, serve, MCP, agents) reads the
+// same outcome from here.
+func EvaluateSLO(spec string, fr models.FinalResult) *models.SLOResult {
+	if strings.TrimSpace(spec) == "" {
+		return nil
+	}
+	checks, err := slo.Parse(spec)
+	if err != nil {
+		return nil
+	}
+	return slo.Evaluate(checks, fr)
 }
 
 // EvaluateAssertions checks SLO gates; it returns nil when there are none.

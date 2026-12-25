@@ -1,0 +1,24 @@
+# WebSocket echo: each connection keeps one socket open, sends the message and
+# waits for the reply. One round trip is one request in the report. With
+# requestsPerSecond the round trips go out on a schedule and are timed from
+# when each was due (coordinated-omission corrected).
+#
+#   go run ./scripts/target &               # /ws/echo on 127.0.0.1:18090
+#   brench run -f examples/websocket-echo.yaml --allow-private
+#
+# Other modes: connect (handshakes per second) and subscribe (a feed the
+# server pushes; messages/s and gaps). See docs/guide/websocket.md.
+name: ws-echo-200rps
+protocol: websocket
+url: ws://127.0.0.1:18090/ws/echo?delay_ms=2
+websocket:
+  mode: echo                    # echo | connect | subscribe
+  message: ping
+  expect: ping                  # a reply without this counts as an error
+workers: 20                     # connections
+requestsPerSecond: 200          # round trips per second, across all connections
+durationSeconds: 10
+timeoutSeconds: 5
+assertions:
+  maxErrorRate: 0.1
+  maxP99Ms: 50

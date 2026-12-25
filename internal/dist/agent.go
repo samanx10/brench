@@ -34,6 +34,9 @@ type AgentOptions struct {
 	Logger *slog.Logger
 }
 
+// testAgentTLS, set only by tests, is the TLS config agents' engines trust.
+var testAgentTLS *tls.Config
+
 func (o AgentOptions) logger() *slog.Logger {
 	if o.Logger != nil {
 		return o.Logger
@@ -60,7 +63,7 @@ func Serve(ctx context.Context, rw io.ReadWriter, opts AgentOptions) error {
 	if hasDeadline {
 		_ = dl.SetDeadline(time.Now().Add(opts.HandshakeTimeout))
 	}
-	if err := c.send(Message{Type: MsgHello, Agent: opts.Version, NeedAu: opts.Token != ""}); err != nil {
+	if err := c.send(Message{Type: MsgHello, Agent: opts.Version, NeedAu: opts.Token != "", Caps: []string{CapProto}}); err != nil {
 		return err
 	}
 	if opts.Token != "" {
@@ -188,16 +191,21 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	}
 
 	eng := loadtest.NewEngine(m.RunID, cfg, opts.Limits)
+	if testAgentTLS != nil {
+		eng.SetTLSConfig(testAgentTLS)
+	}
 	eng.KeepWindowHistograms()
+	if err := eng.Start(ctx); err != nil {
+		return fail("engine failed to start: " + err.Error())
+	}
 	// Windows are numbered from this engine's start. If it starts a second or
-	// more after the synchronized start (the run message arrived late), say
-	// so, and the controller lines its windows up with the other agents'.
+	// more after the synchronized start (the run message arrived late, or the
+	// https protocol probe that Start makes before its clock waited on a slow
+	// host), say so, and the controller lines its windows up with the other
+	// agents'. Measured after Start, so the probe's time is included.
 	winOffset := 0
 	if late := time.Since(startAt); late >= time.Second {
 		winOffset = int(late / time.Second)
-	}
-	if err := eng.Start(ctx); err != nil {
-		return fail("engine failed to start: " + err.Error())
 	}
 	done := make(chan struct{})
 	go func() { eng.Wait(); close(done) }()
@@ -258,7 +266,8 @@ func (t *progressTracker) next(eng *loadtest.Engine) *Progress {
 	v := eng.Live()
 	s := v.Snapshot
 	p := &Progress{Phase: s.Phase, Elapsed: s.ElapsedSeconds, Requests: s.TotalRequests, Failed: s.FailedRequests, RPS: s.RequestsPerSecond, InFlight: s.InFlight,
-		Backlog: v.Backlog, TargetRPS: v.TargetRPS, Errors: s.Errors, StatusCodes: s.StatusCodes}
+		Backlog: v.Backlog, TargetRPS: v.TargetRPS, Errors: s.Errors, StatusCodes: s.StatusCodes,
+		Stream: eng.LiveStream()}
 	if s.Interval != nil {
 		p.RPS = s.Interval.RPS
 	}

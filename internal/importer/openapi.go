@@ -25,7 +25,8 @@ type OpenAPIOptions struct {
 	MaxSteps int               // 0 = MaxSteps
 
 	// Path is the spec's file (or URL); relative external $refs resolve
-	// against it. ReadFile reads them (default os.ReadFile).
+	// against it, and so does a relative server URL when it is a URL.
+	// ReadFile reads them (default os.ReadFile).
 	Path     string
 	ReadFile func(string) ([]byte, error)
 	// AllowRemoteRefs lets $refs to http(s) URLs be fetched with Fetch
@@ -123,6 +124,10 @@ type spec struct {
 	gen  *gen // nil: never invent values
 }
 
+// pointerUnescape undoes JSON pointer escapes (built once: deref runs per
+// path segment of every schema visit).
+var pointerUnescape = strings.NewReplacer("~1", "/", "~0", "~")
+
 // deref follows local $ref pointers (#/components/...), at most 32 deep.
 func (s *spec) deref(v any) any {
 	for range 32 {
@@ -139,10 +144,10 @@ func (s *spec) deref(v any) any {
 		}
 		var cur any = s.root
 		for _, part := range strings.Split(ref[2:], "/") {
-			part = strings.NewReplacer("~1", "/", "~0", "~").Replace(part)
-			if p, err := url.PathUnescape(part); err == nil {
+			if p, err := url.PathUnescape(part); err == nil { // RFC 6901: decode %XX first
 				part = p
 			}
+			part = pointerUnescape.Replace(part)
 			co, ok := cur.(*omap)
 			if !ok {
 				return nil
@@ -206,7 +211,7 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 		methods["get"] = true
 	}
 
-	base, err := s.baseURL(o.BaseURL)
+	base, err := s.baseURL(o.BaseURL, o.Path)
 	if err != nil {
 		return cfg, nil, nil, err
 	}
@@ -272,12 +277,21 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 		}
 		o.OnNote(fmt.Sprintf("%d %s generated from the schema (seed %d; --seed N for others, --no-generate to skip such operations instead)", s.gen.count, what, o.Seed))
 	}
+	if s.gen != nil && o.OnNote != nil {
+		for _, n := range s.gen.notes {
+			o.OnNote(n)
+		}
+	}
 	return cfg, auth.names(), skipped, nil
 }
 
 var serverVar = regexp.MustCompile(`\{([^}]+)\}`)
 
-func (s *spec) baseURL(override string) (string, error) {
+// baseURL is the target: override, else servers[0] with its variables set
+// to their defaults. A relative server URL (/v1, or a Swagger 2.0 spec
+// without host) is resolved against the spec's own URL when it was fetched
+// from one, as the specifications say.
+func (s *spec) baseURL(override, docPath string) (string, error) {
 	if override != "" {
 		if !strings.Contains(override, "://") {
 			return "", fmt.Errorf("--base-url %q needs a scheme, for example https://%s", override, override)
@@ -300,6 +314,13 @@ func (s *spec) baseURL(override string) (string, error) {
 		}
 		return m
 	})
+	if !strings.Contains(raw, "://") && isRemote(docPath) {
+		if d, err := url.Parse(docPath); err == nil {
+			if r, err := url.Parse(raw); err == nil {
+				raw = d.ResolveReference(r).String()
+			}
+		}
+	}
 	if !strings.Contains(raw, "://") {
 		return "", fmt.Errorf("servers[0] is %q, not a full URL: pass --base-url https://your-host%s", raw, raw)
 	}
@@ -508,8 +529,8 @@ func scalarString(v any) (string, bool) {
 	return "", false
 }
 
-// bodyExample picks a media type (JSON first, then form encodings, then
-// the rest) and returns its example, or one generated from its schema.
+// bodyExample picks a media type (JSON first, then form encodings, XML,
+// text, the rest) and returns its example, or one generated from its schema.
 func (s *spec) bodyExample(rb *omap) (body, contentType string, ok bool) {
 	content := s.obj(rb.get("content"))
 	if content == nil {
@@ -525,10 +546,12 @@ func (s *spec) bodyExample(rb *omap) (body, contentType string, ok bool) {
 			return 2
 		case base == "multipart/form-data":
 			return 3
-		case strings.HasPrefix(base, "text/"):
+		case isXML(base):
 			return 4
+		case strings.HasPrefix(base, "text/"):
+			return 5
 		}
-		return 5
+		return 6
 	}
 	order := append([]string(nil), content.keys...)
 	sort.SliceStable(order, func(i, j int) bool { return rank(order[i]) < rank(order[j]) })
@@ -568,11 +591,16 @@ func (s *spec) bodyExample(rb *omap) (body, contentType string, ok bool) {
 			if b, mct, ok := s.multipartEncode(v, schema, s.obj(mt.get("encoding"))); ok {
 				return b, mct, true
 			}
+		case 4:
+			if str, isStr := v.(string); isStr {
+				return str, ct, true // an example written as XML
+			}
+			return s.xmlEncode(v, mt.get("schema")), ct, true
 		default:
 			if str, isStr := v.(string); isStr {
 				return str, ct, true
 			}
-			if rank(ct) == 4 {
+			if rank(ct) == 5 {
 				if str, ok := scalarString(v); ok {
 					return str, ct, true
 				}

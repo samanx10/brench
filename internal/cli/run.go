@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/loadtest"
@@ -37,18 +38,18 @@ func (a *App) run(args []string) int {
 
 	// Where things go. "-" sends a machine output to stdout; the human report
 	// then moves to stderr so the two never mix.
-	toStdout := 0
-	for _, p := range []string{opts.jsonOut, opts.junitOut, opts.mdOut} {
-		if p == "-" {
-			toStdout++
-		}
+	targets, err := opts.outputTargets()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
 	}
-	if toStdout > 1 {
-		fmt.Fprintln(a.stderr, "brench: only one of --json, --junit and --md can be - (stdout)")
+	setup, err := opts.engineSetup(cfg)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
 	human := a.stdout
-	if toStdout == 1 {
+	if toStdout(targets) {
 		human = a.stderr
 	}
 	color := a.colorFor(human, opts.noColor)
@@ -66,6 +67,9 @@ func (a *App) run(args []string) int {
 
 	id := fmt.Sprintf("cli-%d", time.Now().UnixNano())
 	eng := loadtest.NewEngine(id, cfg, limits)
+	if setup != nil {
+		setup(eng)
+	}
 	started := time.Now()
 	if err := eng.Start(context.Background()); err != nil {
 		fmt.Fprintf(a.stderr, "brench: run failed to start: %v\n", err)
@@ -111,27 +115,18 @@ loop:
 	if res.Environment != nil && (res.Environment.BrenchVersion == "" || res.Environment.BrenchVersion == "dev") {
 		res.Environment.BrenchVersion = a.build.Version
 	}
+	evaluateSLO(&res)
+	if opts.insecure && res.Environment != nil && isTLSURL(cfg.URL) {
+		env := *res.Environment
+		env.InsecureTLS = true
+		res.Environment = &env
+	}
+	if opts.set["requests"] && res.Test.Status == models.StatusCompleted && effectiveExecutor(cfg) == models.ExecutorClosed && res.Metrics.TotalRequests < int64(opts.requests) {
+		fmt.Fprintf(a.stderr, "note: -n %d: the %ds duration ended the run after %d requests (raise -d to send them all)\n", opts.requests, cfg.DurationSeconds, res.Metrics.TotalRequests)
+	}
 	safe := redactResult(res)
 
-	code := ExitOK
-	writes := []struct {
-		flag, path string
-		render     func(io.Writer) error
-	}{
-		{"--json", opts.jsonOut, func(w io.Writer) error { return WriteJSON(w, safe) }},
-		{"--junit", opts.junitOut, func(w io.Writer) error { return WriteJUnit(w, safe) }},
-		{"--md", opts.mdOut, func(w io.Writer) error { return WriteMarkdown(w, safe) }},
-	}
-	for _, out := range writes {
-		if out.path == "" {
-			continue
-		}
-		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
-			code = ExitRunFailed
-		}
-	}
-
+	code := a.writeRunOutputs(targets, safe)
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -147,18 +142,22 @@ loop:
 	} else {
 		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted})
 	}
-
-	switch {
-	case res.Test.Status == models.StatusFailed:
-		return ExitRunFailed
-	case code != ExitOK:
-		return code
-	case interrupted:
-		return ExitInterrupted
-	case res.Assertions != nil && !res.Assertions.Passed:
-		return ExitAssertions
+	for _, h := range runHints(res, opts) {
+		fmt.Fprintf(a.stderr, "hint: %s\n", h)
 	}
-	return ExitOK
+	return exitFor(res, code, interrupted)
+}
+
+// runHints suggests the flag that fixes a common failure.
+func runHints(res models.FinalResult, o runOptions) []string {
+	var out []string
+	for k := range res.Errors {
+		if strings.Contains(k, "TLS") && !o.insecure && len(o.caCert) == 0 {
+			out = append(out, "TLS failures: if the server has a self-signed or private-CA certificate, trust it with --cacert FILE (or skip checks on a test server with -k)")
+			break
+		}
+	}
+	return out
 }
 
 // colorFor decides whether to emit ANSI colours on w.

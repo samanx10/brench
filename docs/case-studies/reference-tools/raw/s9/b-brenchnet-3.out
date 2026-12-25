@@ -1,0 +1,59 @@
+
+  brench  GET http://127.0.0.1:18691/stall?every=2&for=500
+          fixed rate 2,000 req/s (open model) · max 1,000 in flight
+          20 s measured
+
+  Result    completed
+  Requests  40,000 in 20 s  ·  2,000.0 req/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 489 ms because the target stalled: service time p99 is 2846x
+            its p50 (0.172 ms)
+
+  Latency                            from each request's scheduled send time
+    p50       0.263 ms   half of requests were faster than this
+    p90         310 ms   9 in 10 were faster
+    p95         409 ms   19 in 20 were faster
+    p99         489 ms   99 in 100 were faster: the slow end people notice
+    p99.9       509 ms   999 in 1,000 were faster
+    max         515 ms   the single slowest request
+    mean       65.0 ms   ± 133 ms · averages hide the slow tail
+    service     489 ms   p99 from actual send; the gap above is queueing
+
+  Distribution                            requests that took up to each time
+     ≤ 0.201 ms  █                              2.8%  1,137
+     ≤ 0.474 ms  ████████████████████████████  71.1%  28,459
+      ≤ 1.12 ms  █                              0.3%  103
+      ≤ 2.65 ms  █                              0.2%  77
+      ≤ 6.26 ms  █                              0.3%  139
+      ≤ 14.8 ms  █                              0.5%  216
+      ≤ 35.0 ms  █                              1.0%  401
+      ≤ 82.7 ms  █                              2.4%  944
+       ≤ 196 ms  ██                             5.6%  2,248
+       ≤ 515 ms  ██████                        15.7%  6,276
+
+  Per second                                           one column per second
+    req/s   ████████████████████  min 2,000.0 · max 2,000.0
+    p99     █▅█▅█▅█▅█▅█▅█▅█▅█▅█▅  min 314 ms · max 505 ms
+
+  Where the time went        p50 / p99, for requests that paid for the phase
+    Connect    0.099 ms / 0.281 ms        ×999  TCP connection setup
+    TTFB       0.124 ms / 489 ms       ×40,000  server work + network
+    Transfer   0.025 ms / 4.25 ms      ×40,000  reading the response body
+    999 new connections; 97.5% of requests reused one
+
+  Responses                                          status codes and errors
+    200           40,000  100.00%  success
+
+  Coordinated omission                            queueing the server caused
+    Service time p99 (send to response) = 489 ms. Measured from when each
+    request was due, people waited p99 = 489 ms.
+    0.4% of requests started late · longest wait to start 8.67 ms
+    p99 from the intended send time (489.5 ms) is within 10% of service time
+    (489.5 ms): requests went out on schedule, so the slow responses are in
+    service time itself. Service p99 is 2846x its p50 (172 µs): the target
+    stalled, and requests likely queued inside it. A closed-loop tool sends
+    fewer requests while the target is slow, so it samples the slow stretch
+    less often and would typically report a lower p99 than either number.
+
+  brench dev · go1.27.5 · darwin/arm64 · 10 CPUs, GOMAXPROCS 10 · run cli-1798208533903993000
+

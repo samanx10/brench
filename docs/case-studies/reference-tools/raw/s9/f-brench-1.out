@@ -1,0 +1,55 @@
+
+  brench  POST http://127.0.0.1:18694/
+          50 connections (closed loop) · 10 s measured
+
+  Result    completed
+  Requests  1,351,849 in 10 s  ·  135,184.9 req/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 1.35 ms at 135,184.9 req/s with 50 connections;
+            a closed loop hides queueing, --rate N shows it
+
+  Latency                             service time: request sent to response
+    p50       0.323 ms   half of requests were faster than this
+    p90       0.586 ms   9 in 10 were faster
+    p95       0.746 ms   19 in 20 were faster
+    p99        1.35 ms   99 in 100 were faster: the slow end people notice
+    p99.9      1.95 ms   999 in 1,000 were faster
+    max        5.48 ms   the single slowest request
+    mean      0.369 ms   ± 0.234 ms · averages hide the slow tail
+
+  Distribution                            requests that took up to each time
+     ≤ 0.043 ms  █                              0.0%  205
+     ≤ 0.073 ms  █                              0.4%  6,012
+     ≤ 0.124 ms  ██                             3.9%  52,962
+     ≤ 0.211 ms  ████████████                  16.6%  225,080
+     ≤ 0.359 ms  ████████████████████████████  37.7%  509,431
+     ≤ 0.611 ms  ████████████████████████      32.6%  441,337
+      ≤ 1.04 ms  ████                           6.1%  82,556
+      ≤ 1.77 ms  █                              2.4%  31,773
+      ≤ 3.01 ms  █                              0.2%  2,273
+      ≤ 5.48 ms  █                              0.0%  220
+
+  Per second                                           one column per second
+    req/s   ██████████  min 130,697.0 · max 137,754.0
+    p99     ████▇█████  min 1.30 ms · max 1.42 ms
+
+  Where the time went        p50 / p99, for requests that paid for the phase
+    Connect    0.249 ms / 0.898 ms         ×50  TCP connection setup
+    TTFB       0.316 ms / 1.34 ms    ×1,351,849  server work + network
+    Transfer   0.002 ms / 0.014 ms   ×1,351,849  reading the response body
+    50 new connections; 100.0% of requests reused one
+
+  Responses                                          status codes and errors
+    200        1,351,849  100.00%  success
+
+  Coordinated omission                   why these numbers can look too good
+    This was a closed-loop run: each connection waited for its response
+    before sending the next request. When the server slows down, brench
+    slows down with it, so queueing never shows up in the latency above.
+    To see what users would wait, rerun at a fixed rate: --rate N
+    Closed-loop run: p99 1.35 ms is service time only. When the target
+    slowed down, the workers sent less, so any queueing users would feel is
+    hidden. Set a rate to measure from the intended send time.
+
+  brench dev · go1.27.5 · darwin/arm64 · 10 CPUs, GOMAXPROCS 10 · run cli-1798209350514385000
+

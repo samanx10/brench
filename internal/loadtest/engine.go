@@ -51,8 +51,10 @@ type Engine struct {
 
 	// Set by Start before any goroutine runs, read-only afterwards.
 	plan         *plan
-	client       *http.Client
-	proto        protoClient // WebSocket or gRPC; nil for HTTP
+	client       *http.Client    // shared net/http client (https, non-replayable requests, BRENCH_HTTP_CLIENT=nethttp)
+	transport    *http.Transport // client's transport
+	h1           *h1Pool         // direct HTTP/1.1 connections (see h1Transport); nil when not used
+	proto        protoClient     // WebSocket or gRPC; nil for HTTP
 	rec          *recorder
 	runStart     time.Time // warmup begins
 	measureStart time.Time // measured window begins (runStart + warmup)
@@ -64,6 +66,13 @@ type Engine struct {
 	tlsConfig    *tls.Config    // tests only: trust a local TLS server
 	dialRate     int            // new connections per second; 0 = platform default (DefaultDialPacing), < 0 = unlimited
 	sched        rateSchedule   // constant-rate only
+
+	transportOpts TransportOptions // SetTransportOptions
+	maxRequests   int64            // SetMaxRequests; 0 = no count
+	requestBudget atomic.Int64     // measured requests claimed against maxRequests
+	countDoneAt   time.Time        // under mu: when the last counted request finished
+	seed          uint64           // SetSeed
+	seeded        bool
 
 	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
 	activeWorkers atomic.Int64
@@ -82,6 +91,11 @@ type Engine struct {
 // DefaultDialPacing; negative: no limit).
 // It overrides the config. Call it before Start.
 func (e *Engine) SetDialRate(perSec int) { e.dialRate = perSec }
+
+// SetTLSConfig sets the TLS config the run's HTTP, WebSocket and gRPC clients
+// start from (nil: the system roots). It exists so tests can trust a local
+// TLS server. Call it before Start.
+func (e *Engine) SetTLSConfig(c *tls.Config) { e.tlsConfig = c }
 
 // NewEngine prepares a run; nothing happens until Start.
 func NewEngine(id string, cfg models.TestConfig, limits models.Limits) *Engine {
@@ -156,17 +170,56 @@ func (e *Engine) Start(parent context.Context) error {
 		dials = cfg.MaxDialsPerSec
 	}
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
+	e.transport = e.client.Transport.(*http.Transport)
+	e.transportOpts.apply(e.transport)
 	if e.proto, err = newProtoClient(e, cfg); err != nil {
 		e.cancel()
 		return e.fail(err)
 	}
+	if g, ok := e.proto.(*grpcClient); ok && g.kind == models.GRPCBidi && cfg.GRPC.StreamRate > 0 {
+		// --stream-rate on a bidi method: every stream (one per worker)
+		// sends that many round trips per second on the constant-rate
+		// schedule, so latency counts from each intended send.
+		if cfg.RequestsPerSecond > 0 {
+			e.proto.close()
+			e.cancel()
+			return e.fail(fmt.Errorf("--stream-rate sets the bidi rate per stream: drop --rate (or drop --stream-rate and give the total with --rate)"))
+		}
+		cfg.Executor = models.ExecutorConstantRate
+		cfg.MaxInFlight = conc
+		cfg.RequestsPerSecond = cfg.GRPC.StreamRate * conc
+		if e.limits.MaxRPS > 0 && cfg.RequestsPerSecond > e.limits.MaxRPS {
+			e.proto.close()
+			e.cancel()
+			return e.fail(fmt.Errorf("--stream-rate %d x %d streams is %d messages/s, over the %d/s limit (MAX_REQUESTS_PER_SECOND)", cfg.GRPC.StreamRate, conc, cfg.RequestsPerSecond, e.limits.MaxRPS))
+		}
+		e.mu.Lock()
+		e.config = cfg
+		e.mu.Unlock()
+	}
 
+	if e.proto == nil && h1Enabled() && e.transportOpts.directH1() {
+		e.h1 = newH1Pool(e.transport, e.transport.DialContext) // same dialer: SSRF guard, dial pacing
+		context.AfterFunc(e.ctx, e.h1.abort)                   // Stop or drain cut: fail requests in flight
+		var urls []string
+		for _, st := range p.steps {
+			if st.urlTmpl == nil {
+				urls = append(urls, st.url)
+			}
+		}
+		// Before the clock starts: https takes the direct path only where the
+		// server negotiates HTTP/1.1.
+		e.h1.probeTLS(e.ctx, urls)
+	}
 	now := clock.Now()
 	e.runStart = now
 	e.measureStart = now.Add(time.Duration(cfg.WarmupSeconds) * time.Second)
 	e.measureEnd = e.measureStart.Add(time.Duration(cfg.DurationSeconds) * time.Second)
 	if cfg.Executor == models.ExecutorConstantRate {
 		e.sched = newRateSchedule(cfg.RequestsPerSecond, time.Duration(cfg.RampUpSeconds)*time.Second)
+		if len(cfg.Stages) > 0 {
+			e.sched = newStagedSchedule(cfg.Stages)
+		}
 	}
 	nShards := min(conc, 2*runtime.GOMAXPROCS(0), 64)
 	e.rec = newRecorder(nShards, e.measureStart, int64(cfg.DurationSeconds), p.stepNames())
@@ -297,6 +350,12 @@ func (e *Engine) finish() {
 	cutShort := !e.stoppedAt.IsZero() && e.stoppedAt.Before(e.measureEnd)
 	status := models.StatusCompleted
 	e.windowEnd = e.measureEnd
+	if at := e.countDoneAt; !at.IsZero() && e.countReached() && !e.userStopped {
+		// -n: every counted request finished before the duration ran out;
+		// the measured window ends with the last of them.
+		cutShort = false
+		e.windowEnd = earliest(at, e.measureEnd)
+	}
 	if e.userStopped || cutShort {
 		status = models.StatusCancelled
 		e.windowEnd = earliest(e.stoppedAt, e.measureEnd)
@@ -313,6 +372,9 @@ func (e *Engine) finish() {
 	e.final = &fr
 	e.mu.Unlock()
 	e.client.CloseIdleConnections()
+	if e.h1 != nil {
+		e.h1.abort()
+	}
 	if e.proto != nil {
 		e.proto.close()
 	}
@@ -356,9 +418,16 @@ func (s *sender) closedLoop(limiter *rate.Limiter) {
 		if !now.Before(e.measureEnd) {
 			return
 		}
+		measured := !now.Before(e.measureStart)
+		if measured && !e.claimRequest() {
+			return
+		}
 		s.state.sec.Store(e.windowOf(now))
-		s.iteration(now, !now.Before(e.measureStart))
+		s.iteration(now, measured)
 		s.state.sec.Store(idleSec)
+		if measured && e.countReached() {
+			e.noteCountDone()
+		}
 	}
 }
 

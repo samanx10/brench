@@ -53,3 +53,47 @@ func TestParseAllow(t *testing.T) {
 		t.Fatal("Has")
 	}
 }
+
+func TestConfigFillsProtocolPayloads(t *testing.T) {
+	ws := models.TestConfig{Protocol: models.ProtocolWebSocket, URL: "ws://x/", WebSocket: &models.WebSocketConfig{Message: `{"token":"${env:A}"}`, Expect: "${env:A}"}}
+	g := models.TestConfig{Protocol: models.ProtocolGRPC, URL: "x:1", GRPC: &models.GRPCConfig{Method: "a.B/C", Data: `{"key":"${env:B}","lit":"$${env:B}"}`}}
+	look := FromEnv(env(map[string]string{"A": "1", "B": "2"}))
+	for _, c := range []models.TestConfig{ws, g} {
+		if !Uses(c) {
+			t.Fatalf("Uses misses the payload of %s", c.Protocol)
+		}
+	}
+	shownWS, shownG := ws, g
+	tws, tg := Save(ws), Save(g)
+	if err := Config(&ws, look); err != nil {
+		t.Fatal(err)
+	}
+	if err := Config(&g, look); err != nil {
+		t.Fatal(err)
+	}
+	if ws.WebSocket.Message != `{"token":"1"}` || ws.WebSocket.Expect != "${env:A}" || g.GRPC.Data != `{"key":"2","lit":"${env:B}"}` {
+		t.Fatalf("ws %+v grpc %+v", ws.WebSocket, g.GRPC)
+	}
+	// Copies taken before expansion keep their placeholders, and Restore
+	// puts them back.
+	if shownWS.WebSocket.Message != `{"token":"${env:A}"}` || shownG.GRPC.Data != `{"key":"${env:B}","lit":"$${env:B}"}` {
+		t.Fatalf("expansion changed an earlier copy: %+v %+v", shownWS.WebSocket, shownG.GRPC)
+	}
+	if r := tws.Restore(ws); r.WebSocket.Message != `{"token":"${env:A}"}` || ws.WebSocket.Message != `{"token":"1"}` {
+		t.Fatalf("restore ws %+v (run config %+v)", r.WebSocket, ws.WebSocket)
+	}
+	if r := tg.Restore(g); r.GRPC.Data != `{"key":"${env:B}","lit":"$${env:B}"}` {
+		t.Fatalf("restore grpc %+v", r.GRPC)
+	}
+	bad := models.TestConfig{GRPC: &models.GRPCConfig{Data: "${env:NOPE}"}}
+	if err := Config(&bad, look); err == nil || !strings.HasPrefix(err.Error(), "grpc.data: ") {
+		t.Fatalf("%v", err)
+	}
+	bad = models.TestConfig{WebSocket: &models.WebSocketConfig{Message: "${env:NOPE}"}}
+	if err := Config(&bad, look); err == nil || !strings.HasPrefix(err.Error(), "websocket.message: ") {
+		t.Fatalf("%v", err)
+	}
+	if Uses(models.TestConfig{WebSocket: &models.WebSocketConfig{Message: "plain"}, GRPC: &models.GRPCConfig{Data: "$${env:X}"}}) {
+		t.Fatal("no placeholder, Uses must be false")
+	}
+}

@@ -1,0 +1,17 @@
+
+
+brench llm  http://127.0.0.1:18662/v1  model fake
+prompt set medium, max_tokens 256, 4s per level, status cancelled
+
+ conc   reqs   fail   TTFT p50  TTFT p99   ITL p50  ITL p99    E2E p50   tok/s all  tok/s 1x
+    1     12      0     51.6ms    51.9ms    10.0ms   11.0ms      361ms       88.5     103.2
+    2      8      0     51.0ms    51.6ms    10.0ms   11.1ms      362ms      155.4     103.0
+
+  TTFT: request sent to the first content token (what a user waits before text appears).
+  ITL: gap between consecutive streamed tokens (how smooth the text flows).
+  tok/s all: output tokens of all streams per second of the level; tok/s 1x: median speed of one stream after its first
+token.
+
+At concurrency 1: TTFT p50 51.6ms, 103.2 tokens/s per stream. Throughput still scales at concurrency 2 (155 tok/s); try
+higher levels to find the knee. Peak: 155 output tokens/s at concurrency 2.
+EXIT=130

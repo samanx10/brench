@@ -26,23 +26,37 @@ import (
 )
 
 const doctorHelp = `Usage:
-  brench doctor [URL] [--json]
+  brench doctor [URL] [flags]
 
 Checks whether this machine can produce a trustworthy benchmark and says what
 to change if not: open-file limit, ephemeral ports, CPUs and GOMAXPROCS,
-clock source and resolution, power plan / CPU governor, and how the binary
-was built. With a URL it also says whether the target shares this machine.
+clock source and resolution, power plan / CPU governor, battery, proxy
+variables, container / VM, and how the binary was built.
 
-Nothing is changed and nothing is sent anywhere; the URL is only resolved.
+With a URL it also resolves the host, says whether the target shares this
+machine, and connects once: TCP, the TLS handshake for https (version, HTTP/2,
+certificate expiry) and one GET, so a wrong port, a bad certificate or a 401
+shows up before the benchmark does. Private and loopback targets are only
+contacted with --allow-private. Nothing is changed and nothing else is sent.
 
 Flags:
-      --json      print the checks as JSON (fields: schema, os, arch, checks
-                  [{name, status, finding, advice}], summary, verdict)
-      --no-color  accepted for consistency; doctor never prints ANSI colours
+      --allow-private  let doctor connect to a private or loopback target
+      --offline        do not connect to the target (only resolve it)
+      --json           print the checks as JSON (fields: schema, os, arch, checks
+                       [{name, status, finding, advice}], summary, verdict)
+      --no-color       accepted for consistency; doctor never prints ANSI colours
 
 Status: ok (fine), warn (fix it or the numbers may mislead), info (good to
-know), unknown (could not be checked here).
-Exit code: 0, or 2 for bad arguments. Warnings do not fail the command.
+know), unknown (could not be checked here), fail (a benchmark would fail:
+the target does not resolve, refuses connections or fails TLS).
+Exit code: 0 when nothing failed (warnings do not fail the command), 1 when a
+check failed, 2 for bad arguments.
+
+Examples:
+  brench doctor
+  brench doctor https://api.example.com/health
+  brench doctor http://127.0.0.1:3000/ --allow-private
+  brench doctor --offline --json | jq '.checks[] | select(.status != "ok")'
 `
 
 // Doctor statuses.
@@ -94,6 +108,8 @@ type doctorEnv struct {
 	fdLimit    func() (soft, hard uint64, err error) // errFDNotApplicable on Windows
 	clockStep  func() time.Duration                  // smallest observed time.Now step
 	clock      clock.Info                            // the measurement clock brench uses (internal/clock)
+	getenv     func(string) string                   // proxy and container variables (nil = unknown)
+	probe      func(rawURL string) probeResult       // one connection to the target (nil = not probed)
 }
 
 var errFDNotApplicable = errors.New("not applicable on this OS")
@@ -122,6 +138,8 @@ func hostDoctorEnv() doctorEnv {
 		fdLimit:   fdLimit,
 		clockStep: measureClockStep,
 		clock:     clock.Describe(),
+		getenv:    os.Getenv,
+		probe:     probeTarget,
 	}
 }
 
@@ -161,6 +179,8 @@ func (a *App) doctor(args []string) int {
 	fs.Usage = func() {}
 	asJSON := fs.Bool("json", false, "")
 	fs.Bool("no-color", false, "") // accepted like every command; doctor prints no colour
+	allowPrivate := fs.Bool("allow-private", false, "")
+	offline := fs.Bool("offline", false, "")
 	// Accept the URL before or after the flags.
 	var target string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -187,7 +207,11 @@ func (a *App) doctor(args []string) int {
 			return ExitUsage
 		}
 	}
-	rep := runDoctor(hostDoctorEnv(), target)
+	rep := runDoctorOpts(a.doctorEnv(), target, doctorOpts{allowPrivate: *allowPrivate, offline: *offline})
+	code := ExitOK
+	if rep.Summary[docFail] > 0 {
+		code = ExitAssertions
+	}
 	if *asJSON {
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")
@@ -195,10 +219,10 @@ func (a *App) doctor(args []string) int {
 			fmt.Fprintf(a.stderr, "brench doctor: %v\n", err)
 			return ExitRunFailed
 		}
-		return ExitOK
+		return code
 	}
 	writeDoctor(a.stdout, rep)
-	return ExitOK
+	return code
 }
 
 // targetHost validates a doctor URL and returns its host.
@@ -210,7 +234,16 @@ func targetHost(raw string) (string, error) {
 	return u.Hostname(), nil
 }
 
+// doctorOpts are the flags that change what doctor may do to the target.
+type doctorOpts struct {
+	allowPrivate, offline bool
+}
+
 func runDoctor(env doctorEnv, target string) DoctorReport {
+	return runDoctorOpts(env, target, doctorOpts{})
+}
+
+func runDoctorOpts(env doctorEnv, target string, o doctorOpts) DoctorReport {
 	checks := []DoctorCheck{
 		checkBuild(env),
 		checkCPUs(env.numCPU, env.gomaxprocs),
@@ -222,19 +255,30 @@ func runDoctor(env doctorEnv, target string) DoctorReport {
 		checks = append(checks, checkAcceptQueue())
 	}
 	checks = append(checks, checkClock(env), checkPower(env))
+	si := readSysInfo(env)
+	checks = append(checks, checkBattery(si), checkVirtualization(env, si), checkProxy(env))
 	if target != "" {
-		checks = append(checks, checkTarget(env, target))
+		t := checkTarget(env, target)
+		checks = append(checks, t)
+		if t.Status != docFail {
+			checks = append(checks, checkReachable(env, target, targetIsPrivate(env, target), o.allowPrivate, o.offline))
+		}
 	}
 	rep := DoctorReport{Schema: "brench.doctor/v1", OS: env.goos, Arch: runtime.GOARCH, Checks: checks,
-		Summary: map[string]int{docOK: 0, docWarn: 0, docInfo: 0, docUnknown: 0}}
-	var warned []string
+		Summary: map[string]int{docOK: 0, docWarn: 0, docInfo: 0, docUnknown: 0, docFail: 0}}
+	var warned, failed []string
 	for _, c := range checks {
 		rep.Summary[c.Status]++
-		if c.Status == docWarn {
+		switch c.Status {
+		case docWarn:
 			warned = append(warned, c.Name)
+		case docFail:
+			failed = append(failed, c.Name)
 		}
 	}
 	switch {
+	case len(failed) > 0:
+		rep.Verdict = fmt.Sprintf("%d check(s) failed (%s): a benchmark would fail or measure the wrong thing. Fix them first.", len(failed), strings.Join(failed, ", "))
 	case len(warned) == 0:
 		rep.Verdict = "Nothing here should distort a benchmark. Still run it more than once, and use brench vs for A/B comparisons."
 	default:
@@ -547,7 +591,7 @@ func checkTarget(env doctorEnv, raw string) DoctorCheck {
 	if ip := net.ParseIP(host); ip != nil {
 		ips = []net.IP{ip}
 	} else if ips, err = env.lookupIP(host); err != nil || len(ips) == 0 {
-		c.Status, c.Finding = docWarn, "could not resolve "+host
+		c.Status, c.Finding = docFail, "could not resolve "+host
 		c.Advice = "check the host name and your DNS; brench run will fail the same way"
 		return c
 	}

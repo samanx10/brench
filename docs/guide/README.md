@@ -4,8 +4,11 @@ Markdown versions of the guides on the brench website. `go run ./scripts/sitegen
 
 | Guide | What it covers |
 |---|---|
-| [Getting started](getting-started.md) | Install, first run, reading the report, testing on your own machine. |
+| [Getting started](getting-started.md) | Install, `brench quickstart`, `brench init`, reading the report, testing on your own machine. |
+| [Recipes](recipes.md) | Common tasks as copy-paste commands. |
+| [Glossary](glossary.md) | p50, p99, coordinated omission, open and closed load, req/s and throughput, from zero. |
 | [Concepts](concepts.md) | Latency and throughput, percentiles, coordinated omission, open and closed load, warmup, statistical comparison. Written for freshers. |
+| [Reading results](reading-results.md) | Every report section and finding, the trust level, live hints, the vs "In short" line, CSV columns. |
 | [CLI reference](cli.md) | Every command and flag, exit codes, environment variables. |
 | [Import](import.md) | `brench curl`, `brench import har` and `brench import openapi`: start from what you already have; `${env:NAME}` secrets. |
 | [Config files](config.md) | YAML and JSON configs, assertions, weighted and sequence scenarios, extract, templates. |

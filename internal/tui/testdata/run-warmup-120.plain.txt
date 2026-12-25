@@ -3,8 +3,8 @@
 
   ████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  warmup 1s / 2s · not recorded
 
-  rate      - / 1,000 req/s                in flight  3 / 10                backlog  0
-  requests  0                              errors     0
+  completed  - req/s · target 1,000                in flight  3 / 10                backlog  0
+  requests   0                                     errors     0
 
   latency            p50        p99      p99.9
   corrected            -          -          -   from each scheduled send

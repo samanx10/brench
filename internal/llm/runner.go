@@ -347,8 +347,10 @@ func aggregate(conc int, results []result, wall time.Duration) models.LLMLevel {
 		if !r.usage {
 			lv.TokensEstimated = true
 		}
+		// The first token arrived at TTFT: the n-1 after it took e2e-ttft
+		// (n/(e2e-ttft) read 20 tok/s for two tokens 100 ms apart).
 		if gen := r.e2e - r.ttft; gen > 0 && r.outTokens > 1 {
-			perStream = append(perStream, float64(r.outTokens)/gen.Seconds())
+			perStream = append(perStream, float64(r.outTokens-1)/gen.Seconds())
 		}
 	}
 	lv.TTFT, lv.ITL, lv.E2E = ttft.Stats(), itl.Stats(), e2e.Stats()

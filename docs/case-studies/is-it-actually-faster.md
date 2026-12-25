@@ -59,12 +59,19 @@ We ran the 6-round 10% case once more later, through [examples/vs/two-versions.s
 
 ## Why interleaving matters: two gate runs
 
-`brench gate` answers the same question for CI, but it runs the baseline first and the current build afterwards, not interleaved. On a busy machine that matters. Two real runs of [examples/ci/gate-local.sh](../../examples/ci/gate-local.sh) (5 baseline runs, then 5 current runs, on the same target):
+`brench gate` answers the same question for CI. It has two modes ([docs/ci.md](../ci.md)): **sequential** (`--baseline` or `--baseline-url`: the baseline runs, then later the current build), and **interleaved** (`--baseline-target URL`), which measures the baseline and the current build in alternating paired rounds like `brench vs` and is the recommended mode. The two runs below are why. Both are real runs of [examples/ci/gate-local.sh](../../examples/ci/gate-local.sh), which uses sequential mode (5 baseline runs, then 5 current runs, on the same target):
 
 - **First version of the script** (closed loop, `-c 4 -d 3s`, PR 2 = 5 ms → 7 ms): the **no-change** PR failed the gate (p50 1.54x, CI 1.19x–2.87x, p = 0.008; throughput 0.61x), and the **real slowdown passed** (p50 1.01x, p = 0.548). The machine got busier between the baseline and the current runs, and nothing in a sequential design can separate that from a code change. Full output: [gate/sequential-run-1.txt](is-it-faster/gate/sequential-run-1.txt).
 - **Current script** (open model `--rate 100 -d 4s`, PR 2 = 5 ms → 20 ms): the no-change PR passed (p50 1.13x, CI 0.57x–2.35x, p = 0.690) and the 4x slowdown failed (p50 2.01x, CI 1.29x–9.51x, p = 0.008). Full output: [gate/sequential-run-2.txt](is-it-faster/gate/sequential-run-2.txt).
 
-The statistics did their job in both runs: given 5 slow-looking runs and 5 fast-looking runs, p = 0.008 is the right answer. The design is what failed. Interleaving the gate like `brench vs` is item 1 on the [roadmap](../ROADMAP.md). Until then, run the gate on a dedicated or quiet runner, and treat a single failure on a shared laptop with suspicion.
+These runs were recorded before the gate gated on a subset of metrics with a multiple-comparison correction, so their p-values are each metric's own test. The statistics did their job in both: given 5 slow-looking runs and 5 fast-looking runs, p = 0.008 is the right answer. The design is what failed.
+
+What the gate does now:
+
+- **Interleaved mode** (`--baseline-target`, `--rounds N`, default 8 with the default metrics) runs baseline and current right after each other in every round, alternating the order, and tests the paired per-round ratios current/baseline with an exact Wilcoxon signed-rank test. A slow stretch slows both sides of the rounds it hits, so drift cancels in the ratio.
+- **Gated metrics** default to **p50, throughput and errorRate** (`--metrics`); p95 and p99 are measured and shown but marked "not gated". The gated p-values are **Holm–Bonferroni adjusted** together, and a gated metric fails only when its adjusted p < `--alpha` (0.05) and the change is worse than `--max-regression`. With three gated metrics the smallest p must beat 0.05/3, which needs at least 7 paired rounds; the default of 8 leaves room for one round going the other way.
+
+If you cannot start the base build in the same job and must use sequential mode, run it on a dedicated or quiet runner, and treat a single failure on a shared laptop with suspicion.
 
 ## Caveats
 

@@ -1,6 +1,7 @@
 // Turns any stored FinalResult (schema 2, or schema 1 from older builds) into one
 // view model, so the report, history and diff never have to guess field shapes.
 import { isNum } from './util.js';
+import { protoOf } from './proto.js';
 
 const hasLat = (l) => l && (isNum(l.p50) || isNum(l.avg)) && (l.p50 || l.avg || l.max);
 
@@ -44,13 +45,16 @@ export function normalize(r) {
     }));
   }
   const name = cfg.name || (cfg.scenario && cfg.scenario.name) || '';
+  const words = protoOf(cfg, r.environment);
   const target = cfg.scenario && cfg.scenario.steps && cfg.scenario.steps.length
     ? `${cfg.scenario.steps.length}-step ${cfg.scenario.mode || 'weighted'} scenario`
-    : `${cfg.method || 'GET'} ${cfg.url || ''}`;
+    : words.proto === 'websocket' ? `WebSocket ${words.mode} ${cfg.url || ''}`
+      : words.proto === 'grpc' ? `gRPC ${cfg.url || ''} ${(cfg.grpc && cfg.grpc.method) || ''}`.trim()
+        : `${cfg.method || 'GET'} ${cfg.url || ''}`;
   return {
     raw: r, schema, id: test.id || '', status: test.status || m.status || '', error: test.error || '',
     createdAt: test.createdAt, startedAt: test.startedAt, endedAt: test.endedAt,
-    cfg, name, target, executor, corrected: !!(r.omission && r.omission.corrected),
+    cfg, name, target, executor, words, corrected: !!(r.omission && r.omission.corrected),
     durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0, plannedSec: cfg.durationSeconds || 0,
     total, ok, failed, successRate: isNum(r.successRate) ? r.successRate : (total ? ok / total * 100 : 0),
     throughput: r.throughput || m.requestsPerSecond || 0,
@@ -59,7 +63,7 @@ export function normalize(r) {
     latency, serviceTime: r.serviceTime || null, omission: r.omission || null, phases: r.phases || null,
     histogram: r.histogram || [], samples: r.samples || [], steps: r.steps || [],
     statusCodes: r.statusCodes || m.statusCodes || {}, errors: r.errors || m.errors || {},
-    series, cumulative, environment: r.environment || null, assertions: r.assertions || null,
+    series, cumulative, environment: r.environment || null, assertions: r.assertions || null, slo: r.slo || null, insights: r.insights || null,
   };
 }
 

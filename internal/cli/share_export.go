@@ -52,6 +52,13 @@ func truncateRunes(s string, n int) string {
 }
 
 // metaTags renders Open Graph and Twitter card tags. Every value is escaped.
+// faviconSVG is the brench trace mark, the same glyph as web/index.html's
+// favicon and the mark on posters.
+const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 18h4l3-12 4 12 3-6h4" fill="none" stroke="#3451c7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+
+// faviconDataURI is faviconSVG as a data: URI for a <link rel="icon">.
+const faviconDataURI = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 18h4l3-12 4 12 3-6h4' fill='none' stroke='%233451c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+
 func metaTags(m pageMeta) string {
 	var b strings.Builder
 	tag := func(attr, key, val string) {
@@ -77,6 +84,10 @@ func metaTags(m pageMeta) string {
 	tag("name", "twitter:description", m.Desc)
 	tag("name", "twitter:image", m.Image)
 	tag("name", "twitter:image:alt", m.ImageAlt)
+	// The trace mark as an inline icon, the same as the web UI's favicon, so
+	// the browser does not request /favicon.ico and log a 404. data: images
+	// are allowed by the share server's CSP (img-src 'self' data:).
+	fmt.Fprintf(&b, "<link rel=\"icon\" href=\"%s\">\n", faviconDataURI)
 	if m.ImageSVG != "" {
 		fmt.Fprintf(&b, "<link rel=\"alternate\" type=\"image/svg+xml\" href=\"%s\">\n", html.EscapeString(m.ImageSVG))
 	}

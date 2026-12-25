@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -116,6 +124,7 @@
 <li><a href="#--share-dir">--share-dir</a></li>
 <li><a href="#static-site">Static site</a></li>
 <li><a href="#share-links">Share links</a></li>
+<li><a href="#deploy-a-share-server">Deploy a share server</a></li>
 <li><a href="#from-the-web-ui-and-api">From the web UI and API</a></li>
 <li><a href="#a-badge-in-your-readme">A badge in your README</a></li>
 <li><a href="#share-honestly">Share honestly</a></li>
@@ -131,7 +140,7 @@
 <tr><td>HTML report</td><td>one file</td><td>Sending the full report. Inline CSS and SVG, no scripts, no external requests.</td></tr>
 <tr><td>Poster</td><td>1080×1350 SVG or PNG</td><td>A tall image for a post or a slide.</td></tr>
 <tr><td>Social card</td><td>1200×630 SVG or PNG</td><td>Link previews (Open Graph size).</td></tr>
-<tr><td>Badge</td><td>small SVG</td><td>A README, for example <code>p99 12ms @ 5k rps</code>.</td></tr>
+<tr><td>Badge</td><td>small SVG or PNG</td><td>A README, for example <code>p99 12ms @ 5k rps</code>.</td></tr>
 <tr><td>Markdown</td><td>text</td><td>A pull request or an issue.</td></tr>
 </tbody></table></div>
 <p>A run poster shows the target, the load model and the headline numbers. A comparison poster shows the title, the verdict, the headline ratio, bars for p50, p99 and throughput, the environment and a method line, so readers can see how the numbers were made. All images use the system font stack, make no external requests, and come in light and dark. Every label you typed is escaped.</p>
@@ -150,6 +159,7 @@ brench report run.json --html run.html --svg poster.svg --og og.svg --badge badg
 <tr><td><code>--og PATH</code></td><td>Social card, 1200×630.</td></tr>
 <tr><td><code>--og-png PATH</code></td><td>Social card as PNG: what X, LinkedIn and Slack accept for previews.</td></tr>
 <tr><td><code>--badge PATH</code></td><td>Badge.</td></tr>
+<tr><td><code>--badge-png PATH</code></td><td>Badge as PNG, 2× (40 px tall), for places that do not show SVG.</td></tr>
 <tr><td><code>--md PATH</code></td><td>Markdown summary.</td></tr>
 <tr><td><code>--share-dir DIR</code></td><td>All of the above plus <code>result.json</code> into DIR.</td></tr>
 <tr><td><code>--site DIR</code></td><td>A static site, see <a href="#static-site">Static site</a>.</td></tr>
@@ -158,7 +168,7 @@ brench report run.json --html run.html --svg poster.svg --og og.svg --badge badg
 </tbody></table></div>
 <p>PNGs are drawn in pure Go with the embedded Go fonts (BSD licence): no browser, no <code>rsvg-convert</code>. Letter widths differ slightly from the system fonts a browser uses for the SVG, so the two are close but not pixel-identical.</p>
 <h2 id="--share-dir">--share-dir</h2>
-<p><code>brench run</code>, <code>brench vs</code>, <code>brench llm</code> and <code>brench report</code> take <code>--share-dir DIR</code>. They write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>poster.png</code>, <code>og.png</code>, <code>badge.svg</code>, <code>summary.md</code> and <code>result.json</code> into DIR in one go (the directory is created if needed):</p>
+<p><code>brench run</code>, <code>brench vs</code>, <code>brench llm</code> and <code>brench report</code> take <code>--share-dir DIR</code>. They write <code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>poster.png</code>, <code>og.png</code>, <code>badge.svg</code>, <code>badge.png</code>, <code>summary.md</code> and <code>result.json</code> into DIR in one go (the directory is created if needed):</p>
 <pre><code class="language-bash">brench run https://staging.example.com/ --rate 500 -d 30s --share-dir share/
 
 brench vs https://old.example.com/ https://new.example.com/ --rate 500 --share-dir share-vs/
@@ -217,8 +227,9 @@ jobs:
         uses: actions/deploy-pages@v4</code></pre>
 <h2 id="share-links">Share links</h2>
 <p><code>brench share</code> uploads a result to a <strong>brench share server</strong> and prints a link whose preview is the social card. There is no public brench service: you run the server, and nothing is uploaded unless you name it.</p>
-<pre><code class="language-bash"># on a server you control (behind a TLS reverse proxy)
-brench share-server --data /var/lib/brench-share --public-url https://bench.example.com --token "$TOKEN"
+<pre><code class="language-bash"># on a server you control (behind a TLS reverse proxy, see Deploy a share server)
+brench share-server --data /var/lib/brench-share --public-url https://bench.example.com --token "$TOKEN" \
+  --trusted-proxies 127.0.0.1,::1
 
 # anywhere
 export BRENCH_SHARE_SERVER=https://bench.example.com BRENCH_SHARE_TOKEN=...
@@ -231,19 +242,27 @@ brench share --delete https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A --delet
 # straight after a benchmark (run, vs, llm); the link goes to stderr
 brench run https://staging.example.com/ --rate 500 -d 30s --share https://bench.example.com</code></pre>
 <p>What is sent is the result JSON after redaction: secret-looking headers (<code>Authorization</code>, <code>Cookie</code>, anything with token, key, secret, auth, session or password in the name), request bodies, WebSocket messages and <code>expect</code> text, gRPC request data (its metadata is headers) and the directory of a <code>--protoset</code> path, user info and secret-looking query values in URLs (<code>api_key=…</code>), and agent error strings, which can name addresses. Fields brench does not know are dropped. The server applies the same redaction again, so an old or modified client cannot store more.</p>
+<h3 id="expiry">Expiry</h3>
+<p>Reports expire. The server deletes each one <code>--max-age</code> after upload (90 days by default, <code>0</code> keeps them forever), and an uploader can ask for less:</p>
+<pre><code class="language-bash">brench share run.json --expires 7d
+# shared: https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A
+# expires: 2027-01-01T12:00:00Z (the server deletes it then)</code></pre>
+<p>A request longer than the server's <code>--max-age</code> (or <code>never</code>) is capped at it; under one minute is refused. An expired report returns 404 straight away and its files, including cached images, are removed by a sweep that runs every minute and at start. Lowering <code>--max-age</code> later applies to reports already stored.</p>
 <h3 id="the-server">The server</h3>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Route</th>
 <th>Returns</th>
 </tr></thead><tbody>
-<tr><td><code>POST /api/share</code></td><td>Upload a run, vs or llm JSON. <code>201 {"id","url","deleteToken"}</code>.</td></tr>
+<tr><td><code>POST /api/share</code></td><td>Upload a run, vs or llm JSON. <code>201 {"id","url","deleteToken","expiresAt"}</code>. <code>?expires=7d</code> asks for an earlier expiry.</td></tr>
 <tr><td><code>GET /r/{id}</code></td><td>The HTML report with Open Graph and Twitter tags pointing at the card.</td></tr>
 <tr><td><code>GET /r/{id}/og.png</code>, <code>og.svg</code></td><td>The 1200×630 card.</td></tr>
 <tr><td><code>GET /r/{id}/poster.png</code>, <code>poster.svg</code></td><td>The poster.</td></tr>
-<tr><td><code>GET /r/{id}/badge.svg</code></td><td>The badge.</td></tr>
+<tr><td><code>GET /r/{id}/badge.svg</code>, <code>badge.png</code></td><td>The badge (the PNG is 2×, 40 px tall).</td></tr>
 <tr><td><code>GET /r/{id}.json</code></td><td>The stored, redacted JSON.</td></tr>
 <tr><td><code>DELETE /api/share/{id}</code></td><td>With header <code>X-Delete-Token</code>; <code>204</code> on success.</td></tr>
+<tr><td><code>GET /api/admin/reports</code></td><td>With <code>--admin-token</code>: one page of reports, see <a href="#admin">Admin</a>.</td></tr>
+<tr><td><code>DELETE /api/admin/reports/{id}</code></td><td>With <code>--admin-token</code>: delete any report.</td></tr>
 <tr><td><code>GET /health</code></td><td><code>{"status":"ok"}</code>.</td></tr>
 </tbody></table></div>
 <div class="table-wrap"><table>
@@ -252,15 +271,95 @@ brench run https://staging.example.com/ --rate 500 -d 30s --share https://bench.
 <th>Default</th>
 <th>Meaning</th>
 </tr></thead><tbody>
-<tr><td><code>--data DIR</code></td><td>required</td><td>Where reports are stored, one <code>&lt;id&gt;.json</code> each.</td></tr>
+<tr><td><code>--data DIR</code></td><td>required</td><td>Where reports are stored.</td></tr>
 <tr><td><code>--listen ADDR</code></td><td><code>127.0.0.1:8090</code></td><td>Listen address. Loopback by default.</td></tr>
 <tr><td><code>--public-url URL</code></td><td><code>http://&lt;listen&gt;</code></td><td>The address users reach, used in links and <code>og:image</code>.</td></tr>
 <tr><td><code>--token T</code></td><td><code>$BRENCH_SHARE_TOKEN</code></td><td>Require <code>Authorization: Bearer T</code> for uploads. Empty means open uploads.</td></tr>
-<tr><td><code>--max-bytes N</code></td><td>2 MiB</td><td>Largest upload.</td></tr>
+<tr><td><code>--admin-token T</code></td><td><code>$BRENCH_SHARE_ADMIN_TOKEN</code></td><td>Turn on the admin API. At least 16 characters, different from <code>--token</code>. Empty means no admin API (404).</td></tr>
+<tr><td><code>--max-bytes N</code></td><td>2 MiB</td><td>Largest single upload.</td></tr>
+<tr><td><code>--max-age D</code></td><td><code>90d</code></td><td>Delete reports this long after upload (<code>12h</code>, <code>30d</code>, <code>0</code> = never).</td></tr>
+<tr><td><code>--max-reports N</code></td><td>0 (no limit)</td><td>Keep at most N reports.</td></tr>
+<tr><td><code>--max-total-bytes N</code></td><td>0 (no limit)</td><td>Keep at most N bytes of stored report JSON. Must be at least <code>--max-bytes</code>.</td></tr>
 <tr><td><code>--rate N</code></td><td>10</td><td>Upload attempts per minute per client address (failed attempts count too).</td></tr>
+<tr><td><code>--trusted-proxies L</code></td><td>none</td><td>Comma-separated CIDRs or addresses of your reverse proxies, see <a href="#behind-a-proxy">Behind a proxy</a>.</td></tr>
 <tr><td><code>--theme T</code></td><td>dark</td><td>Card and poster theme; <code>?theme=light</code> per request.</td></tr>
+<tr><td><code>--quiet</code></td><td>off</td><td>No access log on stderr.</td></tr>
 </tbody></table></div>
-<p>Security: IDs are 128-bit random, delete tokens 192-bit and stored only as SHA-256 hashes, compared in constant time. HTML pages carry a Content-Security-Policy with <code>default-src 'none'</code> (no scripts at all), plus <code>nosniff</code>, <code>no-referrer</code> and <code>X-Frame-Options: DENY</code>. Uploads are size-limited and must decode as a brench run, comparison or LLM run. The rate limit keys on the connecting address, so behind a reverse proxy all clients share one bucket; size <code>--rate</code> for that. There is no listing endpoint: a link is only known to the people it was given to, but anyone with the link can read it.</p>
+<p><strong>Quotas.</strong> When an upload takes the server over <code>--max-reports</code> or <code>--max-total-bytes</code>, the oldest reports (by upload time) are deleted until both hold again; the new upload is never the one evicted. <code>--max-total-bytes</code> counts the stored JSON (what <code>size</code> shows in the admin list); cached images are not counted, and are at most a few hundred KB per report, deleted with it.</p>
+<p><strong>PNG cache.</strong> PNGs take 50–150 ms to draw, so the server keeps each one under <code>DATA/cache/</code>, keyed by report id, image, theme and renderer version. A cached image is served in about a millisecond (on the test machine, <code>BenchmarkSharePosterPNG</code>: poster cold 77 ms, warm 1.1 ms). Images and SVGs carry an <code>ETag</code>; a matching <code>If-None-Match</code> gets <code>304</code> with no body. The cache is cleared for a report when it is deleted or expires, and images from another brench renderer version are removed at start. Deleting <code>DATA/cache</code> at any time is safe.</p>
+<p><strong>Storage.</strong> Per report: <code>&lt;id&gt;.json</code> (the redacted report), <code>&lt;id&gt;.del</code> (SHA-256 of the delete token), <code>&lt;id&gt;.meta</code> (kind, upload time, requested expiry, size). The server indexes the directory at start, so one data directory belongs to one running server. Reports from before expiry existed (no <code>.meta</code>) get their file time as upload time.</p>
+<p><strong>Logs.</strong> One line per request on stderr (<code>--quiet</code> turns it off): method, path with report ids replaced by <code>{id}</code> (an id is enough to read a report, so it never reaches a log), status, bytes, milliseconds and client address.</p>
+<p>Security: IDs are 128-bit random, delete tokens 192-bit and stored only as SHA-256 hashes, compared in constant time; upload and admin tokens are compared in constant time too. HTML pages carry a Content-Security-Policy with <code>default-src 'none'</code> (no scripts at all), plus <code>nosniff</code>, <code>no-referrer</code> and <code>X-Frame-Options: DENY</code>. Uploads are size-limited and must decode as a brench run, comparison or LLM run. Without <code>--admin-token</code> there is no listing endpoint: a link is only known to the people it was given to, but anyone with the link can read it.</p>
+<h3 id="admin">Admin</h3>
+<p>Start the server with <code>--admin-token</code> (or <code>BRENCH_SHARE_ADMIN_TOKEN</code>) and send it as <code>Authorization: Bearer &lt;admin token&gt;</code>. Admin requests are limited to 60 a minute per client address.</p>
+<pre><code class="language-bash">export BRENCH_SHARE_SERVER=https://bench.example.com BRENCH_SHARE_ADMIN_TOKEN=...
+brench share --list
+# ID                      KIND        CREATED               SIZE        EXPIRES
+# Kn9Pqg3xUBHKxNzmrv802A  run         2026-12-25T12:00:00Z  18342       2027-03-25T12:00:00Z
+# 1 reports, 18342 bytes
+brench share --admin-delete https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A</code></pre>
+<p><code>GET /api/admin/reports?limit=50&amp;cursor=0</code> returns the newest first:</p>
+<pre><code class="language-json">{"reports":[{"id":"Kn9Pqg3xUBHKxNzmrv802A","kind":"run","created":"2026-12-25T12:00:00Z","size":18342,"expires":"2027-03-25T12:00:00Z","url":"https://bench.example.com/r/Kn9Pqg3xUBHKxNzmrv802A"}],"total":1,"totalBytes":18342}</code></pre>
+<p><code>limit</code> is 1 to 500 (default 50); pass the returned <code>next</code> as <code>cursor</code> for the next page (there is no <code>next</code> on the last page). Rows hold no delete tokens and no report content. <code>brench share --list</code> follows every page.</p>
+<h3 id="behind-a-proxy">Behind a proxy</h3>
+<p>By default the rate limit and the log use the connecting address, and <code>X-Forwarded-For</code> and <code>X-Real-IP</code> are ignored, because any client can send them. Behind a reverse proxy that would put every client in one bucket. Pass the proxy's address with <code>--trusted-proxies</code> (for a proxy on the same host, <code>127.0.0.1,::1</code>). Then, only for connections from those addresses:</p>
+<ul><li><code>X-Forwarded-For</code> is read from right to left, skipping trusted proxies; the first address that is not one is the client. Entries to its left were written by the client and are ignored, so a client cannot pick its own bucket by sending <code>X-Forwarded-For: 1.2.3.4</code>.</li><li><code>X-Real-IP</code> is used only when there is no <code>X-Forwarded-For</code>.</li><li>A malformed entry stops the walk at the last trusted hop.</li></ul>
+<p>Connections from anywhere else keep their own address whatever headers they send. Make sure the proxy sets or appends these headers (both snippets below do) and that the server is not reachable except through it (keep <code>--listen 127.0.0.1:…</code>).</p>
+<h2 id="deploy-a-share-server">Deploy a share server</h2>
+<p>The server is one process and one directory. These recipes all keep it on loopback and put a TLS proxy in front.</p>
+<h3 id="tokens">Tokens</h3>
+<pre><code class="language-bash">openssl rand -hex 24   # upload token, give it to the people who share
+openssl rand -hex 24   # admin token, keep it to yourself</code></pre>
+<h3 id="docker">Docker</h3>
+<p>The image's entrypoint is <code>brench</code>, so the subcommand goes first:</p>
+<pre><code class="language-bash">docker build -t brench .
+docker volume create brench-share
+docker run -d --name brench-share --restart unless-stopped \
+  -p 127.0.0.1:8090:8090 -v brench-share:/data \
+  -e BRENCH_SHARE_TOKEN -e BRENCH_SHARE_ADMIN_TOKEN \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  brench share-server --data /data/share --listen 0.0.0.0:8090 \
+    --public-url https://bench.example.com --trusted-proxies 172.16.0.0/12</code></pre>
+<p>Inside the container it listens on all interfaces so the published port can reach it; the port is published on <code>127.0.0.1</code> only. A proxy on the host reaches it through Docker's bridge, so the connection arrives from the bridge gateway: trust that subnet (<code>172.16.0.0/12</code> covers Docker's defaults; <code>docker network inspect bridge</code> shows yours). With Compose, <a href="https://github.com/samanx10/brench/blob/main/packaging/share-server.compose.yaml">packaging/share-server.compose.yaml</a> does the same:</p>
+<pre><code class="language-bash">export BRENCH_SHARE_TOKEN=... BRENCH_SHARE_ADMIN_TOKEN=...
+docker compose -f packaging/share-server.compose.yaml up -d</code></pre>
+<h3 id="systemd">systemd</h3>
+<p><a href="https://github.com/samanx10/brench/blob/main/packaging/brench-share.service">packaging/brench-share.service</a> runs the server as a dynamic user with its data in <code>/var/lib/brench-share</code>, tokens from <code>/etc/brench/share.env</code> (mode 0600), loopback only and the proxy on the same host trusted. The install steps are at the top of the file. Edit <code>--public-url</code> before starting it.</p>
+<h3 id="caddy">Caddy</h3>
+<pre><code class="language-caddyfile">bench.example.com {
+    encode gzip
+    request_body {
+        max_size 3MB
+    }
+    reverse_proxy 127.0.0.1:8090
+}</code></pre>
+<p>Caddy gets the certificate and sets <code>X-Forwarded-For</code> itself. Start the server with <code>--trusted-proxies 127.0.0.1,::1</code>.</p>
+<h3 id="nginx">nginx</h3>
+<pre><code class="language-nginx">server {
+    listen 443 ssl;
+    http2 on;
+    server_name bench.example.com;
+    ssl_certificate     /etc/letsencrypt/live/bench.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/bench.example.com/privkey.pem;
+
+    client_max_body_size 3m;
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}</code></pre>
+<p><code>$proxy_add_x_forwarded_for</code> appends the address nginx saw, which is the rightmost entry brench uses. Start the server with <code>--trusted-proxies 127.0.0.1,::1</code>. If there is another proxy or a load balancer in front of nginx, add its addresses too.</p>
+<h3 id="back-up">Back up</h3>
+<p>Everything is in the data directory. Copy <code>*.json</code>, <code>*.del</code> and <code>*.meta</code>; skip <code>cache/</code>, which is rebuilt on demand. The files are written atomically (temporary file, then rename), so copying a running server's directory gives whole files:</p>
+<pre><code class="language-bash"># systemd
+sudo tar -C /var/lib/brench-share --exclude=cache -czf brench-share-$(date +%F).tgz .
+# Docker volume
+docker run --rm -v brench-share:/data:ro -v "$PWD":/backup alpine \
+  tar -C /data/share --exclude=cache -czf /backup/brench-share-$(date +%F).tgz .</code></pre>
+<p>To restore, stop the server, unpack into an empty data directory and start it: it re-indexes the files. Reports past <code>--max-age</code> are swept at start, so restore an old backup with a larger <code>--max-age</code> if you want those back. Keep backups as private as the server: a backup holds every report id, and an id is a read link.</p>
 <h2 id="from-the-web-ui-and-api">From the web UI and API</h2>
 <p>Each run and comparison in the web UI has share buttons to download the poster, card and badge, and to copy Markdown. The same images are served by the API:</p>
 <div class="table-wrap"><table>

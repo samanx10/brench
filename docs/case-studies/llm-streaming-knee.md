@@ -49,7 +49,7 @@ The server's behaviour is known, so every number can be checked by hand.
 
 - **TTFT at low load** ≈ 200 ms configured; measured 205–214 ms p50.
 - **ITL** = 20 ms configured; measured p50 19.8–20.0 ms at every level.
-- **Per-stream speed** = 63 gaps of 20 ms after the first token ≈ 1.26 s, so 64 / 1.26 ≈ 50.8 tok/s; measured 50.7–50.9.
+- **Per-stream speed** = 63 gaps of 20 ms after the first token ≈ 1.26 s. The table was measured when brench divided all 64 tokens by that time (64 / 1.26 ≈ 50.8 tok/s; measured 50.7–50.9); since Sprint 10 it divides the 63 tokens that came after the first one, 63 / 1.26 = 50 tok/s, which is 1 / ITL.
 - **Aggregate at concurrency 1** = 64 tokens per 1.47 s stream ≈ 43.6 tok/s; measured 43.6. It is lower than per-stream speed because the 200 ms before the first token produces nothing.
 - **Ceiling** = 4 slots × 43.6 ≈ 174 tok/s; measured 173–175 from concurrency 4 upward.
 - **Queueing** at concurrency 8: 8 clients share 4 slots, so each request waits for one full stream ahead of it (≈ 1.47 s) before a slot frees up, so TTFT ≈ 0.2 + 1.47 ≈ 1.67 s; measured 1,670 ms. At 16, each request waits for 3 batches ahead of it: 0.2 + 3 × 1.46 ≈ 4.58 s; measured 4,588 ms.

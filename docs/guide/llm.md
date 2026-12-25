@@ -63,6 +63,8 @@ brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini \
 
 You pass the **name** of an environment variable, never the key itself, so the key does not end up in your shell history or process list. brench reads it at start, sends it to the endpoint, and never stores or prints it. Reports do not contain it.
 
+`brench serve` (`POST /api/llm`) and `brench mcp` take the key from the variable named by `BRENCH_LLM_API_KEY_ENV`. Their callers choose the base URL, so the key is sent only to the hosts in `BRENCH_LLM_API_KEY_HOSTS` (comma-separated, `host` or `host:port`, for example `api.openai.com`); with a key and no list, a run is refused instead of sending the key wherever a request points.
+
 ## Ollama and other local servers
 
 A model server on your own machine is a loopback address, which brench blocks by default. Add `--allow-private`:

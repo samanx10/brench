@@ -25,7 +25,8 @@ import (
 //	POST   /api/llm/{id}/stop  cancel a running sweep
 //
 // API keys are not accepted over this API: the server reads one from the
-// environment variable named by BRENCH_LLM_API_KEY_ENV, if set. One LLM run
+// environment variable named by BRENCH_LLM_API_KEY_ENV, if set, and sends it
+// only to the hosts BRENCH_LLM_API_KEY_HOSTS lists (llm.ServiceKey). One LLM run
 // at a time; finished runs are kept in llm-runs.json next to the test store.
 
 const maxLLMHistory = 200
@@ -126,9 +127,12 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opt := llm.Options{AllowPrivate: allowPrivate}
-	if env := os.Getenv("BRENCH_LLM_API_KEY_ENV"); env != "" {
-		opt.APIKey = os.Getenv(env)
+	key, err := llm.ServiceKey(cfg.BaseURL, os.Getenv)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
+	opt.APIKey = key
 	a.mu.Lock()
 	if a.running != "" {
 		a.mu.Unlock()

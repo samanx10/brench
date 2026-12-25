@@ -102,6 +102,24 @@ type vsView struct {
 	targetA, targetB string
 }
 
+// headlineMetric picks the metric the poster, OG card and badge lead with. It
+// makes the same choice as compare.Verdict: the first significant metric of
+// p99, throughput and p50, and p99 when none is significant (then p50 and
+// throughput when p99 is missing).
+func headlineMetric(byName map[string]models.VsMetric) (models.VsMetric, bool) {
+	for _, n := range []string{"p99", "throughput", "p50"} {
+		if m, ok := byName[n]; ok && m.Significant && (m.Better == "a" || m.Better == "b") {
+			return m, true
+		}
+	}
+	for _, n := range []string{"p99", "p50", "throughput"} {
+		if m, ok := byName[n]; ok {
+			return m, true
+		}
+	}
+	return models.VsMetric{}, false
+}
+
 func sideLabel(s models.VsSide, cfg string, fallback string) string {
 	for _, v := range []string{s.Label, cfg, displayTarget(s.Target)} {
 		if strings.TrimSpace(v) != "" {
@@ -112,6 +130,7 @@ func sideLabel(s models.VsSide, cfg string, fallback string) string {
 }
 
 func buildVsView(c models.Comparison) vsView {
+	c, u := withUnits(c)
 	v := vsView{c: c}
 	v.labelA = sideLabel(c.A, c.Config.LabelA, "A")
 	v.labelB = sideLabel(c.B, c.Config.LabelB, "B")
@@ -126,12 +145,9 @@ func buildVsView(c models.Comparison) vsView {
 	for _, m := range c.Metrics {
 		byName[m.Name] = m
 	}
-	for _, n := range []string{"p99", "p50", "throughput"} {
-		if m, ok := byName[n]; ok {
-			hm := readMetric(m)
-			v.head = &hm
-			break
-		}
+	if m, ok := headlineMetric(byName); ok {
+		hm := readMetric(m)
+		v.head = &hm
 	}
 	if v.head == nil && len(c.Metrics) > 0 {
 		hm := readMetric(c.Metrics[0])
@@ -183,7 +199,7 @@ func buildVsView(c models.Comparison) vsView {
 	var m []string
 	m = append(m, fmt.Sprintf("%d interleaved rounds × %d s", rounds, c.Config.RoundSeconds))
 	if base.RequestsPerSecond > 0 && base.Executor != models.ExecutorClosed {
-		m = append(m, "constant rate "+fmtRate(float64(base.RequestsPerSecond))+" req/s")
+		m = append(m, "constant rate "+fmtRate(float64(base.RequestsPerSecond))+" "+u.Rate)
 	} else if base.Workers > 0 {
 		m = append(m, fmt.Sprintf("closed loop, %d conns", base.Workers))
 	}
@@ -338,12 +354,16 @@ func (c *canvas) vsHero(v vsView, L, R, y float64, big float64) float64 {
 			c.text(txt{x: nx, y: y + big*0.62, size: big * 0.3, weight: 600, fill: p.ink}, word)
 		}
 	} else {
-		c.text(txt{x: L, y: y, size: big * 0.2, weight: 600, fill: p.muted, spacing: 1.4, upper: true}, "no significant difference")
-		num := fmtFactor(h.factor)
-		c.text(txt{x: L - 4, y: y + big*1.02, size: big, weight: 700, fill: p.muted, spacing: -big / 28}, num)
-		nx := L + textWidth(num, big, false) - big/28*float64(len([]rune(num))) + big*0.14
-		c.text(txt{x: nx, y: y + big*0.62, size: big * 0.3, weight: 600, fill: p.ink}, "same "+h.label)
-		c.text(txt{x: nx, y: y + big*1.0, size: big * 0.3, fill: p.muted}, "within noise")
+		// A ratio that is not significant never gets headline type: the big
+		// text is the finding itself, and the ratio stays in the stat line.
+		c.text(txt{x: L, y: y, size: big * 0.2, weight: 600, fill: p.muted, spacing: 1.4, upper: true}, fit("same "+h.label+", within noise", big*0.2, R-L, false))
+		head := "No significant difference"
+		size := big * 0.5
+		if w := textWidth(head, size, false); w > R-L {
+			size *= (R - L) / w
+		}
+		c.text(txt{x: L - 2, y: y + big*0.7, size: size, weight: 700, fill: p.ink, spacing: -size / 40}, head)
+		c.text(txt{x: L, y: y + big*1.02, size: big * 0.2, fill: p.muted}, fit("at "+h.label+" between "+v.labelA+" and "+v.labelB, big*0.2, R-L, false))
 	}
 	y += big*1.02 + big*0.36
 	raw := fmt.Sprintf("%s %s  ·  %s %s", v.labelA, fmtMetric(h.m.A, h.m.Unit), v.labelB, fmtMetric(h.m.B, h.m.Unit))

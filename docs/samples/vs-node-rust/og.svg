@@ -2,10 +2,8 @@
 <title id="t">Dreamer reverse proxy on EC2 t3.micro · brench vs</title>
 <desc id="d">Rust is 2.6× faster at p99 (95% CI 2.5×–2.8× · p = 0.002) p50: Node.js 15.3 ms, Rust 5.20 ms. p99: Node.js 23.4 ms, Rust 8.85 ms. throughput: Node.js 3,217 req/s, Rust 9,487 req/s. 6 interleaved rounds × 20 s · closed loop, 50 conns · 5 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
 <rect width="1200" height="630" fill="#16181d"/>
-<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#93a8f0"/>
-<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#93a8f0"/>
-<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#93a8f0"/>
-<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="64.0,81.9 68.6,81.9 72.1,68.1 76.7,81.9 80.2,75.0 84.8,75.0" fill="none" stroke="#93a8f0" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90.5" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="925.7" y="61.0" width="210.3" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="1030.8" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">COMPARISON · 6 ROUNDS</text>
 <rect x="64.0" y="132.7" width="22.0" height="22.0" rx="3.0" fill="#5b9cf2"/>

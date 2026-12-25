@@ -109,3 +109,18 @@ func TestWilcoxonSignedRank(t *testing.T) {
 		t.Fatalf("known: %+v", r)
 	}
 }
+
+func TestFormatP(t *testing.T) {
+	for _, c := range []struct {
+		p    float64
+		want string
+	}{
+		{0.0531, "0.053"}, {0.0499, "0.049"}, {0.04999, "0.049"}, {0.05, "0.050"},
+		{0.0261, "0.026"}, {0.0022, "0.0022"}, {0.00216, "0.0022"}, {0.0009, "< 0.001"},
+		{0.41, "0.41"}, {0.999, "1.0"}, {1, "1.0"}, {0.1, "0.10"}, {math.NaN(), "n/a"},
+	} {
+		if got := FormatP(c.p); got != c.want {
+			t.Errorf("FormatP(%v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}

@@ -1,0 +1,22 @@
+# gRPC server streaming: one request is the whole call, from the request to
+# the end of the stream. The report adds time to first message, the gaps
+# between messages and messages per second. Client and bidi streaming work
+# the same way (the kind comes from the method); see docs/guide/grpc.md.
+#
+#   go run ./scripts/grpctarget &
+#   brench run -f examples/grpc-stream.yaml --allow-private
+name: grpc-stream-20-messages
+protocol: grpc
+url: 127.0.0.1:18550
+grpc:
+  method: brench.target.Target/Stream
+  data: '{"count": 20, "intervalMs": 5}'   # 20 messages, 5 ms apart
+  plaintext: true
+  streamMessages: 0             # server streaming: read until the server ends the stream
+requestsPerSecond: 20           # 20 new streams per second
+maxInFlight: 50
+durationSeconds: 10
+timeoutSeconds: 10
+assertions:
+  maxErrorRate: 0.1
+  maxP99Ms: 400                 # a whole stream takes about 100 ms here

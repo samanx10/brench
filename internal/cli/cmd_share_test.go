@@ -338,8 +338,8 @@ func TestReportSiteExport(t *testing.T) {
 func TestReportPNGFlags(t *testing.T) {
 	a, _, errb, _ := testApp(t)
 	dir := t.TempDir()
-	og, post := filepath.Join(dir, "og.png"), filepath.Join(dir, "poster.png")
-	if code := a.Main([]string{"report", filepath.Join(renderTestdata, "vs-node-rust.json"), "--og-png", og, "--png", post}); code != ExitOK {
+	og, post, bdg := filepath.Join(dir, "og.png"), filepath.Join(dir, "poster.png"), filepath.Join(dir, "badge.png")
+	if code := a.Main([]string{"report", filepath.Join(renderTestdata, "vs-node-rust.json"), "--og-png", og, "--png", post, "--badge-png", bdg}); code != ExitOK {
 		t.Fatal(errb)
 	}
 	for p, w := range map[string]int{og: 1200, post: 1080} {
@@ -348,6 +348,10 @@ func TestReportPNGFlags(t *testing.T) {
 		if err != nil || img.Bounds().Dx() != w {
 			t.Errorf("%s: %v", p, err)
 		}
+	}
+	f, _ := os.ReadFile(bdg)
+	if img, err := png.Decode(bytes.NewReader(f)); err != nil || img.Bounds().Dy() != 40 {
+		t.Errorf("badge.png: %v", err)
 	}
 }
 
@@ -376,4 +380,22 @@ func TestRunShareFlagUploads(t *testing.T) {
 	}
 	b, _ := os.ReadFile(files[0])
 	assertNoSecrets(t, "run --share upload", b)
+}
+
+// The shared page links an inline icon (allowed by its CSP) and the server
+// also answers /favicon.ico, so a browser never logs a 404 for it.
+func TestShareServerFavicon(t *testing.T) {
+	srv, _ := newTestShareServer(t, "", defaultShareMaxBody, 100)
+	_, sr := postShare(t, srv.URL, secretRun(t), "")
+	_, page := get(t, sr.URL)
+	if !strings.Contains(string(page), `<link rel="icon" href="data:image/svg+xml,`) {
+		t.Error("share page has no inline icon link")
+	}
+	if !strings.Contains(shareCSP, "img-src 'self' data:") {
+		t.Error("CSP must allow the data: icon")
+	}
+	r, body := get(t, srv.URL+"/favicon.ico")
+	if r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(string(body), "M3 18h4l3-12 4 12 3-6h4") {
+		t.Fatalf("favicon: %s %s %q", r.Status, r.Header.Get("Content-Type"), body)
+	}
 }

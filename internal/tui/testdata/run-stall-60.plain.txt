@@ -3,9 +3,11 @@
 
   ████████████████████░░░░░░░░░░░░   62%  6s / 10s · 4s left
 
-  rate     1,000 / 1,000 req/s            in flight  10 / 10
-  backlog  212 waiting                    requests   6,184
-  errors   0
+  completed  1,000 req/s · target 1,000
+  in flight  10 / 10
+  backlog    212 waiting
+  requests   6,184
+  errors     0
 
   latency            p50        p99      p99.9
   corrected     0.412 ms     482 ms     499 ms

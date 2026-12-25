@@ -74,3 +74,36 @@ func TestPrintMarkdown(t *testing.T) {
 	}
 	_ = WriteMarkdown(os.Stdout, redactResult(fixtureConstantRate()))
 }
+
+// WebSocket and gRPC runs name their records and rate in the Markdown and
+// JUnit outputs: the table header, throughput, notes, omission block and the
+// protocol note say round trips/calls/messages, never req/s or requests.
+func TestMarkdownAndJUnitSpeakTheProtocol(t *testing.T) {
+	r := fixtureConstantRate()
+	r.Test.Config.Protocol = models.ProtocolGRPC
+	r.Test.Config.URL = "127.0.0.1:1"
+	r.Test.Config.GRPC = &models.GRPCConfig{Method: "p.S/Chat"}
+	r.Test.Config.Scenario = nil
+	r.Steps, r.Phases, r.Assertions = nil, nil, nil
+	r.Metrics.FailedRequests = 2
+	r.Stream = &models.StreamStats{Kind: models.GRPCBidi, Streams: 4, Messages: 10000, MessagesPerSecond: 999.6}
+	out := markdown(t, r)
+	assertContains(t, out,
+		"| Round trips | Throughput | Success |", "| 10,000 | 999.6 round trips/s |",
+		"2 failed round trips", "4 scheduled round trips dropped",
+		"(send to reply)", "each round trip was due",
+		"Each round trip is one message sent and its reply",
+		"4 streams, 10,000 round trips, 999.6 messages/s.")
+	for _, bad := range []string{"req/s", "requests", "Requests", "Each request"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("gRPC markdown says %q:\n%s", bad, out)
+		}
+	}
+	var b bytes.Buffer
+	if err := WriteJUnit(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	if j := b.String(); !strings.Contains(j, "10,000 round trips in") || !strings.Contains(j, "999.6 round trips/s") || strings.Contains(j, "req/s") || strings.Contains(j, "requests") {
+		t.Fatalf("junit:\n%s", j)
+	}
+}

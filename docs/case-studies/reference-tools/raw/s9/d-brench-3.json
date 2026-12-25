@@ -1,0 +1,629 @@
+{
+ "schemaVersion": 2,
+ "test": {
+  "id": "cli-1798209144739248000",
+  "config": {
+   "url": "http://127.0.0.1:18693/",
+   "method": "GET",
+   "headers": {},
+   "body": "",
+   "durationSeconds": 10,
+   "workers": 10,
+   "requestsPerSecond": 10000,
+   "rampUpSeconds": 0,
+   "timeoutSeconds": 10,
+   "executor": "constant-rate",
+   "maxInFlight": 1000
+  },
+  "status": "completed",
+  "createdAt": "2026-12-25T20:02:24.739249+05:30",
+  "startedAt": "2026-12-25T20:02:24.739259+05:30",
+  "endedAt": "2026-12-25T20:02:34.739228+05:30"
+ },
+ "metrics": {
+  "testId": "cli-1798209144739248000",
+  "status": "completed",
+  "phase": "measure",
+  "elapsedSeconds": 10,
+  "totalRequests": 100000,
+  "successfulRequests": 100000,
+  "failedRequests": 0,
+  "requestsPerSecond": 10000,
+  "avgLatencyMs": 0.049,
+  "p50LatencyMs": 0.046,
+  "p90LatencyMs": 0.051,
+  "p95LatencyMs": 0.053,
+  "p99LatencyMs": 0.074,
+  "p999LatencyMs": 0.431,
+  "minLatencyMs": 0.024,
+  "maxLatencyMs": 5.53,
+  "activeWorkers": 0,
+  "inFlight": 0,
+  "droppedIterations": 0,
+  "statusCodes": {
+   "200": 100000
+  },
+  "errors": {},
+  "interval": {
+   "t": 10,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.064,
+   "maxMs": 0.303,
+   "inFlight": 0,
+   "dropped": 0
+  },
+  "timestamp": "2026-12-25T20:02:34.739264+05:30"
+ },
+ "durationSec": 10,
+ "successRate": 100,
+ "throughput": 10000,
+ "targetRps": 10000,
+ "latency": {
+  "count": 100000,
+  "min": 0.024,
+  "avg": 0.049,
+  "stdDev": 0.07,
+  "p50": 0.046,
+  "p90": 0.051,
+  "p95": 0.053,
+  "p99": 0.074,
+  "p999": 0.431,
+  "max": 5.53
+ },
+ "serviceTime": {
+  "count": 100000,
+  "min": 0.017,
+  "avg": 0.028,
+  "stdDev": 0.055,
+  "p50": 0.027,
+  "p90": 0.031,
+  "p95": 0.032,
+  "p99": 0.043,
+  "p999": 0.114,
+  "max": 4.197
+ },
+ "omission": {
+  "executor": "constant-rate",
+  "corrected": true,
+  "serviceP99Ms": 0.043,
+  "correctedP99Ms": 0.074,
+  "hiddenP99Ms": 0.031,
+  "maxQueueDelayMs": 2.335,
+  "lateStartsPct": 0.02,
+  "droppedIterations": 0,
+  "verdict": "p99 from the intended send time (74 \u00b5s) is within 10% of service time (43 \u00b5s), though some requests had to wait for a free sender."
+ },
+ "phases": {
+  "dns": {
+   "min": 0,
+   "avg": 0,
+   "p50": 0,
+   "p90": 0,
+   "p95": 0,
+   "p99": 0,
+   "max": 0
+  },
+  "connect": {
+   "count": 32,
+   "min": 0.112,
+   "avg": 1.332,
+   "stdDev": 0.945,
+   "p50": 0.921,
+   "p90": 3.055,
+   "p95": 3.121,
+   "p99": 3.269,
+   "p999": 3.269,
+   "max": 3.269
+  },
+  "tls": {
+   "min": 0,
+   "avg": 0,
+   "p50": 0,
+   "p90": 0,
+   "p95": 0,
+   "p99": 0,
+   "max": 0
+  },
+  "ttfb": {
+   "count": 100000,
+   "min": 0.015,
+   "avg": 0.026,
+   "stdDev": 0.028,
+   "p50": 0.024,
+   "p90": 0.028,
+   "p95": 0.03,
+   "p99": 0.04,
+   "p999": 0.101,
+   "max": 2.687
+  },
+  "transfer": {
+   "count": 100000,
+   "min": 0.001,
+   "avg": 0.002,
+   "stdDev": 0.007,
+   "p50": 0.001,
+   "p90": 0.001,
+   "p95": 0.003,
+   "p99": 0.005,
+   "p999": 0.014,
+   "max": 0.945
+  },
+  "connReusePct": 99.97,
+  "newConns": 32
+ },
+ "histogram": [
+  {
+   "leMs": 0.0239,
+   "count": 1
+  },
+  {
+   "leMs": 0.0256,
+   "count": 4
+  },
+  {
+   "leMs": 0.0274,
+   "count": 33
+  },
+  {
+   "leMs": 0.0293,
+   "count": 118
+  },
+  {
+   "leMs": 0.0314,
+   "count": 279
+  },
+  {
+   "leMs": 0.0336,
+   "count": 449
+  },
+  {
+   "leMs": 0.036,
+   "count": 608
+  },
+  {
+   "leMs": 0.0385,
+   "count": 2178
+  },
+  {
+   "leMs": 0.0412,
+   "count": 8702
+  },
+  {
+   "leMs": 0.0441,
+   "count": 21146
+  },
+  {
+   "leMs": 0.0472,
+   "count": 29040
+  },
+  {
+   "leMs": 0.0506,
+   "count": 24423
+  },
+  {
+   "leMs": 0.0541,
+   "count": 9377
+  },
+  {
+   "leMs": 0.0579,
+   "count": 1282
+  },
+  {
+   "leMs": 0.062,
+   "count": 485
+  },
+  {
+   "leMs": 0.0664,
+   "count": 361
+  },
+  {
+   "leMs": 0.071,
+   "count": 351
+  },
+  {
+   "leMs": 0.076,
+   "count": 276
+  },
+  {
+   "leMs": 0.0814,
+   "count": 181
+  },
+  {
+   "leMs": 0.0871,
+   "count": 117
+  },
+  {
+   "leMs": 0.0933,
+   "count": 64
+  },
+  {
+   "leMs": 0.0998,
+   "count": 63
+  },
+  {
+   "leMs": 0.1069,
+   "count": 54
+  },
+  {
+   "leMs": 0.1144,
+   "count": 56
+  },
+  {
+   "leMs": 0.1224,
+   "count": 38
+  },
+  {
+   "leMs": 0.1311,
+   "count": 32
+  },
+  {
+   "leMs": 0.1403,
+   "count": 28
+  },
+  {
+   "leMs": 0.1502,
+   "count": 22
+  },
+  {
+   "leMs": 0.1607,
+   "count": 14
+  },
+  {
+   "leMs": 0.172,
+   "count": 10
+  },
+  {
+   "leMs": 0.1842,
+   "count": 11
+  },
+  {
+   "leMs": 0.1971,
+   "count": 5
+  },
+  {
+   "leMs": 0.211,
+   "count": 8
+  },
+  {
+   "leMs": 0.2259,
+   "count": 9
+  },
+  {
+   "leMs": 0.2418,
+   "count": 4
+  },
+  {
+   "leMs": 0.2588,
+   "count": 9
+  },
+  {
+   "leMs": 0.277,
+   "count": 17
+  },
+  {
+   "leMs": 0.2965,
+   "count": 1
+  },
+  {
+   "leMs": 0.3174,
+   "count": 5
+  },
+  {
+   "leMs": 0.3397,
+   "count": 10
+  },
+  {
+   "leMs": 0.3637,
+   "count": 7
+  },
+  {
+   "leMs": 0.3893,
+   "count": 10
+  },
+  {
+   "leMs": 0.4167,
+   "count": 5
+  },
+  {
+   "leMs": 0.446,
+   "count": 12
+  },
+  {
+   "leMs": 0.4774,
+   "count": 14
+  },
+  {
+   "leMs": 0.511,
+   "count": 8
+  },
+  {
+   "leMs": 0.547,
+   "count": 4
+  },
+  {
+   "leMs": 0.5855,
+   "count": 7
+  },
+  {
+   "leMs": 0.6268,
+   "count": 2
+  },
+  {
+   "leMs": 0.6709,
+   "count": 3
+  },
+  {
+   "leMs": 0.7181,
+   "count": 3
+  },
+  {
+   "leMs": 0.7687,
+   "count": 2
+  },
+  {
+   "leMs": 0.8228,
+   "count": 1
+  },
+  {
+   "leMs": 0.8807,
+   "count": 2
+  },
+  {
+   "leMs": 0.9428,
+   "count": 0
+  },
+  {
+   "leMs": 1.0091,
+   "count": 1
+  },
+  {
+   "leMs": 1.0802,
+   "count": 2
+  },
+  {
+   "leMs": 1.1562,
+   "count": 2
+  },
+  {
+   "leMs": 1.2377,
+   "count": 1
+  },
+  {
+   "leMs": 1.3248,
+   "count": 3
+  },
+  {
+   "leMs": 1.4181,
+   "count": 1
+  },
+  {
+   "leMs": 1.5179,
+   "count": 1
+  },
+  {
+   "leMs": 1.6248,
+   "count": 4
+  },
+  {
+   "leMs": 1.7392,
+   "count": 4
+  },
+  {
+   "leMs": 1.8617,
+   "count": 2
+  },
+  {
+   "leMs": 1.9927,
+   "count": 0
+  },
+  {
+   "leMs": 2.133,
+   "count": 0
+  },
+  {
+   "leMs": 2.2832,
+   "count": 0
+  },
+  {
+   "leMs": 2.444,
+   "count": 0
+  },
+  {
+   "leMs": 2.6161,
+   "count": 3
+  },
+  {
+   "leMs": 2.8003,
+   "count": 0
+  },
+  {
+   "leMs": 2.9974,
+   "count": 2
+  },
+  {
+   "leMs": 3.2085,
+   "count": 0
+  },
+  {
+   "leMs": 3.4344,
+   "count": 5
+  },
+  {
+   "leMs": 3.6762,
+   "count": 2
+  },
+  {
+   "leMs": 3.9351,
+   "count": 5
+  },
+  {
+   "leMs": 4.2121,
+   "count": 2
+  },
+  {
+   "leMs": 4.5087,
+   "count": 1
+  },
+  {
+   "leMs": 4.8262,
+   "count": 5
+  },
+  {
+   "leMs": 5.166,
+   "count": 2
+  },
+  {
+   "leMs": 5.5297,
+   "count": 1
+  }
+ ],
+ "statusCodes": {
+  "200": 100000
+ },
+ "errors": {},
+ "intervals": [
+  {
+   "t": 1,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.047,
+   "p95Ms": 0.075,
+   "p99Ms": 0.377,
+   "maxMs": 5.53,
+   "inFlight": 0,
+   "dropped": 0
+  },
+  {
+   "t": 2,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.067,
+   "maxMs": 0.307,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 3,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.068,
+   "maxMs": 0.44,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 4,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.066,
+   "maxMs": 0.441,
+   "inFlight": 0,
+   "dropped": 0
+  },
+  {
+   "t": 5,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.066,
+   "maxMs": 0.27,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 6,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.064,
+   "maxMs": 0.375,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 7,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.067,
+   "maxMs": 0.553,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 8,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.067,
+   "maxMs": 0.475,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 9,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.065,
+   "maxMs": 0.591,
+   "inFlight": 1,
+   "dropped": 0
+  },
+  {
+   "t": 10,
+   "requests": 10000,
+   "rps": 10000,
+   "ok": 10000,
+   "failed": 0,
+   "p50Ms": 0.046,
+   "p95Ms": 0.053,
+   "p99Ms": 0.064,
+   "maxMs": 0.303,
+   "inFlight": 0,
+   "dropped": 0
+  }
+ ],
+ "environment": {
+  "brenchVersion": "dev",
+  "goVersion": "go1.27.5",
+  "os": "darwin",
+  "arch": "arm64",
+  "cpus": 10,
+  "gomaxprocs": 10
+ }
+}

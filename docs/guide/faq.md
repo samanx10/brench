@@ -4,7 +4,7 @@ Answers to the questions people ask first, and fixes for the errors they hit fir
 
 ## "private/internal IP addresses are blocked"
 
-brench refuses loopback, private and link-local targets unless you say they are yours. Blocked are `127.0.0.0/8` and `::1`, `0.0.0.0/8`, `10/8`, `172.16/12`, `192.168/16`, `fc00::/7`, `169.254/16`, `fe80::/10`, `localhost` and any name ending in `.localhost`. Host names are resolved before the run and checked again when connecting and on every redirect, so a public name that points at a private address is blocked too.
+brench refuses loopback, private and link-local targets unless you say they are yours. Blocked are `127.0.0.0/8` and `::1`, `0.0.0.0/8` and `::`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10` (shared/CGNAT, Tailscale), `fc00::/7`, `169.254/16`, `fe80::/10`, `localhost` and any name ending in `.localhost`. Host names are resolved before the run and checked again when connecting and on every redirect, so a public name that points at a private address is blocked too.
 
 If the target is yours, add `--allow-private` (or set `ALLOW_PRIVATE=true`):
 
@@ -52,7 +52,7 @@ Usually because the tools measure different things:
 - **Transport.** brench ignores `HTTP_PROXY` settings, does not ask for compressed responses, and reads at most `MAX_RESPONSE_BODY_BYTES` (1 MiB) of each response body.
 - **The generator.** If the load generator is out of CPU, its numbers are a floor for any tool. Watch CPU on the machine running brench.
 
-On the same machine, brench in closed mode should be within roughly 25% of `oha`'s throughput against a trivial local server.
+Measured side by side ([brench next to other tools](../case-studies/reference-tools.md): the Sprint 8 engine natively on an M5 Mac, `-c 50` against a trivial local server), brench reached 95 to 97% of oha's closed-loop throughput (median 156k against 164k req/s) with 12% more CPU per request (2.6 against 2.3 CPU-seconds per 100k requests). It was ahead of k6 and vegeta. At a fixed 10,000 req/s it used the least CPU of brench, oha, vegeta and k6. At a low rate through a stalling server it used about twice oha's CPU. In Sprint 7, measured in a Linux container before brench had its own HTTP/1.1 client, oha used less than half brench's CPU per request; most of that gap came from the setup: oha's CPU per request doubled from the Linux container to native macOS, while brench's stayed the same. When the load generator is the bottleneck on Linux, expect oha to go further. In the same study `wrk2`, `vegeta`, k6's arrival-rate executor and `oha --latency-correction` all reported the same stall as a brench `--rate` run; oha without the correction did not (p90 0.4 ms instead of about 300 ms).
 
 ## I see "dropped" requests
 
@@ -64,7 +64,7 @@ A server can only queue so many connections it has not accepted yet. A Go server
 
 On Windows brench paces new connections by default: a burst of 50, then 500 per second. Keep-alive reuse means a steady run hardly dials, so this only shapes ramp-up and recovery, and the time a request waits for its connection is counted in its latency. In a test where the server accepted nothing for 300 ms at 1,000 req/s on a loaded Windows box, unpaced runs had 92–411 refused connections per run (6 runs) and paced runs 0 in four of six (39 and 1 in the other two, when the whole machine was starved for seconds).
 
-On Linux and macOS there is no pacing unless you ask for it. Re-measured on Linux (a `golang:1.27.5` container, listen queue 4096 and 128, a fresh `scripts/target` per run, 7 interleaved pairs): `-c 1000`, 1,000 req/s and 1,000 req/s through 500 ms stalls had **no** refused or failed request with or without pacing, and no connection waited for a SYN retry. Pacing only cost something there: a closed `-c 1000` run shared 50–120 connections instead of 450–760, so the server saw far less concurrency than the run asked for, and the first second of a 1,000 req/s run had a higher p99 (40 ms against 16 ms). macOS was not measured; its default queue (128) matches the smaller Linux case. Numbers: [performance](../performance.md#connection-pacing-on-linux-sprint-5).
+On Linux and macOS there is no pacing unless you ask for it. Re-measured on Linux (a `golang:1.27.5` container, listen queue 4096 and 128, a fresh `scripts/target` per run, 7 interleaved pairs): `-c 1000`, 1,000 req/s and 1,000 req/s through 500 ms stalls had **no** refused or failed request with or without pacing, and no connection waited for a SYN retry. Pacing only cost something there: a closed `-c 1000` run shared 50–120 connections instead of 450–760, so the server saw far less concurrency than the run asked for, and the first second of a 1,000 req/s run had a higher p99 (40 ms against 16 ms). macOS, measured the same way natively on an Apple M5 laptop with its default queue of 128: no refused or failed request in 42 runs and no connect slower than 16 ms, with or without pacing, and pacing again cut a `-c 1000` run to 35–49 connections, so macOS stays unpaced too. Numbers: [Linux](../performance.md#connection-pacing-on-linux-sprint-5), [macOS](../performance.md#connection-pacing-on-macos-sprint-7).
 
 `--max-dials-per-sec N` sets the pacing on any OS (`0` = no limit); in a config file or the API it is `maxDialsPerSec` (`0` = the platform default, `-1` = no limit).
 
@@ -87,6 +87,8 @@ A percentile needs enough requests behind it. Below 1,000 requests the p99.9 is 
 - Every open connection needs a file descriptor. For high concurrency, raise the limit in that shell: `ulimit -n 10240`.
 - Many short connections can exhaust local ports. brench reuses connections where it can; the report shows the connection reuse percentage.
 - `brench serve` listens on `127.0.0.1` only, so it is not reachable from other machines unless you change `--host`.
+- On macOS the clock brench times with moves in 42 ns steps, so sub-millisecond latencies are fine, but timers wake late by about a quarter of the wait (about 0.27 ms for a 1 ms sleep; measured on an Apple M5, macOS 26.6). A fixed-rate run therefore shows some "started late" time when the gaps between requests are around a millisecond. That time is counted in corrected latency and does not lower throughput. Details: [performance](../performance.md#the-clock-on-macos-sprint-7).
+- The live dashboard was checked on macOS in a real pseudo-terminal (BSD `script`) at 80 and 120 columns for `run`, `vs` and `llm`: it redraws in place, never wraps, and the report is printed after Ctrl-C (exit code 130). Captures: `docs/samples/tty/script-macos-*`.
 
 ## Is it legal and ethical to load test something?
 

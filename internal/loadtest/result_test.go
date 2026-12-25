@@ -160,3 +160,16 @@ func TestOmissionVerdicts(t *testing.T) {
 		t.Fatalf("verdict %q", o.Verdict)
 	}
 }
+
+// Verdict sentences keep one unit: a sub-millisecond p50 next to a
+// millisecond p99 reads "0.629 ms", not "629 µs".
+func TestFmtDurKeepsMilliseconds(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		629 * time.Microsecond: "0.629 ms", 40 * time.Microsecond: "0.040 ms", 500 * time.Nanosecond: "<0.001 ms",
+		1540 * time.Microsecond: "1.54 ms", 42 * time.Millisecond: "42.0 ms", 1310 * time.Millisecond: "1.31 s",
+	} {
+		if got := fmtDur(d); got != want {
+			t.Errorf("fmtDur(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

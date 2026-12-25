@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -72,13 +74,18 @@ har: one scenario step per request, in order (sequence mode), with the pause
 the browser made before the next request as thinkTimeMs.
       --show-secrets          keep secret values instead of placeholders
       --weighted              weighted mode instead: each distinct request once,
-                              weighted by how often it was recorded
+                              weighted by how often it was recorded (values are
+                              still chained; a step waits until the step that
+                              produces its value has run for that user)
       --include-host H        keep only this host and its subdomains (repeat, or a,b)
       --exclude-static        leave out images, CSS, scripts, fonts and media
                               (default true; --exclude-static=false keeps them)
       --keep-browser-headers  keep sec-ch-*, sec-fetch-* and similar headers
       --no-dedupe             keep repeated identical requests (sequence mode)
       --no-think-time         no pauses between steps
+      --keep-redirects        keep a recorded 3xx and the request that followed it
+                              as two steps; by default they are one step (named
+                              "GET /a -> /b"), since brench follows redirects itself
       --no-correlate          send recorded values as they are; by default a value
                               a response produced (JSON field, header, Set-Cookie,
                               hidden input) and a later request sent back becomes
@@ -86,6 +93,9 @@ the browser made before the next request as thinkTimeMs.
                               a per-user cookie jar (cookies: true)
 
 openapi (Swagger 2.0, OpenAPI 3.0 and 3.1): one weighted step per operation.
+The spec may be a file or an http(s) URL (fetched with the run's safety rules:
+private and loopback addresses need --allow-private; $refs on the spec's own
+host are fetched too).
       --methods LIST          operations to import (default GET; e.g. GET,POST)
       --base-url URL          target instead of servers[0]
       --param NAME=VALUE      value for a path, query or header parameter (repeat);
@@ -96,12 +106,15 @@ openapi (Swagger 2.0, OpenAPI 3.0 and 3.1): one weighted step per operation.
                               parameters or body have no example
       --allow-remote-refs     fetch $refs to http(s) URLs (off by default; private
                               and loopback addresses also need --allow-private)
+      --allow-private         fetch the spec or $refs from private and loopback
+                              addresses
   Swagger 2.0 is read too (host, basePath, schemes, body/formData parameters,
   consumes/produces). External $refs to other files resolve relative to the
   spec. Path and required query parameters are filled from --param, example(s),
   schema example, default or the first enum value, else generated from the
   schema (types, formats such as uuid, date-time and email, enums, min/max,
-  required properties). Bodies: JSON, x-www-form-urlencoded and multipart.
+  pattern, uniqueItems, required properties). Bodies: JSON,
+  x-www-form-urlencoded, multipart and XML.
   Operations that still cannot be filled are skipped and listed.
 
 Examples:
@@ -176,6 +189,11 @@ func (a *App) curl(args []string) int {
 		return ExitUsage
 	}
 	for _, n := range notes {
+		if strings.HasPrefix(n, "-k/--insecure ignored") {
+			// curl -k maps to brench --insecure (a flag of brench run).
+			n = "curl -k/--insecure: TLS certificates are not checked in this run (brench --insecure)"
+			runArgs = append([]string{"--insecure"}, runArgs...)
+		}
 		fmt.Fprintf(a.stderr, "note: %s\n", n)
 	}
 	cfg := importer.FromRequest(req)
@@ -340,6 +358,7 @@ func (a *App) importCmd(args []string) int {
 		maxSteps                        int
 		weighted, keepBrowser, noDedupe bool
 		noThink, noCorrelate            bool
+		keepRedirects                   bool
 		excludeStatic                   = true
 		hosts, methods                  listFlag
 		baseURL                         string
@@ -361,6 +380,7 @@ func (a *App) importCmd(args []string) int {
 		fs.BoolVar(&noDedupe, "no-dedupe", false, "")
 		fs.BoolVar(&noThink, "no-think-time", false, "")
 		fs.BoolVar(&noCorrelate, "no-correlate", false, "")
+		fs.BoolVar(&keepRedirects, "keep-redirects", false, "")
 	} else {
 		fs.Var(&methods, "methods", "")
 		fs.StringVar(&baseURL, "base-url", "", "")
@@ -396,10 +416,25 @@ func (a *App) importCmd(args []string) int {
 		return ExitUsage
 	}
 	file := positional[0]
-	data, err := os.ReadFile(file)
-	if err != nil {
-		fmt.Fprintf(a.stderr, "brench import %s: %v\n", kind, err)
+	remote := isURLArg(file)
+	var data []byte
+	var err error
+	switch {
+	case remote && kind == "har":
+		fmt.Fprintf(a.stderr, "brench import har: %s is a URL: save the recording from your browser's Network tab and pass the file\n", file)
 		return ExitUsage
+	case remote:
+		// The user named this URL, so it is fetched, with the run's safety
+		// rules (private and loopback addresses need --allow-private).
+		if data, err = refFetcher(allowPrivate)(file); err != nil {
+			fmt.Fprintf(a.stderr, "brench import openapi: fetching %s: %v\n", file, err)
+			return ExitUsage
+		}
+	default:
+		if data, err = os.ReadFile(file); err != nil {
+			fmt.Fprintf(a.stderr, "brench import %s: %v\n", kind, err)
+			return ExitUsage
+		}
 	}
 
 	var (
@@ -409,11 +444,15 @@ func (a *App) importCmd(args []string) int {
 		corr    []importer.Correlation
 	)
 	base := filepath.Base(file)
+	if remote {
+		base = urlBase(file)
+	}
 	if kind == "har" {
 		var res importer.HARResult
 		res, err = importer.ImportHARWith(data, importer.HAROptions{
 			Weighted: weighted, IncludeHosts: hosts, KeepStatic: !excludeStatic, NoDedupe: noDedupe,
 			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser, NoCorrelate: noCorrelate,
+			KeepRedirects: keepRedirects,
 		})
 		cfg, skipped, corr = res.Config, res.Skipped, res.Correlations
 		for _, n := range res.Notes {
@@ -425,7 +464,7 @@ func (a *App) importCmd(args []string) int {
 	} else {
 		cfg, env, skipped, err = importer.ImportOpenAPI(data, importer.OpenAPIOptions{
 			Methods: methods, BaseURL: baseURL, Params: params, MaxSteps: maxSteps,
-			Path: file, AllowRemoteRefs: allowRemote, Fetch: refFetcher(allowPrivate),
+			Path: file, AllowRemoteRefs: allowRemote || remote, Fetch: specRefFetcher(file, remote, allowRemote, allowPrivate),
 			NoGenerate: noGenerate, Seed: seed,
 			OnNote: func(n string) { fmt.Fprintf(a.stderr, "note: %s\n", n) },
 		})
@@ -453,7 +492,9 @@ func (a *App) importCmd(args []string) int {
 			fmt.Fprintf(a.stderr, "correlated %s\n", c)
 			header += "\n  " + c.String()
 		}
-		if cfg.Scenario.Cookies {
+		if cfg.Scenario.Cookies && cfg.Scenario.Mode == models.ScenarioWeighted {
+			header += "\ncookies: true gives every virtual user its own cookie jar, kept for the whole run."
+		} else if cfg.Scenario.Cookies {
 			header += "\ncookies: true gives every virtual user its own cookie jar, emptied each iteration."
 		}
 		header += "\n"
@@ -468,6 +509,49 @@ func (a *App) importCmd(args []string) int {
 		return a.writeImported(cfg, header, out, env, note)
 	}
 	return a.printImported(cfg, header, showSecrets, out)
+}
+
+func isURLArg(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// urlBase names a fetched spec in the config header: the last path segment
+// (openapi.yaml), else the host.
+func urlBase(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	if b := path.Base(u.Path); b != "/" && b != "." && b != "" {
+		return b
+	}
+	return u.Hostname()
+}
+
+// specRefFetcher fetches remote $refs. A spec fetched from a URL may load
+// $refs on its own scheme and host without --allow-remote-refs (that is
+// where its other files live); any other host needs the flag. Both go
+// through refFetcher's safety rules.
+func specRefFetcher(spec string, remote, allowRemote, allowPrivate bool) func(string) ([]byte, error) {
+	fetch := refFetcher(allowPrivate)
+	if !remote || allowRemote {
+		return fetch
+	}
+	origin := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return ""
+		}
+		return strings.ToLower(u.Scheme + "://" + u.Host)
+	}
+	own := origin(spec)
+	return func(u string) ([]byte, error) {
+		if origin(u) != own {
+			return nil, fmt.Errorf("it is on another host than the spec: brench does not fetch it unless you pass --allow-remote-refs")
+		}
+		return fetch(u)
+	}
 }
 
 // refFetcher fetches remote $refs with the run's safety rules: http(s)
@@ -486,6 +570,10 @@ func refFetcher(allowPrivate bool) func(string) ([]byte, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
-		return io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+		if err == nil && len(b) > 4<<20 {
+			return nil, fmt.Errorf("larger than 4 MiB")
+		}
+		return b, err
 	}
 }

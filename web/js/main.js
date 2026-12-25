@@ -1,11 +1,12 @@
 // brench web UI entry point.
 import { $, html, render, icon, toast } from './util.js';
 import { redrawAll } from './charts.js';
-import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty } from './config.js';
+import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty, redactedParts } from './config.js';
 import { renderReport, destroyCharts } from './report.js';
 import { LiveRun, errorView } from './live.js';
 import { initHistory, loadHistory } from './history.js';
 import './keys.js'; // shortcuts, help dialog and command palette (self-contained)
+import './help.js';
 import { initCompare, enterCompare, openComparison, showComparison } from './compare.js';
 import { initLlm, enterLlm, openLlm, showLlm } from './llm.js';
 import { mountShare } from './share.js';
@@ -64,7 +65,7 @@ function emptyState() {
 function showReport(result, ctx = {}) {
   live = null;
   currentId = result && result.test ? result.test.id : null;
-  renderReport(main, result, ctx);
+  renderReport(main, result, { onRerun: rerun, onApply: applyFromReport, ...ctx });
   mountShareBar(result, ctx);
 }
 // share buttons join the report header's action row
@@ -74,6 +75,32 @@ function mountShareBar(result, ctx) {
 }
 
 // ---------- run lifecycle ----------
+const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+function rerun(cfg) {
+  if (!$('startBtn') || $('startBtn').hidden) { toast('A run is already going. Stop it first.', true); return; }
+  const hidden = redactedParts(cfg);
+  if (hidden.length) {
+    // brench never stored the secrets: fill the form without them and let the user re-enter them
+    applyFromReport(cfg, 'Run again');
+    const names = [...new Set(hidden.map((h) => h.name))].join(', ');
+    toast(`Not started: the saved setup hid ${names} (brench never stores credentials). Re-enter ${hidden.length === 1 ? 'it' : 'them'}, then press Start run.`, true);
+    announce(`Rerun needs credentials re-entered: ${names}.`);
+    return;
+  }
+  applyConfig(cfg);
+  start();
+}
+// a "what next" suggestion: fill the form, show it, and leave Start to the user
+function applyFromReport(cfg, label) {
+  applyConfig(cfg);
+  const form = $('configForm');
+  const edit = form.querySelector('#configBar button');
+  if (form.classList.contains('has-results') && !form.classList.contains('editing') && edit && edit.offsetParent) edit.click();
+  toast(`${label}: the form is set. Press Start run (R) when ready.`);
+  announce(`Form updated: ${label}.`);
+  form.scrollIntoView({ behavior: smooth(), block: 'start' });
+  $('startBtn').focus({ preventScroll: true });
+}
 async function start() {
   const cfg = collectConfig();
   const problem = validate(cfg);
@@ -81,7 +108,7 @@ async function start() {
   setRunning(true);
   live = new LiveRun(main, cfg, { onFinal: finished, announce });
   announce('Run starting.');
-  if (matchMedia('(max-width: 1080px)').matches) main.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (matchMedia('(max-width: 1080px)').matches) main.scrollIntoView({ behavior: smooth(), block: 'start' });
   try {
     const r = await fetch('/api/tests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
     const d = await r.json().catch(() => ({}));
@@ -118,6 +145,7 @@ initHistory($('history'), (result) => {
 }, {
   openCompare: (id) => { selectTab($('tab-compare')); openComparison(id); window.scrollTo({ top: 0 }); },
   openLlm: (id) => { selectTab($('tab-llm')); openLlm(id); window.scrollTo({ top: 0 }); },
+  rerun: (result) => { selectTab($('tab-run')); window.scrollTo({ top: 0 }); rerun(result.test.config); },
 });
 initCompare($('compare'), { announce });
 initLlm($('llm'));
@@ -133,9 +161,9 @@ if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
     if (Array.isArray(d.levels)) { emptyState(); selectTab($('tab-llm')); showLlm(d, { banner, fixture: true }); return; }
     applyConfig(d.test && d.test.config);
     if (params.get('live') === '1') {
-      live = new LiveRun(main, d.test.config, { onFinal: (res) => { showReport(res, { banner, reportLink: false }); }, announce });
+      live = new LiveRun(main, d.test.config, { onFinal: (res) => { showReport(res, { banner, reportLink: false, onRerun: null }); }, announce });
       live.replay(d);
-    } else showReport(d, { banner, reportLink: false });
+    } else showReport(d, { banner, reportLink: false, onRerun: null });
   }).catch((e) => errorView(main, 'Fixture not loaded.', e.message));
 } else {
   emptyState();

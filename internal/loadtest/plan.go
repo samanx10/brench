@@ -2,14 +2,17 @@ package loadtest
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
+	"text/template/parse"
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
@@ -23,6 +26,9 @@ type plan struct {
 	totalWeight int
 	scenario    bool // steps came from a scenario (per-step stats are reported)
 	cookies     bool // each sender keeps a cookie jar (reset per iteration in sequence mode)
+	// deferring: weighted mode where some step needs a value another step
+	// extracts (preparedStep.needs); picks of such a step wait for it.
+	deferring bool
 }
 
 // preparedStep is one request shape.
@@ -44,6 +50,12 @@ type preparedStep struct {
 	extract   []extractor // compiled extract rules, exposed as {{.Vars.<name>}}
 	extractor string      // legacy single dot path, exposed as {{.Prev.<path>}}
 	bodyNeed  bool        // some rule reads the response body
+	// needs lists the variables this step's templates use that other steps
+	// extract (weighted mode only; see varRefs for what counts as a use).
+	needs []string
+	// needCookies lists cookies the jar must hold before the step runs
+	// (Step.NeedsCookies; weighted mode with a cookie jar only).
+	needCookies []string
 }
 
 func (st *preparedStep) needsBody() bool { return st.bodyNeed }
@@ -60,8 +72,28 @@ var templateFuncs = template.FuncMap{
 		}
 		return rand.IntN(hi-lo) + lo
 	},
-	"upper": strings.ToUpper,
-	"lower": strings.ToLower,
+	"upper":   strings.ToUpper,
+	"lower":   strings.ToLower,
+	"relpath": relPath,
+}
+
+// relPath is the path and query of a URL, absolute (https://host/a?b) or not
+// (/a?b), without the leading slash: a step URL such as
+// https://host/{{relpath .Vars.location}} follows a Location header whatever
+// form the server writes it in, and keeps the step's own host. A value that
+// is not set gives "<no value>", like a plain {{.Vars.x}}.
+func relPath(v any) string {
+	if v == nil {
+		return "<no value>"
+	}
+	s := fmt.Sprint(v)
+	if u, err := url.Parse(s); err == nil && u.Host != "" {
+		s = u.RequestURI()
+		if u.Fragment != "" {
+			s += "#" + u.EscapedFragment()
+		}
+	}
+	return strings.TrimPrefix(s, "/")
 }
 
 // compileTemplate returns nil when s has no template actions. Text that looks
@@ -127,10 +159,169 @@ func newPlan(cfg models.TestConfig) (*plan, error) {
 		}
 		st.bodyNeed = st.bodyNeed || st.extractor != ""
 		st.thinkTime = time.Duration(s.ThinkTimeMs) * time.Millisecond
+		if len(s.NeedsCookies) > 0 && !p.sequence {
+			if !p.cookies {
+				return nil, fmt.Errorf("scenario step %d: needsCookies needs the cookie jar: add cookies: true to the scenario", i)
+			}
+			for _, c := range s.NeedsCookies {
+				if c = strings.TrimSpace(c); c != "" && !slices.Contains(st.needCookies, c) {
+					st.needCookies = append(st.needCookies, c)
+				}
+			}
+			p.deferring = p.deferring || len(st.needCookies) > 0
+		}
 		p.totalWeight += st.weight
 		p.steps = append(p.steps, st)
 	}
+	if !p.sequence {
+		p.linkNeeds()
+	}
 	return p, nil
+}
+
+// linkNeeds fills each step's needs: the variables its templates use plainly
+// that some other step extracts. A step's own extracts are not needs (it
+// would wait for itself), and a variable no step extracts is not either.
+func (p *plan) linkNeeds() {
+	produced := map[string]bool{}
+	for i := range p.steps {
+		for _, x := range p.steps[i].extract {
+			produced[x.name] = true
+		}
+	}
+	for i := range p.steps {
+		st := &p.steps[i]
+		own := map[string]bool{}
+		for _, x := range st.extract {
+			own[x.name] = true
+		}
+		refs := map[string]bool{}
+		for _, t := range st.templates() {
+			varRefs(t.Root, refs)
+		}
+		for name := range refs {
+			if produced[name] && !own[name] {
+				st.needs = append(st.needs, name)
+			}
+		}
+		sort.Strings(st.needs)
+		p.deferring = p.deferring || len(st.needs) > 0
+	}
+}
+
+func (st *preparedStep) templates() []*template.Template {
+	var ts []*template.Template
+	for _, t := range []*template.Template{st.urlTmpl, st.bodyTmpl} {
+		if t != nil {
+			ts = append(ts, t)
+		}
+	}
+	keys := make([]string, 0, len(st.headerTmpls))
+	for k := range st.headerTmpls {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ts = append(ts, st.headerTmpls[k])
+	}
+	return ts
+}
+
+// varRefs adds to refs the names of the .Vars.NAME fields node uses plainly.
+// A use the template guards is not a need: arguments of or, and, not, and
+// the conditions of if and with ({{or .Vars.x "default"}} works unset).
+func varRefs(node parse.Node, refs map[string]bool) {
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Nodes {
+			varRefs(c, refs)
+		}
+	case *parse.ActionNode:
+		varRefs(n.Pipe, refs)
+	case *parse.PipeNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Cmds {
+			varRefs(c, refs)
+		}
+	case *parse.CommandNode:
+		if len(n.Args) > 0 {
+			if id, ok := n.Args[0].(*parse.IdentifierNode); ok {
+				switch id.Ident {
+				case "or", "and", "not":
+					return
+				}
+			}
+		}
+		for _, a := range n.Args {
+			varRefs(a, refs)
+		}
+	case *parse.FieldNode:
+		if len(n.Ident) >= 2 && n.Ident[0] == "Vars" {
+			refs[n.Ident[1]] = true
+		}
+	case *parse.ChainNode:
+		varRefs(n.Node, refs)
+	case *parse.IfNode:
+		varRefs(n.List, refs)
+		varRefs(n.ElseList, refs)
+	case *parse.WithNode:
+		varRefs(n.List, refs)
+		varRefs(n.ElseList, refs)
+	case *parse.RangeNode:
+		varRefs(n.Pipe, refs)
+		varRefs(n.List, refs)
+		varRefs(n.ElseList, refs)
+	}
+}
+
+// ready reports whether every value step i needs is set in vars and every
+// cookie it needs is in cookies (the names the virtual user's jar holds).
+func (p *plan) ready(i int, vars map[string]any, cookies map[string]bool) bool {
+	for _, name := range p.steps[i].needs {
+		if _, ok := vars[name]; !ok {
+			return false
+		}
+	}
+	for _, name := range p.steps[i].needCookies {
+		if !cookies[name] {
+			return false
+		}
+	}
+	return true
+}
+
+// pickReady returns picked if it is ready, else a step picked by weight
+// among the ready ones. When none is ready (needs that form a cycle) it
+// returns picked: the step runs without the value, as it always did.
+func (p *plan) pickReady(rng *rand.Rand, picked int, vars map[string]any, cookies map[string]bool) int {
+	if p.ready(picked, vars, cookies) {
+		return picked
+	}
+	total := 0
+	for i := range p.steps {
+		if p.ready(i, vars, cookies) {
+			total += p.steps[i].weight
+		}
+	}
+	if total == 0 {
+		return picked
+	}
+	r := rng.IntN(total)
+	for i := range p.steps {
+		if !p.ready(i, vars, cookies) {
+			continue
+		}
+		r -= p.steps[i].weight
+		if r < 0 {
+			return i
+		}
+	}
+	return picked
 }
 
 func prepareStep(method, rawURL string, base, extra map[string]string, body, name string) (preparedStep, error) {
@@ -165,6 +356,20 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 	}
 	if st.header.Get("User-Agent") == "" && st.headerTmpls["User-Agent"] == nil {
 		st.header.Set("User-Agent", UserAgent())
+	}
+	// Credentials in the URL (http://user:pass@host/) become the
+	// Authorization header net/http would add, unless one is set: the
+	// direct HTTP/1.1 path sends pre-formatted bytes and never saw the
+	// header net/http adds to its own copy of the request.
+	if st.urlTmpl == nil {
+		if u, err := url.Parse(rawURL); err == nil && u.User != nil {
+			if st.header.Get("Authorization") == "" && st.headerTmpls["Authorization"] == nil {
+				pass, _ := u.User.Password()
+				st.header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+pass)))
+			}
+			u.User = nil
+			st.url = u.String()
+		}
 	}
 	if body != "" {
 		st.body = []byte(body)

@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -112,9 +120,11 @@
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#start-it">Start it</a></li>
+<li><a href="#first-run">First run</a></li>
 <li><a href="#run-view-configure-a-run">Run view: configure a run</a></li>
 <li><a href="#run-view-live-and-final-report">Run view: live and final report</a></li>
 <li><a href="#history">History</a></li>
+<li><a href="#keyboard">Keyboard</a></li>
 <li><a href="#html-report">HTML report</a></li>
 <li><a href="#http-api">HTTP API</a></li>
 <li><a href="#websocket">WebSocket</a></li>
@@ -126,19 +136,50 @@
 brench serve --port 9000 --allow-private  # also allow targets on your own machine</code></pre>
 <p>Open the printed address in a browser. Press Ctrl-C to stop; brench shuts down gracefully within <code>--shutdown-timeout</code> (10 s by default). Every serve flag and its environment variable is in the <a href="cli.html#brench-serve">CLI reference</a>.</p>
 <p>Run history is saved to <code>data/runs.json</code> relative to where you started brench. Pass <code>--store-path ""</code> to keep history in memory only. An empty <code>STORE_PATH</code> variable does not do this; it falls back to the default. At most <code>--max-history</code> runs (1000) are kept.</p>
+<h2 id="first-run">First run</h2>
+<p>With no run yet, the right side is a three-step guide:</p>
+<ol><li><strong>Choose a target.</strong> Type a URL, paste a curl command, or press <strong>Use the demo target</strong>. The demo target is a tiny JSON endpoint built into <code>brench serve</code> at <code>/demo</code> (<code>?ms=</code> adds latency, <code>?jitter=</code> random latency on top, <code>?fail=</code> answers that percent with 503, <code>?bytes=</code> sets the body size; all capped). It runs on your machine, so it needs <code>brench serve --allow-private</code>; without it the guide says so instead of offering the button. It shares the CPU with the load generator, so its reports carry a caveat: it is for learning the UI, not a measurement.</li><li><strong>Pick what you want to learn.</strong> Presets set the load section only: <em>Quick check</em> (10 s at 20/s), <em>Steady load</em> (30 s at 100/s), <em>Find the limit</em> (50 clients, no throttle, 20 s) and <em>Ramp up</em> (stages <code>20s:200,20s:200</code>: 0 to 200/s over 20 s, then 20 s at 200/s). The load section also has a <strong>Stages</strong> field (fixed rate, the <code>--stages</code> syntax) and the gates section an <strong>SLO</strong> field (the <code>--slo</code> syntax, e.g. <code>p99&lt;200ms,error-rate&lt;1%</code>). <em>Compare two URLs</em> opens the Compare tab.</li><li><strong>Press Start</strong> (or &lt;kbd&gt;R&lt;/kbd&gt;).</li></ol>
+<p>Every field in the forms has a small <strong>?</strong> button: what the field means and a sensible first value. Screen readers hear the same note as the field's description.</p>
 <h2 id="run-view-configure-a-run">Run view: configure a run</h2>
 <p>The left panel holds the run config, in folding sections. Each section shows a one-line summary when it is closed.</p>
-<ul><li><strong>Target.</strong> Optional name, method, URL, headers and body. Bodies accept <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> inside scenarios.</li><li><strong>Load model.</strong> <em>Fixed rate</em> (open model, like real users) with a rate and a max in-flight limit, or <em>Concurrency</em> (closed model, N clients) with workers and an optional throttle. Then duration, warmup, ramp-up and timeout. Each field has a one-line hint.</li><li><strong>Scenario.</strong> Turn on a multi-step scenario in <em>sequence</em> or <em>weighted</em> mode. Each step has a name, extract rows and a think time (sequence) or a weight (weighted).</li><li><strong>Pass / fail gates.</strong> Max p95, p99, p99.9 and average latency, max error rate and min req/s. Leave a gate empty to skip it.</li><li><strong>Profiles.</strong> Save the config under a name and load it later. <em>Copy config link</em> puts the whole config in a URL, headers included, so share it only with people who may see them.</li></ul>
+<ul><li>
+<p><strong>Target.</strong> A protocol switch (<em>HTTP</em>, <em>WebSocket</em>, <em>gRPC</em>), an optional name, then the fields for that protocol:</p>
+<ul><li><em>HTTP</em>: method, URL, headers and body. Bodies accept <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> inside scenarios.</li><li><em>WebSocket</em>: a <code>ws://</code> or <code>wss://</code> URL, headers (sent on the upgrade request), the mode (<em>echo</em>, <em>connect</em> or <em>subscribe</em>), the message with a text/binary toggle, and an optional <em>expect</em> text every reply must contain. In echo mode with a fixed rate, <em>Rate per connection</em> sets the rate to that many messages per second on each connection (rate = per-connection rate × max in-flight, 10 connections if empty), like <code>--rate-per-conn</code>. Subscribe mode has no rate (the server sets the pace), so the form switches to <em>Concurrency</em>: the number of workers is the number of connections.</li><li><em>gRPC</em>: the target as <code>host:port</code>, the method as <code>package.Service/Method</code>, the request as protobuf JSON, metadata rows, and <em>Plaintext</em> (h2c) or <em>Skip certificate checks</em> (one or the other). <strong>Discover</strong> asks the server for its methods by reflection (<code>POST /api/grpc/methods</code>, with the metadata rows) and fills the data box with a template of the method's request type: every field at its zero value, under its JSON name. Each method is listed with its kind (unary, server, client or bidi streaming). Streaming methods take two optional fields, shown for the kinds that use them: <em>Stream messages</em> (client streaming: messages per call, default 10; server streaming: stop after N; bidi: reopen the stream after N round trips) and <em>Stream rate</em> (client streaming: messages per second inside a call; bidi: round trips per second on each stream, which needs Concurrency with throttle 0 and gives a fixed schedule of rate × workers). They are <code>--stream-messages</code> and <code>--stream-rate</code> on the CLI line.</li></ul>
+<p>The form checks the same rules as the API before it sends anything (URL scheme, echo needs a message, method shape, JSON data, plaintext and insecure together), and the <em>Same run from a terminal</em> line becomes <code>brench ws …</code> or <code>brench grpc …</code>. Scenarios are HTTP only, so the Scenario section is hidden for the other two.</p></li><li>
+<p><strong>Load model.</strong> <em>Fixed rate</em> (open model, like real users) with a rate and a max in-flight limit, or <em>Concurrency</em> (closed model, N clients) with workers and an optional throttle. Then duration, warmup, ramp-up and timeout. Each field has a one-line hint.</p></li><li>
+<p><strong>Scenario.</strong> Turn on a multi-step scenario in <em>sequence</em> or <em>weighted</em> mode. Each step has a name, extract rows and a think time (sequence) or a weight (weighted).</p></li><li>
+<p><strong>Pass / fail gates.</strong> Max p95, p99, p99.9 and average latency, max error rate, min throughput, min success rate and (HTTP) allowed status codes, comma-separated. Leave a gate empty to skip it.</p></li><li>
+<p><strong>Scenario extras.</strong> <em>Keep cookies per virtual user</em> (<code>scenario.cookies</code>), headers per step, and extract sources: a JSON path, <code>header:NAME</code>, <code>cookie:NAME</code> or <code>regex:PATTERN</code>.</p></li><li>
+<p><strong>gRPC connections.</strong> How many HTTP/2 connections the workers share (1 to 64, <code>--connections</code>).</p></li><li>
+<p><strong>Saved setups.</strong> Save the config under a name, load it or delete it later (kept in the browser and on the server, <code>/api/profiles</code>). <em>Copy config link</em> puts the whole config in a URL; <em>Download config file</em> saves it as <code>brench.json</code> for <code>brench run -f brench.json</code>. Both hold headers, so share them only with people who may see them.</p></li></ul>
+<p>The <em>Same run from a terminal</em> line repeats the setup exactly: stages become <code>--stages</code>, the SLO field and every gate except <em>Allowed status codes</em> become <code>--slo</code> checks with the same meaning (<code>p99&lt;=300ms</code>, <code>error-rate&lt;=1%</code>, ...). A scenario or a status-code gate has no <code>brench run</code> flag, so for those setups the line is <code>brench run -f brench.json</code> and a <strong>Config file</strong> button saves that file; it holds exactly the fields the API takes and loads with the CLI's strict config reader. TLS and connection options (<code>--cacert</code>, <code>--http2</code>, <code>--proxy</code>, ...) are CLI-only and not in the form.</p>
+<p>The <strong>Compare</strong> tab's form has the same protocol switch: both sides get the same WebSocket or gRPC settings, and each side's URL is checked for its protocol (Discover uses side A's target). Its <em>Advanced</em> section adds the HTTP method, headers (one <code>Name: value</code> per line, metadata for gRPC), body, timeout, the significance level (<em>alpha</em>, default 0.05) and the smallest change that counts as a win (default 5%). Under the form, <em>Same comparison from a terminal</em> is the matching <code>brench vs</code> command for HTTP; <code>brench vs</code> has no WebSocket or gRPC flags, so those comparisons run from the page or <code>POST /api/compare</code>.</p>
 <p><strong>Import curl</strong> in the top bar fills the form from a curl command. It reads the URL, <code>-X</code>, <code>-H</code> and <code>-d</code>/<code>--data</code>. Nothing is sent until you press <strong>Start run</strong>.</p>
 <h2 id="run-view-live-and-final-report">Run view: live and final report</h2>
 <p>While a run is going the right side shows live per-second charts:</p>
 <ul><li>requests per second, with the target rate and dropped requests;</li><li>p50, p95, p99 and max latency for each second;</li><li>failed requests per second, with requests in flight.</li></ul>
-<p>Each point is one independent second, never a running average. When the run ends, the same area shows the full report:</p>
+<p>Each point is one independent second, never a running average. Charts count a second by when its requests were due, so in a fixed-rate run the throughput line stays at the target even while a stalled target queues them. The <em>Completed</em> tile above the charts counts requests as they finish over the last second instead, the way the terminal dashboard does: it reads below the target during a stall and above it, marked <em>catching up</em>, while the backlog clears. When the run ends, the same area shows the full report. An SLO block lists each <code>slo</code> check as ok or miss. The report opens with <strong>In plain words</strong>: the verdict, the trust level (high, medium or low, with why) and the ranked findings with their next steps. This is the same reading as the terminal's <em>What this means</em>, the HTML report and MCP's <code>explain_result</code> (<code>internal/insights</code>, see <a href="reading-results.html">Reading results</a>); the server sends it with the result, and the page reads a sample or older report through <code>POST /api/insights</code>. A run against the demo target adds a note that it shares the CPU with brench. <strong>What next</strong> turns the findings into runs (push the rate harder, back off, try a fixed rate at 80% of what a Concurrency run reached, run for 60 seconds, add an SLO 25% above this run, run again, compare). A suggestion fills the form and leaves Start to you; <strong>Run again</strong> in the report header starts the same setup at once (if the saved setup had credentials, which history stores as <code>[redacted]</code>, the form is filled without them and you are asked to re-enter them instead), and <strong>Copy CLI</strong> copies its command (or saves <code>brench.json</code>). Then:</p>
 <ul><li>the headline numbers and percentiles up to p99.9, each with a plain-English hint;</li><li>the coordinated-omission callout with the "truth bar": service-time p99 against the p99 users felt, with the gap marked;</li><li>a latency histogram and a scatter of sampled requests over time (at most 5,000 points; no number is computed from them);</li><li>where the time went: DNS, connect, TLS, time to first byte, transfer and connection reuse;</li><li>per-step numbers for scenarios, status codes and errors, and assertion results.</li></ul>
 <p>Green appears only for gates that passed.</p>
+<p>WebSocket and gRPC reports use the protocol's words: <em>messages</em>, <em>handshakes</em> or <em>calls</em> and <code>msg/s</code> or <code>calls/s</code> instead of requests and <code>req/s</code>. A gRPC report has a <strong>gRPC status</strong> table (OK plus each status code that came back, with what it means) instead of HTTP status codes; a WebSocket report has an <strong>Outcomes</strong> table, plus the upgrade's HTTP status when there is one (connect mode's <code>101</code>, or a refused upgrade). The <em>where the time went</em> panel is HTTP only and is left out. A subscribe run reads as a feed: <em>p99 gap</em>, gap percentiles and a note that there is nothing to queue, so no coordinated-omission correction applies. Per-request samples carry no outcome for these protocols, so the scatter is drawn in one colour and says so. The HTML report follows the same rules.</p>
 <h2 id="history">History</h2>
-<p>The History tab lists past runs. Open one to see its report again, pick two to compare them side by side, or delete runs. Compare warns when the two runs used different load models or targets, and reminds you that one run per side is not a statistical test; use <a href="compare.html"><code>brench vs</code></a> for that. Runs saved by older builds (schema 1) are marked and shown with their limits explained.</p>
+<p>The History tab lists past runs. A WebSocket message or <em>expect</em> text and gRPC request data are stored as their size only (<code>[redacted: N bytes]</code>), the same as in <code>--json</code> and share links; HTTP bodies are stored as sent. Opening such a run fills the form again without that text and says so. Open one to see its report again, <strong>Rerun</strong> it with the same setup, filter the page by name or URL, pick two to compare them side by side, or delete runs. Compare warns when the two runs used different load models or targets, and reminds you that one run per side is not a statistical test; use <a href="compare.html"><code>brench vs</code></a> for that. Runs saved by older builds (schema 1) are marked and shown with their limits explained.</p>
 <p>Comparisons from <code>brench vs</code> and LLM runs are kept in history too, each with its own view: side-by-side numbers with ratio bars and confidence intervals for a comparison, and TTFT, inter-token latency and tokens per second against concurrency for an LLM run.</p>
+<h2 id="keyboard">Keyboard</h2>
+<p>Press &lt;kbd&gt;?&lt;/kbd&gt; for the list and &lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;K&lt;/kbd&gt; (&lt;kbd&gt;⌘&lt;/kbd&gt;+&lt;kbd&gt;K&lt;/kbd&gt; on a Mac) for the command palette, which also lists the presets. Shortcuts are ignored while you type in a field (&lt;kbd&gt;Esc&lt;/kbd&gt; leaves it).</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Key</th>
+<th>Does</th>
+</tr></thead><tbody>
+<tr><td>&lt;kbd&gt;R&lt;/kbd&gt; / &lt;kbd&gt;S&lt;/kbd&gt;</td><td>Start a run with the current setup / stop it</td></tr>
+<tr><td>&lt;kbd&gt;/&lt;/kbd&gt;</td><td>Jump to the URL field</td></tr>
+<tr><td>&lt;kbd&gt;1&lt;/kbd&gt;–&lt;kbd&gt;4&lt;/kbd&gt;, or &lt;kbd&gt;G&lt;/kbd&gt; then &lt;kbd&gt;R&lt;/kbd&gt;/&lt;kbd&gt;C&lt;/kbd&gt;/&lt;kbd&gt;L&lt;/kbd&gt;/&lt;kbd&gt;H&lt;/kbd&gt;</td><td>Switch view</td></tr>
+<tr><td>&lt;kbd&gt;C&lt;/kbd&gt;</td><td>Copy the CLI command for the current setup</td></tr>
+<tr><td>&lt;kbd&gt;D&lt;/kbd&gt;</td><td>Use the built-in demo target</td></tr>
+<tr><td>&lt;kbd&gt;I&lt;/kbd&gt;</td><td>Import a curl command</td></tr>
+<tr><td>&lt;kbd&gt;T&lt;/kbd&gt;</td><td>Switch light / dark</td></tr>
+</tbody></table></div>
 <h2 id="html-report">HTML report</h2>
 <p>Every run has a self-contained HTML report at <code>/api/tests/{id}/report.html</code>: one file, inline CSS and SVG charts, no scripts and no external requests. Add <code>?download=1</code> to save it as a file. It prints cleanly. Header names are shown, never their values or request bodies.</p>
 <h2 id="http-api">HTTP API</h2>
@@ -148,7 +189,8 @@ brench serve --port 9000 --allow-private  # also allow targets on your own machi
 <th>Method and path</th>
 <th>Does</th>
 </tr></thead><tbody>
-<tr><td><code>POST /api/tests</code></td><td>Start a run. Body: a config as in <a href="config.html">Config files</a>. At most 10 per minute per client IP.</td></tr>
+<tr><td><code>POST /api/tests</code></td><td>Start a run. Body: a config as in <a href="config.html">Config files</a> (<code>slo</code> and <code>stages</code> included). At most 10 per minute per client IP.</td></tr>
+<tr><td><code>POST /api/insights</code></td><td>Read any result: body a FinalResult, answer <code>{verdict, trust, trustWhy, findings[{id, severity, title, detail, next, trust}], next}</code>. <code>/api/tests/{id}/results</code> and the WebSocket <code>final</code> frame carry the same object as <code>insights</code> once a run finished.</td></tr>
 <tr><td><code>GET /api/tests?limit=&amp;offset=</code></td><td>List past runs. <code>limit</code> defaults to 50, at most 200.</td></tr>
 <tr><td><code>GET /api/tests/{id}</code></td><td>Status of a run.</td></tr>
 <tr><td><code>POST /api/tests/{id}/stop</code></td><td>Stop a run.</td></tr>
@@ -164,8 +206,11 @@ brench serve --port 9000 --allow-private  # also allow targets on your own machi
 <tr><td><code>POST /api/llm/{id}/stop</code></td><td>Stop an LLM run.</td></tr>
 <tr><td><code>GET /api/llm/{id}/poster.svg</code>, <code>/og.svg</code>, <code>/badge.svg</code></td><td>Share images for an LLM run.</td></tr>
 <tr><td><code>GET, POST /api/profiles</code>, <code>GET, DELETE /api/profiles/{name}</code></td><td>Saved configs.</td></tr>
+<tr><td><code>GET /api/grpc/methods?target=host:port[&amp;plaintext=1][&amp;insecure=1]</code>, <code>POST /api/grpc/methods</code> <code>{"target","plaintext","insecure","headers"}</code></td><td>Methods of a gRPC server by reflection: <code>{"methods":[{"name","input","output","template","streaming","kind"}]}</code>, <code>kind</code> is <code>unary</code>, <code>server-streaming</code>, <code>client-streaming</code> or <code>bidi-streaming</code>. POST sends <code>headers</code> as metadata on the reflection requests (for servers that require auth to list methods); they travel in the body, not the URL, are never stored or echoed, and with <code>--expand-env</code> their <code>${env:NAME}</code> placeholders are filled from <code>--env-allow</code> as for a run. Keys are lowercase letters, digits, <code>-_.</code>, not <code>grpc-*</code> (400). Same private-target rule as a run (400), 5 s timeout (504), other reflection failures 502; 30 lookups per minute per client.</td></tr>
 <tr><td><code>GET /ws/tests/{id}</code></td><td>WebSocket of live snapshots.</td></tr>
 <tr><td><code>GET /ws/compare/{id}</code></td><td>WebSocket of comparison progress.</td></tr>
+<tr><td><code>GET /api/capabilities</code></td><td>What this server offers the UI: <code>{"share":true,"allowPrivate","demo":{"path":"/demo","usable"},"limits":{"maxWorkers","maxDurationSeconds","maxRps","maxBodyBytes","defaultTimeoutSeconds"}}</code>.</td></tr>
+<tr><td><code>ANY /demo</code>, <code>/demo/...</code></td><td>The built-in demo target: <code>?ms=</code> (0-2000), <code>?jitter=</code> (0-2000), <code>?fail=</code> (percent answered 503), <code>?bytes=</code> (0-65536). Not logged per request.</td></tr>
 <tr><td><code>GET /health</code>, <code>GET /readyz</code></td><td>Liveness (<code>{"status":"ok","service":"brench"}</code>) and readiness.</td></tr>
 <tr><td><code>GET /metrics</code></td><td>Prometheus metrics for the current run, named <code>brench_*</code>.</td></tr>
 </tbody></table></div>

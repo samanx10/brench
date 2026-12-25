@@ -95,7 +95,7 @@ printf '%s\n' \
 | Tool | Blocks for | Returns |
 |---|---|---|
 | `run_benchmark` | warmup + duration | Summary: requests, failures, success %, throughput, latency p50/p90/p95/p99/p99.9/max in ms, service time (constant-rate), omission verdict, status codes, top errors, assertion results, findings, `reportPath`, `id`. Histogram and per-second intervals only if `includeHistogram` / `includeIntervals`. |
-| `explain_result` | instant | Plain-English reading of one report given by `id`, `path` or inline `report`: headline, omission verdict, `trust` (`good`, `limited`, `poor`), findings, warnings, suggested next steps. |
+| `explain_result` | instant | Plain-English reading of one report given by `id`, `path` or inline `report`, from `internal/insights` (the same findings the terminal, HTML and web reports show): headline, `verdict`, omission verdict, `trust` (`high`, `medium`, `low`) with `trustWhy`, `findings` as sentences ("critical: ...") and structured `insights` (`id`, `severity`, `title`, `detail`, `next`), suggested next steps, and `slo` when the run had one. Before Sprint 10 `trust` was `good`/`limited`/`poor` and there was a separate `warnings` list. |
 | `list_runs` | instant | Newest runs in history, one compact line each; filter with `target`. |
 | `get_run` | instant | The summary of one run, or the full report with `full: true`. |
 | `compare_targets` | 2 × rounds × roundSeconds | `brench vs`: interleaved A/B rounds, per-metric statistics and a verdict such as "B is 2.9x faster at p99 (95% CI 2.7x–3.1x)". |

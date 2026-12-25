@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -144,7 +152,7 @@ brench run https://staging.example.com/ --rate 20000 -d 60s \
 <h2 id="safety">Safety</h2>
 <p>The usual rules apply on every agent: private targets need <code>--allow-private</code> on the controller <strong>and</strong> on each agent, and each agent checks its share against its own limits on workers, rate and duration; a controller cannot raise them. Full details, including the protocol: <a href="reference/distributed.html">docs/distributed.md</a>. Only test systems you own or have written permission to test, from machines you control.</p>
 <h2 id="limits">Limits</h2>
-<ul><li><strong>Same version everywhere.</strong> The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.</li><li>The live dashboard follows the same rules as <code>run --live</code>: it is on at a terminal and off when output is piped or in CI.</li></ul>
+<ul><li><strong>WebSocket and gRPC.</strong> <code>brench ws ... --agents</code> and <code>brench grpc ... --agents</code> work like <code>run</code>: rate and connections (<code>-c</code>, gRPC <code>--connections</code>) are split, the protocol config travels inline (<code>--proto</code>/<code>--protoset</code> are compiled on the controller and sent as descriptor bytes; agents never read a path they were sent), and the merge is exact, including WebSocket subscribe gaps and gRPC stream totals (first message, gaps, half-close to reply, messages). An agent from before this feature announces no <code>proto1</code> capability and is refused for ws/grpc runs with a message naming its version; HTTP runs with it still work.</li><li><strong>Same version everywhere.</strong> The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.</li><li>The live dashboard follows the same rules as <code>run --live</code>: it is on at a terminal and off when output is piped or in CI.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/distributed.md">docs/guide/distributed.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="mcp.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">MCP and agents</span></a><a class="pager-next" href="share.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Share and badges</span></a></nav>

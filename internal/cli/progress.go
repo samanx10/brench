@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/tui"
 )
 
@@ -23,7 +24,8 @@ type progress struct {
 	warmup   float64
 	duration float64
 	cfg      models.TestConfig
-	caps     tui.Caps // terminal size for the in-place line
+	stream   *models.StreamStats // a gRPC stream's kind, for the start line's words
+	caps     tui.Caps            // terminal size for the in-place line
 	drawn    bool
 }
 
@@ -63,7 +65,7 @@ func (p *progress) start() {
 	if p.quiet {
 		return
 	}
-	r := models.FinalResult{Test: models.Test{Config: p.cfg}}
+	r := models.FinalResult{Test: models.Test{Config: p.cfg}, Stream: p.stream}
 	parts := append(loadParts(r), "measuring "+fmtSeconds(p.duration), "Ctrl-C to stop")
 	fmt.Fprintf(p.w, "brench: %s\n", runLabel(r))
 	width := textWidth
@@ -108,7 +110,7 @@ func (p *progress) update(snap models.MetricsSnapshot) {
 	}
 
 	stats := []string{
-		fmtRate(rps) + " req/s",
+		fmtRate(rps) + " " + protowords.Of(p.cfg, nil, p.stream).Rate,
 		"p99 " + fmtMs(p99),
 	}
 	errs := fmtInt(snap.FailedRequests) + " errors"

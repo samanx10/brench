@@ -1,0 +1,16 @@
+darwin arm64 go1.27.5 GOMAXPROCS 10
+step time.Since (monotonic)  n=20000 min=41ns p50=42ns p90=42ns p99=84ns max=24.084µs
+step UnixNano (wall)         n=20000 min=1µs p50=1µs p90=1µs p99=1µs max=73µs
+sleep 50µs overshoot         n=2000 min=15.625µs p50=18µs p90=20.542µs p99=24.083µs max=45.625µs
+sleep 200µs overshoot        n=2000 min=9.833µs p50=57.125µs p90=60.5µs p99=76.833µs max=101.333µs
+sleep 1ms overshoot          n=2000 min=14.875µs p50=266.459µs p90=274.709µs p99=290.125µs max=303.25µs
+time.After 200µs overshoot   n=2000 min=14.917µs p50=67.375µs p90=74.25µs p99=93.625µs max=115.416µs
+time.After 1ms overshoot     n=2000 min=11.833µs p50=268.125µs p90=281.084µs p99=296.958µs max=308.667µs
+darwin arm64 go1.27.5 GOMAXPROCS 10
+step time.Since (monotonic)  n=20000 min=41ns p50=42ns p90=83ns p99=84ns max=47.333µs
+step UnixNano (wall)         n=20000 min=1µs p50=1µs p90=1µs p99=1µs max=63µs
+sleep 50µs overshoot         n=2000 min=15.625µs p50=17.959µs p90=20.125µs p99=23.5µs max=27.625µs
+sleep 200µs overshoot        n=2000 min=34.5µs p50=56.209µs p90=59.917µs p99=67µs max=127.084µs
+sleep 1ms overshoot          n=2000 min=8.291µs p50=266.709µs p90=276.209µs p99=293.167µs max=304.625µs
+time.After 200µs overshoot   n=2000 min=11.583µs p50=67.625µs p90=75.917µs p99=93.708µs max=144.709µs
+time.After 1ms overshoot     n=2000 min=14.5µs p50=267.958µs p90=277.709µs p99=293.458µs max=305.25µs

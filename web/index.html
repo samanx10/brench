@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>brench — honest HTTP benchmarks</title>
+<title>brench — honest HTTP, WebSocket and gRPC benchmarks</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 18h4l3-12 4 12 3-6h4' fill='none' stroke='%233451c7' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="views.css">
@@ -36,7 +36,7 @@
   <div class="topbar-in">
     <a class="brand" href="./" aria-label="brench home">
       <span class="brand-mark"><svg aria-hidden="true"><use href="#i-trace"/></svg>brench</span>
-      <span class="brand-tag">honest HTTP benchmarks</span>
+      <span class="brand-tag">honest load benchmarks</span>
     </a>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button class="tab" role="tab" id="tab-run" aria-controls="view-run" aria-selected="true">Run</button>
@@ -64,26 +64,35 @@
           <details class="sect" open>
             <summary><span class="label">Target</span><span class="sum-val" id="sumTarget"></span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="sect-body">
-              <label class="field"><span>Name <span class="muted">(optional)</span></span>
+              <label class="field" data-help="name"><span>Name <span class="muted">(optional)</span></span>
                 <input id="name" type="text" maxlength="80" placeholder="checkout flow, staging" autocomplete="off">
               </label>
-              <div class="step-method">
-                <label class="field"><span>Method</span>
+              <fieldset class="seg seg3" style="margin:0" aria-describedby="protoExplain">
+                <legend class="sr-only">Protocol</legend>
+                <label><input type="radio" name="protocol" value="http" checked><span class="seg-title">HTTP</span><span class="seg-sub">requests</span></label>
+                <label><input type="radio" name="protocol" value="websocket"><span class="seg-title">WebSocket</span><span class="seg-sub">messages</span></label>
+                <label><input type="radio" name="protocol" value="grpc"><span class="seg-title">gRPC</span><span class="seg-sub">calls and streams</span></label>
+              </fieldset>
+              <p class="explain" id="protoExplain"></p>
+              <div class="step-method" id="targetRow">
+                <label class="field" id="methodField" data-help="method"><span>Method</span>
                   <select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select>
                 </label>
-                <label class="field"><span>URL</span>
+                <label class="field" data-help="url"><span id="urlLbl">URL</span>
                   <input id="url" type="url" inputmode="url" placeholder="https://api.example.com/health" autocomplete="off" spellcheck="false">
                 </label>
               </div>
-              <div class="field">
+              <div class="field" data-help="headers">
                 <span id="hdrLbl">Headers</span>
                 <div id="headers" class="stack" style="gap:4px" aria-labelledby="hdrLbl"></div>
                 <div><button class="btn btn-sm" type="button" id="addHeader"><svg aria-hidden="true"><use href="#i-plus"/></svg>Add header</button></div>
               </div>
-              <label class="field"><span>Body</span>
+              <label class="field" id="bodyField" data-help="body"><span>Body</span>
                 <textarea id="body" rows="3" placeholder='{"name":"user-{{.RandInt}}"}' spellcheck="false"></textarea>
-                <span class="hint">Templates: <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> in scenarios.</span>
+                <span class="row row-wrap body-tools"><button class="btn btn-sm" type="button" id="bodyFileBtn"><svg aria-hidden="true"><use href="#i-doc"/></svg>Load from a file…</button><input type="file" id="bodyFile" hidden><span class="hint" id="bodyInfo"></span></span>
+                <span class="hint">Leave empty for GET. Templates: <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> in scenarios.</span>
               </label>
+              <div id="protoSlot"></div>
             </div>
           </details>
 
@@ -97,26 +106,32 @@
               </fieldset>
               <p class="explain" id="modeExplain"></p>
               <div class="grid2" id="rateFields">
-                <label class="field"><span>Rate (req/s)</span><input id="rate" type="number" min="1" max="10000" value="100"><span class="hint">Requests sent per second, on schedule.</span></label>
-                <label class="field"><span>Max in-flight</span><input id="maxInFlight" type="number" min="1" max="10000" placeholder="workers"><span class="hint">Cap on open requests. Overflow is counted as dropped.</span></label>
+                <label class="field" data-help="rate"><span id="rateLbl">Rate (req/s)</span><input id="rate" type="number" min="1" max="10000" value="100"><span class="hint">Requests sent per second, on schedule.</span></label>
+                <label class="field" data-help="maxInFlight"><span>Max in-flight</span><input id="maxInFlight" type="number" min="1" max="10000" placeholder="workers"><span class="hint">Cap on open requests. Overflow is counted as dropped.</span></label>
               </div>
+              <label class="field" id="wsPerConnF" data-help="wsPerConn" hidden><span>Rate per connection (msg/s) <span class="muted">(optional)</span></span>
+                <input id="wsPerConn" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="off" aria-describedby="wsPerConnHint">
+                <span class="hint" id="wsPerConnHint">Echo: this many messages per second on each connection. Sets the rate to this × max in-flight (the number of connections; 10 if empty) and caps in-flight at the connections.</span></label>
               <div class="grid2" id="closedFields" hidden>
-                <label class="field"><span>Workers</span><input id="workers" type="number" min="1" max="1000" value="50"><span class="hint">Clients that each wait for a reply before sending again.</span></label>
-                <label class="field"><span>Throttle (req/s)</span><input id="throttle" type="number" min="0" max="10000" value="0"><span class="hint">0 = as fast as the workers can go.</span></label>
+                <label class="field" data-help="workers"><span>Workers</span><input id="workers" type="number" min="1" max="1000" value="50"><span class="hint">Clients that each wait for a reply before sending again.</span></label>
+                <label class="field" data-help="throttle"><span id="throttleLbl">Throttle (req/s)</span><input id="throttle" type="number" min="0" max="10000" value="0"><span class="hint">0 = as fast as the workers can go.</span></label>
               </div>
               <div class="grid2">
-                <label class="field"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="30"><span class="hint">Measured window.</span></label>
-                <label class="field"><span>Warmup (s)</span><input id="warmup" type="number" min="0" max="600" value="5"><span class="hint">Runs first, never counted.</span></label>
-                <label class="field"><span>Ramp-up (s)</span><input id="rampUp" type="number" min="0" max="3600" value="0"><span class="hint" id="rampHint">Rate climbs from 0 to target.</span></label>
-                <label class="field"><span>Timeout (s)</span><input id="timeout" type="number" min="1" max="60" value="10"><span class="hint">Slower requests fail as timeout.</span></label>
+                <label class="field" data-help="duration"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="30"><span class="hint">Measured window.</span></label>
+                <label class="field" data-help="warmup"><span>Warmup (s)</span><input id="warmup" type="number" min="0" max="600" value="5"><span class="hint">Runs first, never counted.</span></label>
+                <label class="field" data-help="rampUp"><span>Ramp-up (s)</span><input id="rampUp" type="number" min="0" max="3600" value="0"><span class="hint" id="rampHint">Rate climbs from 0 to target.</span></label>
+                <label class="field" data-help="timeout"><span>Timeout (s)</span><input id="timeout" type="number" min="1" max="60" value="10"><span class="hint">Slower requests fail as timeout.</span></label>
               </div>
+              <label class="field" id="stagesF" data-help="stages"><span>Stages <span class="muted">(optional, fixed rate)</span></span>
+                <input id="stages" type="text" placeholder="30s:100,1m:100,30s:0" autocomplete="off" spellcheck="false" aria-describedby="stagesHint">
+                <span class="hint" id="stagesHint">DURATION:RATE, comma-separated. Each stage moves the rate from the last one to its own. Sets the duration and peak rate; replaces ramp-up and warmup.</span></label>
             </div>
           </details>
 
           <details class="sect" id="advancedSect">
             <summary><span class="label">Advanced</span><span class="sum-val" id="sumAdvanced">defaults</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="sect-body">
-              <label class="field"><span>New connections per second</span>
+              <label class="field" data-help="maxDialsPerSec"><span>New connections per second</span>
                 <input id="maxDialsPerSec" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="maxDialsHint">
                 <span class="hint" id="maxDialsHint">Paces how fast the run opens connections, so a cold pool or a stall does not overflow the server's accept queue. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency.</span>
               </label>
@@ -128,6 +143,7 @@
             <div class="sect-body">
               <label class="check"><input type="checkbox" id="scenarioOn"> Use a multi-step scenario instead of the single target</label>
               <div id="scenarioBody" class="stack" hidden>
+                <label class="check" data-help="cookies"><input type="checkbox" id="scCookies"> Keep cookies per virtual user</label>
                 <fieldset class="seg" style="margin:0">
                   <legend class="sr-only">Scenario mode</legend>
                   <label><input type="radio" name="scMode" value="sequence" checked><span class="seg-title">Sequence</span><span class="seg-sub">every step, in order</span></label>
@@ -144,30 +160,42 @@
             <summary><span class="label">Pass / fail gates</span><span class="sum-val" id="sumAssert">none</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="sect-body">
               <p class="hint">Leave empty to skip. A run passes only if every gate you set holds.</p>
+              <label class="field" data-help="slo"><span>SLO <span class="muted">(optional)</span></span>
+                <input id="slo" type="text" placeholder="p99<200ms,error-rate<1%" autocomplete="off" spellcheck="false" aria-describedby="sloHint">
+                <span class="hint" id="sloHint">Checks like brench run --slo: p50…p999, avg, max in ms; error-rate, success-rate in %; rps; requests, failed, dropped.</span></label>
               <div class="grid3">
-                <label class="field"><span>Max p95 ms</span><input id="aP95" type="number" min="0" step="any"></label>
-                <label class="field"><span>Max p99 ms</span><input id="aP99" type="number" min="0" step="any"></label>
-                <label class="field"><span>Max p99.9 ms</span><input id="aP999" type="number" min="0" step="any"></label>
-                <label class="field"><span>Max avg ms</span><input id="aAvg" type="number" min="0" step="any"></label>
-                <label class="field"><span>Max error %</span><input id="aErr" type="number" min="0" max="100" step="any"></label>
-                <label class="field"><span>Min req/s</span><input id="aRps" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateP95"><span>Max p95 ms</span><input id="aP95" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateP99"><span>Max p99 ms</span><input id="aP99" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateP999"><span>Max p99.9 ms</span><input id="aP999" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateAvg"><span>Max avg ms</span><input id="aAvg" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateErr"><span>Max error %</span><input id="aErr" type="number" min="0" max="100" step="any"></label>
+                <label class="field" data-help="gateRps"><span id="aRpsLbl">Min req/s</span><input id="aRps" type="number" min="0" step="any"></label>
+                <label class="field" data-help="gateSuccess"><span>Min success %</span><input id="aSucc" type="number" min="0" max="100" step="any"></label>
               </div>
+              <label class="field" id="aStatusF" data-help="gateStatus"><span>Allowed status codes</span>
+                <input id="aStatus" type="text" inputmode="numeric" placeholder="200, 201, 204" autocomplete="off" spellcheck="false">
+                <span class="hint">Comma-separated. Any other code fails the run. HTTP only.</span></label>
             </div>
           </details>
 
-          <details class="sect">
-            <summary><span class="label">Profiles</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <details class="sect" id="profilesSect">
+            <summary><span class="label">Saved setups</span><span class="sum-val" id="sumProfiles"></span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="sect-body">
+              <p class="hint">Save this whole setup under a name and load it later. Saved in this browser and on the brench server.</p>
               <div class="row">
-                <label class="field grow"><span class="sr-only">Profile name</span><input id="profileName" type="text" maxlength="64" placeholder="profile name"></label>
+                <label class="field grow"><span class="sr-only">Setup name</span><input id="profileName" type="text" maxlength="64" placeholder="name, e.g. checkout steady 200/s"></label>
                 <button class="btn" type="button" id="saveProfile">Save</button>
               </div>
               <div class="row">
-                <label class="field grow"><span class="sr-only">Saved profiles</span><select id="profileSelect"><option value="">Saved profiles</option></select></label>
+                <label class="field grow"><span class="sr-only">Saved setups</span><select id="profileSelect"><option value="">Saved setups</option></select></label>
                 <button class="btn" type="button" id="loadProfile">Load</button>
+                <button class="btn btn-ghost btn-icon" type="button" id="deleteProfile" aria-label="Delete the selected setup"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
-              <button class="btn btn-sm" type="button" id="shareConfig"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy config link</button>
-              <p class="hint">The link holds the whole config in the URL, headers included. Share it only with people who may see them.</p>
+              <div class="row row-wrap">
+                <button class="btn btn-sm" type="button" id="shareConfig"><svg aria-hidden="true"><use href="#i-link"/></svg>Copy config link</button>
+                <button class="btn btn-sm" type="button" id="downloadConfig" title="A config file for brench run -f"><svg aria-hidden="true"><use href="#i-down"/></svg>Download config file</button>
+              </div>
+              <p class="hint">The link and the file hold the whole setup, headers included. Share them only with people who may see them. Run the file with <code>brench run -f brench.json</code>.</p>
             </div>
           </details>
         </div>

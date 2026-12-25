@@ -187,6 +187,10 @@ func TestKneeFromSaturatedServer(t *testing.T) {
 	if run.Status != "completed" || len(run.Levels) != len(levels) {
 		t.Fatalf("status %s, %d levels: %s", run.Status, len(run.Levels), run.Error)
 	}
+	// The handler records a stream (Observe) after its last write, so the
+	// client can finish before the last record lands: Close waits for every
+	// handler to return.
+	srv.Close()
 	mu.Lock()
 	sort.Slice(seen, func(i, j int) bool { return seen[i].Arrived.Before(seen[j].Arrived) })
 	mu.Unlock()

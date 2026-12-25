@@ -10,6 +10,7 @@ import (
 
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/tui"
 )
 
@@ -94,7 +95,9 @@ func (a *App) newRunDisplay(opts runOptions, eng *loadtest.Engine, started time.
 	if caps, ok := a.liveChoice(opts.live, opts.noLive, opts.quiet, toStdout); ok {
 		return &runDashboard{w: a.stderr, caps: caps, color: caps.Color && !opts.noColor, eng: eng, started: started, screen: tui.NewScreen(a.stderr)}
 	}
-	return &progressDisplay{p: a.newProgress(eng.Config(), opts.quiet, started), eng: eng}
+	p := a.newProgress(eng.Config(), opts.quiet, started)
+	p.stream = eng.Live().Stream // the call kind is known once the engine has started
+	return &progressDisplay{p: p, eng: eng}
 }
 
 // progressDisplay adapts the one-line progress to runDisplay.
@@ -119,6 +122,7 @@ type runDashboard struct {
 	screen   *tui.Screen
 	stopping bool
 	rate     rateMeter
+	msgRate  rateMeter // gRPC streaming: messages per second
 }
 
 func (d *runDashboard) start()               { d.tick() }
@@ -136,6 +140,11 @@ func (d *runDashboard) tick() {
 	f := runFrame(d.eng.Config(), v, time.Since(d.started).Seconds())
 	if r, ok := d.rate.add(time.Now(), v.Snapshot.TotalRequests); ok && !v.Done {
 		f.CurrentRPS = r
+	}
+	if v.Stream != nil {
+		if r, ok := d.msgRate.add(time.Now(), v.Stream.Messages); ok && !v.Done {
+			f.StreamRate = r
+		}
 	}
 	f.Stopping = d.stopping
 	d.screen.Draw(tui.RenderRun(f, tui.Options{Width: w, Height: h, Color: d.color}))
@@ -203,6 +212,8 @@ func runFrame(cfg models.TestConfig, v loadtest.LiveView, elapsed float64) tui.R
 		Histogram:   v.Histogram,
 		MinMs:       s.MinLatencyMs,
 		MaxMs:       s.MaxLatencyMs,
+		Stream:      v.Stream,
+		Words:       protowords.Of(cfg, nil, v.Stream),
 	}
 	if open {
 		f.MaxInFlight = cfg.MaxInFlight

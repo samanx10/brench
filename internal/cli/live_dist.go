@@ -3,11 +3,13 @@ package cli
 import (
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/samanx10/brench/internal/dist"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/tui"
 )
 
@@ -25,6 +27,7 @@ type distDashboard struct {
 	live     dist.Live
 	have     bool
 	stopping bool
+	msgRate  rateMeter // gRPC streaming: messages per second over all agents
 
 	stop chan struct{}
 	done chan struct{}
@@ -83,6 +86,11 @@ func (d *distDashboard) draw() {
 		l.Phase = "connecting"
 	}
 	f := distFrame(d.cfg, l, time.Now())
+	if l.Stream != nil {
+		if r, ok := d.msgRate.add(time.Now(), l.Stream.Messages); ok && !f.Done {
+			f.StreamRate = r
+		}
+	}
 	f.Stopping = stopping && !f.Done
 	w, h := liveSize(d.w, d.caps)
 	d.screen.Draw(tui.RenderRun(f, tui.Options{Width: w, Height: h, Color: d.color}))
@@ -91,6 +99,15 @@ func (d *distDashboard) draw() {
 // distFrame turns the controller's merged live view into a dashboard frame:
 // the usual run frame over all agents, plus one row per agent.
 func distFrame(cfg models.TestConfig, l dist.Live, now time.Time) tui.RunFrame {
+	if effectiveExecutor(cfg) != models.ExecutorConstantRate && l.TargetRPS > 0 {
+		// The agents resolved a fixed schedule the controller's config does
+		// not name (bidi gRPC --stream-rate: streamRate x workers per
+		// agent): show the run as the schedule it is.
+		cfg.Executor, cfg.RequestsPerSecond = models.ExecutorConstantRate, int(math.Round(l.TargetRPS))
+		if cfg.MaxInFlight == 0 {
+			cfg.MaxInFlight = cfg.Workers
+		}
+	}
 	open := effectiveExecutor(cfg) == models.ExecutorConstantRate
 	label := models.FinalResult{Test: models.Test{Config: cfg}, DurationSec: float64(cfg.DurationSeconds)}
 	if open {
@@ -131,6 +148,8 @@ func distFrame(cfg models.TestConfig, l dist.Live, now time.Time) tui.RunFrame {
 		Histogram:   l.Histogram,
 		MinMs:       l.Latency.Min,
 		MaxMs:       l.Latency.Max,
+		Stream:      l.Stream,
+		Words:       protowords.Of(cfg, nil, l.Stream),
 	}
 	if open {
 		f.TargetRPS = float64(cfg.RequestsPerSecond)

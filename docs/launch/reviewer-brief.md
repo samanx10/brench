@@ -45,7 +45,7 @@ Loopback targets need `--allow-private`.
 4. **Windows loopback is noisy.** On the development laptop, a 5 ms sleep route measured p50 of about 8 to 12 ms and p99 moved a lot from run to run. Treat the case-study numbers as examples of method, not of absolute speed.
 5. **Distributed runs** (`run --agents`) do not write `--share-dir`; use `--json` and `brench report`. TCP agents are not encrypted (prefer `ssh://` agents). In one local two-agent TCP rehearsal (200 req/s, `/sleep?ms=5`) the phase breakdown (TTFB p99 40 ms) did not account for the service-time p99 of 318 ms. Investigated: the time was spent in the load generator (CPU starvation on a busy machine), not at the target; the report now says so when TTFB does not carry the tail.
 6. **Windows timing.** Go's clock on Windows advances in steps of about 0.3 to 1 ms, so brench times latency with `QueryPerformanceCounter` there ([timing.md](../timing.md)); timer wake-ups still run 0.3 to 0.6 ms late, which shows as a little generator lateness in fixed-rate runs. The case-study numbers were measured before this change.
-7. **Protocols:** HTTP/1.1 and HTTP/2 only.
+7. **Protocols:** HTTP/1.1, HTTP/2, WebSocket and unary gRPC. No streaming gRPC, no `.proto` parsing (reflection or `--protoset`), no HTTP/3.
 8. **One unexplained run.** The first run after starting the test server, 1,000 req/s against `/stall`, measured 62.7 req/s with 10% errors and p50 of 3.9 s. It did not reproduce in two retries. If you see something like it, please send the `--json` report.
 
 ## Reporting

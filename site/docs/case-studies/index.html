@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="p99-hiding.html">The hidden p99</a></li>
 <li><a href="is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="../reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="p99-hiding.html">The hidden p99</a></li>
 <li><a href="is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="../reference/install.html">Install</a></li>
@@ -120,8 +128,9 @@
 <tr><td><a href="p99-hiding.html">The p99 your load tester is hiding</a></td><td>Closed vs open load against a server that stalls 500 ms every 2 s</td><td>Closed loop: p99 22.5 ms. Open model at 1,000 req/s: p99 511 ms.</td></tr>
 <tr><td><a href="is-it-faster.html">Is it actually faster?</a></td><td><code>brench vs</code> on identical servers and on a 10% slower one, with 4, 6 and 12 rounds</td><td>No false positive on identical servers; the 10% change found at p50 with 6 rounds (p = 0.045) and 12 rounds (p = 0.002), missed with 4.</td></tr>
 <tr><td><a href="llm-knee.html">Finding the knee of an LLM server</a></td><td><code>brench llm</code> concurrency sweep against a fake server with 4 slots</td><td>Throughput flat at about 175 tok/s after concurrency 4; TTFT p50 214 ms → 1.67 s → 4.59 s.</td></tr>
+<tr><td><a href="reference-tools.html">brench next to oha, k6, vegeta, wrk2 and ghz</a></td><td>The same target and machine for every tool, tools taking turns: closed-loop throughput, CPU at a fixed rate, who reports a stall at 2,000 req/s, gRPC against ghz</td><td>Sprint 9, native macOS: brench at 95–97% of oha's closed-loop throughput with 12% more CPU per request, the least CPU of five tools at 10,000 req/s, twice oha's at 2,000 req/s through stalls; every open-model tool reports the stall, oha's default hides it at p90; brench grpc 1.5x ghz's calls/s.</td></tr>
 </tbody></table></div>
-<p>All three ran on one Windows 11 laptop (Intel Core i5-1135G7, 4 cores / 8 threads, 16 GB, Go 1.27.3) over loopback, while other work was running on it, at brench commit <code>8f86f80</code>. The qualitative results are large enough to survive that; the absolute fast-path latencies are mostly the laptop. Each study lists its caveats.</p>
+<p>The first three ran on one Windows 11 laptop (Intel Core i5-1135G7, 4 cores / 8 threads, 16 GB, Go 1.27.3) over loopback, while other work was running on it, at brench commit <code>8f86f80</code>. The qualitative results are large enough to survive that; the absolute fast-path latencies are mostly the laptop. Each study lists its caveats. The comparison with other tools ran later, in a Linux container on an Apple M5 laptop (2026-12-25, brench <code>614eafa</code>); its setup is on the page.</p>
 <p>To rerun one, start the servers the study names (<code>go run ./scripts/target -addr ...</code>, <code>go run ./scripts/fakellm ...</code>) and copy its commands. Regenerate the posters from the saved JSON with <code>brench report &lt;dir&gt;/result.json --share-dir &lt;dir&gt;</code>.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/case-studies/README.md">docs/case-studies/README.md</a></p>
 </article>

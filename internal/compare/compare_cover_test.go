@@ -152,7 +152,7 @@ func TestFormatHelpers(t *testing.T) {
 		{fmtX(0), "n/a"}, {fmtX(math.NaN()), "n/a"}, {fmtX(math.Inf(1)), "n/a"},
 		{fmtX(12.4), "12x"}, {fmtX(2.94), "2.9x"}, {fmtX(1.071), "1.07x"},
 		{fmtP(0.0004), "p < 0.001"}, {fmtP(0.0261), "p = 0.026"},
-		{pText(0.0001), "<0.001"}, {pText(0.5), "0.500"},
+		{pText(0.0001), "<0.001"}, {pText(0.5), "0.50"}, {pText(0.0531), "0.053"},
 		{fmtValue(123.4, "ms"), "123 ms"}, {fmtValue(12.34, "ms"), "12.3 ms"}, {fmtValue(1.234, "ms"), "1.23 ms"},
 		{fmtValue(0.1234, "ms"), "0.123 ms"}, {fmtValue(12345.6, "req/s"), "12,346/s"}, {fmtValue(99.94, "req/s"), "99.9/s"},
 		{fmtValue(1.5, "%"), "1.50%"}, {fmtValue(3, "widgets"), "3 widgets"},

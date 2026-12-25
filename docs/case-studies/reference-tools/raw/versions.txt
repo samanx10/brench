@@ -1,0 +1,7 @@
+nproc=10 Linux 7.0.14-linuxkit aarch64
+oha 1.17.0
+k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/arm64)
+Version: v12.13.0
+v0.121.0
+wrk 4.0.0 [epoll] Copyright (C) 2012 Will Glozer
+brench dev (go1.27.5, linux/arm64)

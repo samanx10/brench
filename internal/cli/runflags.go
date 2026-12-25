@@ -1,0 +1,533 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/samanx10/brench/internal/loadtest"
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/slo"
+)
+
+// Run flags added for request helpers, load shape, TLS, connections and
+// thresholds. They are parsed by parseRunArgs with every other run flag.
+
+// stringList collects a repeatable flag.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+// duration is a flag that takes a Go duration ("500ms", "3s") or plain
+// seconds ("3").
+type duration struct{ d time.Duration }
+
+func (d *duration) String() string { return d.d.String() }
+
+// Kind says what the flag takes, for flagx's error messages.
+func (d *duration) Kind() string { return "a duration, for example 500ms, 3s or 5 (seconds)" }
+
+func (d *duration) Set(v string) error {
+	v = strings.TrimSpace(v)
+	if f, err := strconv.ParseFloat(v, 64); err == nil {
+		if f < 0 {
+			return fmt.Errorf("must not be negative")
+		}
+		d.d = time.Duration(f * float64(time.Second))
+		return nil
+	}
+	x, err := time.ParseDuration(v)
+	if err != nil {
+		return fmt.Errorf("want a duration like 500ms, 3s or 5 (seconds)")
+	}
+	if x < 0 {
+		return fmt.Errorf("must not be negative")
+	}
+	d.d = x
+	return nil
+}
+
+// applyRequestHelpers applies --header-file, --basic-auth, --bearer and
+// --content-type. -H (applied after) beats the header file; an explicit
+// Authorization or Content-Type in -H together with the helper is refused.
+func (o runOptions) applyRequestHelpers(cfg *models.TestConfig) error {
+	if !o.set["header-file"] && !o.set["basic-auth"] && !o.set["bearer"] && !o.set["content-type"] {
+		return nil
+	}
+	if cfg.Headers == nil {
+		cfg.Headers = map[string]string{}
+	} else {
+		h := make(map[string]string, len(cfg.Headers))
+		for k, v := range cfg.Headers {
+			h[k] = v
+		}
+		cfg.Headers = h
+	}
+	if o.set["header-file"] {
+		data, err := os.ReadFile(o.headerFile)
+		if err != nil {
+			return usagef("read --header-file: %v", err)
+		}
+		sc := bufio.NewScanner(bytes.NewReader(data))
+		line := 0
+		for sc.Scan() {
+			line++
+			t := strings.TrimSpace(sc.Text())
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			name, value, ok := strings.Cut(t, ":")
+			if !ok || strings.TrimSpace(name) == "" {
+				return usagef("--header-file %s line %d: want \"Name: value\", got %q", o.headerFile, line, t)
+			}
+			cfg.Headers[strings.TrimSpace(name)] = strings.TrimSpace(value)
+		}
+	}
+	inH := func(name string) bool {
+		for _, h := range o.headers {
+			n, _, _ := strings.Cut(h, ":")
+			if strings.EqualFold(strings.TrimSpace(n), name) {
+				return true
+			}
+		}
+		return false
+	}
+	setHeader := func(name, value string) {
+		for k := range cfg.Headers {
+			if strings.EqualFold(k, name) {
+				delete(cfg.Headers, k)
+			}
+		}
+		cfg.Headers[name] = value
+	}
+	if o.set["basic-auth"] && o.set["bearer"] {
+		return usagef("use either --basic-auth or --bearer, not both (each sets the Authorization header)")
+	}
+	if (o.set["basic-auth"] || o.set["bearer"]) && inH("Authorization") {
+		return usagef("-H Authorization and --basic-auth/--bearer both set the Authorization header: keep one")
+	}
+	if o.set["basic-auth"] {
+		if !strings.Contains(o.basicAuth, ":") {
+			return usagef("--basic-auth wants user:password, got %q (an empty password is user:)", redactUser(o.basicAuth))
+		}
+		setHeader("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(o.basicAuth)))
+	}
+	if o.set["bearer"] {
+		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(o.bearer), "Bearer "))
+		if t == "" {
+			return usagef("--bearer needs a token, for example --bearer \"$TOKEN\"")
+		}
+		setHeader("Authorization", "Bearer "+t)
+	}
+	if o.set["content-type"] {
+		if inH("Content-Type") {
+			return usagef("-H Content-Type and --content-type both set the Content-Type header: keep one")
+		}
+		if strings.TrimSpace(o.contentType) == "" {
+			return usagef("--content-type needs a value, for example --content-type application/json")
+		}
+		setHeader("Content-Type", strings.TrimSpace(o.contentType))
+	}
+	return nil
+}
+
+func redactUser(s string) string {
+	if s == "" {
+		return ""
+	}
+	return s[:1] + "…"
+}
+
+// checkExclusive rejects flags that contradict each other.
+func (o runOptions) checkExclusive() error {
+	switch {
+	case o.live && o.noLive:
+		return usagef("--live and --no-live: pick one")
+	case o.quiet && o.live:
+		return usagef("--quiet prints one line at the end, --live draws a dashboard: pick one")
+	case o.set["timeout"] && o.timeout.n < 1:
+		return usagef("--timeout must be at least 1s (whole seconds, up to 60s)")
+	}
+	return nil
+}
+
+// applyLoadShape applies -n/--requests, --max-rate and --seed checks.
+func (o runOptions) applyLoadShape(cfg *models.TestConfig, getenv func(string) string) ([]string, error) {
+	var notes []string
+	if err := o.applyStages(cfg); err != nil {
+		return nil, err
+	}
+	if o.set["max-rate"] {
+		switch {
+		case o.maxRate < 1:
+			return nil, usagef("--max-rate must be at least 1 request per second")
+		case o.set["rate"]:
+			return nil, usagef("--rate and --max-rate: pick one (--rate sends on a fixed schedule and counts queueing; --max-rate caps a closed loop)")
+		case o.set["executor"] && o.executor != models.ExecutorClosed:
+			return nil, usagef("--max-rate caps the closed executor: drop --executor %s (or use --rate for constant-rate)", o.executor)
+		}
+		cfg.Executor = models.ExecutorClosed
+		cfg.RequestsPerSecond = o.maxRate
+	}
+	if o.set["seed"] {
+		if _, err := strconv.ParseUint(o.seed, 10, 64); err != nil {
+			return nil, usagef("--seed must be a whole number from 0 to 18446744073709551615, got %q", o.seed)
+		}
+	}
+	if !o.set["requests"] {
+		return notes, nil
+	}
+	if o.requests < 1 {
+		return nil, usagef("-n/--requests must be at least 1")
+	}
+	if cfg.Protocol == models.ProtocolWebSocket && cfg.WebSocket != nil && cfg.WebSocket.Mode == models.WSModeSubscribe {
+		return nil, usagef("-n/--requests does not apply to --mode subscribe (the server decides how many messages arrive): use -d")
+	}
+	if effectiveExecutor(*cfg) == models.ExecutorConstantRate {
+		r := cfg.RequestsPerSecond
+		if r > 0 && o.requests%r == 0 && cfg.RampUpSeconds == 0 {
+			if o.set["duration"] && cfg.DurationSeconds != o.requests/r {
+				return nil, usagef("-n %d at --rate %d is %ds, but -d is %ds: drop one of them", o.requests, r, o.requests/r, cfg.DurationSeconds)
+			}
+			cfg.DurationSeconds = o.requests / r
+			notes = append(notes, fmt.Sprintf("-n %d at --rate %d: running %ds (a fixed schedule sends rate x duration)", o.requests, r, cfg.DurationSeconds))
+			return notes, nil
+		}
+		return nil, usagef("-n/--requests with --rate needs a count the schedule can hit exactly (a multiple of the rate, no --ramp); or use --max-rate %d -n %d for a closed loop capped at that rate", max(r, 1), o.requests)
+	}
+	if !o.set["duration"] && cfg.DurationSeconds == 0 {
+		// The count ends the run; the duration is only a safety cap.
+		cfg.DurationSeconds = limitsFromEnv(getenv).MaxDurationSeconds
+	}
+	return notes, nil
+}
+
+// applyStages parses --stages (or checks stages: from a config file) and
+// derives the duration, the peak rate and the executor from them.
+func (o runOptions) applyStages(cfg *models.TestConfig) error {
+	if o.set["stages"] {
+		st, err := parseStages(o.stages)
+		if err != nil {
+			return err
+		}
+		cfg.Stages = st
+	}
+	if len(cfg.Stages) == 0 {
+		return nil
+	}
+	for _, f := range []string{"rate", "max-rate", "ramp", "warmup", "requests"} {
+		if o.set[f] {
+			return usagef("--stages sets the rate over time: drop --%s (start with a low stage instead of --ramp or --warmup)", f)
+		}
+	}
+	if o.set["executor"] && o.executor != models.ExecutorConstantRate {
+		return usagef("--stages shape a constant-rate schedule: drop --executor %s", o.executor)
+	}
+	sum, peak := 0, 0
+	for _, s := range cfg.Stages {
+		sum += s.DurationSeconds
+		peak = max(peak, s.Rate)
+	}
+	if cfg.DurationSeconds != 0 && cfg.DurationSeconds != sum {
+		return usagef("-d (or durationSeconds) is %ds but the stages add up to %ds: drop -d", cfg.DurationSeconds, sum)
+	}
+	if cfg.RequestsPerSecond != 0 && cfg.RequestsPerSecond != peak {
+		return usagef("requestsPerSecond is %d but the highest stage rate is %d: leave it out", cfg.RequestsPerSecond, peak)
+	}
+	cfg.DurationSeconds, cfg.RequestsPerSecond, cfg.Executor = sum, peak, models.ExecutorConstantRate
+	return nil
+}
+
+// parseStages reads "30s:100,1m:500,30s:0": DURATION:RATE pairs.
+func parseStages(v string) ([]models.Stage, error) {
+	var out []models.Stage
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		d, r, ok := strings.Cut(part, ":")
+		if !ok {
+			return nil, usagef("--stages wants DURATION:RATE pairs, for example --stages 30s:100,1m:500,30s:0; got %q", part)
+		}
+		n, rounded, err := parseSeconds(d)
+		if err != nil || n < 1 {
+			return nil, usagef("--stages %q: the duration must be 1s or more (10s, 1m, 90)", part)
+		}
+		if rounded {
+			return nil, usagef("--stages %q: use whole seconds", part)
+		}
+		rate, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(r), "/s"))
+		if err != nil || rate < 0 {
+			return nil, usagef("--stages %q: the rate must be a whole number of requests per second, 0 or more", part)
+		}
+		out = append(out, models.Stage{DurationSeconds: n, Rate: rate})
+	}
+	if len(out) == 0 {
+		return nil, usagef("--stages needs at least one DURATION:RATE pair, for example --stages 30s:100,1m:100")
+	}
+	return out, nil
+}
+
+// applySLO validates --slo (or slo: in the config file) and stores it in
+// canonical form.
+func (o runOptions) applySLO(cfg *models.TestConfig) error {
+	spec := cfg.SLO
+	if len(o.slo) > 0 {
+		spec = strings.Join(o.slo, ",")
+	}
+	if strings.TrimSpace(spec) == "" {
+		cfg.SLO = ""
+		return nil
+	}
+	checks, err := slo.Parse(spec)
+	if err != nil {
+		return usagef("--slo: %v", err)
+	}
+	cfg.SLO = slo.Spec(checks)
+	return nil
+}
+
+// evaluateSLO fills fr.SLO from the config's SLO, if any.
+func evaluateSLO(fr *models.FinalResult) {
+	if fr.Test.Config.SLO == "" {
+		return
+	}
+	fr.SLO = loadtest.EvaluateSLO(fr.Test.Config.SLO, *fr)
+}
+
+// transportFlags are the TLS and connection flags: they configure the local
+// client, so they work for run, curl, ws, grpc, vs and gate but not for
+// distributed agents (which never read local files from a controller).
+var transportFlags = []string{"cacert", "cert", "key", "insecure", "sni", "tls-min", "http1", "http2", "proxy", "resolve", "connect-to", "connect-timeout", "max-conns", "disable-keepalive", "seed", "requests"}
+
+// httpOnlyFlags change how HTTP requests are sent; WebSocket and gRPC runs
+// refuse them.
+var httpOnlyFlags = []string{"http1", "http2", "proxy", "max-conns", "disable-keepalive"}
+
+// runOnlyFlags produce or judge a single run's report.
+var runOnlyFlags = []string{"slo", "requests", "stages", "output", "html", "csv"}
+
+// rejectFlags returns a usage error naming the first flag of names that was
+// given, with why.
+func (o runOptions) rejectFlags(names []string, why string) error {
+	for _, n := range names {
+		if o.set[n] {
+			return usagef("--%s %s", n, why)
+		}
+	}
+	return nil
+}
+
+// engineSetup turns the TLS and connection flags into a function that sets
+// them on an engine before it starts (nil when none was given).
+func (o runOptions) engineSetup(cfg models.TestConfig) (func(*loadtest.Engine), error) {
+	if cfg.Protocol == models.ProtocolWebSocket || cfg.Protocol == models.ProtocolGRPC {
+		if err := o.rejectFlags(httpOnlyFlags, "applies to HTTP runs only"); err != nil {
+			return nil, err
+		}
+	}
+	tlsCfg, err := o.tlsConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	topts, err := o.transportOptions()
+	if err != nil {
+		return nil, err
+	}
+	var seed uint64
+	if o.set["seed"] {
+		seed, _ = strconv.ParseUint(o.seed, 10, 64)
+	}
+	if tlsCfg == nil && o.rejectFlags(transportFlags, "") == nil {
+		return nil, nil
+	}
+	return func(e *loadtest.Engine) {
+		if tlsCfg != nil {
+			e.SetTLSConfig(tlsCfg)
+		}
+		e.SetTransportOptions(topts)
+		if o.set["seed"] {
+			e.SetSeed(seed)
+		}
+		if o.set["requests"] && effectiveExecutor(cfg) == models.ExecutorClosed {
+			e.SetMaxRequests(int64(o.requests))
+		}
+	}, nil
+}
+
+// transportOptions builds the connection options from the flags.
+func (o runOptions) transportOptions() (loadtest.TransportOptions, error) {
+	var t loadtest.TransportOptions
+	if o.http1 && o.http2 {
+		return t, usagef("--http1 and --http2 force opposite protocols: pick one")
+	}
+	if o.http1 {
+		t.HTTPVersion = loadtest.HTTPVersion1
+	}
+	if o.http2 {
+		t.HTTPVersion = loadtest.HTTPVersion2
+	}
+	if o.set["proxy"] {
+		switch p := strings.TrimSpace(o.proxy); {
+		case strings.EqualFold(p, "env"):
+			t.ProxyFromEnv = true
+		case p == "":
+			return t, usagef("--proxy needs a URL (http://host:port) or env (use HTTP_PROXY/HTTPS_PROXY/NO_PROXY)")
+		default:
+			if !strings.Contains(p, "://") {
+				p = "http://" + p
+			}
+			u, err := url.Parse(p)
+			if err != nil || u.Host == "" {
+				return t, usagef("--proxy %q is not a URL; try --proxy http://127.0.0.1:3128", o.proxy)
+			}
+			switch u.Scheme {
+			case "http", "https", "socks5", "socks5h":
+			default:
+				return t, usagef("--proxy scheme %q: use http://, https:// or socks5://", u.Scheme)
+			}
+			t.Proxy = u
+		}
+	}
+	t.ConnectTo = map[string]string{}
+	for _, r := range o.resolve {
+		// host:port:addr, addr may be [v6].
+		host, rest, ok1 := strings.Cut(r, ":")
+		port, addr, ok2 := strings.Cut(rest, ":")
+		addr = strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+		if !ok1 || !ok2 || host == "" || addr == "" || !isPort(port) {
+			return t, usagef("--resolve wants host:port:address, for example --resolve api.example.com:443:127.0.0.1; got %q", r)
+		}
+		if net.ParseIP(addr) == nil {
+			return t, usagef("--resolve %q: %q is not an IP address (use --connect-to to send a host's connections to another name)", r, addr)
+		}
+		t.ConnectTo[net.JoinHostPort(host, port)] = net.JoinHostPort(addr, port)
+	}
+	for _, c := range o.connectTo {
+		// host:port:host2:port2 (curl --connect-to); an empty host2 keeps the host.
+		parts := strings.Split(c, ":")
+		if len(parts) != 4 || parts[0] == "" || !isPort(parts[1]) || !isPort(parts[3]) {
+			return t, usagef("--connect-to wants host:port:host2:port2, for example --connect-to api.example.com:443:127.0.0.1:8443; got %q", c)
+		}
+		to := parts[2]
+		if to == "" {
+			to = parts[0]
+		}
+		t.ConnectTo[net.JoinHostPort(parts[0], parts[1])] = net.JoinHostPort(to, parts[3])
+	}
+	if len(t.ConnectTo) == 0 {
+		t.ConnectTo = nil
+	}
+	if o.set["connect-timeout"] {
+		if o.connectTimeout.d <= 0 {
+			return t, usagef("--connect-timeout must be more than 0, for example 2s")
+		}
+		t.ConnectTimeout = o.connectTimeout.d
+	}
+	if o.set["max-conns"] {
+		if o.maxConns < 1 {
+			return t, usagef("--max-conns must be at least 1 connection")
+		}
+		t.MaxConnsPerHost = o.maxConns
+	}
+	t.DisableKeepAlives = o.disableKeepAlive
+	if o.disableKeepAlive && o.set["max-conns"] {
+		return t, usagef("--disable-keepalive opens a connection per request, so --max-conns has nothing to reuse: drop one")
+	}
+	if err := loadtest.ValidateTransportOptions(t); err != nil {
+		return t, usageError{err}
+	}
+	return t, nil
+}
+
+func isPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n > 0 && n < 65536
+}
+
+var tlsVersions = map[string]uint16{"1.0": tls.VersionTLS10, "1.1": tls.VersionTLS11, "1.2": tls.VersionTLS12, "1.3": tls.VersionTLS13}
+
+// tlsConfig builds the client TLS config from --cacert, --cert/--key,
+// --insecure, --sni and --tls-min (nil when none was given).
+func (o runOptions) tlsConfig(cfg models.TestConfig) (*tls.Config, error) {
+	if len(o.caCert) == 0 && o.cert == "" && o.key == "" && !o.insecure && o.sni == "" && o.tlsMin == "" {
+		return nil, nil
+	}
+	if cfg.Protocol == models.ProtocolGRPC && cfg.GRPC != nil && cfg.GRPC.Plaintext {
+		return nil, usagef("--plaintext turns TLS off: drop it or the TLS flags (--cacert, --cert, -k, --sni, --tls-min)")
+	}
+	c := &tls.Config{MinVersion: tls.VersionTLS12}
+	if len(o.caCert) > 0 {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		for _, p := range o.caCert {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return nil, usagef("read --cacert: %v", err)
+			}
+			if !pool.AppendCertsFromPEM(data) {
+				return nil, usagef("--cacert %s holds no PEM certificate (want -----BEGIN CERTIFICATE-----; convert DER with openssl x509 -inform der -in %s)", p, p)
+			}
+		}
+		c.RootCAs = pool
+	}
+	switch {
+	case o.cert != "" && o.key == "":
+		// A PEM file may hold both the certificate and the key.
+		pair, err := tls.LoadX509KeyPair(o.cert, o.cert)
+		if err != nil {
+			return nil, usagef("--cert %s: %v (give the key with --key FILE)", o.cert, err)
+		}
+		c.Certificates = []tls.Certificate{pair}
+	case o.cert == "" && o.key != "":
+		return nil, usagef("--key needs --cert (the client certificate it belongs to)")
+	case o.cert != "":
+		pair, err := tls.LoadX509KeyPair(o.cert, o.key)
+		if err != nil {
+			return nil, usagef("--cert/--key: %v", err)
+		}
+		c.Certificates = []tls.Certificate{pair}
+	}
+	if o.insecure {
+		if len(o.caCert) > 0 {
+			return nil, usagef("--insecure skips certificate checks, so --cacert has no effect: drop one")
+		}
+		c.InsecureSkipVerify = true //nolint:gosec // explicit -k for self-signed test servers
+	}
+	if cfg.Protocol == models.ProtocolGRPC && cfg.GRPC != nil && cfg.GRPC.Insecure {
+		c.InsecureSkipVerify = true //nolint:gosec // grpc --insecure
+	}
+	if o.sni != "" {
+		c.ServerName = o.sni
+	}
+	if o.tlsMin != "" {
+		v, ok := tlsVersions[strings.TrimPrefix(strings.ToLower(o.tlsMin), "tls")]
+		if !ok {
+			return nil, usagef("--tls-min must be 1.0, 1.1, 1.2 or 1.3, got %q", o.tlsMin)
+		}
+		c.MinVersion = v
+	}
+	return c, nil
+}
+
+// isTLSURL reports whether a target URL speaks TLS (https or wss).
+func isTLSURL(u string) bool {
+	l := strings.ToLower(strings.TrimSpace(u))
+	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "wss://")
+}

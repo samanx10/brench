@@ -1,0 +1,53 @@
+
+  brench  gRPC brench.target.Target/Echo 127.0.0.1:18692
+          fixed rate 1,000 calls/s (open model) · max 1,000 in flight
+          10 s measured
+          Each request is one unary gRPC call; errors are counted by gRPC
+          status code.
+
+  Result    completed
+  Calls     10,000 in 10 s  ·  1,000.0 calls/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 485 ms because the target stalled: service time p99 is 2236x
+            its p50 (0.217 ms)
+
+  Latency                               from each call's scheduled send time
+    p50       0.398 ms   half of calls were faster than this
+    p90         305 ms   9 in 10 were faster
+    p95         406 ms   19 in 20 were faster
+    p99         485 ms   99 in 100 were faster: the slow end people notice
+    p99.9       504 ms   999 in 1,000 were faster
+    max         506 ms   the single slowest call
+    mean       64.1 ms   ± 132 ms · averages hide the slow tail
+    service     485 ms   p99 from actual send; the gap above is queueing
+
+  Distribution                               calls that took up to each time
+     ≤ 0.498 ms  ████████████████████████████  73.2%  7,324
+      ≤ 1.06 ms  █                              1.4%  138
+      ≤ 2.27 ms  █                              0.1%  15
+      ≤ 4.85 ms  █                              0.2%  24
+      ≤ 10.4 ms  █                              0.3%  27
+      ≤ 22.1 ms  █                              0.6%  60
+      ≤ 47.3 ms  █                              1.2%  124
+       ≤ 101 ms  █                              2.7%  269
+       ≤ 216 ms  ██                             5.7%  569
+       ≤ 506 ms  █████                         14.5%  1,450
+
+  Per second                                           one column per second
+    calls/s ██████████  min 1,000.0 · max 1,000.0
+    p99     ▅█▅█▅█▅█▅█  min 261 ms · max 496 ms
+
+  Coordinated omission                            queueing the server caused
+    Service time p99 (send to reply) = 485 ms. Measured from when each call
+    was due, people waited p99 = 485 ms.
+    0.256 ms of that p99 was waiting in line behind slow calls.
+    0.3% of calls started late · longest wait to start 2.77 ms
+    p99 from the intended send time (485.4 ms) is within 10% of service time
+    (485.1 ms): calls went out on schedule, so the slow responses are in
+    service time itself. Service p99 is 2236x its p50 (217 µs): the target
+    stalled, and calls likely queued inside it. A closed-loop tool sends
+    fewer calls while the target is slow, so it samples the slow stretch
+    less often and would typically report a lower p99 than either number.
+
+  brench dev · go1.27.5 · darwin/arm64 · 10 CPUs, GOMAXPROCS 10 · run cli-1798208737336202000
+

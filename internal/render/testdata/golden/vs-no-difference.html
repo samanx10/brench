@@ -6,32 +6,31 @@
 :root{--bg:#f7f5f0;--ink:#23262f;--muted:#575b66;--line:#dedad2}
 @media (prefers-color-scheme:dark){:root{--bg:#16181d;--ink:#eceae5;--muted:#b4b8c2;--line:#30343c}}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:1080px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:24px}
+main{max-width:1080px;margin:0 auto;padding:24px 16px 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+.tbl{overflow-x:auto}
 .poster svg{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
 .poster .light{display:none}
 @media (prefers-color-scheme:light){.poster .dark{display:none}.poster .light{display:block}}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 th:first-child,td:first-child{text-align:left}th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 footer{font-size:12px;color:var(--muted)}
+.short{margin:0 0 12px;font-size:15px}.noise{margin:0 0 12px;font-size:13px;color:var(--muted)}
 </style></head><body><main>
 <div class="poster"><div class="dark"><svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350" role="img" aria-labelledby="t d">
 <title id="t">nginx 1.27 vs nginx 1.29 · brench vs</title>
 <desc id="d">No significant difference at p99 (ratio 1.02× (95% CI 0.97×–1.07×) · p = 0.41) p50: nginx 1.27 15.3 ms, nginx 1.29 15.6 ms. p99: nginx 1.27 23.4 ms, nginx 1.29 23.8 ms. throughput: nginx 1.27 3,217 req/s, nginx 1.29 3,281 req/s. 6 interleaved rounds × 20 s · constant rate 2,000 req/s · 5 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
 <rect width="1080" height="1350" fill="#16181d"/>
-<rect x="72.0" y="89.5" width="4.8" height="10.5" rx="1.0" fill="#93a8f0"/>
-<rect x="79.5" y="82.5" width="4.8" height="17.6" rx="1.0" fill="#93a8f0"/>
-<rect x="87.0" y="76.6" width="4.8" height="23.4" rx="1.0" fill="#93a8f0"/>
-<text x="101.1" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="72.0,97.6 77.3,97.6 81.3,81.6 86.7,97.6 90.7,89.6 96.0,89.6" fill="none" stroke="#93a8f0" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="102.6" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="797.7" y="77.0" width="210.3" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="902.9" y="96.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">COMPARISON · 6 ROUNDS</text>
 <rect x="72.0" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#5b9cf2"/>
 <text x="116.8" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="56.0" font-weight="700" fill="#eceae5">nginx 1.27</tspan><tspan font-size="39.2" fill="#8b909b"> vs </tspan></text>
 <rect x="461.8" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#f2884b"/>
 <text x="506.6" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="56.0" font-weight="700" fill="#eceae5">nginx 1.29</text>
-<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">NO SIGNIFICANT DIFFERENCE</text>
-<text x="68.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="150.0" font-weight="700" letter-spacing="-5.4" fill="#b4b8c2">1.02×</text>
-<text x="454.7" y="423.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" font-weight="600" fill="#eceae5">same p99</text>
-<text x="454.7" y="480.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" fill="#b4b8c2">within noise</text>
+<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">SAME P99, WITHIN NOISE</text>
+<text x="70.0" y="435.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="75.0" font-weight="700" letter-spacing="-1.9" fill="#eceae5">No significant difference</text>
+<text x="72.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" fill="#b4b8c2">at p99 between nginx 1.27 and nginx 1.29</text>
 <text x="72.0" y="537.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="25.5" font-variant-numeric="tabular-nums" fill="#eceae5">nginx 1.27 23.4 ms  ·  nginx 1.29 23.8 ms</text>
 <text x="72.0" y="574.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#b4b8c2">ratio 1.02× (95% CI 0.97×–1.07×) · p = 0.41</text>
 <text x="72.0" y="607.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#b4b8c2">nginx 1.29 had the lower p99 in 1 of 6 paired rounds</text>
@@ -92,20 +91,17 @@ footer{font-size:12px;color:var(--muted)}
 <title id="tl">nginx 1.27 vs nginx 1.29 · brench vs</title>
 <desc id="dl">No significant difference at p99 (ratio 1.02× (95% CI 0.97×–1.07×) · p = 0.41) p50: nginx 1.27 15.3 ms, nginx 1.29 15.6 ms. p99: nginx 1.27 23.4 ms, nginx 1.29 23.8 ms. throughput: nginx 1.27 3,217 req/s, nginx 1.29 3,281 req/s. 6 interleaved rounds × 20 s · constant rate 2,000 req/s · 5 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
 <rect width="1080" height="1350" fill="#f7f5f0"/>
-<rect x="72.0" y="89.5" width="4.8" height="10.5" rx="1.0" fill="#3651c9"/>
-<rect x="79.5" y="82.5" width="4.8" height="17.6" rx="1.0" fill="#3651c9"/>
-<rect x="87.0" y="76.6" width="4.8" height="23.4" rx="1.0" fill="#3651c9"/>
-<text x="101.1" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#23262f">brench</text>
+<polyline points="72.0,97.6 77.3,97.6 81.3,81.6 86.7,97.6 90.7,89.6 96.0,89.6" fill="none" stroke="#3651c9" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="102.6" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#23262f">brench</text>
 <rect x="797.7" y="77.0" width="210.3" height="25.0" rx="4.0" fill="#fdfcfa" stroke="#c5c0b6"/>
 <text x="902.9" y="96.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#575b66">COMPARISON · 6 ROUNDS</text>
 <rect x="72.0" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#2a6fdb"/>
 <text x="116.8" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="56.0" font-weight="700" fill="#23262f">nginx 1.27</tspan><tspan font-size="39.2" fill="#7b7f89"> vs </tspan></text>
 <rect x="461.8" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#d9622b"/>
 <text x="506.6" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="56.0" font-weight="700" fill="#23262f">nginx 1.29</text>
-<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#575b66">NO SIGNIFICANT DIFFERENCE</text>
-<text x="68.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="150.0" font-weight="700" letter-spacing="-5.4" fill="#575b66">1.02×</text>
-<text x="454.7" y="423.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" font-weight="600" fill="#23262f">same p99</text>
-<text x="454.7" y="480.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" fill="#575b66">within noise</text>
+<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#575b66">SAME P99, WITHIN NOISE</text>
+<text x="70.0" y="435.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="75.0" font-weight="700" letter-spacing="-1.9" fill="#23262f">No significant difference</text>
+<text x="72.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" fill="#575b66">at p99 between nginx 1.27 and nginx 1.29</text>
 <text x="72.0" y="537.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="25.5" font-variant-numeric="tabular-nums" fill="#23262f">nginx 1.27 23.4 ms  ·  nginx 1.29 23.8 ms</text>
 <text x="72.0" y="574.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#575b66">ratio 1.02× (95% CI 0.97×–1.07×) · p = 0.41</text>
 <text x="72.0" y="607.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#575b66">nginx 1.29 had the lower p99 in 1 of 6 paired rounds</text>
@@ -163,6 +159,7 @@ footer{font-size:12px;color:var(--muted)}
 <text x="72.0" y="1290.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.0" fill="#7b7f89">brench v0.2.0 · linux/amd64 · 2 CPU · go1.27.3 · 2026-12-22</text>
 </svg>
 </div></div>
+<div class="tbl"><p class="short"><strong>In short:</strong> No clear winner at p99: nginx 1.27 and nginx 1.29 are 0.467 ms (2%) apart, within the noise of 6 rounds.</p>
 <table><thead><tr><th>Metric</th><th>nginx 1.27</th><th>nginx 1.29</th><th>Ratio B/A</th><th>95% CI</th><th>p</th><th>Result</th></tr></thead><tbody>
 <tr><td>p50</td><td>15.3 ms</td><td>15.6 ms</td><td>1.02×</td><td>0.97×–1.07×</td><td>p = 0.41</td><td>no significant difference</td></tr>
 <tr><td>p95</td><td>20.3 ms</td><td>20.7 ms</td><td>1.02×</td><td>0.97×–1.07×</td><td>p = 0.41</td><td>no significant difference</td></tr>
@@ -171,5 +168,6 @@ footer{font-size:12px;color:var(--muted)}
 <tr><td>throughput</td><td>3,217 req/s</td><td>3,281 req/s</td><td>1.02×</td><td>0.97×–1.07×</td><td>p = 0.41</td><td>no significant difference</td></tr>
 <tr><td>error rate</td><td>0.00%</td><td>0.00%</td><td>1.02×</td><td>0.97×–1.07×</td><td>p = 0.41</td><td>no significant difference</td></tr>
 </tbody></table>
+</div>
 <footer>Made with brench. The method line on the poster says how these numbers were measured.</footer>
 </main></body></html>

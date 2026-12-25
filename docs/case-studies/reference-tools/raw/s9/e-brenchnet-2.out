@@ -1,0 +1,8 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/samanx10/brench/internal/loadtest
+cpu: Apple M5
+BenchmarkEngineExternal-10    	       1	10022090416 ns/op	    141673 req/s
+--- BENCH: BenchmarkEngineExternal-10
+    hotpath_bench_test.go:212: requests 1416734 failed 0 p50 0.301 ms p99 1.341 ms new conns 24
+PASS

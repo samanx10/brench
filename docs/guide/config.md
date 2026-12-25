@@ -4,7 +4,7 @@ Put a run in a YAML or JSON file: the request, the load model, pass or fail asse
 
 ## A first config file
 
-Anything you can say with flags you can put in a file. Files add assertions and scenarios, which have no flags.
+The request and the load model can go in a file as well as on the command line, and files add assertions and scenarios, which have no flags. The TLS and connection flags (`--cacert`, `--cert`, `-k`, `--http2`, `--proxy`, `--resolve`, ...) and `-n`, `--seed` and the output flags are command-line only: they describe this machine, not the test. See the [CLI reference](cli.md).
 
 ```yaml
 # bench.yaml
@@ -54,6 +54,8 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most `durationSeconds`. |
 | `timeoutSeconds` | 10 | Per request, 1 to 60. |
 | `assertions` | | Pass or fail gates. See below. |
+| `stages` | | A rate that changes over time: a list of `{durationSeconds, rate}`, the same as `--stages`. Each stage moves linearly from the previous rate (0 before the first). `durationSeconds` and `requestsPerSecond` can be left out: they become the sum and the peak. |
+| `slo` | | Service-level checks as one string, the same as `--slo`: `"p99<200ms,error-rate<1%,rps>1000"`. A missed check exits 1. See [Thresholds](cli.md#thresholds---slo). |
 | `scenario` | | Several steps instead of one `url`. See below. |
 
 Limits that apply to every config, from the [environment variables](cli.md#environment-variables): `workers` at most `MAX_WORKERS` (1000), `requestsPerSecond` at most `MAX_REQUESTS_PER_SECOND` (10000), `maxInFlight` at most 10 times `MAX_WORKERS` (10000 by default).
@@ -108,6 +110,12 @@ assertions:
   requireStatus:
     200: true
     201: true
+```
+
+The same gates read shorter as an `slo` string, which also covers p50/p90, max, `rps` floors and counts:
+
+```yaml
+slo: "p99<250ms, error-rate<1%, rps>=900"
 ```
 
 For a constant-rate run the latency assertions check latency from the schedule, the number users feel. CI machines are noisy: leave headroom, or use [`brench gate`](ci.md) to compare against a baseline with statistics.
@@ -176,9 +184,12 @@ scenario:
 | `weight` | 1 | Weighted mode: relative weight. |
 | `extract` | | Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, `_`). |
 | `thinkTimeMs` | 0 | Sequence mode: pause after this step, 0 to 60000 ms. |
+| `needsCookies` | none | Weighted mode with `cookies: true`: cookie names this step waits for (see below). |
 | `extractor` | | Older single dot path, read back as `{{.Prev.<field>}}`. Still works; prefer `extract`. |
 
-Extracted values are visible to **later steps of the same iteration** as `{{.Vars.<name>}}`.
+Extracted values are visible to **later steps of the same iteration** as `{{.Vars.<name>}}`. In weighted mode a worker keeps its values for the whole run, so a step sees what another step last extracted for that virtual user.
+
+**Weighted steps wait for their values.** In weighted mode a step whose URL, headers or body use `{{.Vars.x}}`, where `x` is extracted by another step, is not sent until that step has run on the same virtual user. When it is picked too early, a step that is ready runs in its place (picked by weight among the ready steps), and the early pick is counted in that step's `skipped` in the report: it is neither a request nor a failure. So a mix of one login and fifty reads logs each user in first, then keeps to the weights. A use inside `or`, `and`, `not`, or the condition of `if`/`with` (``{{(or .Vars.x `default`)}}``) says the step can run without the value, so it does not wait; neither does a step for a value only it extracts. If no step is ready (two steps waiting on each other), the picked step is sent as it is. A step that needs only a cookie names it in `needsCookies: [sid]` (the scenario needs `cookies: true`): it waits the same way until the virtual user's jar holds every named cookie, whichever step set it; a cookie the server deletes stops counting. `import har --weighted` fills `needsCookies` from the recording. Sequence mode always runs the steps in order and never skips.
 
 | Extract value | Reads | Example |
 |---|---|---|
@@ -197,7 +208,7 @@ scenario:
   cookies: true
 ```
 
-`cookies: true` gives every virtual user (worker) its own cookie jar: cookies a response sets with `Set-Cookie` are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A `Cookie` header you set yourself is sent as well. Cookies set by a redirect response that brench follows are not stored. Off by default; `brench import har` turns it on when the recording has `Set-Cookie` responses.
+`cookies: true` gives every virtual user (worker) its own cookie jar: cookies a response sets with `Set-Cookie` are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A `Cookie` header you set yourself is sent as well. Cookies set by a redirect response that brench follows (a login that answers `303` with `Set-Cookie`) are stored too, and the followed request carries the jar's cookies for its own URL. Off by default; `brench import har` turns it on when the recording has `Set-Cookie` responses.
 
 ## Templates
 
@@ -212,8 +223,10 @@ URLs, headers and bodies are Go templates. They are filled in for every request.
 | `{{upper .Vars.name}}`, `{{lower .Vars.name}}` | Upper- or lower-case a value. |
 | `{{urlquery .Vars.name}}` | The value URL-encoded, for query strings and form bodies. |
 | `{{slice .Vars.name 1}}` | The value without its first character, for example a Location of `/items/42` after a URL's own `/`. |
+| `{{relpath .Vars.name}}` | The path and query of a URL, absolute or not, without the leading `/`: `https://api.example.com/items/42?x=1` and `/items/42?x=1` both give `items/42?x=1`. |
+| ``{{(or .Vars.name `fallback`)}}`` | The value, or the fallback text while it is not set. In weighted mode a step that uses a value only through `or` does not wait for it. |
 
-The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in `https://api.example.com/{{slice .Vars.location 1}}`.
+The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in `https://api.example.com/{{slice .Vars.location 1}}`, or `https://api.example.com/{{relpath .Vars.location}}` for a `Location` the server writes as a full URL.
 
 ## The same config in JSON
 
@@ -245,4 +258,4 @@ headers:
   Authorization: Bearer ${env:TOKEN}
 ```
 
-When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, with the environment variable `NAME`. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Configs sent to `brench serve` or `brench mcp` are used as they are, unless the operator starts them with `--expand-env --env-allow NAME,...`; then only the listed variables are filled and results keep the placeholders ([details](import.md#brench-serve-and-brench-mcp)). [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.
+When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, and in `websocket.message` and `grpc.data`, with the environment variable `NAME`. Reports keep only the size of a WebSocket message or gRPC request, so a filled payload does not leave the machine. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Configs sent to `brench serve` or `brench mcp` are used as they are, unless the operator starts them with `--expand-env --env-allow NAME,...`; then only the listed variables are filled and results keep the placeholders ([details](import.md#brench-serve-and-brench-mcp)). [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.

@@ -15,7 +15,7 @@ Tools return short, structured JSON: the headline numbers and a path to the full
 | `run_benchmark` | Run a benchmark from a config. Returns a summary and the report path. |
 | `compare_targets` | Run `brench vs` on two targets. Returns the verdict and per-metric ratios. |
 | `benchmark_llm` | Run `brench llm` against an OpenAI-compatible endpoint. |
-| `explain_result` | Read a report JSON and explain it in plain English, including the coordinated-omission verdict. |
+| `explain_result` | Read a report JSON and explain it in plain English: the same findings as the terminal, HTML and web reports (`internal/insights`: verdict, trust high/medium/low with why, ranked findings, next steps), the coordinated-omission verdict and the `slo` outcome. |
 | `list_runs` | List runs in the history store. |
 | `get_run` | Get one run from the store. |
 | `check_regression` | The CI gate's check on existing runs: compare a current run with a baseline (history ids or report paths). It does not start new runs. |

@@ -85,6 +85,7 @@ type PartialStep struct {
 	Latency     EncodedHistogram `json:"latency"`
 	StatusCodes map[int]int64    `json:"statusCodes,omitempty"`
 	Errors      map[string]int64 `json:"errors,omitempty"`
+	Skipped     int64            `json:"skipped,omitempty"`
 }
 
 // Partial is everything one engine measured, in a form that merges exactly.
@@ -115,6 +116,15 @@ type Partial struct {
 	WindowLatency []EncodedHistogram  `json:"windowLatency,omitempty"`
 	WindowOffset  int                 `json:"windowOffset,omitempty"`
 	Environment   *models.Environment `json:"environment,omitempty"`
+	// Stream holds gRPC streaming totals (optional field: older agents
+	// leave it out and a non-streaming run has none).
+	Stream *PartialStream `json:"stream,omitempty"`
+	// Executor, Rate and MaxInFlight are what the engine really ran when it
+	// differs from the config it was sent (a bidi --stream-rate becomes a
+	// constant-rate schedule once the method kind is known).
+	Executor    string `json:"executor,omitempty"`
+	Rate        int    `json:"rate,omitempty"`
+	MaxInFlight int    `json:"maxInFlight,omitempty"`
 }
 
 // Partial returns the engine's mergeable totals. Call it after Wait.
@@ -128,6 +138,12 @@ func (e *Engine) Partial() *Partial {
 	}
 	if e.keepWinHist {
 		p.WindowLatency = e.WindowHistograms(0)
+	}
+	if st := e.streamTotals(); st != nil {
+		p.Stream = st.partial()
+	}
+	if c := e.Config(); c.Executor == models.ExecutorConstantRate {
+		p.Executor, p.Rate, p.MaxInFlight = c.Executor, c.RequestsPerSecond, c.MaxInFlight
 	}
 	if e.rec == nil {
 		return p
@@ -146,7 +162,7 @@ func (e *Engine) Partial() *Partial {
 		s := &t.steps[i]
 		p.Steps = append(p.Steps, PartialStep{
 			Name: e.rec.stepNames[i], OK: s.ok, Failed: s.failed,
-			Latency: s.latency.Encode(), StatusCodes: s.status, Errors: s.errors,
+			Latency: s.latency.Encode(), StatusCodes: s.status, Errors: s.errors, Skipped: s.skipped,
 		})
 	}
 	return p
@@ -170,6 +186,19 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		test.Config.Executor = models.ExecutorClosed
 		if test.Config.RequestsPerSecond > 0 {
 			test.Config.Executor = models.ExecutorConstantRate
+		}
+	}
+	if test.Config.Executor != models.ExecutorConstantRate {
+		// Every agent turned the run into a fixed schedule (bidi
+		// --stream-rate): the merged run is the sum of their schedules.
+		rate, mif, all := 0, 0, true
+		for _, p := range parts {
+			all = all && p.Executor == models.ExecutorConstantRate
+			rate += p.Rate
+			mif += p.MaxInFlight
+		}
+		if all {
+			test.Config.Executor, test.Config.RequestsPerSecond, test.Config.MaxInFlight = models.ExecutorConstantRate, rate, mif
 		}
 	}
 	t := &totals{counts: counts{status: map[int]int64{}, errors: map[string]int64{}}}
@@ -230,6 +259,7 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 			acc.latency.Merge(h)
 			acc.ok += s.OK
 			acc.failed += s.Failed
+			acc.skipped += s.Skipped
 			for k, v := range s.StatusCodes {
 				acc.status[k] += v
 			}
@@ -271,6 +301,18 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		svc := t.service.Stats()
 		fr.ServiceTime = &svc
 		fr.TargetRPS = float64(test.Config.RequestsPerSecond)
+		// The target is what the agents that reported were asked to run:
+		// in a partial result the lost agents' shares are not in the
+		// totals, so the full rate would read as falling behind.
+		if sum, all := 0, true; len(parts) > 0 {
+			for _, p := range parts {
+				all = all && p.Rate > 0
+				sum += p.Rate
+			}
+			if all {
+				fr.TargetRPS = float64(sum)
+			}
+		}
 	}
 	fr.Omission = buildOmission(test.Config.Executor, t, dropped)
 	fr.Phases = t.phases.stats()
@@ -281,6 +323,21 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		m.Interval = &last
 	}
 	fr.Samples = mergePartialSamples(parts, total)
+	for _, p := range parts {
+		if p.Environment != nil && p.Environment.Protocol != "" {
+			env := *fr.Environment
+			env.Protocol = p.Environment.Protocol
+			fr.Environment = &env
+			break
+		}
+	}
+	st, err := mergeStreams(parts)
+	if err != nil {
+		return models.FinalResult{}, err
+	}
+	if st != nil {
+		fr.Stream = st.stats(durSec)
+	}
 	fr.Assertions = EvaluateAssertions(test.Config.Assertions, fr.Metrics, fr.Latency, fr.SuccessRate)
 	return fr, nil
 }

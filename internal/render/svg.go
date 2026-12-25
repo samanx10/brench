@@ -116,17 +116,17 @@ func (c *canvas) spans(x, y float64, anchor string, parts ...span) {
 	c.b.WriteString("</text>\n")
 }
 
-// wordmark draws the brench mark: a small bar-chart glyph and the name.
+// wordmark draws the brench mark and the name. The mark is the same trace
+// glyph as the web UI and its favicon (path M3 18h4l3-12 4 12 3-6h4 in a
+// 24-unit box), drawn as a polyline so the PNG rasterizer can paint it.
 func (c *canvas) wordmark(x, y, size float64) float64 {
-	h := size * 0.78
-	bw := size * 0.16
-	gap := size * 0.09
-	heights := []float64{0.45, 0.75, 1.0}
-	for i, f := range heights {
-		bx := x + float64(i)*(bw+gap)
-		c.rect(bx, y-h*f, bw, h*f, 1, c.p.accent, "")
-	}
-	tx := x + 3*(bw+gap) + size*0.22
+	w := size * 0.8
+	k := w / 18 // the glyph spans x 3..21 and y 6..18 of its 24-unit box
+	pt := func(gx, gy float64) string { return f1(x+(gx-3)*k) + "," + f1(y-size*0.08-(18-gy)*k) }
+	pts := strings.Join([]string{pt(3, 18), pt(7, 18), pt(10, 6), pt(14, 18), pt(17, 12), pt(21, 12)}, " ")
+	c.raw(fmt.Sprintf(`<polyline points="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linejoin="round" stroke-linecap="round"/>`,
+		pts, c.p.accent, f1(2.2*k)))
+	tx := x + w + size*0.22
 	c.text(txt{x: tx, y: y, size: size, weight: 700, fill: c.p.ink, mono: true, spacing: -0.5}, "brench")
 	return tx + textWidth("brench", size, true)
 }

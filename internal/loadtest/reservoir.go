@@ -17,6 +17,10 @@ type sampleItem struct {
 	latency time.Duration // corrected latency
 	status  int32
 	step    int32 // scenario step index, -1 for single-URL runs
+	// WebSocket and gRPC samples have no HTTP status, so they carry their
+	// outcome: proto marks one, failed and errCat say how it ended.
+	proto, failed bool
+	errCat        string
 }
 
 // sampleReservoir keeps a uniform random sample of at most k requests using
@@ -89,6 +93,9 @@ func (r *sampleReservoir) siftDown(i int) {
 	}
 }
 
+// sampleOK and sampleFailed are what Sample.OK points at; never written.
+var sampleOK, sampleFailed = true, false
+
 // mergeSamples combines shard reservoirs into one uniform sample of at most k
 // requests, ordered by intended start time.
 func mergeSamples(rs []*sampleReservoir, k int, stepNames []string) []models.Sample {
@@ -129,6 +136,13 @@ func mergeSamples(rs []*sampleReservoir, k int, stepNames []string) []models.Sam
 		}
 		if it.step >= 0 && int(it.step) < len(stepNames) {
 			s.Step = stepNames[it.step]
+		}
+		if it.proto {
+			if it.failed {
+				s.OK, s.Error = &sampleFailed, it.errCat
+			} else {
+				s.OK = &sampleOK
+			}
 		}
 		out[i] = s
 	}

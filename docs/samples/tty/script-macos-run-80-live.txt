@@ -1,0 +1,22 @@
+  brench  GET http://127.0.0.1:18660/                                ● stopping
+  fixed rate 500 req/s (open model) · max 1,000 in flight · 30 s measured
+
+  ████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   16%  4s / 30s · 26s left
+
+  rate      500.3 / 500.0 req/s         in flight  0 / 1,000         backlog  0
+  requests  2,491                       errors     0
+
+  latency            p50        p99      p99.9
+  corrected     0.624 ms    2.34 ms    3.96 ms   from each scheduled send
+  service       0.213 ms   0.377 ms    1.84 ms   from the actual send
+  ▲ queueing adds 1.97 ms to p99: requests waited for a free sender
+
+  p99 /s  █▃▃                                                          0.789 ms
+  req /s  ███                                                             500.0
+          last 3 s · peak p99 2.76 ms · peak 500.0 req/s
+
+  spread  ▁▁ ▁ ▁▁▁▁▁▁▁▁▂▁▁▂▂▁▁▁▁▁▃▃▃▃▃██▆▄▃▂▂▂▁▁▁▁▁▁▁▁▁▁▂▂▃▃▃▂▁▁▂▁▁▂ ▁ ▁▁  ▁▁ ▁
+          0.137 ms                      log scale                       4.69 ms
+
+  errors  none
+  stopping: finishing in-flight requests (Ctrl-C again to quit now)

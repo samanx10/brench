@@ -92,3 +92,59 @@ func TestExpandedValuesStayInside(t *testing.T) {
 		}
 	}
 }
+
+// ${env:NAME} in grpc.data is filled with --expand-env (allowlisted names
+// only) and stays out of every response: the payload is shown as a size.
+func TestExpandEnvInGRPCData(t *testing.T) {
+	addr := startGRPCTarget(t)
+	withEnv(t, map[string]string{"TOKEN": "s3cret-value", "OTHER": "nope"})
+	body := `{"protocol":"grpc","url":"` + addr + `","grpc":{"method":"brench.target.Target/Echo","plaintext":true,"data":"{\"message\":\"${env:TOKEN}\"}"},"workers":1,"durationSeconds":1,"timeoutSeconds":2}`
+	post := func(s *Server, b string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tests", bytes.NewBufferString(b)))
+		return w
+	}
+
+	off := newTestServer()
+	w := post(off, body)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	var created struct{ ID string }
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	off.mu.Lock()
+	eng := off.engines[created.ID]
+	off.mu.Unlock()
+	if d := eng.Config().GRPC.Data; !strings.Contains(d, "${env:TOKEN}") {
+		t.Fatalf("expanded without --expand-env: %s", d)
+	}
+	eng.Wait()
+
+	s := newTestServer()
+	s.config.ExpandEnv, s.config.EnvAllow = true, []string{"TOKEN"}
+	if w := post(s, strings.Replace(body, "TOKEN", "OTHER", 1)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "grpc.data") || strings.Contains(w.Body.String(), "nope") {
+		t.Fatalf("not allowlisted: %d %s", w.Code, w.Body.String())
+	}
+	w = post(s, body)
+	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "s3cret-value") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	s.mu.Lock()
+	eng = s.engines[created.ID]
+	s.mu.Unlock()
+	if d := eng.Config().GRPC.Data; d != `{"message":"s3cret-value"}` {
+		t.Fatalf("the engine did not get the value: %s", d)
+	}
+	eng.Wait()
+	if fr := eng.FinalResult(); fr.Metrics.TotalRequests == 0 || fr.Metrics.FailedRequests != 0 {
+		t.Fatalf("run: %d requests, errors %v", fr.Metrics.TotalRequests, fr.Errors)
+	}
+	for _, path := range []string{"/api/tests/" + created.ID, "/api/tests/" + created.ID + "/results", "/api/tests", "/api/tests/" + created.ID + "/report.html"} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(w.Body.String(), "s3cret-value") {
+			t.Fatalf("%s shows the value", path)
+		}
+	}
+}

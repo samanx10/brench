@@ -37,6 +37,10 @@ Measures how fast the server accepts new WebSocket connections. Use `--rate` for
 
 `-c` connections open once, send `--message` once if you give one (a subscribe request), then count what arrives. Throughput is messages per second over all connections; the percentiles are gaps between consecutive messages on one connection, which shows a feed that bunches up or pauses. The first message on each connection only starts the clock and is not counted, so with `-c 4` you see four fewer messages than were sent. `--rate` is refused: the server sets the pace. A connection that drops is counted as an error and re-opened after one second.
 
+## In the web UI
+
+`brench serve` runs the same thing from the browser: pick *WebSocket* in the run or compare form, then the URL, mode, message (text or binary), *expect* and, for echo at a fixed rate, the rate per connection. See [Web UI](web-ui.md#run-view-configure-a-run). The report says messages and `msg/s`, shows an outcomes table instead of HTTP status codes, and reads a subscribe run as gaps. Run history keeps only the size of the message and the expect text.
+
 ## Limits and safety
 
 - Private and loopback hosts are refused unless `--allow-private`, checked before the run and again on every connection the dialer opens (after DNS), exactly as for HTTP.
@@ -71,6 +75,10 @@ durationSeconds: 30
 ```
 
 Run it with `brench run -f ws.yaml`. Scenarios are HTTP only.
+
+## Distributed
+
+`brench ws URL ... --agents LIST` spreads the connections and the rate over agents like an HTTP run (see [distributed](distributed.md)). In subscribe mode each agent opens its share of `-c` connections; the merged gap percentiles come from the agents' histograms merged bucket by bucket, so they are exact, and messages per second add up. Agents must run a brench with WebSocket and gRPC agent support (it announces `proto1`); an older agent is refused with a message naming its version.
 
 ## Measured on the test server
 

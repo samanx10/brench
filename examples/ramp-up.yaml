@@ -1,0 +1,21 @@
+# Ramp up: the rate climbs from 0 to 500 requests per second over the first
+# 10 s, then holds there. Use it to see where latency starts to climb as load
+# grows, without hitting a cold service with full load at once.
+#
+# brench has one ramp per run (rampUpSeconds), not multi-stage profiles. For
+# steps (100, 200, 400 req/s ...), run the config once per rate:
+#   for r in 100 200 400; do brench run -f examples/ramp-up.yaml --rate $r --ramp 0 --allow-private -q; done
+#
+#   go run ./scripts/target &
+#   brench run -f examples/ramp-up.yaml --allow-private
+name: ramp-to-500rps
+url: http://127.0.0.1:18090/sleep?ms=2
+method: GET
+requestsPerSecond: 500     # the rate after the ramp (open model)
+rampUpSeconds: 10          # constant-rate: the rate climbs 0 -> 500 over 10 s
+maxInFlight: 500           # more open at once than this -> counted as dropped
+durationSeconds: 20        # includes the ramp; the per-second rows show it
+timeoutSeconds: 5
+assertions:
+  maxErrorRate: 1          # percent
+  maxP99Ms: 100

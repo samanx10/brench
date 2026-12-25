@@ -1,11 +1,28 @@
 // Config panel: speaks TestConfig v2 (executor, warmup, maxInFlight, scenario mode,
 // per-step extract and think time), plus curl import, profiles and share links.
-import { $, html, render, trusted, icon, toast, fmtInt } from './util.js';
+import { $, html, render, trusted, icon, toast, fmtInt, download } from './util.js';
 import { MODE_EXPLAIN, SCENARIO_EXPLAIN } from './hints.js';
+import { initHelp } from './help.js';
+import { capabilities } from './share.js';
+import { wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, applyProto, protoError, markInvalid, protoCli, wsUrlError, grpcTargetError, protoOf } from './proto.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const numVal = (id, def = 0) => { const v = parseInt($(id).value, 10); return Number.isFinite(v) ? v : def; };
 const fltVal = (id) => { const s = $(id).value.trim(); if (s === '') return undefined; const v = parseFloat(s); return Number.isFinite(v) ? v : undefined; };
+/** The in-flight cap brench picks when the field is empty: the rate, between 10 and 1,000. */
+export const autoInFlight = (rate) => Math.min(1000, Math.max(10, rate || 0));
+const GATE_MAP = { aP95: 'maxP95Ms', aP99: 'maxP99Ms', aP999: 'maxP999Ms', aAvg: 'maxAvgMs', aErr: 'maxErrorRate', aRps: 'minRps', aSucc: 'minSuccessRate' };
+const GATE_IDS = [...Object.keys(GATE_MAP), 'aStatus'];
+/** "200, 201 204" -> { codes: [200, 201, 204] }; the first bad token in bad. */
+export function parseStatusList(text) {
+  const codes = [];
+  for (const tok of String(text || '').split(/[\s,;]+/).filter(Boolean)) {
+    const n = Number(tok);
+    if (!/^\d{3}$/.test(tok) || n < 100 || n > 599) return { codes, bad: tok };
+    if (!codes.includes(n)) codes.push(n);
+  }
+  return { codes, bad: '' };
+}
 
 // ---------- key/value rows (headers, extract) ----------
 function kvRow(container, k = '', v = '', ph = ['Header', 'Value'], cls = 'kv') {
@@ -43,11 +60,18 @@ function stepCard(data = {}) {
       <label class="field s-weight-f"><span>Weight</span><input type="number" class="s-weight" min="1" value="${data.weight || 1}"><span class="hint">Share of requests.</span></label>
       <label class="field s-think-f"><span>Think time (ms)</span><input type="number" class="s-think" min="0" value="${data.thinkTimeMs || 0}"><span class="hint">Pause after this step.</span></label>
     </div>
-    <div class="field"><span>Extract from JSON response</span>
+    <div class="field" data-help="stepHeaders"><span>Step headers <span class="muted">(optional)</span></span>
+      <div class="s-headers stack" style="gap:4px"></div>
+      <div><button class="btn btn-sm s-addh" type="button">${icon('plus')}Add header</button></div>
+    </div>
+    <div class="field" data-help="extract"><span>Extract from the response</span>
       <div class="extract-list"></div>
       <div><button class="btn btn-sm s-addx" type="button">${icon('plus')}Add variable</button></div>
-      <span class="hint">Variable name and dot path, e.g. <code>token</code> ← <code>data.token</code>. Use it later as <code>{{.Vars.token}}</code>.</span>
+      <span class="hint">Variable name and where to find it: a JSON path (<code>data.token</code>), <code>header:Location</code>, <code>cookie:session</code> or <code>regex:id=(\\d+)</code>. Use it later as <code>{{.Vars.token}}</code>.</span>
     </div>`);
+  const hl = el.querySelector('.s-headers');
+  Object.entries(data.headers || {}).forEach(([k, v]) => kvRow(hl, k, v));
+  el.querySelector('.s-addh').addEventListener('click', () => kvRow(hl).querySelector('input').focus());
   const xl = el.querySelector('.extract-list');
   const ex = { ...(data.extract || {}) };
   if (data.extractor && !Object.keys(ex).length) ex.prev = String(data.extractor).replace(/^\./, '');
@@ -57,6 +81,7 @@ function stepCard(data = {}) {
   el.addEventListener('input', summarize);
   $('steps').appendChild(el);
   renumber();
+  initHelp(el);
   return el;
 }
 function renumber() { [...$('steps').children].forEach((s, i) => { s.querySelector('.step-idx').textContent = i + 1; }); }
@@ -74,19 +99,79 @@ function readSteps() {
     if (think > 0) s.thinkTimeMs = think;
     const ex = readKV(el.querySelector('.extract-list'));
     if (Object.keys(ex).length) s.extract = ex;
+    const hs = readKV(el.querySelector('.s-headers'));
+    if (Object.keys(hs).length) s.headers = hs;
     return s;
   }).filter((s) => s.url);
 }
 
 // ---------- mode ----------
 export function executor() { return document.querySelector('input[name="executor"]:checked').value; }
+export function protocol() { const r = document.querySelector('input[name="protocol"]:checked'); return r ? r.value : 'http'; }
+const PROTO_EXPLAIN = {
+  http: 'One HTTP request per iteration.',
+  websocket: 'WebSocket load: echo round trips, connection handshakes, or a subscribed feed. Headers go on the upgrade request.',
+  grpc: 'gRPC calls to one method: unary, or server, client or bidi streaming. Message types come from server reflection; headers are sent as metadata.',
+};
+const URL_PH = { http: 'https://api.example.com/health', websocket: 'wss://example.com/socket', grpc: 'api.example.com:443' };
+let lastProto = 'http';
+// ws echo with a fixed rate can set the rate per connection instead
+function perConn() {
+  if (protocol() !== 'websocket' || $('rWsMode').value !== 'echo' || executor() !== 'constant-rate') return 0;
+  const v = parseInt($('wsPerConn').value, 10);
+  return v > 0 ? v : 0;
+}
+const perConnConns = () => numVal('maxInFlight', 0) || 10;
+function syncProto() {
+  const pr = protocol();
+  const http = pr === 'http';
+  $('methodField').hidden = !http;
+  $('targetRow').classList.toggle('no-method', !http);
+  $('bodyField').hidden = !http;
+  $('scenarioSect').hidden = !http;
+  $('urlLbl').textContent = pr === 'grpc' ? 'Target (host:port)' : 'URL';
+  $('url').type = pr === 'grpc' ? 'text' : 'url';
+  $('url').placeholder = URL_PH[pr];
+  $('hdrLbl').textContent = pr === 'grpc' ? 'Metadata' : pr === 'websocket' ? 'Headers (on the upgrade request)' : 'Headers';
+  $('protoExplain').textContent = PROTO_EXPLAIN[pr];
+  const unit = protoOf({ protocol: pr, websocket: { mode: $('rWsMode').value } }).rate;
+  $('rateLbl').textContent = `Rate (${unit})`;
+  $('throttleLbl').textContent = `Throttle (${unit})`;
+  showProto(document, 'r', pr);
+  // a URL typed for one protocol is no use for another: swap the scheme when it is obvious
+  const u = $('url').value.trim();
+  if (pr !== lastProto && u) {
+    if (pr === 'websocket' && /^https?:\/\//i.test(u)) $('url').value = u.replace(/^http/i, 'ws');
+    else if (pr === 'http' && /^wss?:\/\//i.test(u)) $('url').value = u.replace(/^ws/i, 'http');
+  }
+  // the default JSON content type means nothing to WebSocket or gRPC
+  if (pr !== lastProto && pr !== 'http') {
+    const rows = [...$('headers').querySelectorAll(':scope > .kv-row')];
+    rows.forEach((r) => { const [a, b] = r.querySelectorAll('input'); if (/^content-type$/i.test(a.value.trim()) && b.value.trim() === 'application/json') r.remove(); });
+  }
+  lastProto = pr;
+  // subscribe: the server sets the pace, so no rate (the API refuses one)
+  const sub = pr === 'websocket' && $('rWsMode').value === 'subscribe';
+  const fixed = document.querySelector('input[name="executor"][value="constant-rate"]');
+  fixed.disabled = sub;
+  fixed.closest('label').title = sub ? 'Subscribe mode has no rate: the server sets the pace' : '';
+  if (sub && fixed.checked) { document.querySelector('input[name="executor"][value="closed"]').checked = true; $('throttle').value = 0; }
+  $('throttle').closest('label').hidden = sub;
+  const ex = executor();
+  $('wsPerConnF').hidden = !(pr === 'websocket' && $('rWsMode').value === 'echo' && ex === 'constant-rate');
+  const pc = perConn();
+  $('rate').disabled = pc > 0;
+  if (pc > 0) $('rate').value = pc * perConnConns();
+}
 function syncMode() {
+  syncProto();
   const ex = executor();
   render($('modeExplain'), trusted(MODE_EXPLAIN[ex]));
   $('rateFields').hidden = ex !== 'constant-rate';
+  $('stagesF').hidden = ex !== 'constant-rate';
   $('closedFields').hidden = ex !== 'closed';
   $('rampHint').textContent = ex === 'constant-rate' ? 'Rate climbs from 0 to target.' : 'Workers start gradually.';
-  const on = $('scenarioOn').checked;
+  const on = $('scenarioOn').checked && protocol() === 'http';
   $('scenarioBody').hidden = !on;
   const mode = scenarioMode();
   render($('scModeExplain'), trusted(SCENARIO_EXPLAIN[mode]));
@@ -95,17 +180,33 @@ function syncMode() {
   summarize();
 }
 
-function summarize() {
+function targetText() {
   const url = $('url').value.trim();
-  const sc = $('scenarioOn').checked;
-  $('sumTarget').textContent = sc ? 'scenario' : (url ? `${$('method').value} ${url.replace(/^https?:\/\//, '')}` : '');
+  const pr = protocol();
+  if (pr === 'websocket') return url ? `WS ${$('rWsMode').value} ${url.replace(/^wss?:\/\//, '')}` : '';
+  if (pr === 'grpc') return url ? `gRPC ${url}${$('rGrpcMethod').value.trim() ? ` ${$('rGrpcMethod').value.trim().split('/').pop()}` : ''}` : '';
+  if ($('scenarioOn').checked) return 'scenario';
+  return url ? `${$('method').value} ${url.replace(/^https?:\/\//, '')}` : '';
+}
+function summarize() {
+  const sc = $('scenarioOn').checked && protocol() === 'http';
+  $('sumTarget').textContent = targetText();
   const ex = executor();
-  $('sumLoad').textContent = ex === 'constant-rate'
+  if (perConn()) $('rate').value = perConn() * perConnConns();
+  const stg = ex === 'constant-rate' ? parseStages($('stages').value).stages : [];
+  $('sumLoad').textContent = stg.length
+    ? `${stg.length} stage${stg.length === 1 ? '' : 's'} · peak ${fmtInt(Math.max(...stg.map((x) => x.rate)))}/s · ${stg.reduce((n, x) => n + x.durationSeconds, 0)}s`
+    : ex === 'constant-rate'
     ? `${fmtInt(numVal('rate'))}/s · ${numVal('duration')}s`
     : `${fmtInt(numVal('workers'))} workers · ${numVal('duration')}s`;
   const n = $('steps').children.length;
   $('sumScenario').textContent = sc ? `${scenarioMode()} · ${n} step${n === 1 ? '' : 's'}` : 'off';
-  const gates = ['aP95', 'aP99', 'aP999', 'aAvg', 'aErr', 'aRps'].filter((id) => $(id).value.trim() !== '').length;
+  const gates = GATE_IDS.filter((id) => $(id).value.trim() !== '').length + ($('slo').value.trim() ? 1 : 0);
+  const unit = protoOf({ protocol: protocol(), websocket: { mode: $('rWsMode').value } }).rate;
+  $('aRpsLbl').textContent = `Min ${unit}`;
+  $('aStatusF').hidden = protocol() !== 'http';
+  const nProf = Object.keys(($('profileSelect') || {})._map || {}).length;
+  $('sumProfiles').textContent = nProf ? `${nProf} saved` : '';
   $('sumAssert').textContent = gates ? `${gates} set` : 'none';
   const dials = dialsVal($('maxDialsPerSec'));
   clearDialsIfValid($('maxDialsPerSec'));
@@ -118,17 +219,76 @@ function summarize() {
 const shq = (v) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
 const isPrivateHost = (u) => {
   try {
+    if (!/^[a-z]+:\/\//i.test(u)) u = `grpc://${u}`; // host:port
     const h = new URL(u).hostname.replace(/^\[|\]$/g, '');
     return h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === '::1' || /\.local$/.test(h);
   } catch { return false; }
 };
-export function cliCommand(cfg = collectConfig()) {
-  if (cfg.scenario) return 'brench run -f scenario.yaml   # multi-step scenarios need a config file: see examples/';
-  const p = ['brench run', shq(cfg.url || 'https://api.example.com/health')];
-  if (cfg.method && cfg.method !== 'GET') p.push('-m', cfg.method);
+// ---------- stages: "30s:100,1m:100,30s:0" <-> [{ durationSeconds, rate }] ----------
+// The same syntax as brench run --stages: each stage moves the rate linearly
+// from the previous stage's rate (0 first) to its own over its duration.
+const STAGE_DUR = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/;
+export function parseStages(text) {
+  const t = String(text || '').trim();
+  if (!t) return { stages: [] };
+  const stages = [];
+  for (const part of t.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const [d, r, extra] = part.split(':').map((x) => x.trim());
+    const m = STAGE_DUR.exec(d || '');
+    const sec = m ? (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0)) : 0;
+    if (extra !== undefined || !m || !d || sec < 1 || !/^\d+$/.test(r || '')) return { stages: [], error: `"${part.slice(0, 40)}" is not a stage: write DURATION:RATE, for example 30s:100 (stages are separated by commas).` };
+    stages.push({ durationSeconds: sec, rate: Number(r) });
+  }
+  if (stages.length > 50) return { stages: [], error: `${stages.length} stages: at most 50.` };
+  if (!stages.some((x) => x.rate > 0)) return { stages: [], error: 'Every stage has rate 0: nothing would be sent.' };
+  return { stages };
+}
+export const stagesText = (stages) => (Array.isArray(stages) ? stages.map((x) => `${x.durationSeconds}s:${x.rate}`).join(',') : '');
+
+// ---------- gates as --slo ----------
+// brench run has no gate flags, but every gate except "allowed status codes"
+// is an slo check with the same meaning (a gate fails when the value passes
+// its limit, so the check is <= or >=).
+const GATE_SLO = { maxP95Ms: ['p95', '<=', 'ms'], maxP99Ms: ['p99', '<=', 'ms'], maxP999Ms: ['p999', '<=', 'ms'], maxAvgMs: ['avg', '<=', 'ms'],
+  maxErrorRate: ['error-rate', '<=', '%'], minRps: ['rps', '>=', ''], minSuccessRate: ['success-rate', '>=', '%'] };
+export function gatesAsSlo(a) {
+  if (!a) return '';
+  const out = [];
+  for (const [k, v] of Object.entries(a)) {
+    if (v === undefined || v === null) continue;
+    const g = GATE_SLO[k];
+    if (!g) return null; // requireStatus and anything newer: only a config file says it
+    out.push(`${g[0]}${g[1]}${v}${g[2]}`);
+  }
+  return out.join(',');
+}
+// Scenarios, and gates with no slo form, have no flags on brench run: such a
+// setup runs from a config file (the JSON the form sends), and the command says so.
+export const needsFile = (cfg) => !!(cfg && (cfg.scenario || (cfg.assertions && gatesAsSlo(cfg.assertions) === null)));
+export const CONFIG_FILE = 'brench.json';
+/** The setup as a config file for brench run -f: exactly the fields the API takes. */
+export function configFileText(cfg = collectConfig()) {
+  return `${JSON.stringify(cfg, (k, v) => (v === undefined || v === '' && k === 'body' ? undefined : v), 2)}\n`;
+}
+export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
+  const urls = cfg.scenario ? cfg.scenario.steps.map((s) => s.url) : [cfg.url];
+  if (needsFile(cfg)) {
+    const why = cfg.scenario && cfg.assertions ? 'scenario and gates' : cfg.scenario ? 'multi-step scenario' : 'allowed status codes';
+    return `brench run -f ${CONFIG_FILE}${urls.some(isPrivateHost) ? ' --allow-private' : ''}   # ${why}: save the setup with "Download config file"`;
+  }
+  const pc = fromForm ? perConn() : 0;
+  const proto = cfg.protocol === 'websocket' || cfg.protocol === 'grpc';
+  const p = proto ? protoCli(cfg) : ['brench run', shq(cfg.url || 'https://api.example.com/health')];
+  if (!proto && cfg.method && cfg.method !== 'GET') p.push('-m', cfg.method);
   Object.entries(cfg.headers || {}).forEach(([k, v]) => p.push('-H', shq(`${k}: ${v}`)));
-  if (cfg.body) p.push('-b', shq(cfg.body));
-  if (cfg.executor === 'constant-rate') {
+  if (!proto && cfg.body) p.push('-b', shq(cfg.body));
+  const staged = Array.isArray(cfg.stages) && cfg.stages.length > 0;
+  if (cfg.protocol === 'websocket' && pc) {
+    p.push('--rate-per-conn', pc, '--max-in-flight', cfg.maxInFlight);
+  } else if (staged) {
+    p.push('--stages', stagesText(cfg.stages));
+    if (cfg.maxInFlight) p.push('--max-in-flight', cfg.maxInFlight);
+  } else if (cfg.executor === 'constant-rate') {
     p.push('--rate', cfg.requestsPerSecond);
     if (cfg.maxInFlight) p.push('--max-in-flight', cfg.maxInFlight);
   } else {
@@ -138,12 +298,14 @@ export function cliCommand(cfg = collectConfig()) {
   // The flag has no "default" value: 0 there means no limit (the API's -1).
   if (cfg.maxDialsPerSec === -1) p.push('--max-dials-per-sec', 0);
   else if (cfg.maxDialsPerSec > 0) p.push('--max-dials-per-sec', cfg.maxDialsPerSec);
-  p.push('-d', `${cfg.durationSeconds}s`);
-  if (cfg.warmupSeconds) p.push('--warmup', `${cfg.warmupSeconds}s`);
-  if (cfg.rampUpSeconds) p.push('--ramp', `${cfg.rampUpSeconds}s`);
+  if (!staged) p.push('-d', `${cfg.durationSeconds}s`);
+  if (cfg.warmupSeconds && !staged) p.push('--warmup', `${cfg.warmupSeconds}s`);
+  if (cfg.rampUpSeconds && !staged) p.push('--ramp', `${cfg.rampUpSeconds}s`);
   if (cfg.timeoutSeconds && cfg.timeoutSeconds !== 10) p.push('--timeout', `${cfg.timeoutSeconds}s`);
   if (cfg.name) p.push('--name', shq(cfg.name));
-  if (isPrivateHost(cfg.url)) p.push('--allow-private');
+  const slo = [cfg.slo, gatesAsSlo(cfg.assertions)].filter(Boolean).join(',');
+  if (slo) p.push('--slo', shq(slo));
+  if (urls.some(isPrivateHost)) p.push('--allow-private');
   return p.join(' ');
 }
 
@@ -163,26 +325,82 @@ document.addEventListener('click', (e) => {
   tip.remove();
 });
 
+// ---------- presets: one click sets the load model for a common question ----------
+// They change only the load section; the target, headers and body stay.
+export const PRESETS = [
+  { id: 'quick', title: 'Quick check', sub: '10 s at 20/s', q: 'Is it up, and how fast is a normal request?',
+    set: { executor: 'constant-rate', rate: 20, maxInFlight: '', duration: 10, warmup: 2, rampUp: 0, stages: '' } },
+  { id: 'steady', title: 'Steady load', sub: '30 s at 100/s', q: 'What do users feel at a realistic rate?',
+    set: { executor: 'constant-rate', rate: 100, maxInFlight: '', duration: 30, warmup: 5, rampUp: 0, stages: '' } },
+  { id: 'limit', title: 'Find the limit', sub: '50 clients, flat out, 20 s', q: 'How much can it take before it slows down?',
+    set: { executor: 'closed', workers: 50, throttle: 0, duration: 20, warmup: 5, rampUp: 0, stages: '' } },
+  { id: 'ramp', title: 'Ramp up', sub: '0 to 200/s over 20 s, hold 20 s', q: 'At what rate does latency start to climb?',
+    set: { executor: 'constant-rate', rate: 200, maxInFlight: '', duration: 40, warmup: 0, rampUp: 0, stages: '20s:200,20s:200' } },
+];
+export function applyPreset(id, { quiet = false } = {}) {
+  const p = PRESETS.find((x) => x.id === id);
+  if (!p) return false;
+  const v = p.set;
+  const r = document.querySelector(`input[name="executor"][value="${v.executor}"]`);
+  if (r && !r.disabled) r.checked = true;
+  for (const [k, val] of Object.entries(v)) if (k !== 'executor' && $(k)) $(k).value = val;
+  syncMode();
+  if (!quiet) toast(`${p.title}: ${p.sub}. Press Start run when the target is set.`);
+  return true;
+}
+
+// ---------- the built-in demo target (brench serve's own /demo) ----------
+let caps = null;
+const demoUrl = (d) => `${location.origin}${(d && d.path) || '/demo'}?ms=5&jitter=20`;
+export const isDemoUrl = (u) => typeof u === 'string' && /^https?:\/\/[^/]+\/demo(\/|\?|$)/.test(u) && u.startsWith(location.origin);
+/** Fills the form with the demo target. Resolves false (and says why) when the server refuses local targets. */
+export async function useDemo() {
+  caps = await capabilities();
+  if (!caps.demo) { toast('This brench server has no demo target. Update brench, or enter your own URL.', true); return false; }
+  if (!caps.demo.usable) { toast('The demo runs on this machine, so the server must allow local targets: restart with brench serve --allow-private.', true); return false; }
+  document.querySelector('input[name="protocol"][value="http"]').checked = true; lastProto = 'http';
+  $('url').value = demoUrl(caps.demo); $('method').value = 'GET'; $('body').value = '';
+  $('scenarioOn').checked = false;
+  [...$('headers').querySelectorAll(':scope > .kv-row')].forEach((r) => r.remove());
+  if (!$('name').value.trim()) $('name').value = 'demo';
+  syncMode();
+  return true;
+}
+
+const targetOk = (cfg) => (cfg.protocol === 'websocket' ? !wsUrlError(cfg.url) : cfg.protocol === 'grpc' ? !grpcTargetError(cfg.url) : /^https?:\/\//i.test(cfg.url || ''));
+
 // ---------- first-run panel ----------
+function demoMarkup() {
+  if (caps && caps.demo && !caps.demo.usable) {
+    return html`<p class="hint demo-off">No server of your own yet? brench has a built-in demo target, but it runs on this machine, so it needs local targets allowed: restart with <code>brench serve --allow-private</code>.</p>`;
+  }
+  return '';
+}
 export function renderEmpty(root) {
   const cfg = collectConfig();
-  const hasUrl = /^https?:\/\//i.test(cfg.url || '');
+  const hasUrl = targetOk(cfg);
+  const demoOk = !caps || !caps.demo || caps.demo.usable; // unknown yet: offer it, useDemo explains
+  const short = (cfg.url || '').replace(/^[a-z]+:\/\//i, '');
   render(root, html`<section class="panel empty" aria-labelledby="empty-h">
     ${tipMarkup('keys', html`New here? Press <kbd>?</kbd> for keyboard shortcuts or <kbd>Ctrl</kbd> <kbd>K</kbd> for every command. Hints like this one go away for good when you close them.`)}
     <div class="empty-grid">
-      <div class="stack" style="gap:var(--s-3)">
+      <div class="stack" style="gap:var(--s-4)">
         <span class="label">No run yet</span>
-        <h2 id="empty-h">Point brench at an endpoint you own and press Start.</h2>
-        <p class="empty-lede">You will see every second of the run live, then a full report: what your users waited at p50, p99 and p99.9, where the time went, and whether a slow moment was hidden by the way load was generated.</p>
-        <ol class="quick">
-          <li><b>Enter a URL</b> <span class="at-wide">on the left</span><span class="at-narrow">in Target above</span>, or <button class="linkish" type="button" data-empty="curl">paste a curl command</button>.</li>
-          <li><b>Pick a load model.</b> Fixed rate is how real users arrive; concurrency answers "how fast can N clients go".</li>
-          <li><b>Press Start</b> (or <kbd>R</kbd>). Read the big <i>p99 users felt</i> number first, then the omission check under it.</li>
+        <h2 id="empty-h">Your first benchmark in three steps.</h2>
+        <ol class="guide">
+          <li class="${hasUrl ? 'done' : ''}"><div class="g-head"><b>Choose a target.</b>${hasUrl ? html` <span class="g-done mono" title="${cfg.url}">${short.length > 46 ? `${short.slice(0, 45)}…` : short}</span>` : ''}</div>
+            <p class="hint">${hasUrl ? 'Change it any time in the Target section.' : html`Type a URL <span class="at-wide">on the left</span><span class="at-narrow">in Target above</span>, <button class="linkish" type="button" data-empty="curl">paste a curl command</button>, or try brench on its own demo target.`}</p>
+            ${hasUrl ? '' : html`<div class="row row-wrap">${demoOk ? html`<button class="btn" type="button" data-empty="demo">${icon('play')}Use the demo target</button>` : ''}<a class="btn btn-ghost" href="?fixture=report-v2">${icon('doc')}See a sample report</a></div>${demoMarkup()}`}</li>
+          <li><div class="g-head"><b>Pick what you want to learn.</b></div>
+            <div class="presets" role="group" aria-label="Presets">
+              ${PRESETS.map((p) => html`<button class="preset" type="button" data-preset="${p.id}"><span class="p-title">${p.title}</span><span class="p-q">${p.q}</span><span class="p-sub mono">${p.sub}</span></button>`)}
+              <button class="preset" type="button" data-empty="compare"><span class="p-title">Compare two URLs</span><span class="p-q">Is B really faster than A, or is it noise?</span><span class="p-sub mono">Compare tab</span></button>
+            </div>
+            <p class="hint">Presets set the load section only. Every field has a <span class="help-btn help-demo" aria-hidden="true">?</span> with what it means and a good first value.</p></li>
+          <li><div class="g-head"><b>Press Start.</b> <span class="hint">or <kbd>R</kbd></span></div>
+            <p class="hint">You will see each second live, then a report that starts with a plain-English summary: how fast, how many failed, and whether the numbers can be trusted.</p>
+            ${hasUrl ? html`<div class="row row-wrap"><button class="btn btn-primary" type="button" data-empty="start">${icon('play')}Start run</button><span class="hint mono">${barText().load} · ${barText().dur}</span></div>` : ''}</li>
         </ol>
-        <div class="row row-wrap">
-          ${hasUrl ? html`<button class="btn btn-primary" type="button" data-empty="quick">${icon('play')}10-second check of ${cfg.url.replace(/^https?:\/\//, '').slice(0, 40)}</button>` : ''}
-          <a class="btn" href="?fixture=report-v2">${icon('doc')}Open a sample report</a>
-        </div>
       </div>
       <aside class="measures" aria-labelledby="meas-h">
         <h3 id="meas-h" class="label">What brench measures</h3>
@@ -195,41 +413,55 @@ export function renderEmpty(root) {
       </aside>
     </div>
     <div class="cli-eq">
-      <div class="row" style="justify-content:space-between"><span class="label">Same run from a terminal</span><button class="btn btn-sm" type="button" data-empty="copycli">Copy</button></div>
+      <div class="row" style="justify-content:space-between"><span class="label">Same run from a terminal</span><span class="row"><button class="btn btn-sm" type="button" data-empty="file" ${needsFile(cfg) ? '' : trusted('hidden')}>${icon('down')}Config file</button><button class="btn btn-sm" type="button" data-empty="copycli">Copy</button></span></div>
       <pre><code id="cliEq">${cliCommand(cfg)}</code></pre>
       <p class="hint">Updates as you edit the form. Header values are shown here because they are on your screen anyway; they are never written to reports.</p>
     </div>
   </section>`);
-  root.querySelectorAll('[data-empty]').forEach((b) => b.addEventListener('click', () => {
+  root.querySelectorAll('[data-empty]').forEach((b) => b.addEventListener('click', async () => {
     const act = b.dataset.empty;
     if (act === 'curl') $('curlBtn').click();
-    else if (act === 'copycli') navigator.clipboard.writeText($('cliEq').textContent).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true));
-    else if (act === 'quick') {
-      $('duration').value = 10; $('warmup').value = 2;
-      if (executor() === 'constant-rate' && !(numVal('rate') > 0)) $('rate').value = 50;
-      summarize();
-      $('configForm').requestSubmit();
-    }
+    else if (act === 'copycli') copyCli();
+    else if (act === 'file') downloadConfig();
+    else if (act === 'compare') { const t = $('tab-compare'); if (t) t.click(); }
+    else if (act === 'start') $('configForm').requestSubmit();
+    else if (act === 'demo') { if (await useDemo()) { toast('Demo target set. Pick a preset, or press Start run.'); const f = document.querySelector('#main [data-preset]'); if (f) f.focus(); } else renderEmpty(root); }
+  }));
+  root.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+    applyPreset(b.dataset.preset);
+    const st = document.querySelector('#main [data-empty="start"]');
+    if (st) st.focus(); else { const u = $('url'); if (u && !u.disabled) u.focus(); }
   }));
 }
-// keep the empty state's CLI line and quick-check button in step with the form
+export function copyCli(cfg) {
+  const text = cfg ? cliCommand(cfg, { fromForm: false }) : cliCommand();
+  navigator.clipboard.writeText(text).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true));
+}
+export function downloadConfig(cfg = collectConfig()) {
+  download(CONFIG_FILE, configFileText(cfg), 'application/json');
+  toast(`Saved ${CONFIG_FILE}: run it with brench run -f ${CONFIG_FILE}`);
+}
+// keep the empty state's CLI line, target step and start button in step with the form
 function refreshEmpty() {
   const code = $('cliEq');
   if (!code) return;
   const panel = code.closest('.empty');
-  const hasQuick = !!panel.querySelector('[data-empty="quick"]');
-  const hasUrl = /^https?:\/\//i.test($('url').value.trim());
-  if (hasQuick !== hasUrl) { renderEmpty(panel.parentElement); return; }
-  code.textContent = cliCommand();
+  const cfg = collectConfig();
+  const hasUrl = targetOk(cfg);
+  const shown = panel.querySelector('.guide li.done') !== null;
+  if (shown !== hasUrl) { const f = document.activeElement; renderEmpty(panel.parentElement); if (f && f.isConnected) f.focus(); return; }
+  code.textContent = cliCommand(cfg);
+  const file = panel.querySelector('[data-empty="file"]'); if (file) file.hidden = !needsFile(cfg);
+  const g = panel.querySelector('.g-done'); if (g) { const short = cfg.url.replace(/^[a-z]+:\/\//i, ''); g.textContent = short.length > 46 ? `${short.slice(0, 45)}…` : short; g.title = cfg.url; }
+  const ld = panel.querySelector('[data-empty="start"] + .hint'); if (ld) ld.textContent = `${barText().load} · ${barText().dur}`;
 }
 
 // ---------- small screens: collapse the form into one line once there are results ----------
 function barText() {
-  const sc = $('scenarioOn').checked;
-  const url = $('url').value.trim().replace(/^https?:\/\//, '');
-  const target = sc ? `${$('steps').children.length}-step ${scenarioMode()} scenario` : (url ? `${$('method').value} ${url}` : 'no target yet');
+  const sc = $('scenarioOn').checked && protocol() === 'http';
+  const target = sc ? `${$('steps').children.length}-step ${scenarioMode()} scenario` : (targetText() || 'no target yet');
   const ex = executor();
-  const load = ex === 'constant-rate' ? `Fixed rate ${fmtInt(numVal('rate'))}/s` : `Concurrency ${fmtInt(numVal('workers'))} workers`;
+  const load = ex === 'constant-rate' ? `Fixed rate ${fmtInt(numVal('rate'))} ${protoOf({ protocol: protocol(), websocket: { mode: $('rWsMode').value } }).rate}` : `Concurrency ${fmtInt(numVal('workers'))} workers`;
   return { target, load, dur: `${numVal('duration')} s` };
 }
 function syncBar() {
@@ -264,25 +496,47 @@ function initCollapse() {
 }
 
 // ---------- collect / apply ----------
+// Content-Type describes a body: the form's default row must not ride along
+// on GETs and other requests with no body.
+export function bodyHeaders(headers, body) {
+  if (body) return headers;
+  return Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== 'content-type'));
+}
+
 export function collectConfig() {
   const ex = executor();
+  const pr = protocol();
   const cfg = {
     name: $('name').value.trim() || undefined,
     url: $('url').value.trim(),
-    method: $('method').value,
-    headers: readKV($('headers')),
-    body: $('body').value,
+    method: pr === 'http' ? $('method').value : 'GET',
+    headers: bodyHeaders(readKV($('headers')), pr === 'http' ? $('body').value : ''),
+    body: pr === 'http' ? $('body').value : '',
+    ...readProto(document, 'r', pr),
     executor: ex,
     durationSeconds: numVal('duration', 10),
     warmupSeconds: numVal('warmup', 0),
     rampUpSeconds: numVal('rampUp', 0),
     timeoutSeconds: numVal('timeout', 10),
   };
-  if (ex === 'constant-rate') {
+  if (ex === 'constant-rate' && perConn()) {
+    cfg.maxInFlight = perConnConns();
+    cfg.requestsPerSecond = perConn() * cfg.maxInFlight;
+    cfg.workers = cfg.maxInFlight;
+  } else if (ex === 'constant-rate') {
     cfg.requestsPerSecond = numVal('rate', 100);
+    const st = parseStages($('stages').value);
+    if (st.stages.length) {
+      // stages set the duration and the peak rate, and replace ramp and warmup
+      cfg.stages = st.stages;
+      cfg.durationSeconds = st.stages.reduce((n, x) => n + x.durationSeconds, 0);
+      cfg.requestsPerSecond = Math.max(...st.stages.map((x) => x.rate));
+      cfg.warmupSeconds = 0;
+      cfg.rampUpSeconds = 0;
+    }
     const mif = numVal('maxInFlight', 0);
     if (mif > 0) cfg.maxInFlight = mif;
-    cfg.workers = mif > 0 ? mif : Math.min(1000, Math.max(10, cfg.requestsPerSecond));
+    cfg.workers = mif > 0 ? mif : autoInFlight(cfg.requestsPerSecond);
   } else {
     cfg.workers = numVal('workers', 10);
     cfg.requestsPerSecond = numVal('throttle', 0);
@@ -290,22 +544,63 @@ export function collectConfig() {
   const dials = dialsVal($('maxDialsPerSec'));
   if (Number.isInteger(dials) && dials !== 0) cfg.maxDialsPerSec = dials;
   const a = {};
-  const map = { aP95: 'maxP95Ms', aP99: 'maxP99Ms', aP999: 'maxP999Ms', aAvg: 'maxAvgMs', aErr: 'maxErrorRate', aRps: 'minRps' };
-  for (const [id, key] of Object.entries(map)) { const v = fltVal(id); if (v !== undefined) a[key] = v; }
+  for (const [id, key] of Object.entries(GATE_MAP)) { const v = fltVal(id); if (v !== undefined) a[key] = v; }
+  const codes = parseStatusList($('aStatus').value);
+  if (pr === 'http' && codes.codes.length) a.requireStatus = Object.fromEntries(codes.codes.map((c) => [c, true]));
   if (Object.keys(a).length) cfg.assertions = a;
-  if ($('scenarioOn').checked) {
+  const slo = $('slo').value.trim();
+  if (slo) cfg.slo = slo;
+  if ($('scenarioOn').checked && pr === 'http') {
     const steps = readSteps();
     if (steps.length) {
       cfg.scenario = { mode: scenarioMode(), steps };
+      if ($('scCookies').checked) cfg.scenario.cookies = true;
       if (!cfg.url) cfg.url = steps[0].url;
     }
   }
   return cfg;
 }
 
+// ---------- credentials hidden in saved setups ----------
+// brench never stores secrets (AGENTS.md principle 5): history and the API show
+// Authorization, Cookie, token headers as "[redacted]", URL userinfo as
+// "redacted@" and secret query values as "redacted". A rerun must not send
+// those placeholders as if they were real values.
+const isRedacted = (v) => /^\[redacted/.test(String(v));
+/** redactedParts(cfg) -> what a saved setup hid: [{ kind: 'header'|'url', name }] */
+export function redactedParts(cfg) {
+  const out = [];
+  if (!cfg || typeof cfg !== 'object') return out;
+  const check = (headers, where) => Object.entries(headers || {}).forEach(([k, v]) => { if (isRedacted(v)) out.push({ kind: 'header', name: where ? `${k} (${where})` : k }); });
+  const url = (u, where) => {
+    if (!u) return;
+    if (/^[a-z]+:\/\/redacted@/i.test(u)) out.push({ kind: 'url', name: `${where || 'URL'} login` });
+    if (/[?&][^=&#]+=redacted(?=&|#|$)/.test(u)) out.push({ kind: 'url', name: `${where || 'URL'} secret query value` });
+  };
+  check(cfg.headers);
+  url(cfg.url);
+  ((cfg.scenario && cfg.scenario.steps) || []).forEach((st, i) => { check(st.headers, `step ${i + 1}`); url(st.url, `step ${i + 1} URL`); });
+  return out;
+}
+/** withoutRedacted(cfg): a copy with placeholder headers and URL logins removed. */
+export function withoutRedacted(cfg) {
+  if (!cfg || typeof cfg !== 'object') return cfg;
+  const strip = (h) => Object.fromEntries(Object.entries(h || {}).filter(([, v]) => !isRedacted(v)));
+  const url = (u) => (u ? String(u).replace(/^([a-z]+:\/\/)redacted@/i, '$1') : u);
+  const out = { ...cfg, headers: strip(cfg.headers), url: url(cfg.url) };
+  if (cfg.scenario && Array.isArray(cfg.scenario.steps)) out.scenario = { ...cfg.scenario, steps: cfg.scenario.steps.map((st) => ({ ...st, headers: st.headers ? strip(st.headers) : st.headers, url: url(st.url) })) };
+  return out;
+}
+
 export function applyConfig(cfg) {
   if (!cfg || typeof cfg !== 'object') return;
+  cfg = withoutRedacted(cfg);
   $('name').value = cfg.name || '';
+  const pr = ['websocket', 'grpc'].includes(cfg.protocol) ? cfg.protocol : 'http';
+  document.querySelector(`input[name="protocol"][value="${pr}"]`).checked = true;
+  lastProto = pr;
+  applyProto(document, 'r', cfg);
+  $('wsPerConn').value = '';
   if (cfg.url) $('url').value = cfg.url;
   if (cfg.method && METHODS.includes(String(cfg.method).toUpperCase())) $('method').value = String(cfg.method).toUpperCase();
   if (cfg.headers) { $('headers').replaceChildren(); Object.entries(cfg.headers).forEach(([k, v]) => kvRow($('headers'), k, v)); }
@@ -315,7 +610,10 @@ export function applyConfig(cfg) {
   document.querySelector(`input[name="executor"][value="${ex === 'closed' ? 'closed' : 'constant-rate'}"]`).checked = true;
   if (ex === 'constant-rate') {
     if (cfg.requestsPerSecond) $('rate').value = cfg.requestsPerSecond;
-    $('maxInFlight').value = cfg.maxInFlight || '';
+    // the server stores the cap it picked for an empty field: show it empty again, so a
+    // changed rate gets a matching cap instead of the old one
+    const auto = cfg.maxInFlight === autoInFlight(cfg.requestsPerSecond) && (!cfg.workers || cfg.workers === cfg.maxInFlight);
+    $('maxInFlight').value = cfg.maxInFlight && !auto ? cfg.maxInFlight : '';
   } else {
     if (cfg.workers) $('workers').value = cfg.workers;
     $('throttle').value = cfg.requestsPerSecond || 0;
@@ -323,12 +621,17 @@ export function applyConfig(cfg) {
   if (cfg.durationSeconds) $('duration').value = cfg.durationSeconds;
   $('warmup').value = cfg.warmupSeconds || 0;
   $('rampUp').value = cfg.rampUpSeconds || 0;
+  $('stages').value = ex === 'constant-rate' ? stagesText(cfg.stages) : '';
+  $('slo').value = cfg.slo || '';
   if (cfg.timeoutSeconds) $('timeout').value = cfg.timeoutSeconds;
   $('maxDialsPerSec').value = cfg.maxDialsPerSec ? cfg.maxDialsPerSec : '';
   if (cfg.maxDialsPerSec) $('advancedSect').open = true;
   const a = cfg.assertions || {};
   $('aP95').value = a.maxP95Ms ?? ''; $('aP99').value = a.maxP99Ms ?? ''; $('aP999').value = a.maxP999Ms ?? '';
   $('aAvg').value = a.maxAvgMs ?? ''; $('aErr').value = a.maxErrorRate ?? ''; $('aRps').value = a.minRps ?? '';
+  $('aSucc').value = a.minSuccessRate ?? '';
+  $('aStatus').value = a.requireStatus ? Object.entries(a.requireStatus).filter(([, on]) => on).map(([c]) => c).join(', ') : '';
+  $('scCookies').checked = !!(cfg.scenario && cfg.scenario.cookies);
   $('steps').replaceChildren();
   const sc = cfg.scenario;
   $('scenarioOn').checked = !!(sc && sc.steps && sc.steps.length);
@@ -340,14 +643,41 @@ export function applyConfig(cfg) {
   syncMode();
 }
 
+// openField shows a field that failed validation: its section opens, the
+// phone layout's folded form unfolds, and the field gets focus.
+function openField(el) {
+  const form = $('configForm');
+  const edit = form && form.querySelector('#configBar button');
+  if (form && form.classList.contains('has-results') && !form.classList.contains('editing') && edit && edit.offsetParent) edit.click();
+  const sect = el.closest('details'); if (sect) sect.open = true;
+  el.focus();
+}
 export function validate(cfg) {
+  const stErr = executor() === 'constant-rate' && !perConn() ? parseStages($('stages').value).error : '';
+  if (stErr) { $('stages').setAttribute('aria-invalid', 'true'); openField($('stages')); return `Stages: ${stErr}`; }
+  $('stages').removeAttribute('aria-invalid');
+  if (cfg.protocol === 'websocket' || cfg.protocol === 'grpc') {
+    const uErr = cfg.protocol === 'websocket' ? wsUrlError(cfg.url) : grpcTargetError(cfg.url);
+    if (uErr) { $('url').setAttribute('aria-invalid', 'true'); $('url').focus(); return uErr; }
+    $('url').removeAttribute('aria-invalid');
+    const pe = protoError('r', cfg);
+    if (pe) { markInvalid(document, pe[1]); return pe[0]; }
+    if (cfg.executor === 'constant-rate' && !(cfg.requestsPerSecond > 0)) return 'Fixed rate needs a rate above 0.';
+    const dm = dialsError($('maxDialsPerSec'));
+    if (dm) { $('advancedSect').open = true; $('maxDialsPerSec').focus(); return dm; }
+    return '';
+  }
   const scenario = cfg.scenario;
   if ($('scenarioOn').checked && !scenario) return 'Add at least one step with a URL, or turn the scenario off.';
   const urls = scenario ? scenario.steps.map((s) => s.url) : [cfg.url];
-  if (!urls[0]) { $('url').setAttribute('aria-invalid', 'true'); return 'Enter the URL to test.'; }
-  for (const u of urls) if (!/^https?:\/\//i.test(u)) return `URLs must start with http:// or https:// (got "${u.slice(0, 60)}").`;
+  const bad = (msg) => { if (!scenario) { $('url').setAttribute('aria-invalid', 'true'); openField($('url')); } return msg; };
+  if (!urls[0]) return bad('Enter the URL to test, for example https://api.example.com/health, or press D for the demo target.');
+  for (const u of urls) if (!/^https?:\/\//i.test(u)) return bad(`URLs start with http:// or https:// (got "${u.slice(0, 60)}"). Add the scheme, for example https://${u.replace(/^[a-z]*:?\/*/i, '').slice(0, 40)}.`);
   $('url').removeAttribute('aria-invalid');
   if (cfg.executor === 'constant-rate' && !(cfg.requestsPerSecond > 0)) return 'Fixed rate needs a rate above 0.';
+  const st = parseStatusList($('aStatus').value);
+  if (st.bad) { $('aStatus').setAttribute('aria-invalid', 'true'); openField($('aStatus')); return `Allowed status codes: "${st.bad}" is not a status code. Use numbers from 100 to 599, separated by commas.`; }
+  $('aStatus').removeAttribute('aria-invalid');
   const dialsMsg = dialsError($('maxDialsPerSec'));
   if (dialsMsg) { $('advancedSect').open = true; $('maxDialsPerSec').focus(); return dialsMsg; }
   return '';
@@ -377,6 +707,7 @@ export function dialsError(input) {
 export function setRunning(running) {
   document.querySelectorAll('#configForm .config-scroll input, #configForm .config-scroll select, #configForm .config-scroll textarea, #configForm .config-scroll button')
     .forEach((e) => { e.disabled = running; });
+  if (!running) syncProto();
   $('startBtn').hidden = running;
   $('stopBtn').hidden = !running;
 }
@@ -420,21 +751,45 @@ async function refreshProfiles() {
   localProfiles().forEach((p) => { map[p.name] = p; });
   try { const r = await fetch('/api/profiles'); if (r.ok) { const d = await r.json(); (d.profiles || []).forEach((p) => { map[p.name] = p; }); } } catch { /* offline is fine */ }
   const sel = $('profileSelect');
-  render(sel, html`<option value="">${Object.keys(map).length ? 'Saved profiles' : 'No saved profiles yet'}</option>${Object.keys(map).sort().map((n) => html`<option value="${n}">${n}</option>`)}`);
+  render(sel, html`<option value="">${Object.keys(map).length ? 'Saved setups' : 'No saved setups yet'}</option>${Object.keys(map).sort().map((n) => html`<option value="${n}">${n}</option>`)}`);
   sel._map = map;
+  const n = Object.keys(map).length;
+  $('sumProfiles').textContent = n ? `${n} saved` : '';
 }
 
 export function initConfig({ onSubmit, onStop }) {
+  render($('protoSlot'), html`${wsFieldsMarkup('r')}${grpcFieldsMarkup('r')}`);
+  wireProto(document, 'r', { onChange: () => syncMode(), target: () => $('url').value, headers: () => readKV($('headers')) });
   kvRow($('headers'), 'Content-Type', 'application/json');
   $('addHeader').addEventListener('click', () => kvRow($('headers')).querySelector('input').focus());
   $('addStep').addEventListener('click', () => { stepCard().querySelector('.s-name').focus(); syncMode(); });
-  document.querySelectorAll('input[name="executor"], input[name="scMode"], #scenarioOn').forEach((e) => e.addEventListener('change', () => {
+  document.querySelectorAll('input[name="executor"], input[name="scMode"], #scenarioOn, input[name="protocol"]').forEach((e) => e.addEventListener('change', () => {
     if (e.id === 'scenarioOn' && e.checked && !$('steps').children.length) {
       stepCard({ name: 'login', method: 'POST', url: '', extract: { token: 'data.token' } });
       stepCard({ name: 'fetch profile', method: 'GET', url: '' });
     }
     syncMode();
   }));
+  // a body file is read here in the browser and sent inline: the API never takes a path
+  $('bodyFileBtn').addEventListener('click', (e) => { e.preventDefault(); $('bodyFile').click(); });
+  $('bodyFile').addEventListener('change', async () => {
+    const f = $('bodyFile').files[0];
+    $('bodyFile').value = '';
+    if (!f) return;
+    const max = (caps && caps.limits && caps.limits.maxBodyBytes) || 1 << 20;
+    if (f.size > max) { toast(`${f.name} is ${fmtInt(f.size)} bytes; request bodies are limited to ${fmtInt(max)} bytes on this server.`, true); return; }
+    $('body').value = await f.text();
+    $('bodyInfo').textContent = `${f.name}, ${fmtInt(f.size)} bytes`;
+    if (/json$/i.test(f.type) || /\.json$/i.test(f.name)) {
+      const rows = [...$('headers').querySelectorAll(':scope > .kv-row')];
+      if (!rows.some((r) => /^content-type$/i.test(r.querySelector('input').value.trim()))) kvRow($('headers'), 'Content-Type', 'application/json');
+    }
+    summarize();
+    toast(`Body loaded from ${f.name}`);
+  });
+  $('body').addEventListener('input', () => { $('bodyInfo').textContent = ''; });
+  $('wsPerConn').addEventListener('input', syncMode);
+  $('maxInFlight').addEventListener('input', () => { if (perConn()) syncMode(); });
   $('configForm').addEventListener('input', summarize);
   $('configForm').addEventListener('change', summarize);
   $('configForm').addEventListener('submit', (e) => { e.preventDefault(); onSubmit(); });
@@ -448,7 +803,9 @@ export function initConfig({ onSubmit, onStop }) {
       const c = parseCurl($('curlInput').value);
       $('url').value = c.url; $('method').value = METHODS.includes(c.method) ? c.method : 'GET'; $('body').value = c.body;
       if (Object.keys(c.headers).length) { $('headers').replaceChildren(); Object.entries(c.headers).forEach(([k, v]) => kvRow($('headers'), k, v)); }
-      $('scenarioOn').checked = false; syncMode();
+      $('scenarioOn').checked = false;
+      document.querySelector('input[name="protocol"][value="http"]').checked = true; lastProto = 'http';
+      syncMode();
       dlg.close(); toast('Form filled from curl');
     } catch (err) { toast(`Could not read that curl command: ${err.message}`, true); }
   });
@@ -456,18 +813,33 @@ export function initConfig({ onSubmit, onStop }) {
   // profiles
   $('saveProfile').addEventListener('click', async () => {
     const name = $('profileName').value.trim();
-    if (!name) { toast('Give the profile a name first', true); $('profileName').focus(); return; }
+    if (!name) { toast('Give the setup a name first', true); $('profileName').focus(); return; }
     const config = collectConfig();
     const list = localProfiles().filter((p) => p.name !== name); list.push({ name, config });
     try { localStorage.setItem('profiles', JSON.stringify(list)); } catch { /* storage full or blocked */ }
     try { await fetch('/api/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, config }) }); } catch { /* kept locally */ }
-    toast(`Saved profile "${name}"`);
+    toast(`Saved "${name}"`);
     refreshProfiles();
   });
   $('loadProfile').addEventListener('click', () => {
     const sel = $('profileSelect'); const p = sel._map && sel._map[sel.value];
-    if (!p) { toast('Pick a saved profile first', true); return; }
+    if (!p) { toast('Pick a saved setup first', true); return; }
     applyConfig(p.config); toast(`Loaded "${p.name}"`);
+  });
+  $('deleteProfile').addEventListener('click', async () => {
+    const sel = $('profileSelect'); const p = sel._map && sel._map[sel.value];
+    if (!p) { toast('Pick a saved setup first', true); return; }
+    if (!confirm(`Delete the saved setup "${p.name}"? This cannot be undone.`)) return;
+    try { localStorage.setItem('profiles', JSON.stringify(localProfiles().filter((x) => x.name !== p.name))); } catch { /* storage blocked */ }
+    try { await fetch(`/api/profiles/${encodeURIComponent(p.name)}`, { method: 'DELETE' }); } catch { /* removed locally */ }
+    toast(`Deleted "${p.name}"`);
+    refreshProfiles();
+  });
+  $('downloadConfig').addEventListener('click', () => {
+    const cfg = collectConfig();
+    const problem = validate(cfg);
+    if (problem) { toast(problem, true); return; }
+    downloadConfig(cfg);
   });
   $('shareConfig').addEventListener('click', () => {
     const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(collectConfig()))));
@@ -480,5 +852,14 @@ export function initConfig({ onSubmit, onStop }) {
   } catch { toast('The config link could not be read', true); }
   refreshProfiles();
   initCollapse();
+  initHelp(document);
   syncMode();
+  // the demo target and limits come from the server; redraw the first-run panel once known
+  capabilities().then((c) => {
+    caps = c;
+    const l = c.limits || {};
+    const cap = (id, v) => { if (v > 0 && $(id)) $(id).max = v; };
+    cap('rate', l.maxRps); cap('throttle', l.maxRps); cap('workers', l.maxWorkers); cap('maxInFlight', l.maxWorkers); cap('duration', l.maxDurationSeconds);
+    const code = $('cliEq'); if (code) renderEmpty(code.closest('.empty').parentElement);
+  });
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,10 +37,11 @@ func (c Correlation) String() string {
 
 // harResponse is what correlation needs from a recorded response.
 type harResponse struct {
-	Status  int     `json:"status"`
-	Headers []harNV `json:"headers"`
-	Cookies []harNV `json:"cookies"`
-	Content struct {
+	Status      int     `json:"status"`
+	RedirectURL string  `json:"redirectURL"`
+	Headers     []harNV `json:"headers"`
+	Cookies     []harNV `json:"cookies"`
+	Content     struct {
 		MimeType string `json:"mimeType"`
 		Text     string `json:"text"`
 		Encoding string `json:"encoding"`
@@ -300,8 +302,16 @@ type binding struct {
 // back, adds extract rules to the producing steps and replaces the later
 // occurrences with {{.Vars.<name>}}. With jar, cookies the recording set are
 // left to the scenario's cookie jar: they are taken out of later Cookie
-// headers. resps[i] is the recorded response of steps[i].
-func correlate(steps []models.Step, resps []*harResponse, jar bool) []Correlation {
+// headers. resps[i] is the recorded response of steps[i]; vias[i] are the
+// redirect responses folded into it (their cookies reach the jar while the
+// client follows them; values are extracted from resps[i], the response the
+// step ends with).
+//
+// Weighted mode uses the same plain references: the engine does not send a
+// step that uses a value before the step extracting it has run on that
+// virtual user (it counts the pick as skipped and runs a ready step), and
+// extract values live as long as the worker in weighted mode.
+func correlate(steps []models.Step, resps []*harResponse, vias [][]*harResponse, jar bool) []Correlation {
 	known := map[string]*binding{}
 	var order []*binding
 	inputs := ""                   // every request sent so far, as recorded
@@ -332,6 +342,9 @@ func correlate(steps []models.Step, resps []*harResponse, jar bool) []Correlatio
 							cookieOrder = append(cookieOrder, name)
 						}
 						c.Uses = append(c.Uses, label)
+						if !slices.Contains(st.NeedsCookies, name) {
+							st.NeedsCookies = append(st.NeedsCookies, name)
+						}
 						continue
 					}
 					if p := strings.TrimSpace(pair); p != "" {
@@ -358,24 +371,32 @@ func correlate(steps []models.Step, resps []*harResponse, jar bool) []Correlatio
 		})
 		for _, v := range vals {
 			b := known[v]
-			ref := func() string {
+			// arg is the template operand for the value, .Vars.x (weighted
+			// mode too: see above).
+			arg := func() string {
 				if b.name == "" {
 					b.name = varFor(b.base, used)
 					order = append(order, b)
 				}
-				return "{{.Vars." + b.name + "}}"
+				return ".Vars." + b.name
 			}
-			qref := func() string { return "{{urlquery .Vars." + ref()[len("{{.Vars."):] }
+			ref := func() string { return "{{" + arg() + "}}" }
+			qref := func() string { return "{{urlquery " + arg() + "}}" }
 			var where []string
 			// The host stays fixed (brench checks it before the run), so a
-			// full URL is not templated, and a path such as a Location of
-			// /items/42 keeps its leading slash: /{{slice .Vars.location 1}}.
+			// path such as a Location of /items/42 keeps its leading slash,
+			// /{{slice .Vars.location 1}}, and a full URL on the step's own
+			// origin replaces only the path: https://host/{{relpath .Vars.location}}.
 			uref := ref
 			if strings.HasPrefix(v, "/") {
-				uref = func() string { return "/{{slice .Vars." + ref()[len("{{.Vars."):len(ref())-2] + " 1}}" }
+				uref = func() string { return "/{{slice " + arg() + " 1}}" }
 			}
 			if strings.Contains(v, "://") {
-				// left as recorded
+				if s, ok := replaceAbsolute(st.URL, v, func() string { return "{{relpath " + arg() + "}}" }); ok {
+					st.URL = s
+					where = append(where, "URL")
+					st.Name = replaceBounded(st.Name, strings.TrimPrefix(v[len(urlOrigin(v)):], "/"), func() string { return "{" + b.name + "}" }, new(int))
+				}
 			} else if s, n := replaceValue(st.URL, v, uref, qref); n > 0 {
 				st.URL = s
 				where = append(where, "URL")
@@ -407,6 +428,13 @@ func correlate(steps []models.Step, resps []*harResponse, jar bool) []Correlatio
 			}
 			if len(where) > 0 {
 				b.uses = append(b.uses, label+" "+strings.Join(where, ", "))
+			}
+		}
+		if jar && j < len(vias) {
+			for _, v := range vias[j] {
+				for name := range v.setCookies() {
+					cookieFrom[name] = j
+				}
 			}
 		}
 		r := resps[j]
@@ -470,6 +498,39 @@ func varFor(base string, used map[string]bool) string {
 	return name
 }
 
+// urlOrigin is the scheme://host[:port] prefix of an absolute URL, or "".
+func urlOrigin(s string) string {
+	i := strings.Index(s, "://")
+	if i <= 0 {
+		return ""
+	}
+	if j := strings.IndexAny(s[i+3:], "/?#"); j >= 0 {
+		return s[:i+3+j]
+	}
+	return s
+}
+
+// replaceAbsolute replaces an absolute URL value v that names a path on
+// rawURL's own origin (scheme and host compared without case): rawURL is
+// origin + path of v + the rest, and becomes origin + "/" + ref() + the
+// rest. A value on another host, or one that is not a prefix of the URL's
+// path at a boundary, is left alone: the step keeps its recorded host.
+func replaceAbsolute(rawURL, v string, ref func() string) (string, bool) {
+	vo, uo := urlOrigin(v), urlOrigin(rawURL)
+	if vo == "" || uo == "" || !strings.EqualFold(vo, uo) {
+		return rawURL, false
+	}
+	vrest, rest := v[len(vo):], rawURL[len(uo):]
+	if len(vrest) < 2 || vrest[0] != '/' || !strings.HasPrefix(rest, vrest) {
+		return rawURL, false
+	}
+	tail := rest[len(vrest):]
+	if tail != "" && !strings.ContainsRune("?#&/", rune(tail[0])) {
+		return rawURL, false // /items/42 inside /items/421
+	}
+	return uo + "/" + ref() + tail, true
+}
+
 func isWordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
 }
@@ -488,8 +549,35 @@ func replaceValue(s, v string, ref, qref func() string) (string, int) {
 	return s, n
 }
 
+// replaceBounded replaces whole occurrences of v outside template actions:
+// text inside {{ }} (a weighted-mode fallback holding a longer recorded value)
+// is never rewritten.
 func replaceBounded(s, v string, ref func() string, n *int) string {
 	if v == "" || !strings.Contains(s, v) {
+		return s
+	}
+	if !strings.Contains(s, "{{") {
+		return replaceText(s, v, ref, n)
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "{{")
+		j := -1
+		if i >= 0 {
+			j = strings.Index(s[i:], "}}")
+		}
+		if j < 0 {
+			b.WriteString(replaceText(s, v, ref, n))
+			return b.String()
+		}
+		b.WriteString(replaceText(s[:i], v, ref, n))
+		b.WriteString(s[i : i+j+2])
+		s = s[i+j+2:]
+	}
+}
+
+func replaceText(s, v string, ref func() string, n *int) string {
+	if !strings.Contains(s, v) {
 		return s
 	}
 	var b strings.Builder

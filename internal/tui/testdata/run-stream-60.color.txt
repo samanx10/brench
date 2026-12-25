@@ -1,0 +1,26 @@
+  [1;36mbrench[0m  gRPC brench.target.Target/Stream 127.0.0.…  [36m● live[0m
+  [2m8 connections (closed loop) · 5 s measured[0m
+
+  [36m██████████████████████[0m[2m░░░░░░░░░░░[0m   68%  3s / 5s · 2s left
+
+  [2mrate[0m   [1m1,210[0m calls/s                [2min flight[0m  [1m8[0m
+  [2mcalls[0m  [1m3,620[0m                        [2merrors[0m     [1m[31m3[0m[0m[31m (0.1%)[0m
+
+  [2mlatency            p50        p99      p99.9[0m
+  service    [1m    6.10 ms[0m[1m    9.80 ms[0m[1m    14.2 ms[0m
+  [2mclosed loop: queueing is hidden; use --rate N to see it[0m
+
+  [2mstreams[0m  [1m3,620[0m                 [2mmessages[0m  [1m72,400[0m[2m received[0m
+  [2mmsg/s[0m    [1m24,180[0m
+  first msg     0.420 ms    1.90 ms    3.10 ms
+  gap           0.280 ms   0.810 ms    2.40 ms
+
+  p99 /s  [35m▂▂█                                    [0m    4.80 ms
+  calls/s [36m██▆                                    [0m     98,400
+  [2m        last 3 s · peak p99 4.80 ms · peak 141,800 calls/s[0m
+
+  spread  [36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▁[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m▆[0m[36m█[0m[36m█[0m[36m█[0m[36m█[0m[34m█[0m[34m█[0m[34m█[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▅[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[34m▂[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m[35m▁[0m
+          [2m0.050 ms            log scale             6.40 ms[0m
+
+  errors  [31mgrpc Unavailable[0m [1m3[0m
+  [2mCtrl-C stops early and still prints the report[0m

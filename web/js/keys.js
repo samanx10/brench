@@ -3,6 +3,7 @@
 // so it needs no hooks into the other modules. Tabs are found generically by
 // [role=tab] with id "tab-<name>", so views added later get shortcuts for free.
 import { $, html, render, icon, toast } from './util.js';
+import { copyCli, useDemo, applyPreset, PRESETS, downloadConfig, collectConfig, validate } from './config.js';
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -42,6 +43,13 @@ function focusUrl() {
   if (u && !u.disabled) { u.focus(); u.select(); }
 }
 
+function demo() { goTab('run'); useDemo().then((ok) => { if (ok) toast('Demo target set. Press R to start.'); }); }
+function saveFile() {
+  const cfg = collectConfig();
+  const problem = validate(cfg);
+  if (problem) toast(problem, true); else downloadConfig(cfg);
+}
+
 // what applies right now: a run is going when Stop is showing
 const running = () => { const b = $('stopBtn'); return !!b && !b.hidden && !b.disabled; };
 const canStart = () => { const b = $('startBtn'); return !!b && !b.hidden && !b.disabled; };
@@ -57,6 +65,10 @@ function commands() {
   list.push(
     { id: 'theme', label: 'Switch theme (light / dark)', keys: ['T'], run: () => $('themeBtn').click() },
     { id: 'curl', label: 'Import a curl command', keys: ['I'], run: () => { goTab('run'); $('curlBtn').click(); } },
+    { id: 'cli', label: 'Copy the CLI command for this setup', keys: ['C'], run: () => copyCli() },
+    { id: 'file', label: 'Download the setup as a config file', keys: [], run: saveFile },
+    { id: 'demo', label: 'Use the built-in demo target', keys: ['D'], run: demo, when: canStart },
+    ...PRESETS.map((p) => ({ id: `preset-${p.id}`, label: `Preset: ${p.title} (${p.sub})`, keys: [], run: () => { goTab('run'); applyPreset(p.id); }, when: canStart })),
     { id: 'sample', label: 'Open the sample report', keys: [], run: () => { location.href = '?fixture=report-v2'; } },
     { id: 'link', label: 'Copy config link', keys: [], run: () => { const b = $('shareConfig'); if (b && !b.disabled) b.click(); else toast('The config link is available when no run is going.', true); }, when: canLink },
     { id: 'help', label: 'Keyboard shortcuts', keys: ['?'], run: openHelp },
@@ -88,6 +100,8 @@ function openHelp() {
     [['G', 'R'], 'Go to Run (then H History, C Compare, L LLM)'],
     [['T'], 'Switch light / dark theme'],
     [['I'], 'Import a curl command'],
+    [['C'], 'Copy the CLI command for the current setup'],
+    [['D'], 'Use the built-in demo target'],
     [[MOD, 'K'], 'Command palette'],
     [['?'], 'This list'],
     [['Esc'], 'Close a dialog'],
@@ -175,6 +189,8 @@ document.addEventListener('keydown', (e) => {
     case 's': e.preventDefault(); stopRun(); break;
     case 't': e.preventDefault(); $('themeBtn').click(); break;
     case 'i': e.preventDefault(); goTab('run'); $('curlBtn').click(); break;
+    case 'c': e.preventDefault(); copyCli(); break;
+    case 'd': e.preventDefault(); if (canStart()) demo(); else toast('A run is going: the form is locked until it ends.'); break;
     default:
   }
 });

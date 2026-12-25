@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -484,16 +485,27 @@ func TestExplainClosedAndShortRuns(t *testing.T) {
 		Errors:  map[string]int64{"timeout": 5},
 	}
 	e := Explain(r)
-	all := strings.Join(append(append([]string{e.Headline, e.Omission}, e.Findings...), e.Warnings...), "\n")
-	for _, want := range []string{"coordinated omission", "Not corrected", "timeout", "Long tail", "p99 is not meaningful", "short runs"} {
-		if !strings.Contains(strings.ToLower(all), strings.ToLower(want)) {
-			t.Errorf("explanation lacks %q:\n%s", want, all)
+	rep := insights.Analyze(r)
+	if e.Verdict != rep.Verdict || e.Trust != string(rep.Trust) || len(e.Insights) != len(rep.Findings) || len(e.Findings) != len(rep.Findings) {
+		t.Fatalf("explain does not match insights:\n%+v\n%+v", e, rep)
+	}
+	ids := map[string]bool{}
+	for _, f := range e.Insights {
+		ids[f.ID] = true
+	}
+	for _, want := range []string{"timeouts", "closed-loop", "few-samples", "short-run"} {
+		if !ids[want] {
+			t.Errorf("explanation lacks finding %q: %v", want, e.Findings)
 		}
+	}
+	all := strings.Join(append(append([]string{e.Headline, e.Omission, e.Verdict}, e.Findings...), e.Next...), "\n")
+	if !strings.Contains(all, "Not corrected") {
+		t.Errorf("closed run lacks the omission note:\n%s", all)
 	}
 	if strings.Contains(all, "abc") {
 		t.Error("query string leaked")
 	}
-	if e.Trust != "limited" {
+	if e.Trust != "low" {
 		t.Errorf("trust = %s", e.Trust)
 	}
 }
@@ -519,5 +531,21 @@ func TestCancelStopsRun(t *testing.T) {
 	}
 	if !strings.Contains(string(m.Result), "cancelled") {
 		t.Errorf("result does not mention cancellation: %s", m.Result)
+	}
+}
+
+func TestExplainNamesAStall(t *testing.T) {
+	r := models.FinalResult{
+		Test:        models.Test{Config: models.TestConfig{Executor: models.ExecutorConstantRate, RequestsPerSecond: 100}},
+		Metrics:     models.MetricsSnapshot{TotalRequests: 1000},
+		TargetRPS:   100,
+		Throughput:  100,
+		Latency:     models.LatencyStats{Count: 1000, P50: 1.3, P99: 486},
+		ServiceTime: &models.LatencyStats{Count: 1000, P50: 1.2, P99: 480},
+		Omission:    &models.OmissionReport{Executor: models.ExecutorConstantRate, Corrected: true, ServiceP99Ms: 480, CorrectedP99Ms: 486},
+	}
+	got := strings.Join(Explain(r).Findings, "\n")
+	if !strings.Contains(got, "stall") || strings.Contains(got, "kept up") {
+		t.Fatalf("findings must name the stall, not say it kept up:\n%s", got)
 	}
 }

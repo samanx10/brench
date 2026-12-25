@@ -3,8 +3,8 @@
 
   █████████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   62%  6s / 10s · 4s left
 
-  rate      1,000 / 1,000 req/s                in flight  10 / 10                backlog  212 waiting
-  requests  6,184                              errors     0
+  completed  1,000 req/s · target 1,000                in flight  10 / 10                backlog  212 waiting
+  requests   6,184                                     errors     0
 
   agents                    status                req/s   errors        p99        clock
   agent 1  127.0.0.1:18311  measure           500 / 500        0     482 ms      +0.4 ms

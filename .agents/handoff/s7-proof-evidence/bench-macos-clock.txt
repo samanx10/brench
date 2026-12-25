@@ -1,0 +1,35 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/samanx10/brench/internal/clock
+cpu: Apple M5
+BenchmarkNow-10              	45677649	        26.61 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	45919684	        25.89 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	45584694	        25.78 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	45404454	        25.77 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	46887972	        25.71 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	45422355	        25.78 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	45239059	        25.72 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	46000437	        25.63 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	46022343	        25.74 ns/op	       0 B/op	       0 allocs/op
+BenchmarkNow-10              	46709191	        25.78 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	45925982	        25.68 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	47085135	        25.78 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	45957642	        25.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	46761900	        25.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	46817848	        26.54 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	46390407	        25.86 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	44300467	        25.89 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	45671006	        25.92 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	45132294	        26.46 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNow-10          	46872024	        26.44 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	322043401	         3.932 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	283566158	         4.019 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	300516032	         4.829 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	299599722	         4.101 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	283643630	         4.162 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	269717950	         4.634 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	282349093	         4.395 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	263216844	         4.326 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	247250283	         5.086 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSinceParallel-10    	269786725	         4.194 ns/op	       0 B/op	       0 allocs/op
+PASS

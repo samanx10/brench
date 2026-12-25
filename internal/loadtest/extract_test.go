@@ -148,3 +148,69 @@ func TestCookieJarPerIteration(t *testing.T) {
 		t.Fatalf("no jar: good %d bad %d", good.Load(), bad.Load())
 	}
 }
+
+// TestCookieJarRedirects: a cookie set by a redirect the client follows is
+// stored in the jar and sent on the followed request and on later steps;
+// cookies the jar already held go along once, not twice.
+// TestCookieJarRedirects runs on both HTTP clients: the direct HTTP/1.1 path
+// (h1.go) sends these GETs, and the redirect hop it follows must see the
+// cookie set on the 303 just as through net/http.
+func TestCookieJarRedirects(t *testing.T) {
+	defer func(v bool) { useH1 = v }(useH1)
+	for _, h1 := range []bool{true, false} {
+		useH1 = h1
+		t.Run(map[bool]string{true: "h1", false: "nethttp"}[h1], testCookieJarRedirects)
+	}
+}
+
+func testCookieJarRedirects(t *testing.T) {
+	var next, good, bad atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: fmt.Sprintf("s%d", next.Add(1)), Path: "/"})
+		case "/go":
+			http.SetCookie(w, &http.Cookie{Name: "hop", Value: "h-" + r.URL.Query().Get("n"), Path: "/"})
+			http.Redirect(w, r, "/landing", http.StatusSeeOther)
+		case "/landing", "/me":
+			_, errSid := r.Cookie("sid")
+			hop, errHop := r.Cookie("hop")
+			if errSid != nil || errHop != nil || hop.Value != "h-1" || strings.Count(r.Header.Get("Cookie"), "sid=") != 1 {
+				bad.Add(1)
+				w.WriteHeader(401)
+				return
+			}
+			good.Add(1)
+		}
+	}))
+	defer srv.Close()
+	steps := []models.Step{{URL: srv.URL + "/login"}, {URL: srv.URL + "/go?n=1"}, {URL: srv.URL + "/me"}}
+	cfg := models.TestConfig{URL: srv.URL, DurationSeconds: 1, Workers: 2, TimeoutSeconds: 5,
+		Scenario: &models.Scenario{Mode: models.ScenarioSequence, Cookies: true, Steps: steps}}
+	runEngine(t, cfg)
+	if bad.Load() != 0 || good.Load() == 0 {
+		t.Fatalf("bad %d good %d", bad.Load(), good.Load())
+	}
+}
+
+func TestRelPath(t *testing.T) {
+	for in, want := range map[any]string{
+		"https://api.example.com/items/42?x=1": "items/42?x=1",
+		"http://127.0.0.1:8080/a/b":            "a/b",
+		"/items/42":                            "items/42",
+		"items/42":                             "items/42",
+		"https://h.example/":                   "",
+	} {
+		if got := relPath(in); got != want {
+			t.Errorf("relpath %v = %q, want %q", in, got, want)
+		}
+	}
+	if got := relPath(nil); got != "<no value>" {
+		t.Errorf("relpath nil = %q", got)
+	}
+	tm := compileTemplate("u", "http://h/{{relpath .Vars.loc}}")
+	var b strings.Builder
+	if err := tm.Execute(&b, map[string]any{"Vars": map[string]any{"loc": "https://other/x/1"}}); err != nil || b.String() != "http://h/x/1" {
+		t.Fatalf("%q %v", b.String(), err)
+	}
+}

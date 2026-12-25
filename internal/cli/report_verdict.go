@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -32,6 +33,16 @@ func runVerdict(r models.FinalResult) string {
 			v = fmt.Sprintf("p99 is %s because requests queued; service time p99 is %s", fmtMs(lat.P99), fmtMs(st.P99))
 		case gap >= 1 && lat.P99 >= 2*st.P99:
 			v = fmt.Sprintf("p99 is %s from the scheduled send vs %s service time: requests started late (check the load generator's CPU)", fmtMs(lat.P99), fmtMs(st.P99))
+		case serviceStalled(st):
+			// Requests went out on schedule but service time itself has a
+			// stall tail: name it, as the omission section does.
+			if r.Phases != nil && r.Phases.TTFB.Count > 0 && 2*r.Phases.TTFB.P99 < st.P99 {
+				v = fmt.Sprintf("p99 is %s, but time to first byte p99 is only %s: the slow time was in the load generator (check its CPU), not the target",
+					fmtMs(lat.P99), fmtMs(r.Phases.TTFB.P99))
+			} else {
+				v = fmt.Sprintf("p99 is %s because the target stalled: service time p99 is %.0fx its p50 (%s)",
+					fmtMs(lat.P99), st.P99/st.P50, fmtMs(st.P50))
+			}
 		default:
 			v = fmt.Sprintf("p99 is %s and service time p99 is %s: the target kept up, little queueing", fmtMs(lat.P99), fmtMs(st.P99))
 		}
@@ -51,6 +62,13 @@ func runVerdict(r models.FinalResult) string {
 		v += "; under 100 requests, so p99 is the max"
 	}
 	return v
+}
+
+// serviceStalled reports a stall tail in service time: p99 more than five
+// times p50 and over a millisecond above it. It matches the stall test in
+// the engine's omission verdict, so the headline and that section agree.
+func serviceStalled(st *models.LatencyStats) bool {
+	return loadtest.ServiceStalled(st)
 }
 
 // topFailure names the most common error or failing status code.
@@ -82,7 +100,7 @@ func topFailure(r models.FinalResult) string {
 
 // verdict prints runVerdict under the summary, wrapped to the report width.
 func (p *printer) verdict(r models.FinalResult) {
-	v := runVerdict(r)
+	v := wordsOf(r).Say(runVerdict(r))
 	if v == "" {
 		return
 	}

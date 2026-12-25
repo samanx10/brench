@@ -50,5 +50,6 @@ The usual rules apply on every agent: private targets need `--allow-private` on 
 
 ## Limits
 
+- **WebSocket and gRPC.** `brench ws ... --agents` and `brench grpc ... --agents` work like `run`: rate and connections (`-c`, gRPC `--connections`) are split, the protocol config travels inline (`--proto`/`--protoset` are compiled on the controller and sent as descriptor bytes; agents never read a path they were sent), and the merge is exact, including WebSocket subscribe gaps and gRPC stream totals (first message, gaps, half-close to reply, messages). An agent from before this feature announces no `proto1` capability and is refused for ws/grpc runs with a message naming its version; HTTP runs with it still work.
 - **Same version everywhere.** The agent protocol is v2; a controller and an agent of different brench versions refuse each other with a clear "protocol mismatch" message.
 - The live dashboard follows the same rules as `run --live`: it is on at a terminal and off when output is piped or in CI.

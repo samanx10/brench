@@ -61,7 +61,14 @@ func (l *refLoader) join(base, ref string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("$ref %q: %v", ref, err)
 		}
-		return b.ResolveReference(r).String(), nil
+		// A document fetched over the network can only point at other
+		// network documents: "C:/Users/x/secret.json" parses as scheme
+		// "c" and must not become a local file read.
+		res := b.ResolveReference(r).String()
+		if !isRemote(res) {
+			return "", fmt.Errorf("$ref %q in a remote document resolves to %q: a remote spec can only reference http(s) URLs, never local files", ref, res)
+		}
+		return res, nil
 	}
 	if base == "" {
 		return "", fmt.Errorf("$ref %q points to another file, but the spec was not read from a file", ref)

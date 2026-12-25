@@ -45,6 +45,7 @@ export const TILE = {
   p99Live: 'Slowest 1 in 100, this second.',
   throughput: 'Finished per second, on average.',
   throughputLive: 'Finished in the last closed second.',
+  completedLive: 'Requests that finished in the last second. Above the target after a stall means the backlog is clearing; the chart counts each second by when requests were due.',
   success: 'Got a 2xx or 3xx.',
   requests: 'Measured window only, no warmup.',
   dropped: 'Not sent: in-flight cap was full.',
@@ -61,4 +62,39 @@ export const MODE_EXPLAIN = {
 export const SCENARIO_EXPLAIN = {
   sequence: 'Each iteration runs every step in order, like one user: log in, create, fetch. Values pulled out with <strong>extract</strong> are available to later steps as <code>{{.Vars.name}}</code>.',
   weighted: 'Each request picks one step at random, in proportion to its weight. Use it to mix independent endpoints, for example 80% reads and 20% writes.',
+};
+
+// Field help: what a field means and a sensible value, behind the (?) button next
+// to its label (help.js). Plain words first, the number to start with second.
+export const HELP = {
+  name: ['A label for this run in history and reports.', 'Something you will recognise later: "checkout, after cache fix".'],
+  method: ['The HTTP verb sent with every request.', 'GET for reads. POST, PUT and PATCH usually need a body and a Content-Type header.'],
+  url: ['Where the load goes: the full address, starting with http:// or https://.', 'Test one endpoint at a time, on a system you own. Local addresses need brench serve --allow-private.'],
+  headers: ['Extra HTTP headers sent with every request, such as Authorization or Accept.', 'Values are sent as typed and never written to reports. Content-Type is only sent when there is a body.'],
+  body: ['The request body, sent as typed with every request.', 'JSON for most APIs. {{.RandInt}} puts a random number in each request so caches cannot answer every one.'],
+  rate: ['How many requests start every second, on a fixed schedule, whether or not earlier ones came back. This is how real users arrive.', 'Start near your real peak traffic. 50 to 200 is a good first try for an API.'],
+  maxInFlight: ['The most requests that may wait for a reply at once. When the target is slow and the cap is full, new requests are dropped and counted, never hidden.', 'Leave empty: brench picks the rate, between 10 and 1,000.'],
+  wsPerConn: ['Echo mode: messages per second on each connection. The total rate becomes this times the number of connections.', 'Leave empty to set the total rate instead.'],
+  workers: ['Clients that each send a request, wait for the reply, then send the next. Answers "how fast can N clients go".', '10 to 50 to start. More workers than the server has threads mostly measures queueing.'],
+  throttle: ['A cap on requests per second across all workers. 0 means as fast as the workers can go.', '0 to find the maximum throughput.'],
+  duration: ['How long the measured part of the run lasts. Warmup comes before it and is not counted.', '30 to 60 seconds catches slow moments such as garbage collection. 10 seconds is fine for a quick check.'],
+  warmup: ['Load sent first to open connections and fill caches. It is never counted in any number.', '5 seconds. Use 0 only when you want to see cold-start behaviour.'],
+  rampUp: ['Fixed rate: the rate climbs from 0 to the target over this time. Concurrency: workers start one by one over this time.', '0 for steady load. 10 to 30 seconds to see how latency changes as load grows.'],
+  stages: ['A fixed-rate schedule in steps, like brench run --stages: each stage moves the rate linearly from the previous stage (0 first) to its own rate over its duration. Sets the duration and peak rate; ramp-up and warmup are not used.', '20s:200,20s:200 ramps to 200/s over 20 s, then holds it 20 s.'],
+  timeout: ['A request with no full response after this long is stopped and counted as a timeout error.', '10 seconds. Lower it to your users\' patience to count slow answers as failures.'],
+  maxDialsPerSec: ['Limits how fast the run opens new connections, so a cold start does not overflow the server\'s accept queue.', 'Leave empty for the default. -1 turns pacing off.'],
+  gateP95: ['The run fails if 95 in 100 requests were not faster than this.', 'Your latency objective plus some headroom, for example 200 ms.'],
+  slo: ['Service-level checks, the same as brench run --slo. The report shows each one as met or missed, and a CLI run exits 1 on a miss.', 'p99<200ms,error-rate<1%'],
+  gateP99: ['The run fails if the slowest 1 in 100 requests took longer than this.', 'Your p99 objective, for example 500 ms.'],
+  gateP999: ['The run fails if the slowest 1 in 1,000 took longer than this. Needs at least 1,000 requests to mean much.', 'Leave empty unless you have a p99.9 objective.'],
+  gateAvg: ['The run fails if the mean latency is above this. Averages hide slow requests, so prefer a percentile gate.', 'Usually leave empty.'],
+  gateErr: ['The run fails if more than this percent of requests failed (4xx, 5xx or no response).', '1 for most APIs; 0 to fail on any error.'],
+  gateRps: ['The run fails if the achieved throughput is below this many per second.', 'About 95% of the rate you asked for.'],
+  gateSuccess: ['The run fails if fewer than this percent of requests got a 2xx or 3xx.', '99 for most APIs.'],
+  gateStatus: ['Every response must have one of these status codes, or the run fails. Requests with no response are counted as errors instead.', 'For example 200, 201, 204. Leave empty to allow any code.'],
+  cookies: ['Each virtual user keeps a cookie jar: cookies set by one step are sent on the next. Sequence mode starts each iteration with an empty jar.', 'Turn on for login flows that use session cookies.'],
+  extract: ['Takes a value from a step\'s response and makes it available to later steps as {{.Vars.name}}.', 'A JSON path such as data.token, or header:Location, cookie:session, regex:id=(\\d+).'],
+  stepHeaders: ['Headers for this step only, added to the run\'s headers.', 'For example Authorization: Bearer {{.Vars.token}} after a login step.'],
+  grpcConns: ['How many HTTP/2 connections the workers share. One connection carries many calls at once.', '1. Raise it (up to 64) when one connection limits throughput.'],
+  wsMode: ['What one measured iteration is: an echo round trip, a whole connection handshake, or the gap between pushed messages.', 'Echo for chat-style servers, subscribe for feeds.'],
 };

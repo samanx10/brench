@@ -1,0 +1,8 @@
+Apple M5 ncpu=10 Darwin 25.6.0 arm64 macOS 26.6
+oha 1.17.0
+wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer
+k6 v2.4.0 (go1.27.5, darwin/arm64)
+vegeta v12.13.0 (go install)
+ghz v0.121.0 (go install)
+brench dev (go1.27.5, darwin/arm64)
+ -InternalBattery-0 (id=7209059)	73%; discharging; 20:00 remaining present: true

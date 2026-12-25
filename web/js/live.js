@@ -1,24 +1,63 @@
 // Live run view: start/stop, WebSocket snapshots, per-second charts from `interval`.
 import { html, render, fmtLat, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon } from './util.js';
 import { HINT, TILE } from './hints.js';
-import { perSecondMarkup, mountPerSecond, destroyCharts, readout, modeName } from './report.js';
+import { perSecondMarkup, mountPerSecond, destroyCharts, readout, modeName, say } from './report.js';
+import { protoOf, grpcKind } from './proto.js';
+import { renderEmpty } from './config.js';
+
+// A bidi stream rate is a fixed schedule of rate × workers: the engine switches to
+// constant-rate, so the live view reads it as one.
+export const bidiSchedule = (cfg, target) => ({ ...cfg, executor: 'constant-rate', requestsPerSecond: target, maxInFlight: cfg.workers || 1 });
 
 export class LiveRun {
   constructor(root, cfg, { onFinal, announce }) {
+    const g = cfg.grpc;
+    const kind = cfg.protocol === 'grpc' && g ? grpcKind('r', g.method) : '';
+    if (kind === 'bidi-streaming' && g.streamRate > 0 && !(cfg.requestsPerSecond > 0)) cfg = bidiSchedule(cfg, g.streamRate * (cfg.workers || 1));
     this.root = root; this.cfg = cfg; this.onFinal = onFinal; this.announce = announce;
     this.series = []; this.lastT = -1; this.phase = ''; this.derived = false; this.prev = null; this.done = false;
-    this.sawInterval = false; this.phaseStart = 0;
+    this.sawInterval = false; this.phaseStart = 0; this.meter = [];
     this.executor = cfg.executor || (cfg.requestsPerSecond > 0 ? 'constant-rate' : 'closed');
+    this.words = protoOf(cfg, kind ? { protocol: `grpc ${kind}` } : null);
+    // A hand-typed method was never discovered: its kind is unknown until the engine
+    // says (grpcKind in the snapshots), so the pill must not claim "unary" meanwhile.
+    this.kindKnown = cfg.protocol !== 'grpc' || !!kind;
+    if (!this.kindKnown) this.words = { ...this.words, label: 'gRPC' };
+    this.build();
+  }
+
+  // The engine resolved the call kind of a method typed by hand: name it, and use its
+  // words (round trips for bidi). A bidi stream rate also brings targetRps (adoptTarget).
+  adoptKind(s) {
+    if (this.kindKnown || !s.grpcKind) return;
+    this.kindKnown = true;
+    this.words = protoOf(this.cfg, { protocol: `grpc ${s.grpcKind}` });
+    if (s.grpcKind === 'bidi-streaming' && s.targetRps > 0 && this.executor !== 'constant-rate' && !this.sawInterval) return; // adoptTarget rebuilds
+    if (this.sawInterval) return; // charts are drawn: keep them (the report names the kind)
+    this.phase = ''; this.meter = [];
+    this.build();
+  }
+
+  // A method typed by hand was never discovered, so its kind is unknown here; the
+  // engine resolves it and sends the fixed schedule it runs (`targetRps`). Only a
+  // bidi stream rate turns a Concurrency run into a fixed rate, so switch to that view.
+  adoptTarget(s) {
+    if (!(s.targetRps > 0) || this.executor === 'constant-rate' || this.sawInterval) return;
+    this.cfg = bidiSchedule(this.cfg, s.targetRps);
+    this.executor = 'constant-rate'; this.phase = ''; this.meter = []; // build() redraws the phase pill
+    if (this.cfg.protocol === 'grpc') { this.words = protoOf(this.cfg, { protocol: 'grpc bidi-streaming' }); this.kindKnown = true; }
     this.build();
   }
 
   build() {
     destroyCharts();
     const c = this.cfg;
-    const target = c.scenario ? `${c.scenario.steps.length}-step ${c.scenario.mode} scenario` : `${c.method} ${c.url}`;
+    const w = this.words;
+    const target = c.scenario ? `${c.scenario.steps.length}-step ${c.scenario.mode} scenario`
+      : w.proto === 'websocket' ? `WebSocket ${w.mode} ${c.url}` : w.proto === 'grpc' ? `gRPC ${c.url} ${(c.grpc && c.grpc.method) || ''}` : `${c.method} ${c.url}`;
     render(this.root, html`
       <header class="rhead">
-        <div class="rhead-top"><span class="pill pill-live" id="lv-phase">starting</span><span class="pill">${modeName(this.executor)}</span>
+        <div class="rhead-top"><span class="pill pill-live" id="lv-phase">starting</span>${w.proto !== 'http' ? html`<span class="pill">${w.label}</span>` : ''}<span class="pill">${modeName(this.executor)}</span>
           <span class="rhead-meta" style="margin-left:auto"><span class="num" id="lv-clock">0\u202Fs of ${fmtSec(c.durationSeconds)}</span></span></div>
         <h2>${c.name || target}</h2>
         ${c.name ? html`<p class="target">${target}</p>` : ''}
@@ -26,8 +65,10 @@ export class LiveRun {
         <p class="hint" id="lv-note">${c.warmupSeconds ? `${c.warmupSeconds}\u202Fs warmup first. ${HINT.warmup}` : 'Connecting…'}</p>
       </header>
       <div class="readouts" role="group" aria-label="Live readings">
-        ${readout('p99, latest second', '—', 'ms', 'no second closed yet', TILE.p99Live, 'is-key lv-p99')}
-        ${readout('Throughput', '—', 'req/s', this.executor === 'constant-rate' ? `target ${fmtRate(c.requestsPerSecond)}` : `${fmtInt(c.workers)} workers`, TILE.throughputLive, 'lv-rps')}
+        ${readout(w.gap ? 'p99 gap, latest second' : 'p99, latest second', '—', 'ms', 'no second closed yet', say(TILE.p99Live, w), 'is-key lv-p99')}
+        ${this.executor === 'constant-rate'
+          ? readout('Completed', '—', w.rate, `target ${fmtRate(c.requestsPerSecond)}`, say(TILE.completedLive, w), 'lv-rps')
+          : readout('Throughput', '—', w.rate, `${fmtInt(c.workers)} ${w.proto === 'http' ? 'workers' : 'connections'}`, TILE.throughputLive, 'lv-rps')}
         ${readout('Failed', '—', '/s', '0 so far', TILE.failedLive, 'lv-err')}
         ${readout('In flight', '—', '', this.executor === 'constant-rate' ? `cap ${fmtInt(c.maxInFlight || c.workers)}` : '', TILE.inFlight, 'lv-inf')}
         ${this.executor === 'constant-rate'
@@ -35,9 +76,9 @@ export class LiveRun {
           : readout('Dropped', 'n/a', '', '', TILE.droppedClosed, 'lv-drop')}
       </div>
       <p class="hint" id="lv-total"></p>
-      ${perSecondMarkup('live', { live: true, open: this.executor === 'constant-rate' })}
+      ${perSecondMarkup('live', { live: true, open: this.executor === 'constant-rate', words: w })}
     `);
-    this.charts = mountPerSecond('live', { targetRps: this.executor === 'constant-rate' ? c.requestsPerSecond : 0, xMax: c.durationSeconds });
+    this.charts = mountPerSecond('live', { targetRps: this.executor === 'constant-rate' ? c.requestsPerSecond : 0, xMax: c.durationSeconds, words: w });
     this.charts.update([]);
   }
 
@@ -49,10 +90,12 @@ export class LiveRun {
 
   snapshot(s) {
     if (this.done || !s || !s.testId) return;
+    this.adoptKind(s);
+    this.adoptTarget(s);
     const c = this.cfg;
     const phase = s.phase || 'measure';
     if (phase !== this.phase) {
-      this.phase = phase; this.phaseStart = performance.now();
+      this.phase = phase; this.phaseStart = performance.now(); this.meter = [];
       const p = this.root.querySelector('#lv-phase'); p.textContent = phase === 'warmup' ? 'warming up' : 'measuring';
       this.root.querySelector('#lv-prog').classList.toggle('warm', phase === 'warmup');
       this.root.querySelector('#lv-note').textContent = phase === 'warmup' ? HINT.warmup : 'Measuring. Charts show closed seconds only; the first one arrives about two seconds in. The full report follows when the run ends.';
@@ -82,7 +125,7 @@ export class LiveRun {
       if (this.series.length > 3600) this.series.shift();
       this.charts.update(this.series);
       this.setVal('lv-p99', iv.requests === 0 ? '—' : fmtLat(iv.p99Ms));
-      this.setVal('lv-rps', fmtRate(iv.rps));
+      if (this.executor !== 'constant-rate') this.setVal('lv-rps', fmtRate(iv.rps));
       this.setVal('lv-err', fmtInt(iv.failed));
     }
     // Say how far the charts trail the clock, measured, not assumed. A second is only
@@ -94,13 +137,27 @@ export class LiveRun {
       if (sub) sub.textContent = `second ${fmtInt(this.lastT)}`;
       this.root.querySelector('#lv-note').textContent = `Charts show closed seconds; latest: ${fmtSec(Math.round(this.lastT))}, ${behind ? `${fmtSec(behind)} behind the clock` : 'level with the clock'}. A second closes once every request due in it has finished. The full report follows when the run ends.`;
     }
+    if (this.executor === 'constant-rate' && isNum(s.totalRequests)) this.completed(s.totalRequests);
     // the tile shows this second; the running total sits under it so the two never disagree
     if (isNum(s.failedRequests)) { const el = this.root.querySelector('.lv-err .sub'); if (el) el.textContent = `${fmtInt(s.failedRequests)} so far`; }
     this.setVal('lv-inf', fmtInt(isNum(s.inFlight) ? s.inFlight : s.activeWorkers));
     if (s.droppedIterations > 0) this.setVal('lv-drop', fmtInt(s.droppedIterations), 'so far');
     const ok = s.totalRequests ? s.successfulRequests / s.totalRequests * 100 : 0;
-    this.root.querySelector('#lv-total').textContent = (s.totalRequests ? `So far: ${fmtInt(s.totalRequests)} requests · ${fmtPct(ok)} succeeded · p99 ${fmtLat(s.p99LatencyMs)}\u202Fms over the whole window.` : 'No request has finished in the measured window yet.')
+    this.root.querySelector('#lv-total').textContent = (s.totalRequests ? `So far: ${fmtInt(s.totalRequests)} ${this.words.many} · ${fmtPct(ok)} succeeded · p99 ${fmtLat(s.p99LatencyMs)}\u202Fms over the whole window.` : `No ${this.words.one} has finished in the measured window yet.`)
       + (this.derived ? ' This engine sends no per-second windows: throughput is derived from totals and latency lines are running values.' : (this.sawInterval ? '' : ' The first one-second window appears about two seconds in.'));
+  }
+
+  // Fixed rate: the tile counts completions over the last second as they happen, the way
+  // the terminal dashboard does. A per-second window counts requests by when they were
+  // due, so it reads the target even while a stalled target is queueing them.
+  completed(total) {
+    const r = completedRate(this.meter, performance.now(), total);
+    if (r === null) return;
+    const target = this.cfg.requestsPerSecond;
+    const note = rateNote(r, target);
+    this.setVal('lv-rps', fmtRate(r), `target ${fmtRate(target)}${note ? ` · ${note}` : ''}`);
+    const el = this.root.querySelector('.lv-rps .sub');
+    if (el) el.classList.toggle('is-warn', note !== '');
   }
 
   // Fallback for engines without `interval`: per-second throughput from the change in
@@ -161,7 +218,46 @@ export class LiveRun {
   }
 }
 
+// Completed per second over the last second, from the running total. `pts` keeps
+// [ms, total] pairs; null until half a second of history exists.
+export function completedRate(pts, now, total) {
+  pts.push([now, total]);
+  while (pts.length > 2 && now - pts[1][0] >= 1000) pts.shift();
+  const dt = (now - pts[0][0]) / 1000;
+  if (dt < 0.5) return null;
+  return Math.max(0, (total - pts[0][1]) / dt);
+}
+
+// What a fixed-rate run's completed count says against its target: above it after a
+// stall means the backlog is clearing, not that brench sent more than asked.
+export function rateNote(cur, target) {
+  if (!(target > 0) || !(cur > 0)) return '';
+  if (cur > 1.05 * target) return 'catching up';
+  if (cur < 0.95 * target) return 'below target';
+  return '';
+}
+
+// A run that did not start or broke off: say what happened, what usually fixes
+// it, and offer a way back instead of a dead end.
+export function errorFix(msg) {
+  const m = String(msg || '');
+  if (/private|loopback/i.test(m)) return 'brench serve was started without --allow-private. If you own this target, stop the server and start it again with brench serve --allow-private.';
+  if (/409|already running|active/i.test(m)) return 'Only one run goes at a time. Wait for it to finish, or stop it first.';
+  if (/429|too many/i.test(m)) return 'At most 10 runs start per minute. Wait a moment and press Start again.';
+  if (/could not reach|failed to fetch|network/i.test(m)) return 'The brench server is not answering. Check the terminal where brench serve runs.';
+  return '';
+}
 export function errorView(root, title, msg) {
   destroyCharts();
-  render(root, html`<section class="panel"><div class="banner banner-warn">${icon('alert')}<div><p><strong>${title}</strong></p><p>${msg}</p></div></div></section>`);
+  const fix = errorFix(msg);
+  render(root, html`<section class="panel stack" style="gap:var(--s-3)"><div class="banner banner-warn" role="alert">${icon('alert')}<div><p><strong>${title}</strong></p><p>${msg}</p>${fix ? html`<p style="margin-top:var(--s-2)"><strong>What to do:</strong> ${fix}</p>` : ''}</div></div>
+    <div class="row row-wrap"><button class="btn" type="button" data-err="edit">Edit the setup</button><button class="btn btn-ghost" type="button" data-err="back">Back to the first-run guide</button></div></section>`);
+  const back = root.querySelector('[data-err="back"]');
+  back.addEventListener('click', () => renderEmpty(root));
+  root.querySelector('[data-err="edit"]').addEventListener('click', () => {
+    const form = document.getElementById('configForm');
+    const edit = form && form.querySelector('#configBar button');
+    if (form && form.classList.contains('has-results') && !form.classList.contains('editing') && edit && edit.offsetParent) edit.click();
+    const u = document.getElementById('url'); if (u) { const d = u.closest('details'); if (d) d.open = true; u.focus(); }
+  });
 }

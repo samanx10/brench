@@ -42,7 +42,10 @@ var groups = []string{"Guides", "Case studies", "Reference"}
 var pages = []page{
 	{"docs/guide/getting-started.md", "docs/index.html", "Getting started", "Guides"},
 	{"docs/launch/tutorial-first-benchmark.md", "docs/tutorial.html", "Tutorial: first benchmark", "Guides"},
+	{"docs/guide/recipes.md", "docs/recipes.html", "Recipes", "Guides"},
+	{"docs/guide/glossary.md", "docs/glossary.html", "Glossary", "Guides"},
 	{"docs/guide/concepts.md", "docs/concepts.html", "Concepts", "Guides"},
+	{"docs/guide/reading-results.md", "docs/reading-results.html", "Reading results", "Guides"},
 	{"docs/guide/cli.md", "docs/cli.html", "CLI reference", "Guides"},
 	{"docs/guide/config.md", "docs/config.html", "Config files", "Guides"},
 	{"docs/guide/import.md", "docs/import.html", "Import curl, HAR, OpenAPI", "Guides"},
@@ -60,6 +63,7 @@ var pages = []page{
 	{"docs/case-studies/p99-your-load-tester-is-hiding.md", "docs/case-studies/p99-hiding.html", "The hidden p99", "Case studies"},
 	{"docs/case-studies/is-it-actually-faster.md", "docs/case-studies/is-it-faster.html", "Is it actually faster?", "Case studies"},
 	{"docs/case-studies/llm-streaming-knee.md", "docs/case-studies/llm-knee.html", "The knee of an LLM server", "Case studies"},
+	{"docs/case-studies/reference-tools.md", "docs/case-studies/reference-tools.html", "Next to oha, k6, vegeta, wrk2, ghz", "Case studies"},
 	{"docs/install.md", "docs/reference/install.html", "Install", "Reference"},
 	{"docs/ci.md", "docs/reference/ci.html", "CI gates in depth", "Reference"},
 	{"docs/distributed.md", "docs/reference/distributed.html", "Distributed runs", "Reference"},

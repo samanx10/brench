@@ -17,6 +17,16 @@ func TestRunVerdict(t *testing.T) {
 	jitter.Latency.P99, jitter.ServiceTime.P99, jitter.Omission.MaxQueueDelayMs = 1.6, 0.5, 0.3
 	jitter.Metrics.DroppedIterations, jitter.Omission.DroppedIterations = 0, 0
 
+	stalled := fixtureConstantRate()
+	stalled.Latency.P99, stalled.ServiceTime.P50, stalled.ServiceTime.P99 = 486, 1.2, 480
+	stalled.Omission.MaxQueueDelayMs, stalled.Metrics.DroppedIterations, stalled.Omission.DroppedIterations = 0.5, 0, 0
+	stalled.Phases = &models.PhaseStats{TTFB: models.LatencyStats{Count: 10000, P50: 1, P99: 478}}
+
+	clientSlow := fixtureConstantRate()
+	clientSlow.Latency.P99, clientSlow.ServiceTime.P50, clientSlow.ServiceTime.P99 = 60, 1.2, 58
+	clientSlow.Omission.MaxQueueDelayMs, clientSlow.Metrics.DroppedIterations, clientSlow.Omission.DroppedIterations = 0.5, 0, 0
+	clientSlow.Phases = &models.PhaseStats{TTFB: models.LatencyStats{Count: 10000, P50: 1, P99: 2}}
+
 	behind := fixtureConstantRate()
 	behind.Throughput = 700
 
@@ -37,6 +47,8 @@ func TestRunVerdict(t *testing.T) {
 	}{
 		{"queued", queued, []string{"p99 is 471 ms because requests queued", "service time p99 is 3.20 ms", "4 scheduled requests never went out"}, nil},
 		{"kept up", kept, []string{"p99 is 3.50 ms and service time p99 is 3.20 ms", "kept up"}, []string{"queued"}},
+		{"stalled", stalled, []string{"p99 is 486 ms because the target stalled", "400x its p50"}, []string{"kept up", "little queueing"}},
+		{"client slow", clientSlow, []string{"load generator"}, []string{"kept up", "target stalled"}},
 		{"jitter", jitter, []string{"started late", "load generator"}, []string{"because requests queued"}},
 		{"behind", behind, []string{"fell behind the schedule (700.0 of 1,000 req/s)"}, nil},
 		{"failing", failing, []string{"9.0% of requests failed (mostly HTTP 503)", "before reading the latency"}, []string{"p99 is"}},

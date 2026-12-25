@@ -7,12 +7,16 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/samanx10/brench/internal/models"
 )
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+	// originGuard has already refused upgrades from origins the server
+	// does not allow (same origin or --cors).
+	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
 // WS /ws/tests/{id}
@@ -47,12 +51,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	// ping ticker
+	// ping ticker, stopped when the handler returns (it ran forever, one
+	// goroutine and ticker per connection ever made)
+	stop := make(chan struct{})
+	defer close(stop)
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			_ = conn.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(10*time.Second))
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				_ = conn.WriteControl(websocket.PingMessage, []byte{}, time.Now().Add(10*time.Second))
+			}
 		}
 	}()
 
@@ -76,8 +88,13 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		case <-done:
 			return
 		case <-ticker.C:
-			snap := engine.MetricsSnapshot()
-			// include final status
+			snap := liveSnapshot{MetricsSnapshot: engine.MetricsSnapshot(), GRPCKind: engine.GRPCKind()}
+			if cfg := engine.Config(); cfg.Executor == models.ExecutorConstantRate {
+				snap.TargetRPS = float64(cfg.RequestsPerSecond)
+			}
+			// include final status; a client that stops reading must not
+			// block the handler forever
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := conn.WriteJSON(snap); err != nil {
 				return
 			}
@@ -87,12 +104,27 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				time.Sleep(500 * time.Millisecond)
 				// send final result
 				result := s.shownResult(engine)
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				_ = conn.WriteJSON(map[string]interface{}{
 					"type":   "final",
-					"result": result,
+					"result": withInsights(result),
 				})
 				return
 			}
 		}
 	}
+}
+
+// liveSnapshot is one live WebSocket message: the engine's snapshot plus the
+// constant-rate target the engine is running. The target can differ from the
+// config the UI sent: a bidi gRPC stream rate becomes a fixed schedule of rate
+// x streams only once the engine has resolved the method's kind, which the UI
+// does not know for a method typed by hand.
+type liveSnapshot struct {
+	models.MetricsSnapshot
+	TargetRPS float64 `json:"targetRps,omitempty"`
+	// GRPCKind is the gRPC call kind the engine resolved (unary,
+	// server-streaming, client-streaming, bidi-streaming), so the live view
+	// names a method typed by hand once the run starts.
+	GRPCKind string `json:"grpcKind,omitempty"`
 }

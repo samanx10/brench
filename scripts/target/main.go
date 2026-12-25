@@ -2,6 +2,7 @@
 //
 //	go run ./scripts/target                       # http://127.0.0.1:18090
 //	go run ./scripts/target -tls-addr 127.0.0.1:18443 -tls-cert /tmp/target.pem
+//	go run ./scripts/target -tls-addr 127.0.0.1:18443 -tls-h1   # HTTPS without HTTP/2
 //
 // Routes:
 //
@@ -53,6 +54,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18090", "HTTP listen address (loopback only)")
 	tlsAddr := flag.String("tls-addr", "", "optional HTTPS listen address with a self-signed certificate (loopback only)")
 	tlsCert := flag.String("tls-cert", "", "write the self-signed certificate (PEM) here so clients can trust it")
+	tlsH1 := flag.Bool("tls-h1", false, "HTTPS offers HTTP/1.1 only (no h2 in ALPN), like a server without HTTP/2")
 	flag.Parse()
 
 	h := newHandler(time.Now())
@@ -62,6 +64,9 @@ func main() {
 			log.Fatal(err)
 		}
 		srv := &http.Server{Addr: a, Handler: h, TLSConfig: cfg, ReadHeaderTimeout: 10 * time.Second}
+		if cfg != nil && *tlsH1 {
+			srv.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){} // documented way to turn h2 off
+		}
 		servers = append(servers, srv)
 		go func() {
 			var err error

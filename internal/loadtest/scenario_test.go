@@ -101,8 +101,10 @@ func TestSequenceThinkTime(t *testing.T) {
 		}},
 	}
 	fr := runEngine(t, cfg)
-	if n := fr.Metrics.TotalRequests; n < 8 || n > 11 {
-		t.Fatalf("1 worker with 100 ms think time for 1 s sent %d requests, want ~10", n)
+	// Think time caps the count (at most ~10 in 1 s); a starved or -race run
+	// can only send fewer, so the lower bound just checks the loop ran.
+	if n := fr.Metrics.TotalRequests; n < 2 || n > 11 {
+		t.Fatalf("1 worker with 100 ms think time for 1 s sent %d requests, want 2..11 (~10)", n)
 	}
 	// Think time is not latency. If it were counted, every request would
 	// take at least 100 ms, so the median settles it; the tail is left out

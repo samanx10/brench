@@ -1,0 +1,20 @@
+# Compare two versions: the shared load for `brench vs`. The two URLs come
+# from the command line; url below is only used when you run this file alone.
+# vs runs A and B in interleaved rounds (A,B then B,A ...) so a machine that
+# gets busier halfway hits both sides, then says whether B is significantly
+# faster or slower (Mann-Whitney U test, bootstrap 95% CI).
+#
+#   go run ./scripts/target &
+#   brench vs http://127.0.0.1:18090/sleep?ms=10 "http://127.0.0.1:18090/sleep?ms=11" \
+#     -f examples/compare.yaml --allow-private --label-a v1 --label-b v2 --rounds 6 --round 5s
+#
+# Assertions are ignored by vs (it has no pass/fail); use brench gate in CI.
+name: v1-vs-v2
+url: http://127.0.0.1:18090/sleep?ms=10
+method: GET
+requestsPerSecond: 200     # fixed rate, so both sides get the same offered load
+maxInFlight: 200
+timeoutSeconds: 5
+durationSeconds: 5         # vs uses --round for the length of each round
+assertions:
+  maxErrorRate: 1

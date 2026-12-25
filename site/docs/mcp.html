@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -130,7 +138,7 @@
 <tr><td><code>run_benchmark</code></td><td>Run a benchmark from a config. Returns a summary and the report path.</td></tr>
 <tr><td><code>compare_targets</code></td><td>Run <code>brench vs</code> on two targets. Returns the verdict and per-metric ratios.</td></tr>
 <tr><td><code>benchmark_llm</code></td><td>Run <code>brench llm</code> against an OpenAI-compatible endpoint.</td></tr>
-<tr><td><code>explain_result</code></td><td>Read a report JSON and explain it in plain English, including the coordinated-omission verdict.</td></tr>
+<tr><td><code>explain_result</code></td><td>Read a report JSON and explain it in plain English: the same findings as the terminal, HTML and web reports (<code>internal/insights</code>: verdict, trust high/medium/low with why, ranked findings, next steps), the coordinated-omission verdict and the <code>slo</code> outcome.</td></tr>
 <tr><td><code>list_runs</code></td><td>List runs in the history store.</td></tr>
 <tr><td><code>get_run</code></td><td>Get one run from the store.</td></tr>
 <tr><td><code>check_regression</code></td><td>The CI gate's check on existing runs: compare a current run with a baseline (history ids or report paths). It does not start new runs.</td></tr>

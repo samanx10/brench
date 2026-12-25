@@ -21,9 +21,21 @@ import (
 // ProtocolVersion is bumped on any incompatible message change. Version 2
 // added live histograms to progress messages and TLS for TCP agents; a peer
 // speaking another version is refused with a VersionError. Per-window
-// histograms (Progress.WindowLatency, Partial.WindowLatency) were added
-// later as optional fields, so they did not need a new version.
+// histograms (Progress.WindowLatency, Partial.WindowLatency) and live
+// stream totals (Progress.Stream) were added later as optional fields, so
+// they did not need a new version. So were
+// hello capabilities (Caps) and Partial.Stream: a controller refuses a
+// WebSocket or gRPC run on an agent whose hello lacks CapProto, so an older
+// agent fails with a clear message instead of running a config it does not
+// fully understand.
 const ProtocolVersion = 2
+
+// Agent capabilities, announced in hello.
+const (
+	// CapProto: the agent runs WebSocket and gRPC configs (unary and
+	// streaming, inline descriptor sets) and reports stream totals.
+	CapProto = "proto1"
+)
 
 // Message types.
 const (
@@ -41,14 +53,15 @@ const (
 
 // Message is one protocol line. Unused fields are omitted.
 type Message struct {
-	V      int    `json:"v"`
-	Type   string `json:"type"`
-	Seq    int    `json:"seq,omitempty"`
-	Token  string `json:"token,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Agent  string `json:"agent,omitempty"`  // agent's brench version (hello)
-	NeedAu bool   `json:"auth,omitempty"`   // hello: a token is required
-	TimeNs int64  `json:"timeNs,omitempty"` // pong: agent clock, Unix ns
+	V      int      `json:"v"`
+	Type   string   `json:"type"`
+	Seq    int      `json:"seq,omitempty"`
+	Token  string   `json:"token,omitempty"`
+	Error  string   `json:"error,omitempty"`
+	Agent  string   `json:"agent,omitempty"`  // agent's brench version (hello)
+	NeedAu bool     `json:"auth,omitempty"`   // hello: a token is required
+	Caps   []string `json:"caps,omitempty"`   // hello: agent capabilities (Cap*)
+	TimeNs int64    `json:"timeNs,omitempty"` // pong: agent clock, Unix ns
 	// Run
 	RunID     string             `json:"runId,omitempty"`
 	Config    *models.TestConfig `json:"config,omitempty"`
@@ -92,6 +105,12 @@ type Progress struct {
 	// "percentiles of these seconds are the worst agent's".
 	WindowLatency []loadtest.EncodedHistogram `json:"windowLatency,omitempty"`
 	WindowOffset  int                         `json:"windowOffset,omitempty"`
+	// Stream is the agent's gRPC streaming totals so far (cumulative, with
+	// full histograms; small): streams, messages, first-message, gap and
+	// after-close latency. Added within protocol v2 like WindowLatency: an
+	// older controller ignores it, and a progress without it (an older agent,
+	// or a run with no streams) just shows no stream rows.
+	Stream *loadtest.PartialStream `json:"stream,omitempty"`
 }
 
 // Line caps. Before authentication an agent reads at most maxLinePreAuth

@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+	"strconv"
 )
 
 // Summary describes one sample.
@@ -379,4 +380,25 @@ func WilcoxonSignedRank(d []float64) WilcoxonResult {
 		}
 	}
 	return WilcoxonResult{W: float64(w2) / 2, N: n, P: math.Min(1, tail/all)}
+}
+
+// FormatP formats a p-value for people: two significant digits ("0.053",
+// "0.0022"), "< 0.001" below 0.001. Rounding never carries a value across the
+// 0.05 significance line, so 0.0499 prints as "0.049", not "0.050".
+func FormatP(p float64) string {
+	switch {
+	case math.IsNaN(p) || p < 0:
+		return "n/a"
+	case p < 0.001:
+		return "< 0.001"
+	case p >= 0.995:
+		return "1.0"
+	}
+	digits := 1 - int(math.Floor(math.Log10(p))) // decimals for 2 significant digits
+	scale := math.Pow(10, float64(digits))
+	r := math.Round(p*scale) / scale
+	if p < 0.05 && r >= 0.05 {
+		r = math.Floor(p*scale) / scale
+	}
+	return strconv.FormatFloat(r, 'f', digits, 64)
 }

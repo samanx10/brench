@@ -31,6 +31,8 @@ Outputs (use - as PATH for stdout, at most one):
       --og-png PATH      Open Graph card as a 1200x630 PNG (what X, LinkedIn
                          and Slack accept for link previews)
       --badge PATH       shields-style badge SVG for a README
+      --badge-png PATH   the badge as a PNG (2x, 40 px tall) for places
+                         that do not show SVG
       --md PATH          Markdown summary for a PR comment or job summary
       --share-dir DIR    all of the above plus result.json into DIR
       --site DIR         a static site to deploy anywhere (GitHub Pages, S3,
@@ -57,11 +59,11 @@ Examples:
 `
 
 type reportOptions struct {
-	input                              string
-	html, svg, og, badge, md, shareDir string
-	png, ogPNG, site, baseURL          string
-	theme                              string
-	noColor                            bool
+	input                               string
+	html, svg, og, badge, md, shareDir  string
+	png, ogPNG, badgePNG, site, baseURL string
+	theme                               string
+	noColor                             bool
 }
 
 func parseReportArgs(args []string) (reportOptions, error) {
@@ -74,6 +76,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	fs.StringVar(&o.svg, "poster", "", "")
 	fs.StringVar(&o.og, "og", "", "")
 	fs.StringVar(&o.badge, "badge", "", "")
+	fs.StringVar(&o.badgePNG, "badge-png", "", "")
 	fs.StringVar(&o.md, "md", "", "")
 	fs.StringVar(&o.md, "markdown", "", "")
 	fs.StringVar(&o.shareDir, "share-dir", "", "")
@@ -111,7 +114,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 		return o, usagef("--theme must be dark or light, got %q", o.theme)
 	}
 	n := 0
-	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md, o.png, o.ogPNG} {
+	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md, o.png, o.ogPNG, o.badgePNG} {
 		if p == "-" {
 			n++
 		}
@@ -178,6 +181,7 @@ func (a *App) report(args []string) int {
 		{"--md", o.md, func(w io.Writer) error { return writeMarkdownDoc(w, doc) }},
 		{"--png", o.png, func(w io.Writer) error { return share.PNG(w, poster(doc, ropts)) }},
 		{"--og-png", o.ogPNG, func(w io.Writer) error { return share.PNG(w, ogCard(doc, ropts)) }},
+		{"--badge-png", o.badgePNG, func(w io.Writer) error { return writeBadgePNG(w, doc) }},
 	}
 	code := ExitOK
 	wrote := false
@@ -262,6 +266,29 @@ func badge(d share.Doc) string {
 	return share.RunBadge(*d.Run)
 }
 
+func badgeText(d share.Doc) (label, msg, color string) {
+	switch d.Kind {
+	case share.KindComparison:
+		return share.VsBadgeText(*d.Comparison)
+	case share.KindLLM:
+		return share.LLMBadgeText(*d.LLM)
+	}
+	return share.RunBadgeText(*d.Run)
+}
+
+func badgePNG(d share.Doc) ([]byte, error) {
+	return share.BadgePNG(badgeText(d))
+}
+
+func writeBadgePNG(w io.Writer, d share.Doc) error {
+	b, err := badgePNG(d)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+
 func writeHTML(w io.Writer, d share.Doc) error {
 	switch d.Kind {
 	case share.KindComparison:
@@ -315,7 +342,7 @@ func redactDoc(d share.Doc) share.Doc {
 }
 
 // shareFiles are the files --share-dir writes, in order.
-var shareFiles = []string{"report.html", "poster.svg", "og.svg", "poster.png", "og.png", "badge.svg", "summary.md", "result.json"}
+var shareFiles = []string{"report.html", "poster.svg", "og.svg", "poster.png", "og.png", "badge.svg", "badge.png", "summary.md", "result.json"}
 
 // writeShareDir writes every shareable artifact of d into dir (created if
 // needed) and returns the paths written.
@@ -331,6 +358,7 @@ func writeShareDir(dir string, d share.Doc, o share.Options) ([]string, error) {
 		"poster.png":  func(w io.Writer) error { return share.PNG(w, poster(d, o)) },
 		"og.png":      func(w io.Writer) error { return share.PNG(w, ogCard(d, o)) },
 		"badge.svg":   func(w io.Writer) error { return writeString(w, badge(d)) },
+		"badge.png":   func(w io.Writer) error { return writeBadgePNG(w, d) },
 		"summary.md":  func(w io.Writer) error { return writeMarkdownDoc(w, d) },
 		"result.json": func(w io.Writer) error { return writeJSONDoc(w, d) },
 	}

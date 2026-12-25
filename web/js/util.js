@@ -38,7 +38,8 @@ export const NNBSP = '\u202F';
 /**
  * The one precision rule for every latency in the UI, the HTML report and Markdown:
  * 4 significant figures at 1 ms and above (486.4, 14.86, 5.851; whole numbers with
- * separators from 1,000 up, never rounded further), 3 below 1 ms (0.711, 0.0371).
+ * separators from 1,000 up, never rounded further), 3 below 1 ms (0.711, 0.0371) with no
+ * padding zeros past 1 µs (0.003, not 0.00300).
  * A bad number is never rounded away. Bare 0 only for exactly 0.
  */
 export function fmtMs(v) {
@@ -48,7 +49,11 @@ export function fmtMs(v) {
   if (a >= 1000) return nf0.format(v);
   if (a >= 1) return v.toFixed(3 - Math.floor(Math.log10(a)));
   if (a < 0.001) return v < 0 ? '> -0.001' : '< 0.001';
-  return v.toPrecision(3);
+  // Past the third decimal (1 µs, the engine's unit) a trailing zero is padding,
+  // not a measured digit: 0.003 rather than 0.00300, 0.0035, but 0.040 and 0.500.
+  let s = v.toPrecision(3);
+  while (s.length - s.indexOf('.') - 1 > 3 && s.endsWith('0')) s = s.slice(0, -1);
+  return s;
 }
 /** kept as an alias: tables and tiles now share one rule */
 export const fmtMsExact = fmtMs;

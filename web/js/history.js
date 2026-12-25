@@ -8,8 +8,10 @@ import { getJson, times } from './share.js';
 
 const LIMIT = 20;
 let offset = 0, rows = [], total = 0, pick = { A: '', B: '' }, cmpCharts = [], state = 'loading', errMsg = '';
-let root, onOpen, openCompare = () => {}, openLlm = () => {};
+let root, onOpen, openCompare = () => {}, openLlm = () => {}, onRerun = null;
 let filter = 'all';
+let query = '';
+const matches = (v) => !query || `${v.name} ${v.target} ${v.status}`.toLowerCase().includes(query.toLowerCase());
 const other = { compare: { rows: [], missing: true, err: '' }, llm: { rows: [], missing: true, err: '' } };
 const listOf = (d) => (Array.isArray(d) ? d : (d && (d.comparisons || d.runs || d.items || d.llm || d.results)) || []);
 
@@ -17,6 +19,7 @@ export function initHistory(el, open, opts = {}) {
   root = el; onOpen = open;
   if (opts.openCompare) openCompare = opts.openCompare;
   if (opts.openLlm) openLlm = opts.openLlm;
+  if (opts.rerun) onRerun = opts.rerun;
 }
 
 async function loadOther(kind, url) {
@@ -91,7 +94,8 @@ function draw() {
     root.querySelector('[data-retry]').addEventListener('click', loadHistory);
     return;
   }
-  const body = rows.map((v) => html`<tr class="${[pick.A === v.id ? 'sel-a' : '', pick.B === v.id ? 'sel-b' : ''].join(' ').trim()}">
+  const shown = rows.filter(matches);
+  const body = shown.map((v) => html`<tr class="${[pick.A === v.id ? 'sel-a' : '', pick.B === v.id ? 'sel-b' : ''].join(' ').trim()}">
       <td class="stk-full"><span class="ab" role="group" aria-label="${`Compare ${v.name || v.target}`}">
         <label><input type="radio" name="pickA" value="${v.id}" ${pick.A === v.id ? trusted('checked') : ''} aria-label="Set as A"><span>Set A</span></label>
         <label><input type="radio" name="pickB" value="${v.id}" ${pick.B === v.id ? trusted('checked') : ''} aria-label="Set as B"><span>Set B</span></label></span></td>
@@ -99,32 +103,37 @@ function draw() {
       <td class="num stk-row" style="white-space:nowrap" data-label="When">${whenTag(v.createdAt, { short: true })}</td>
       <td data-label="Mode">${modeName(v.executor)}${v.schema < 2 ? html` <span class="pill pill-warn" title="Saved by an older brench">v1</span>` : ''}</td>
       <td data-label="Status">${statusCell(v)}${v.assertions ? html` <span class="${v.assertions.passed ? 'pill pill-pass' : 'pill pill-fail'}">${v.assertions.passed ? 'pass' : 'fail'}</span>` : ''}</td>
-      <td class="num r" data-label="Req/s">${fmtRate(v.throughput)}</td>
+      <td class="num r" data-label="Throughput">${fmtRate(v.throughput)} <span class="muted">${v.words.rate}</span></td>
       <td class="num r" data-label="p99 ms">${lat(v.latency.p99, { unit: '' })}</td>
       <td class="num r" data-label="Success">${fmtPct(v.successRate, 1)}</td>
       <td class="stk-full"><div class="row" style="justify-content:flex-end">
         <button class="btn btn-sm" type="button" data-open="${v.id}">Open</button>
+        ${onRerun ? html`<button class="btn btn-sm" type="button" data-rerun="${v.id}" aria-label="${`Run ${v.name || v.target} again`}" title="Start the same setup again">${icon('play')}Rerun</button>` : ''}
         <a class="btn btn-sm" href="${`/api/tests/${encodeURIComponent(v.id)}/report.html`}" target="_blank" rel="noopener" aria-label="${`HTML report for ${v.name || v.target}`}">${icon('doc')}HTML report</a>
         <button class="btn btn-sm btn-ghost" type="button" data-del="${v.id}" aria-label="${`Delete ${v.name || v.target}`}">${icon('x')}</button></div></td>
     </tr>`);
   const pages = total > LIMIT;
   const showRuns = filter === 'all' || filter === 'runs';
   render(root, html`
-    <div class="hist-bar">${chipsMarkup()}<button class="btn btn-sm" type="button" data-refresh>Refresh</button></div>
+    <div class="hist-bar">${chipsMarkup()}<span class="row"><label class="hist-search"><span class="sr-only">Filter saved runs on this page</span><input type="search" id="histQuery" placeholder="Filter by name or URL" value="${query}" autocomplete="off" spellcheck="false"></label><button class="btn btn-sm" type="button" data-refresh>Refresh</button></span></div>
     ${showRuns ? html`<section class="panel" aria-labelledby="hist-h">
       <div class="panel-head"><div class="panel-title"><h2 id="hist-h">Saved runs</h2><p class="hint">Use <strong>Set A</strong> and <strong>Set B</strong> on two runs to compare them. Compare runs of the same mode, target and setup.</p></div></div>
-      ${rows.length ? html`<div class="tbl-scroll"><table class="tbl hist-tbl tbl-stack">
-          <thead><tr><th scope="col">Compare</th><th scope="col">Run</th><th scope="col">When</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col" class="r">Req/s</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Success</th><th scope="col" class="r"><span class="sr-only">Actions</span></th></tr></thead>
+      ${rows.length && !shown.length ? html`<p class="hint">No run on this page matches “${query}”. <button class="linkish" type="button" data-clearq>Clear the filter</button></p>` : ''}
+      ${shown.length ? html`<div class="tbl-scroll"><table class="tbl hist-tbl tbl-stack">
+          <thead><tr><th scope="col">Compare</th><th scope="col">Run</th><th scope="col">When</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col" class="r">Throughput</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Success</th><th scope="col" class="r"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>${body}</tbody></table></div>
           ${pages ? html`<div class="pager"><span class="num">${offset + 1}–${Math.min(offset + LIMIT, total)} of ${total}</span>
             <button class="btn btn-sm" type="button" data-page="-1" ${offset === 0 ? trusted('disabled') : ''}>Newer</button>
             <button class="btn btn-sm" type="button" data-page="1" ${offset + LIMIT >= total ? trusted('disabled') : ''}>Older</button></div>` : ''}`
-        : html`<div class="empty" style="padding:var(--s-6) 0"><h3>No saved runs yet</h3><p class="empty-lede">Every finished, stopped or failed run is saved here with its full report. Start one from the Run tab.</p></div>`}
+        : rows.length ? '' : html`<div class="empty" style="padding:var(--s-6) 0"><h3>No saved runs yet</h3><p class="empty-lede">Every finished, stopped or failed run is saved here with its full report. Start one from the Run tab.</p></div>`}
     </section>` : ''}
     ${showRuns ? html`<div id="cmp"></div>` : ''}
     ${filter === 'all' || filter === 'compare' ? otherPanel('compare') : ''}
     ${filter === 'all' || filter === 'llm' ? otherPanel('llm') : ''}`);
   root.querySelector('[data-refresh]').addEventListener('click', loadHistory);
+  const q = root.querySelector('#histQuery');
+  q.addEventListener('input', () => { query = q.value; draw(); const n = root.querySelector('#histQuery'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
+  const cq = root.querySelector('[data-clearq]'); if (cq) cq.addEventListener('click', () => { query = ''; draw(); root.querySelector('#histQuery').focus(); });
   root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.filter; draw();
     const f = root.querySelector(`[data-filter="${filter}"]`); if (f) f.focus();
@@ -133,6 +142,9 @@ function draw() {
   root.querySelectorAll('[data-open-llm]').forEach((b) => b.addEventListener('click', () => openLlm(b.dataset.openLlm)));
   root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openRun(b.dataset.open)));
   root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(b.dataset.del)));
+  root.querySelectorAll('[data-rerun]').forEach((b) => b.addEventListener('click', async () => {
+    try { onRerun(await fetchRun(b.dataset.rerun)); } catch (e) { toast(`Could not load the run: ${e.message}`, true); }
+  }));
   root.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => { offset = Math.max(0, offset + Number(b.dataset.page) * LIMIT); loadHistory(); }));
   root.querySelectorAll('input[name="pickA"], input[name="pickB"]').forEach((i) => i.addEventListener('change', () => {
     pick[i.name === 'pickA' ? 'A' : 'B'] = i.value; draw();
@@ -174,7 +186,7 @@ function deltaCell(a, b, worseWhenUp, unit, comparable) {
   const cls = !comparable || same ? 'delta-same' : worse ? 'delta-up' : 'delta-better';
   const word = !comparable ? '' : same ? 'about the same' : worse ? 'worse' : 'better';
   const ad = Math.abs(d);
-  const mag = unit === 'ms' ? fmtMs(ad) : unit === 'req/s' ? fmtRate(ad) : unit === '%' ? fmtPct(ad).replace('%', '') : fmtInt(ad);
+  const mag = unit === 'ms' ? fmtMs(ad) : /\/s$|per second/.test(unit) ? fmtRate(ad) : unit === '%' ? fmtPct(ad).replace('%', '') : fmtInt(ad);
   return html`<td class="num r ${cls}" data-label="Change">${d > 0 ? '+' : d < 0 ? '\u2212' : ''}${mag}</td><td class="num r ${cls}" data-label="%">${a ? `${pct > 0 ? '+' : ''}${Math.round(pct)}%` : ''}${word ? html` <span class="delta-word">${word}</span>` : ''}</td>`;
 }
 
@@ -189,22 +201,24 @@ async function compare() {
   const warn = [];
   if (a.executor !== b.executor) warn.push('These runs used different load models, so their latencies measure different things.');
   if (a.schema < 2 || b.schema < 2) warn.push(`Run ${a.schema < 2 ? 'A' : 'B'} was saved by an older brench: its percentiles came from a sample.`);
-  if (a.target !== b.target) warn.push('The targets differ.');
+  if (a.words.proto !== b.words.proto || a.words.mode !== b.words.mode) warn.push(`A is ${a.words.label}, B is ${b.words.label}: one ${a.words.one} and one ${b.words.one} are different things.`);
+  else if (a.target !== b.target) warn.push('The targets differ.');
   // every warning above means the runs measure different things: deltas only, no verdict
   const comparable = warn.length === 0;
   const noise = 'One run against one run says little: differences under run-to-run noise are not real. Repeat each at least 3 times, or use brench vs.';
+  const w = a.words.proto === b.words.proto && a.words.mode === b.words.mode ? a.words : { rate: 'per second', many: 'counted' };
   const metrics = [
-    ['Throughput', 'req/s', a.throughput, b.throughput, false],
+    ['Throughput', w.rate, a.throughput, b.throughput, false],
     ['p50', 'ms', a.latency.p50, b.latency.p50, true],
     ['p95', 'ms', a.latency.p95, b.latency.p95, true],
     ['p99', 'ms', a.latency.p99, b.latency.p99, true],
     ['p99.9', 'ms', a.latency.p999, b.latency.p999, true],
     ['max', 'ms', a.latency.max, b.latency.max, true],
     ['Success', '%', a.successRate, b.successRate, false],
-    ['Failed', 'requests', a.failed, b.failed, true],
-    ['Dropped', 'requests', a.dropped, b.dropped, true],
+    ['Failed', w.many, a.failed, b.failed, true],
+    ['Dropped', w.many, a.dropped, b.dropped, true],
   ];
-  const fmt = (u, x) => (u === 'ms' ? lat(x, { unit: '' }) : u === '%' ? fmtPct(x) : u === 'req/s' ? fmtRate(x) : fmtInt(x));
+  const fmt = (u, x) => (u === 'ms' ? lat(x, { unit: '' }) : u === '%' ? fmtPct(x) : /\/s$|per second/.test(u) ? fmtRate(x) : fmtInt(x));
   render(box, html`<section class="panel" aria-labelledby="cmp-h">
     <div class="panel-head"><div class="panel-title"><h2 id="cmp-h">A vs B</h2><p class="hint">${comparable ? 'Change is B relative to A. Raw numbers always shown next to the change.' : html`<strong>Not comparable: deltas only.</strong> Change is B minus A, with no better or worse, because of the warning below.`}</p></div></div>
     <div class="banner banner-warn hist-callout" style="margin-bottom:var(--s-4)">${icon('alert')}<div><p><strong>Read this with care</strong></p>
@@ -226,7 +240,7 @@ async function compare() {
     put(a.series, 'aP99', 'p99Ms'); put(b.series, 'bP99', 'p99Ms'); put(a.series, 'aRps', 'rps'); put(b.series, 'bRps', 'rps');
     const data = [...merged.values()].sort((x, y) => x.t - y.t);
     const lat = new TimeChart(box.querySelector('#cmp-lat'), [{ key: 'aP99', label: 'A p99', color: '--ink' }, { key: 'bP99', label: 'B p99', color: '--accent' }], { yFmt: fmtMs, unit: '\u202Fms', label: 'p99 per second, A versus B' });
-    const rps = new TimeChart(box.querySelector('#cmp-rps'), [{ key: 'aRps', label: 'A', color: '--ink' }, { key: 'bRps', label: 'B', color: '--accent' }], { yFmt: fmtRate, unit: '\u202Freq/s', label: 'Throughput per second, A versus B' });
+    const rps = new TimeChart(box.querySelector('#cmp-rps'), [{ key: 'aRps', label: 'A', color: '--ink' }, { key: 'bRps', label: 'B', color: '--accent' }], { yFmt: fmtRate, unit: `\u202F${w.rate === 'per second' ? '/s' : w.rate}`, label: 'Throughput per second, A versus B' });
     lat.update(data); rps.update(data); cmpCharts.push(lat, rps);
   }
 }

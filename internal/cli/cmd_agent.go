@@ -19,6 +19,7 @@ import (
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/tui"
 )
@@ -51,6 +52,11 @@ Flags:
 The agent applies its own safety limits (MAX_WORKERS, MAX_REQUESTS_PER_SECOND,
 MAX_DURATION_SECONDS and private-address blocking); a controller cannot raise
 them. See docs/distributed.md.
+
+Examples:
+  brench run https://api.example.com/ --rate 2000 -d 1m --agents ssh://load1,ssh://load2
+  brench agent --listen 127.0.0.1:7070 --token "$BRENCH_AGENT_TOKEN" --tls-cert agent.pem --tls-key agent-key.pem
+  brench run https://api.example.com/ -c 100 --agents 10.0.0.5:7070#sha256:AB12... --agent-token "$BRENCH_AGENT_TOKEN"
 `
 
 const distRunHelp = `
@@ -341,26 +347,31 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
-	if cfg.Protocol != "" && cfg.Protocol != models.ProtocolHTTP {
-		fmt.Fprintf(a.stderr, "brench: distributed runs (--agents) are HTTP only for now; run the %s benchmark on one machine\n", cfg.Protocol)
+	// Agents never read a path from the network: --proto and --protoset are
+	// compiled here and travel inline (grpc.descriptorSet).
+	if cfg, err = loadtest.InlineDescriptors(context.Background(), cfg); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
 	if _, err := dist.SplitConfig(cfg, len(specs)); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
-	toStdout := 0
-	for _, p := range []string{opts.jsonOut, opts.junitOut, opts.mdOut} {
-		if p == "-" {
-			toStdout++
-		}
+	if err := opts.rejectFlags(transportFlags, "configures this machine's client, so it does not apply to --agents (each agent uses its own defaults)"); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
 	}
-	if toStdout > 1 {
-		fmt.Fprintln(a.stderr, "brench: only one of --json, --junit and --md can be - (stdout)")
+	if len(cfg.Stages) > 0 {
+		fmt.Fprintln(a.stderr, "brench: stages are not split across --agents yet: run the stages on one machine, or give each agent a --rate")
+		return ExitUsage
+	}
+	targets, err := opts.outputTargets()
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
 	human := a.stdout
-	if toStdout == 1 {
+	if toStdout(targets) {
 		human = a.stderr
 	}
 	for _, n := range notes {
@@ -381,7 +392,7 @@ func (a *App) runDist(args []string, d distFlags) int {
 
 	// The live dashboard, under the same rules as a single-process run.
 	var dash *distDashboard
-	if caps, ok := a.liveChoice(opts.live, opts.noLive, opts.quiet, toStdout > 0); ok {
+	if caps, ok := a.liveChoice(opts.live, opts.noLive, opts.quiet, toStdout(targets)); ok {
 		dash = newDistDashboard(a.stderr, caps, caps.Color && !opts.noColor, cfg)
 	}
 
@@ -415,7 +426,7 @@ func (a *App) runDist(args []string, d distFlags) int {
 		runOpts.OnLive = dash.update
 		dash.start()
 	} else {
-		a.printWrapped(a.stderr, fmt.Sprintf("brench: %s %s from %d agents", cfg.Method, cfg.URL, len(eps)))
+		a.printWrapped(a.stderr, fmt.Sprintf("brench: %s from %d agents", methodURL(cfg), len(eps)))
 		every := 5 * time.Second
 		// On a terminal too narrow for the dashboard, one line redrawn in
 		// place and cut to the width (a wrapped line stacks on every redraw).
@@ -429,7 +440,12 @@ func (a *App) runDist(args []string, d distFlags) int {
 				return
 			}
 			last = time.Now()
-			line := fmt.Sprintf("brench: %s %.0fs  %.0f req/s  %d requests  %d errors  (%d agents)", p.Phase, p.Elapsed, p.RPS, p.Requests, p.Failed, n)
+			var st *models.StreamStats
+			if p.Stream != nil {
+				st = &models.StreamStats{Kind: p.Stream.Kind}
+			}
+			w := protowords.Of(cfg, nil, st)
+			line := fmt.Sprintf("brench: %s %.0fs  %.0f %s  %d %s  %d errors  (%d agents)", p.Phase, p.Elapsed, p.RPS, w.Rate, p.Requests, w.Many, p.Failed, n)
 			if width > 0 {
 				fmt.Fprintf(a.stderr, "\r\x1b[2K%s", tui.TruncatePlain(line, width))
 				progressDrawn.Store(true)
@@ -446,13 +462,17 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprint(a.stderr, "\r\x1b[2K")
 	}
 	if res != nil {
+		w := wordsOf(res.Final)
+		if res.Final.Test.Config.Protocol == "" {
+			w = protowords.Of(cfg, nil, nil) // no merged result (a failed run)
+		}
 		for _, ag := range res.Agents {
 			state := ag.Status
 			if ag.Error != "" {
 				state += ": " + ag.Error
 			}
-			fmt.Fprintf(a.stderr, "  %s  %-28s  share %d workers, %d req/s  clock %+.1f ms  rtt %.1f ms  %d requests  %s\n",
-				ag.Label, ag.Name, ag.Share.Workers, ag.Share.RequestsPerSecond, ag.OffsetMs, ag.RTTMs, ag.Requests, state)
+			fmt.Fprintf(a.stderr, "  %s  %-28s  share %s  clock %+.1f ms  rtt %.1f ms  %d %s  %s\n",
+				ag.Label, ag.Name, agentShareText(ag, w.Rate), ag.OffsetMs, ag.RTTMs, ag.Requests, w.Many, state)
 		}
 		for _, w := range res.Warnings {
 			fmt.Fprintf(a.stderr, "warning: %s\n", w)
@@ -469,24 +489,10 @@ func (a *App) runDist(args []string, d distFlags) int {
 	if res.Partial {
 		fmt.Fprintf(a.stderr, "warning: %s\n", fr.Test.Error)
 	}
+	fr.Test.Config.SLO = cfg.SLO
+	evaluateSLO(&fr)
 	safe := redactResult(fr)
-	code := ExitOK
-	for _, out := range []struct {
-		flag, path string
-		render     func(io.Writer) error
-	}{
-		{"--json", opts.jsonOut, func(w io.Writer) error { return WriteJSON(w, safe) }},
-		{"--junit", opts.junitOut, func(w io.Writer) error { return WriteJUnit(w, safe) }},
-		{"--md", opts.mdOut, func(w io.Writer) error { return WriteMarkdown(w, safe) }},
-	} {
-		if out.path == "" {
-			continue
-		}
-		if err := a.writeOutput(out.path, out.render); err != nil {
-			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", out.flag, out.path, err)
-			code = ExitRunFailed
-		}
-	}
+	code := a.writeRunOutputs(targets, safe)
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -510,6 +516,26 @@ func (a *App) runDist(args []string, d distFlags) int {
 		return ExitInterrupted
 	case fr.Assertions != nil && !fr.Assertions.Passed:
 		return ExitAssertions
+	case fr.SLO != nil && !fr.SLO.Pass:
+		return ExitAssertions
 	}
 	return ExitOK
+}
+
+// agentShareText says what one agent was asked to run. A constant-rate share
+// names its target rate; a closed-loop share has no target rate, so it names
+// its workers and the rate the agent measured ("0 req/s" was the unset
+// config field, not a measurement).
+func agentShareText(ag dist.AgentReport, rate string) string {
+	if ag.Share.RequestsPerSecond > 0 {
+		s := fmt.Sprintf("%d %s", ag.Share.RequestsPerSecond, rate)
+		if ag.Share.Workers > 0 {
+			s = fmt.Sprintf("%d workers, %s", ag.Share.Workers, s)
+		}
+		return s
+	}
+	if ag.RPS > 0 {
+		return fmt.Sprintf("%d workers, %.1f %s measured", ag.Share.Workers, ag.RPS, rate)
+	}
+	return fmt.Sprintf("%d workers", ag.Share.Workers)
 }

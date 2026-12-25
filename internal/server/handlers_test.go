@@ -246,16 +246,19 @@ func TestCreateTestMaxDialsPerSec(t *testing.T) {
 // comparisons. Inline WebSocket/gRPC configs still pass this check.
 func TestAPIRefusesProtosetPath(t *testing.T) {
 	s := newTestServer()
-	for _, tc := range []struct{ path, body string }{
-		{"/api/tests", `{"protocol":"grpc","url":"127.0.0.1:1","grpc":{"method":"a.B/C","plaintext":true,"protoset":"C:/Windows/win.ini"},"workers":1,"durationSeconds":1}`},
-		{"/api/compare", `{"targetA":"127.0.0.1:1","targetB":"127.0.0.1:2","base":{"protocol":"grpc","grpc":{"method":"a.B/C","protoset":"/etc/passwd"}}}`},
+	for _, tc := range []struct{ path, body, field string }{
+		{"/api/tests", `{"protocol":"grpc","url":"127.0.0.1:1","grpc":{"method":"a.B/C","plaintext":true,"protoset":"C:/Windows/win.ini"},"workers":1,"durationSeconds":1}`, "grpc.protoset"},
+		{"/api/compare", `{"targetA":"127.0.0.1:1","targetB":"127.0.0.1:2","base":{"protocol":"grpc","grpc":{"method":"a.B/C","protoset":"/etc/passwd"}}}`, "grpc.protoset"},
+		{"/api/tests", `{"protocol":"grpc","url":"127.0.0.1:1","grpc":{"method":"a.B/C","plaintext":true,"protoFiles":["/etc/x.proto"]},"workers":1,"durationSeconds":1}`, "grpc.protoFiles"},
+		{"/api/tests", `{"protocol":"grpc","url":"127.0.0.1:1","grpc":{"method":"a.B/C","plaintext":true,"importPaths":["/etc"]},"workers":1,"durationSeconds":1}`, "grpc.importPaths"},
+		{"/api/compare", `{"targetA":"127.0.0.1:1","targetB":"127.0.0.1:2","base":{"protocol":"grpc","grpc":{"method":"a.B/C","protoFiles":["C:/x.proto"],"importPaths":["C:/"]}}}`, "grpc.protoFiles"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "grpc.protoset") {
-			t.Errorf("%s: %d %s, want 400 naming grpc.protoset", tc.path, w.Code, w.Body.String())
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.field) {
+			t.Errorf("%s: %d %s, want 400 naming %s", tc.path, w.Code, w.Body.String(), tc.field)
 		}
 	}
 }

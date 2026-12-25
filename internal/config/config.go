@@ -41,7 +41,7 @@ func Default() Config {
 		Port:             "8080",
 		ShutdownTimeout:  10 * time.Second,
 		EnablePprof:      false,
-		CORSAllowOrigins: "*",
+		CORSAllowOrigins: "", // same origin only; "*" opts in to any
 		StorePath:        "data/runs.json",
 		MaxHistory:       1000,
 		Limits:           models.DefaultLimits(),

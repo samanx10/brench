@@ -1,0 +1,4 @@
+brench: GET http://127.0.0.1:18673/
+  50 connections (closed loop) · measuring 10 s · Ctrl-C to stop
+brench: 5/10s  775.0 req/s  p99 196 ms  0 errors  49 in flight  2,431 requests
+brench: 10/10s  692.0 req/s  p99 321 ms  0 errors  5,253 requests

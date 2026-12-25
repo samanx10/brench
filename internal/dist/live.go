@@ -27,6 +27,10 @@ type Live struct {
 	Latency, Service models.LatencyStats
 	Histogram        []models.HistogramBucket
 	Intervals        []models.IntervalStat
+	// Stream is the agents' gRPC streaming totals added up, like
+	// loadtest.LiveView.Stream for one engine (messages/s over the longest
+	// measured time so far); nil when no agent reports streams.
+	Stream *models.StreamStats
 
 	Agents []AgentLive
 }
@@ -73,6 +77,7 @@ type liveState struct {
 	// (an agent that does not send them): from then on winLat is short and
 	// those seconds use the worst agent's percentiles.
 	winLatGap bool
+	stream    *loadtest.PartialStream // latest cumulative stream totals
 }
 
 // apply folds one progress message into the agent's live state. A bad
@@ -81,6 +86,12 @@ type liveState struct {
 func (s *liveState) apply(p *Progress) {
 	s.prog = *p
 	s.prog.Latency, s.prog.Service, s.prog.Intervals, s.prog.WindowLatency = nil, nil, nil, nil
+	// Stream is cumulative: the newest one replaces the last (a progress
+	// without it keeps the last, so a row never vanishes mid-run).
+	if p.Stream != nil {
+		s.stream = p.Stream
+	}
+	s.prog.Stream = nil
 	if p.Phase != "" && s.status != AgentFailed && s.status != AgentDone {
 		s.status = p.Phase
 	}
@@ -137,7 +148,13 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 		}
 	}
 	l.Intervals = loadtest.MergeWindows(wins, max(nWin, 0))
+	var streams []*loadtest.PartialStream
+	var measured float64
 	for i, s := range states {
+		if s.stream != nil {
+			streams = append(streams, s.stream)
+			measured = max(measured, s.prog.Elapsed)
+		}
 		p := s.prog
 		l.Requests += p.Requests
 		l.Failed += p.Failed
@@ -166,6 +183,7 @@ func mergeLive(states []*liveState, labels, names []string) Live {
 			P99Ms: p99,
 		})
 	}
+	l.Stream = loadtest.MergeStreamStats(streams, measured)
 	l.Latency, l.Service = lat.Stats(), svc.Stats()
 	l.Histogram = lat.Buckets(loadtest.LiveHistogramBars)
 	return l

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"text/template"
@@ -47,6 +48,10 @@ type sender struct {
 	backlogged bool
 	// ps is this sender's WebSocket or gRPC session (nil for HTTP).
 	ps protoSession
+	// client sends this sender's HTTP requests: through h1 (direct
+	// HTTP/1.1, see h1Transport) or, with h1 nil, the shared net/http client.
+	client *http.Client
+	h1     *h1Transport
 
 	prev map[string]any // legacy extractor values, kept across iterations
 	vars map[string]any // extract values of the current iteration (sequence mode)
@@ -54,6 +59,13 @@ type sender struct {
 	buf  bytes.Buffer   // template output
 	body []byte         // response body buffer when a step extracts from it
 	jar  http.CookieJar // scenario cookies: true; nil otherwise
+	// jarNames holds the names of the cookies the jar holds (any host or
+	// path), for steps that need a cookie (Step.NeedsCookies).
+	jarNames map[string]bool
+	// static[i] is a ready request for step i when nothing in it changes
+	// per request (no template, no cookie jar); built on first use.
+	static []*http.Request
+	wire   [][]byte // wire[i]: static[i] as Request.Write formats it, for h1
 }
 
 func (e *Engine) newSender(i int) *sender {
@@ -72,12 +84,20 @@ func (e *Engine) newSender(i int) *sender {
 		state: st,
 		ctx:   httptrace.WithClientTrace(e.ctx, tr.trace),
 		tr:    tr,
-		rng:   rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())),
+		rng:   e.senderRand(i),
 		prev:  make(map[string]any),
 		vars:  make(map[string]any),
 	}
+	s.client = e.client
+	if e.h1 != nil {
+		s.h1 = &h1Transport{pool: e.h1}
+		// No Client.Timeout: h1 enforces the same whole-request deadline
+		// (s.h1.deadline) without a context and timer per request.
+		s.client = &http.Client{Transport: s.h1, CheckRedirect: e.client.CheckRedirect}
+	}
 	if e.plan.cookies {
 		s.resetJar()
+		s.ctx = context.WithValue(s.ctx, jarKey{}, s) // redirects reach the jar
 	}
 	return s
 }
@@ -88,6 +108,25 @@ func (e *Engine) newSender(i int) *sender {
 func (s *sender) resetJar() {
 	j, _ := cookiejar.New(nil) // never fails without options
 	s.jar = j
+	clear(s.jarNames)
+}
+
+// storeCookies puts the cookies a response set into the jar and keeps
+// jarNames current: a cookie the server deletes (Max-Age <= 0, an expiry in
+// the past or an empty value) no longer counts as held.
+func (s *sender) storeCookies(u *url.URL, rc []*http.Cookie) {
+	s.jar.SetCookies(u, rc)
+	if s.jarNames == nil {
+		s.jarNames = make(map[string]bool)
+	}
+	now := time.Now()
+	for _, c := range rc {
+		if c.MaxAge < 0 || c.Value == "" || (!c.Expires.IsZero() && c.Expires.Before(now)) {
+			delete(s.jarNames, c.Name)
+		} else {
+			s.jarNames[c.Name] = true
+		}
+	}
 }
 
 // iteration runs one iteration. intended is when it was due; measured says
@@ -107,7 +146,20 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 	}
 	p := s.e.plan
 	if !p.sequence {
-		s.exec(p.pick(s.rng), intended, measured)
+		i := p.pick(s.rng)
+		if p.deferring {
+			// A step that uses a value another step extracts waits until
+			// that step has run on this virtual user: one that is ready
+			// runs instead, so the slot is not lost and nothing fails for
+			// want of the value.
+			if j := p.pickReady(s.rng, i, s.vars, s.jarNames); j != i {
+				if measured {
+					s.e.rec.skip(s.sh, i)
+				}
+				i = j
+			}
+		}
+		s.exec(i, intended, measured)
 		return
 	}
 	clear(s.vars)
@@ -131,7 +183,7 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 // exec sends one request of step i and records it.
 func (s *sender) exec(i int, intended time.Time, measured bool) {
 	st := &s.e.plan.steps[i]
-	req, err := s.newRequest(st)
+	req, err := s.newRequest(i, st)
 	if err != nil {
 		if measured {
 			now := clock.Now()
@@ -147,7 +199,10 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 	if intended.IsZero() {
 		intended = start
 	}
-	resp, err := s.e.client.Do(req)
+	if s.h1 != nil && s.e.client.Timeout > 0 {
+		s.h1.deadline = time.Now().Add(s.e.client.Timeout)
+	}
+	resp, err := s.client.Do(req)
 	status, errCat := 0, ""
 	if err != nil {
 		if s.ctx.Err() != nil && !s.e.drainCut.Load() { // run stopped: an aborted request is not a target error
@@ -159,7 +214,7 @@ func (s *sender) exec(i int, intended time.Time, measured bool) {
 		status = resp.StatusCode
 		if s.jar != nil {
 			if rc := resp.Cookies(); len(rc) > 0 {
-				s.jar.SetCookies(resp.Request.URL, rc)
+				s.storeCookies(resp.Request.URL, rc)
 			}
 		}
 		if rerr := s.readBody(resp, st.needsBody()); rerr != nil {
@@ -278,9 +333,15 @@ func (s *sender) extract(st *preparedStep, h http.Header) {
 	}
 }
 
-// newRequest builds the request for a step. Static parts (parsed headers,
+// newRequest builds the request for step i. Static parts (parsed headers,
 // body bytes) are shared; only templated parts are rendered per request.
-func (s *sender) newRequest(st *preparedStep) (*http.Request, error) {
+func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
+	if s.h1 != nil {
+		s.h1.wire, s.h1.wireURL = nil, nil
+	}
+	if !st.templated() && s.jar == nil {
+		return s.staticRequest(i, st)
+	}
 	if st.templated() {
 		s.fillTemplateData()
 	}
@@ -322,6 +383,61 @@ func (s *sender) newRequest(st *preparedStep) (*http.Request, error) {
 		req.Host = st.host
 	}
 	return req, nil
+}
+
+// staticRequest copies the step's prepared request instead of building one:
+// parsing the URL and filling a Request per request is measurable at tens
+// of thousands of requests per second. The copy shares URL and Header, which
+// net/http only reads; the body gets a fresh reader each time.
+func (s *sender) staticRequest(i int, st *preparedStep) (*http.Request, error) {
+	if s.static == nil {
+		s.static = make([]*http.Request, len(s.e.plan.steps))
+	}
+	tmpl := s.static[i]
+	if tmpl == nil {
+		var body io.Reader
+		if len(st.body) > 0 {
+			body = bytes.NewReader(st.body)
+		}
+		req, err := http.NewRequestWithContext(s.ctx, st.method, st.url, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Header = st.header
+		if st.host != "" {
+			req.Host = st.host
+		}
+		tmpl = req
+		s.static[i] = tmpl
+		if s.h1 != nil && s.h1.pool.eligible(req) {
+			s.wire = append(s.wire, make([][]byte, len(s.static)-len(s.wire))...)
+			s.wire[i] = formatRequest(req)
+		}
+	}
+	if s.h1 != nil && s.wire != nil && s.wire[i] != nil {
+		s.h1.wire, s.h1.wireURL = s.wire[i], tmpl.URL
+	}
+	req := new(http.Request)
+	*req = *tmpl
+	if tmpl.GetBody != nil {
+		req.Body, _ = tmpl.GetBody() // a reader over st.body: never fails
+	}
+	return req, nil
+}
+
+// formatRequest returns the bytes Request.Write sends for req (nil if it
+// fails), formatted once so h1 can send a prepared request without
+// formatting it again.
+func formatRequest(req *http.Request) []byte {
+	r := req.WithContext(context.Background()) // no trace hooks fire
+	if req.GetBody != nil {
+		r.Body, _ = req.GetBody()
+	}
+	var b bytes.Buffer
+	if err := r.Write(&b); err != nil {
+		return nil
+	}
+	return b.Bytes()
 }
 
 func (s *sender) fillTemplateData() {

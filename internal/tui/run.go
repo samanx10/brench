@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 // Latency is the three percentiles the dashboard shows, in milliseconds.
@@ -44,6 +46,16 @@ type RunFrame struct {
 	Histogram   []models.HistogramBucket
 	MinMs       float64
 	MaxMs       float64
+
+	// Stream, when set, is a gRPC streaming run's counters so far: shown as
+	// stream rows under the latency table. StreamRate is messages per
+	// second over the last second (0: use Stream.MessagesPerSecond).
+	Stream     *models.StreamStats
+	StreamRate float64
+
+	// Words is the run's protocol vocabulary (zero: HTTP), for the rate cell
+	// and the latency hints.
+	Words protowords.Words
 
 	// Agents, when set, are a distributed run's load agents; everything
 	// else in the frame is then the merged view over them.
@@ -95,6 +107,14 @@ func RenderRun(f RunFrame, o Options) string {
 		add(l)
 	}
 
+	// gRPC streaming: streams, messages and the per-message latencies.
+	if f.Stream != nil {
+		blank()
+		for _, l := range streamRows(f, p, in) {
+			add(l)
+		}
+	}
+
 	// Per-second sparklines.
 	if len(f.Intervals) > 0 {
 		blank()
@@ -113,7 +133,12 @@ func RenderRun(f RunFrame, o Options) string {
 
 	blank()
 	add(errorLine(f, p, in))
-	add(p.dim(truncate(footer(f), in)))
+	if h := liveHint(f); h != "" {
+		// the hint takes the footer's line, so the frame keeps its height
+		add(p.yellow(fitHint("▲ "+h, in)))
+	} else {
+		add(p.dim(truncate(footer(f), in)))
+	}
 
 	if o.Height > 1 && len(lines) > o.Height-1 {
 		lines = lines[:o.Height-1]
@@ -170,25 +195,41 @@ func progressLine(f RunFrame, p pen, in int) string {
 
 type item struct{ label, value string }
 
-// statRows are the counters under the progress bar, as rows of cells.
-func statRows(f RunFrame, p pen) [][]item {
+// rateReadout is the live rate cell. On a constant-rate run the rate shown is
+// completions per second, which after a stall can run above the target while
+// the backlog drains ("1,267 / 1,000" read like brench sending too fast). So
+// the cell is labelled "completed", the target is named, and a completion
+// rate above the target is marked as catching up rather than shown as a send
+// rate.
+func rateReadout(f RunFrame, p pen) (label, value string) {
 	warming := f.Phase == "warmup" && !f.Done
 	cur := fmtRate(f.CurrentRPS)
 	if warming || f.CurrentRPS <= 0 {
 		cur = "-"
 	}
-	rate := p.bold(cur) + " req/s"
-	if f.OpenModel && f.TargetRPS > 0 {
-		if !warming && f.CurrentRPS > 0 && f.CurrentRPS < 0.95*f.TargetRPS {
-			cur = p.yellow(cur)
-		}
-		rate = p.bold(cur) + p.dim(" / ") + fmtRate(f.TargetRPS) + " req/s"
+	if !f.OpenModel || f.TargetRPS <= 0 {
+		return "rate", p.bold(cur) + " " + f.words().Rate
 	}
+	note := ""
+	switch {
+	case warming || f.CurrentRPS <= 0:
+	case f.CurrentRPS < 0.95*f.TargetRPS:
+		cur = p.yellow(cur)
+	case f.CurrentRPS > 1.05*f.TargetRPS:
+		cur = p.yellow(cur)
+		note = p.yellow(" catching up")
+	}
+	return "completed", p.bold(cur) + " " + f.words().Rate + p.dim(" · target ") + fmtRate(f.TargetRPS) + note
+}
+
+// statRows are the counters under the progress bar, as rows of cells.
+func statRows(f RunFrame, p pen) [][]item {
+	rateLabel, rate := rateReadout(f, p)
 	inflight := p.bold(fmtInt(f.InFlight))
 	if f.MaxInFlight > 0 {
 		inflight += p.dim(" / " + fmtInt(int64(f.MaxInFlight)))
 	}
-	row1 := []item{{"rate", rate}, {"in flight", inflight}}
+	row1 := []item{{rateLabel, rate}, {"in flight", inflight}}
 	if f.OpenModel {
 		b := p.bold(fmtInt(f.Backlog))
 		if f.Backlog > 0 {
@@ -201,7 +242,7 @@ func statRows(f RunFrame, p pen) [][]item {
 		pct := 100 * float64(f.Failed) / float64(max(f.Requests, 1))
 		errs = p.bold(p.red(fmtInt(f.Failed))) + p.red(fmt.Sprintf(" (%.1f%%)", pct))
 	}
-	row2 := []item{{"requests", p.bold(fmtInt(f.Requests))}, {"errors", errs}}
+	row2 := []item{{f.words().Many, p.bold(fmtInt(f.Requests))}, {"errors", errs}}
 	return [][]item{row1, row2}
 }
 
@@ -259,26 +300,35 @@ func grid(rows [][]item, p pen, w int) []string {
 	return out
 }
 
-func latencyRows(f RunFrame, p pen, in int) []string {
-	const lw, cw = 11, 11
-	row := func(name string, l Latency, hint string, strong bool) string {
-		v := func(x float64) string {
-			txt := fmtMs(x)
-			if x <= 0 && f.Count > 0 {
-				txt = "0 ms" // below the clock's resolution, not missing
-			}
-			s := padL(txt, cw)
-			if strong {
-				return p.bold(s)
-			}
-			return s
+const latLabelW, latColW = 11, 11
+
+// latRow is one row of the latency table: name, p50, p99, p99.9 and a dim
+// hint when it fits.
+func latRow(f RunFrame, p pen, in int, name string, l Latency, hint string, strong bool) string {
+	v := func(x float64) string {
+		txt := fmtMs(x)
+		if x <= 0 && f.Count > 0 {
+			txt = "0 ms" // below the clock's resolution, not missing
 		}
-		s := padR(name, lw) + v(l.P50) + v(l.P99) + v(l.P999)
-		if hint != "" && visible(s)+3+visible(hint) <= in {
-			s += "   " + p.dim(hint)
+		s := padL(txt, latColW)
+		if strong {
+			return p.bold(s)
 		}
 		return s
 	}
+	s := padR(name, latLabelW) + v(l.P50) + v(l.P99) + v(l.P999)
+	if hint != "" && visible(s)+3+visible(hint) <= in {
+		s += "   " + p.dim(hint)
+	}
+	return s
+}
+
+func latencyRows(f RunFrame, p pen, in int) []string {
+	const lw, cw = latLabelW, latColW
+	row := func(name string, l Latency, hint string, strong bool) string {
+		return latRow(f, p, in, name, l, hint, strong)
+	}
+	w := f.words()
 	p999 := padL("p99.9", cw)
 	if f.Count > 0 && f.Count < 1000 {
 		p999 = padL("p99.9*", cw)
@@ -292,18 +342,60 @@ func latencyRows(f RunFrame, p pen, in int) []string {
 		switch {
 		case f.Requests == 0:
 		case gap >= 1 && f.Corrected.P99 >= 2*f.Service.P99:
-			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ queueing adds %s to p99: requests waited for a free sender", fmtMs(gap)), in)))
+			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ queueing adds %s to p99: %s waited for a free sender", fmtMs(gap), w.Many), in)))
 		case f.Backlog > 0:
-			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ %s requests are waiting to be sent: the target is falling behind", fmtInt(f.Backlog)), in)))
+			out = append(out, p.yellow(truncate(fmt.Sprintf("▲ %s %s are waiting to be sent: the target is falling behind", fmtInt(f.Backlog), w.Many), in)))
 		}
 	} else {
 		out = append(out,
-			row("service", f.Service, "request sent to response", true),
+			row("service", f.Service, serviceHint(w), true),
 			p.dim(truncate("closed loop: queueing is hidden; use --rate N to see it", in)))
 	}
 	if f.Count > 0 && f.Count < 1000 {
-		out = append(out, p.dim(truncate("* p99.9 needs 1,000+ requests to differ from the max", in)))
+		out = append(out, p.dim(truncate("* p99.9 needs 1,000+ "+w.Many+" to differ from the max", in)))
 	}
+	return out
+}
+
+// streamWords says what a stream's messages are.
+func streamWords(kind string) string {
+	switch kind {
+	case models.GRPCServerStream:
+		return "received"
+	case models.GRPCClientStream:
+		return "sent"
+	}
+	return "round trips"
+}
+
+// streamRows are a gRPC streaming run's live counters: streams, messages
+// and messages/s, then first-message and gap latency (server streaming) or
+// half-close to reply (client streaming).
+func streamRows(f RunFrame, p pen, in int) []string {
+	st := f.Stream
+	rate := f.StreamRate
+	if rate <= 0 {
+		rate = st.MessagesPerSecond
+	}
+	rateTxt := fmtRate(rate)
+	if rate <= 0 {
+		rateTxt = "-"
+	}
+	out := grid([][]item{{
+		{"streams", p.bold(fmtInt(st.Streams))},
+		{"messages", p.bold(fmtInt(st.Messages)) + p.dim(" "+streamWords(st.Kind))},
+		{"msg/s", p.bold(rateTxt)},
+	}}, p, in)
+	lat := func(l *models.LatencyStats) Latency { return Latency{P50: l.P50, P99: l.P99, P999: l.P999} }
+	add := func(name string, l *models.LatencyStats, hint string) {
+		if l == nil || l.Count == 0 {
+			return
+		}
+		out = append(out, latRow(f, p, in, name, lat(l), hint, false))
+	}
+	add("first msg", st.FirstMessage, "intended start to first message")
+	add("gap", st.Gap, "between messages of one stream")
+	add("after close", st.AfterClose, "half-close to the reply")
 	return out
 }
 
@@ -325,8 +417,13 @@ func sparkRows(f RunFrame, p pen, in int) []string {
 	}
 	last := iv[len(iv)-1]
 	l1 := padR("p99 /s", lw) + p.magenta(padR(sparkline(p99s, n), n)) + " " + padL(fmtMs(last.P99Ms), valW)
-	l2 := padR("req /s", lw) + p.cyan(padR(sparkline(rps, n), n)) + " " + padL(fmtRate(last.RPS), valW)
-	hint := fmt.Sprintf("last %d s · peak p99 %s · peak %s req/s", len(iv), fmtMs(maxP99), fmtRate(maxRPS))
+	rl := "req /s"
+	w := f.words()
+	if !w.IsHTTP() {
+		rl = w.RateLabel(lw - 1)
+	}
+	l2 := padR(rl, lw) + p.cyan(padR(sparkline(rps, n), n)) + " " + padL(fmtRate(last.RPS), valW)
+	hint := fmt.Sprintf("last %d s · peak p99 %s · peak %s %s", len(iv), fmtMs(maxP99), fmtRate(maxRPS), w.Rate)
 	return []string{l1, l2, p.dim(padR("", lw) + truncate(hint, in-lw))}
 }
 
@@ -429,4 +526,48 @@ func footer(f RunFrame) string {
 		s = agentsSummary(f.Agents) + " · " + s
 	}
 	return s
+}
+
+// fitHint shortens a hint for a narrow terminal: it drops the advice after
+// "; ", then a trailing "(...)", before cutting with an ellipsis.
+func fitHint(h string, in int) string {
+	for _, sep := range []string{"; ", " ("} {
+		if visible(h) <= in {
+			break
+		}
+		if i := strings.Index(h, sep); i > 0 {
+			h = h[:i]
+		}
+	}
+	return truncate(h, in)
+}
+
+// liveHint is insights.LiveHint over the frame while load is measured. It
+// reads only closed one-second windows, so it changes at most once a second.
+func liveHint(f RunFrame) string {
+	if f.Done || f.Stopping || f.Phase != "measure" {
+		return ""
+	}
+	return insights.LiveHint(insights.Live{Intervals: f.Intervals, OpenModel: f.OpenModel, TargetRPS: f.TargetRPS,
+		Errors: f.Errors, StatusCodes: f.StatusCodes, Words: f.words()})
+}
+
+// words is the frame's protocol vocabulary, HTTP when none was set.
+func (f RunFrame) words() protowords.Words {
+	if f.Words.Proto == "" {
+		return protowords.HTTP
+	}
+	return f.Words
+}
+
+// serviceHint explains closed-loop latency: from the send to the reply, or
+// for WebSocket subscribe the gap since the previous pushed message.
+func serviceHint(w protowords.Words) string {
+	switch {
+	case w.Gap:
+		return "gap since the previous message"
+	case w.IsHTTP():
+		return "request sent to response"
+	}
+	return w.One + " sent to reply"
 }

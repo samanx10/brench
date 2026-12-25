@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 // stallFrame is a constant-rate run against /stall?every=2&for=500 at
@@ -124,5 +125,55 @@ func connectingFrame() RunFrame {
 		{Label: "agent 1", Name: "127.0.0.1:18311", Status: "ready", OffsetMs: 0.4},
 		{Label: "agent 2", Name: "ssh://load2", Status: "connecting"},
 	}
+	return f
+}
+
+// streamFrame is a closed-loop server-streaming gRPC run: each call is one
+// stream of 20 messages, so the stream rows show messages, msg/s, the first
+// message and the gaps between messages.
+func streamFrame() RunFrame {
+	f := closedFrame()
+	f.Title = "gRPC brench.target.Target/Stream 127.0.0.1:18830"
+	f.Load = "8 connections (closed loop) · 5 s measured"
+	f.CurrentRPS, f.Requests, f.Failed, f.InFlight, f.Count = 1210, 3620, 3, 8, 3620
+	f.Corrected = Latency{P50: 6.1, P99: 9.8, P999: 14.2}
+	f.Service = f.Corrected
+	f.Errors = map[string]int64{"grpc Unavailable": 3}
+	f.StatusCodes = map[int]int64{}
+	f.Stream = &models.StreamStats{Kind: models.GRPCServerStream, Streams: 3620, Messages: 72400, MessagesPerSecond: 21290,
+		FirstMessage: &models.LatencyStats{Count: 3620, P50: 0.42, P99: 1.9, P999: 3.1},
+		Gap:          &models.LatencyStats{Count: 68780, P50: 0.28, P99: 0.81, P999: 2.4}}
+	f.StreamRate = 24180
+	f.Words = protowords.Of(models.TestConfig{Protocol: models.ProtocolGRPC}, nil, f.Stream)
+	return f
+}
+
+// behindFrame is a constant-rate run that cannot reach its 2,000 req/s
+// target (max in flight 10 at ~25 ms): the live hint says so.
+func behindFrame() RunFrame {
+	f := stallFrame()
+	f.Title = "GET http://127.0.0.1:19080/sleep?ms=20"
+	f.Load = "fixed rate 2,000 req/s (open model) · max 10 in flight · 10 s measured"
+	f.Warmup, f.Elapsed, f.TargetRPS, f.CurrentRPS, f.Backlog = 0, 4.3, 2000, 398, 3204
+	f.Intervals = nil
+	for i, p50 := range []float64{180, 420, 690, 950} {
+		f.Intervals = append(f.Intervals, models.IntervalStat{T: float64(i + 1), Requests: 398, RPS: 398, OK: 398, P50Ms: p50, P99Ms: p50 * 1.6, MaxMs: p50 * 1.7, InFlight: 10, Dropped: 1600})
+	}
+	f.Corrected = Latency{P50: 560, P99: 1490, P999: 1520}
+	f.Service = Latency{P50: 24.1, P99: 60.5, P999: 70.2}
+	return f
+}
+
+// failingFrame is a closed-loop run whose error rate rose over the last
+// seconds (503s from an overloaded target).
+func failingFrame() RunFrame {
+	f := closedFrame()
+	f.Intervals = nil
+	for i, failed := range []int64{0, 900, 12000, 31000} {
+		f.Intervals = append(f.Intervals, models.IntervalStat{T: float64(i + 1), Requests: 100000, RPS: 100000, OK: 100000 - failed, Failed: failed, P50Ms: 0.3, P99Ms: 1.2})
+	}
+	f.Elapsed, f.Failed = 4.2, 43900
+	f.Errors = map[string]int64{"connection reset": 900}
+	f.StatusCodes = map[int]int64{200: 356100, 503: 43000}
 	return f
 }

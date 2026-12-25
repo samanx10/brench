@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -183,10 +191,13 @@ Controller: brench run URL --agents 127.0.0.1:7070#sha256:13c6…d99f --agent-to
 </tbody></table></div>
 <p>Every other <code>run</code> flag works as usual (<code>--rate</code>, <code>-c</code>, <code>-d</code>, <code>--warmup</code>, <code>-f config.yaml</code>, <code>--json</code>, <code>--junit</code>, <code>--md</code>, <code>--share-dir</code>, <code>--live</code>/<code>--no-live</code>, <code>--quiet</code>, assertions). <code>--share-dir</code> writes the same files as a single-process run (<code>report.html</code>, <code>poster.svg</code>, <code>og.svg</code>, <code>badge.svg</code>, <code>summary.md</code>, <code>result.json</code>), from the merged result.</p>
 <h2 id="live-dashboard">Live dashboard</h2>
-<p>At a terminal, a distributed run draws the same live dashboard as <code>brench run --live</code>, with the same rules for when it is on (<code>--live</code>, <code>--no-live</code>, <code>NO_COLOR</code>, machine output on stdout). The top half is the merged view: summed rate against the target, in flight, backlog, requests and errors, and corrected and service-time p50/p99/p99.9. A table then shows one row per agent: status (connecting, ready, warmup, measure, done, or failed with the reason), its rate against its share, errors, its own p99 and its clock offset (yellow above 50 ms). Addresses appear only when the terminal is wide enough to show them whole. Without a dashboard the one-line progress is printed as before.</p>
+<p>At a terminal, a distributed run draws the same live dashboard as <code>brench run --live</code>, with the same rules for when it is on (<code>--live</code>, <code>--no-live</code>, <code>NO_COLOR</code>, machine output on stdout). The top half is the merged view: summed rate against the target, in flight, backlog, requests and errors, and corrected and service-time p50/p99/p99.9. A table then shows one row per agent: status (connecting, ready, warmup, measure, done, or failed with the reason), its rate against its share, errors, its own p99 and its clock offset (yellow above 50 ms). Addresses appear only when the terminal is wide enough to show them whole. A gRPC streaming run adds the same stream rows as a single-machine run (streams, messages, msg/s, first message, gaps, half-close to reply), summed over the agents; agents from before this change send no stream counters, so their runs show no stream rows. Without a dashboard the one-line progress is printed as before.</p>
 <p>Agents send a progress message about once a second with their counters, what their latency and service-time histograms gained since the last message, and newly published per-second windows. The controller adds the increments per agent and merges agents bucket by bucket, so the live percentiles are exact over every request recorded so far, not an average of agent percentiles. Each agent sends one last progress message before its result, so the final frame agrees with the report. Each newly published window also carries that second's latency histogram, so the live per-second sparklines follow the report's rule: counts add up and the percentiles come from the agents' histograms of that second merged bucket by bucket.</p>
 <h2 id="how-the-load-is-split">How the load is split</h2>
 <ul><li><code>--rate R</code> is split as evenly as possible: 1001 req/s on 3 agents is 334 + 334 + 333. The rate must be at least the number of agents.</li><li><code>-c N</code> (workers) and <code>--max-in-flight</code> are split the same way; <code>N</code> must be at least the number of agents.</li><li>Connection pacing (<code>--max-dials-per-sec</code>, <code>maxDialsPerSec</code>) protects the target's accept queue, which all agents share, so a total you set is split too: <code>--max-dials-per-sec 500</code> with two agents gives each at most 250 new connections per second after its burst. Every agent gets at least 1/s; <code>0</code> (no limit) stays unlimited on every agent. Unset, each agent uses its own platform's default (500/s on a Windows agent, no limit on Linux and macOS).</li><li>Duration, warmup, timeout, headers, body and scenarios are the same on every agent.</li><li>Agents that cannot be reached are left out of the split; the run continues with the others and is labelled partial (below).</li></ul>
+<h3 id="websocket-and-grpc">WebSocket and gRPC</h3>
+<p><code>brench ws</code> and <code>brench grpc</code> take <code>--agents</code> like <code>run</code>. Each agent gets its share of <code>-c</code> (WebSocket connections, gRPC senders), of <code>--rate</code>, and of gRPC <code>--connections</code> (at least one each). The protocol config is sent inline: messages and request data as text, and for gRPC the message types either by server reflection on each agent or as an inline FileDescriptorSet (<code>grpc.descriptorSet</code>) that the controller compiled from <code>--proto</code> or read from <code>--protoset</code>. Agents refuse any config naming a local path (<code>grpc.protoset</code>, <code>grpc.protoFiles</code>, <code>grpc.importPaths</code>). A bidi <code>--stream-rate</code> is resolved by each agent once it knows the method kind; each agent reports the schedule it ran and the merged report shows their sum. Stream totals (<code>Partial.stream</code>) merge bucket by bucket like the latency histograms, so first-message and gap percentiles are exact over every stream.</p>
+<p>Agents announce capabilities in <code>hello</code> (<code>caps: ["proto1"]</code>). A controller refuses a WebSocket or gRPC run on an agent without <code>proto1</code> (an older brench) with "agent runs brench X, which cannot run distributed grpc benchmarks: install the same brench version...". These are additive fields, so the protocol stays v2 and HTTP runs between versions are unchanged.</p>
 <h2 id="starting-together-clock-skew">Starting together: clock skew</h2>
 <p>Before the run the controller sends five NTP-style probes to each agent and keeps the one with the shortest round trip: <code>offset = agent_clock − (sent + received) / 2</code>. It then picks a start time about one second ahead (at least 4× the slowest round trip) and sends each agent that time <strong>in the agent's own clock</strong>, so a wrong clock is corrected rather than trusted.</p>
 <p>The terminal prints each agent's clock offset and round trip. It warns when an offset is above 50 ms (fix NTP on that machine) or when half a round trip is above 50 ms (agents may start up to that far apart). Each agent measures its per-second windows from its own start, so the windows line up to within that uncertainty.</p>

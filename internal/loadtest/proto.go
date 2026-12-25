@@ -31,7 +31,10 @@ type protoSession interface {
 	// do sends one request and waits for its reply. status is an HTTP
 	// status when one is known (a refused WebSocket upgrade), else
 	// noStatus. errCat is "" on success.
-	do(ctx context.Context) (status int, errCat string)
+	// intended is when the request was due (the real start in the closed
+	// model) and measured whether it counts, for protocols that keep their
+	// own per-message numbers (gRPC streaming).
+	do(ctx context.Context, intended time.Time, measured bool) (status int, errCat string)
 	close()
 }
 
@@ -58,7 +61,7 @@ func (s *sender) execProto(intended time.Time, measured bool) {
 	if intended.IsZero() {
 		intended = start
 	}
-	status, errCat := s.ps.do(s.ctx)
+	status, errCat := s.ps.do(s.ctx, intended, measured)
 	end := clock.Now()
 	s.state.busy.Store(false)
 	if errCat != "" && s.ctx.Err() != nil {
@@ -114,7 +117,7 @@ func protocolName(cfg models.TestConfig) string {
 	case models.ProtocolWebSocket:
 		return "websocket " + wsMode(cfg)
 	case models.ProtocolGRPC:
-		return "grpc unary"
+		return "grpc"
 	}
 	return ""
 }

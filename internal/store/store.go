@@ -30,6 +30,12 @@ type FileStore struct {
 	path       string
 	maxHistory int
 	runs       map[string]models.FinalResult
+	// deleted holds ids this store deleted, so runs merged back from the
+	// file (another process's saves) do not bring them back.
+	deleted map[string]bool
+	// fileMod, fileSize: the file as this store last read or wrote it.
+	fileMod  time.Time
+	fileSize int64
 }
 
 // NewFileStore creates or loads existing file. path may be empty for in-memory only.
@@ -41,11 +47,13 @@ func NewFileStore(path string, maxHistory int) (*FileStore, error) {
 		path:       path,
 		maxHistory: maxHistory,
 		runs:       make(map[string]models.FinalResult),
+		deleted:    make(map[string]bool),
 	}
 	if path != "" {
 		if err := s.load(); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
+		s.noteFile()
 	}
 	return s, nil
 }
@@ -80,7 +88,16 @@ func (s *FileStore) Save(result models.FinalResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runs[result.Test.ID] = result
-	// prune if over maxHistory: sort by CreatedAt desc and keep newest
+	delete(s.deleted, result.Test.ID)
+	if s.path == "" {
+		s.pruneLocked()
+		return nil
+	}
+	return s.persistLocked()
+}
+
+// pruneLocked keeps the newest maxHistory runs. Caller holds mu.
+func (s *FileStore) pruneLocked() {
 	if len(s.runs) > s.maxHistory {
 		all := make([]models.FinalResult, 0, len(s.runs))
 		for _, v := range s.runs {
@@ -94,10 +111,6 @@ func (s *FileStore) Save(result models.FinalResult) error {
 		}
 		s.runs = keep
 	}
-	if s.path == "" {
-		return nil
-	}
-	return s.persistLocked()
 }
 
 func (s *FileStore) Get(id string) (models.FinalResult, bool) {
@@ -139,6 +152,7 @@ func (s *FileStore) Delete(id string) error {
 		return fmt.Errorf("not found")
 	}
 	delete(s.runs, id)
+	s.deleted[id] = true
 	if s.path == "" {
 		return nil
 	}
@@ -152,10 +166,26 @@ func (s *FileStore) Count() int {
 }
 
 // persistLocked writes runs to file atomically. Caller must hold mu.
+//
+// Another process can share the file (brench mcp saves into the history of
+// a running brench serve): when the file changed since this store last read
+// or wrote it, the runs it holds that this store does not know, and did not
+// delete, are merged in first, so neither side erases the other's runs.
 func (s *FileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
+	if fi, err := os.Stat(s.path); err == nil && (!fi.ModTime().Equal(s.fileMod) || fi.Size() != s.fileSize) {
+		other := &FileStore{path: s.path, runs: make(map[string]models.FinalResult)}
+		if err := other.load(); err == nil {
+			for id, r := range other.runs {
+				if _, have := s.runs[id]; !have && !s.deleted[id] {
+					s.runs[id] = r
+				}
+			}
+		}
+	}
+	s.pruneLocked()
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -174,7 +204,18 @@ func (s *FileStore) persistLocked() error {
 	if err := os.WriteFile(tmp, data, 0644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	s.noteFile()
+	return nil
+}
+
+// noteFile records the file's current modification time and size.
+func (s *FileStore) noteFile() {
+	if fi, err := os.Stat(s.path); err == nil {
+		s.fileMod, s.fileSize = fi.ModTime(), fi.Size()
+	}
 }
 
 func (s *FileStore) load() error {

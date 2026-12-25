@@ -18,6 +18,7 @@ type rateSchedule struct {
 	rate      float64       // slots per second once the ramp is over
 	ramp      time.Duration // 0 = full rate from the first slot
 	rampSlots float64       // slots due during the ramp: rate*T/2
+	segs      []rateSeg     // staged schedule (stages.go); replaces rate and ramp
 }
 
 func newRateSchedule(rps int, ramp time.Duration) rateSchedule {
@@ -30,6 +31,9 @@ func newRateSchedule(rps int, ramp time.Duration) rateSchedule {
 
 // at returns when slot k is due, relative to the run start.
 func (s rateSchedule) at(k int64) time.Duration {
+	if len(s.segs) > 0 {
+		return s.stagedAt(k)
+	}
 	if s.rate <= 0 {
 		return math.MaxInt64
 	}
@@ -47,7 +51,9 @@ func (s rateSchedule) countBefore(t time.Duration) int64 {
 		return 0
 	}
 	var n float64
-	if s.ramp > 0 && t < s.ramp {
+	if len(s.segs) > 0 {
+		n = s.stagedCount(t)
+	} else if s.ramp > 0 && t < s.ramp {
 		sec := t.Seconds()
 		n = s.rate * sec * sec / (2 * s.ramp.Seconds())
 	} else {

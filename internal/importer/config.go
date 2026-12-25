@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -186,28 +187,48 @@ func sensitiveParam(name string) bool {
 // response, {{.Vars.name}}: it changes per run and is not a secret to hide.
 func varRef(s string) bool { return strings.Contains(s, "{{") && strings.Contains(s, ".Vars.") }
 
+// fallbackRe matches the recorded fallback of a weighted-mode reference,
+// (or .Vars.name `recorded`); group 1 is the recorded value.
+var fallbackRe = regexp.MustCompile("\\(or \\.Vars\\.[A-Za-z0-9_]+ `([^`]*)`\\)")
+
+// fallbacks empties the recorded fallback values in s: the chained value is
+// fresh, but the fallback is a recorded secret (usually spent, such as a CSRF
+// token). Until the producing step has run, the request goes without it,
+// and the config asks for no extra environment variables.
+func (r *redactor) fallbacks(s, _ string) string {
+	return fallbackRe.ReplaceAllStringFunc(s, func(m string) string {
+		lit := fallbackRe.FindStringSubmatch(m)[1]
+		return strings.TrimSuffix(m, "`"+lit+"`)") + "``)"
+	})
+}
+
 func (r *redactor) header(name, value string) string {
-	if value == "" || !SensitiveHeader(name) || varRef(value) {
+	if value == "" || !SensitiveHeader(name) {
 		return value
 	}
-	if strings.EqualFold(name, "authorization") || strings.EqualFold(name, "proxy-authorization") {
-		scheme, cred, ok := strings.Cut(value, " ")
-		if ok && cred != "" && !strings.Contains(scheme, "=") {
-			base := "TOKEN"
-			switch strings.ToLower(scheme) {
-			case "basic":
-				base = "BASIC_AUTH"
-			case "bearer":
-			default:
-				base = envName(scheme) + "_CREDENTIALS"
-			}
-			if strings.EqualFold(name, "proxy-authorization") {
-				base = "PROXY_" + base
-			}
-			return scheme + " " + r.placeholder(base, cred)
+	base := envName(name)
+	scheme, cred, hasScheme := strings.Cut(value, " ")
+	isAuth := strings.EqualFold(name, "authorization") || strings.EqualFold(name, "proxy-authorization")
+	if isAuth && hasScheme && cred != "" && !strings.Contains(scheme, "=") {
+		base = "TOKEN"
+		switch strings.ToLower(scheme) {
+		case "basic":
+			base = "BASIC_AUTH"
+		case "bearer":
+		default:
+			base = envName(scheme) + "_CREDENTIALS"
+		}
+		if strings.EqualFold(name, "proxy-authorization") {
+			base = "PROXY_" + base
 		}
 	}
-	return r.placeholder(envName(name), value)
+	if varRef(value) {
+		return r.fallbacks(value, base)
+	}
+	if isAuth && hasScheme && cred != "" && !strings.Contains(scheme, "=") {
+		return scheme + " " + r.placeholder(base, cred)
+	}
+	return r.placeholder(base, value)
 }
 
 // query replaces sensitive values in a raw query string (a=1&token=x),
@@ -219,14 +240,18 @@ func (r *redactor) query(raw string) string {
 	parts := strings.Split(raw, "&")
 	for i, p := range parts {
 		k, v, ok := strings.Cut(p, "=")
-		if !ok || v == "" || varRef(v) {
+		if !ok || v == "" {
 			continue
 		}
 		name, err := url.QueryUnescape(k)
 		if err != nil {
 			name = k
 		}
-		if sensitiveParam(name) {
+		switch {
+		case !sensitiveParam(name):
+		case varRef(v):
+			parts[i] = k + "=" + r.fallbacks(v, envName(name))
+		default:
 			parts[i] = k + "=" + r.placeholder(envName(name), v)
 		}
 	}
@@ -287,7 +312,7 @@ func collectJSONSecrets(v any, out *[][2]string) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) && !varRef(s) {
+			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) && (!varRef(s) || fallbackRe.MatchString(s)) {
 				*out = append(*out, [2]string{k, s})
 				continue
 			}

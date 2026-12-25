@@ -7,9 +7,13 @@ import (
 	"net"
 	"net/http"
 	_ "net/http/pprof"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/samanx10/brench/internal/config"
 	"github.com/samanx10/brench/internal/loadtest"
@@ -35,6 +39,12 @@ type Server struct {
 	// inbound rate limiter for POST /api/tests
 	rlMu   sync.Mutex
 	rlHits map[string][]time.Time
+	// loopback is set by Serve when the listener is on a loopback address:
+	// requests must then name a loopback host (DNS rebinding guard).
+	loopback atomic.Bool
+	// testStarting: a test holds the slot but its engine has not started
+	// yet (guarded by mu).
+	testStarting bool
 }
 
 func New(limits models.Limits, webFS fs.FS) *Server {
@@ -66,6 +76,7 @@ func NewWithConfig(cfg config.Config, webFS fs.FS) *Server {
 	handler = loggingMiddleware(handler)
 	handler = securityHeadersMiddleware(handler)
 	handler = corsMiddleware(cfg.CORSAllowOrigins, handler)
+	handler = s.originGuard(handler)
 	s.httpServer = &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -126,6 +137,9 @@ func (s *Server) Start(host, port string) error {
 func (s *Server) Serve(ln net.Listener) error {
 	addr := ln.Addr().String()
 	s.httpServer.Addr = addr
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok && ta.IP.IsLoopback() {
+		s.loopback.Store(true)
+	}
 	slog.Info("brench server listening", "addr", addr)
 	if !s.limits.AllowPrivate {
 		slog.Info("SSRF protection enabled: private IPs blocked", "hint", "set ALLOW_PRIVATE=true to allow")
@@ -148,7 +162,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 // allowCreate enforces 10 POST /api/tests per minute per IP
-func (s *Server) allowCreate(ip string) bool {
+func (s *Server) allowCreate(ip string) bool { return s.allow(ip, 10) }
+
+// allow enforces n hits per minute for key (an IP, or a prefixed IP for
+// another endpoint).
+func (s *Server) allow(ip string, n int) bool {
 	s.rlMu.Lock()
 	defer s.rlMu.Unlock()
 	now := time.Now()
@@ -160,7 +178,7 @@ func (s *Server) allowCreate(ip string) bool {
 			kept = append(kept, t)
 		}
 	}
-	if len(kept) >= 10 {
+	if len(kept) >= n {
 		s.rlHits[ip] = kept
 		return false
 	}
@@ -182,6 +200,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/tests", s.handleCreateTest)
 	s.mux.HandleFunc("/api/tests/", s.handleTestSubroutes)
 	s.mux.HandleFunc("/api/profiles", s.handleProfiles)
+	s.mux.HandleFunc("/api/grpc/methods", s.handleGRPCMethods)
 	s.registerLLM()
 	s.mux.HandleFunc("/api/profiles/", s.handleProfileByName)
 	s.mux.HandleFunc("/health", s.handleHealth)
@@ -190,6 +209,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/ws/tests/", s.handleWebSocket)
 	s.shareRoutes()
 	s.registerCompareRoutes()
+	s.uiRoutes()
 	s.mux.HandleFunc("/", s.handleWeb)
 	// pprof via default mux if enabled — explicitly handle
 	if true {
@@ -257,7 +277,8 @@ func loggingMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 		dur := time.Since(start)
 		// avoid logging health/readyz every time at info? keep at debug
-		if strings.HasPrefix(r.URL.Path, "/ws/") {
+		// the demo target takes load: one log line per request would flood the log
+		if strings.HasPrefix(r.URL.Path, "/ws/") || r.URL.Path == demoPath || strings.HasPrefix(r.URL.Path, demoPath+"/") {
 			slog.Debug("websocket", "method", r.Method, "path", r.URL.Path, "status", rw.status, "dur", dur, "rid", r.Context().Value(ctxKeyRequestID))
 		} else {
 			slog.Info("http", "method", r.Method, "path", r.URL.Path, "status", rw.status, "dur", dur, "ip", clientIP(r), "rid", r.Context().Value(ctxKeyRequestID))
@@ -284,10 +305,21 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// corsMiddleware answers CORS for the origins in allowOrigins: "*" (any
+// origin may read the API: opt-in), a comma-separated list, or "" (the
+// default: same origin only, no CORS headers).
 func corsMiddleware(allowOrigins string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if allowOrigins != "*" && allowOrigins != "" {
+		if allowOrigins == "" {
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if allowOrigins != "*" {
 			allowed := ""
 			for _, ao := range strings.Split(allowOrigins, ",") {
 				ao = strings.TrimSpace(ao)
@@ -314,7 +346,78 @@ func corsMiddleware(allowOrigins string, next http.Handler) http.Handler {
 	})
 }
 
+// originAllowed reports whether a browser request from r's Origin may act
+// on the API: no Origin (curl, the CLI, agents), the page's own origin, or
+// one the CORS list names.
+func (s *Server) originAllowed(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	if u, err := url.Parse(origin); err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	for _, ao := range strings.Split(s.config.CORSAllowOrigins, ",") {
+		if ao = strings.TrimSpace(ao); ao != "" && (ao == "*" || ao == origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// loopbackHost reports whether a Host header names this machine:
+// localhost, a name under .localhost, or a loopback IP.
+func loopbackHost(hostport string) bool {
+	h := hostport
+	if hh, _, err := net.SplitHostPort(hostport); err == nil {
+		h = hh
+	}
+	h = strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// originGuard refuses what a hostile web page could make the browser send:
+// a state-changing request (POST, DELETE, ... and WebSocket upgrades) from
+// another origin, which a text/plain form POST does without any CORS
+// preflight, and, on a loopback listener, any request whose Host is not a
+// loopback name (a DNS-rebinding page is "same origin" with its own name).
+func (s *Server) originGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.loopback.Load() && !loopbackHost(r.Host) {
+			http.Error(w, "brench serve listens on loopback: requests must use localhost or a loopback address (Host "+r.Host+" refused)", http.StatusForbidden)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			if !websocket.IsWebSocketUpgrade(r) {
+				break
+			}
+			fallthrough
+		default:
+			if !s.originAllowed(r) {
+				http.Error(w, "cross-origin request refused (origin "+r.Header.Get("Origin")+"): add it to --cors to allow it", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clientIP is the address the rate limits count. X-Forwarded-For and
+// X-Real-IP are trusted only from a loopback peer (a reverse proxy on this
+// machine); from anyone else they are a free way past the limits.
 func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return host
+	}
 	if v := r.Header.Get("X-Forwarded-For"); v != "" {
 		if idx := strings.Index(v, ","); idx != -1 {
 			return strings.TrimSpace(v[:idx])
@@ -324,9 +427,5 @@ func clientIP(r *http.Request) string {
 	if v := r.Header.Get("X-Real-IP"); v != "" {
 		return v
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
-	}
-	return r.RemoteAddr
+	return host
 }

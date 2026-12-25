@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -115,11 +123,33 @@
 <li><a href="#results">Results</a></li>
 <li><a href="#linux--count10-sprint-4">Linux, -count=10 (Sprint 4)</a></li>
 <li><a href="#connection-pacing-on-linux-sprint-5">Connection pacing on Linux (Sprint 5)</a></li>
+<li><a href="#macos--count10-sprint-7">macOS, -count=10 (Sprint 7)</a></li>
+<li><a href="#the-clock-on-macos-sprint-7">The clock on macOS (Sprint 7)</a></li>
+<li><a href="#connection-pacing-on-macos-sprint-7">Connection pacing on macOS (Sprint 7)</a></li>
 <li><a href="#what-it-means">What it means</a></li>
 <li><a href="#caveat-the-clock-on-windows">Caveat: the clock on Windows</a></li>
 <li><a href="#reproduce">Reproduce</a></li>
 </ul></nav>
 <article class="doc">
+<blockquote>
+<p><strong>Sprint 8 (after the numbers below).</strong> Plain <code>http://</code> requests that net/http would replay (GET, HEAD, OPTIONS, TRACE, or any method with an <code>Idempotency-Key</code>) now go out on brench's own HTTP/1.1 path (<code>internal/loadtest/h1.go</code>) instead of through net/http's three goroutines per request. On the Windows laptop, closed loop <code>-c 50 -d 5s</code> against <code>scripts/target</code>, 5 interleaved rounds on a busy machine, the CPU per 100k requests went from a median of 9.0 s to 4.6 s (about 48% less) and allocations from about 61 to about 13 per request. What is measured did not change: the same timestamps, httptrace hooks and wire bytes (checked by tests). https, other POSTs, <code>Expect</code>, WebSocket and gRPC still use net/http. <code>BRENCH_HTTP_CLIENT=nethttp</code> sends everything through net/http, for an A/B or if you suspect the direct path. The Go benchmark tables on this page were measured before this change.</p>
+<p><strong>Sprint 9, on the Mac (sprint8 tree, native, 5 interleaved rounds).</strong> With the same binary and the same closed loop, <code>-c 50 -d 10s</code>, the direct path used 2.58 CPU-seconds per 100k requests against 3.28 s through net/http: 21 to 24% less in every round, with 8 to 13% more throughput. At a fixed 10,000 req/s it used 3.52 against 5.15 s (32% less). That is less than Windows' 48% because on macOS most of a request's CPU is system time in the kernel. Next to the reference tools on the same Mac, brench was at 95 to 97% of oha's closed-loop throughput with 10 to 13% more CPU per request. At 10,000 req/s it used the least CPU of brench, oha, vegeta and k6. At 2,000 req/s through stalls it used about twice oha's CPU. Details, and why the Sprint 7 "2.2x oha's CPU" was mostly the Docker setup: <a href="../case-studies/reference-tools.html#sprint-9-the-sprint-8-engine-native-macos">brench next to other tools</a>. A separate Sprint 9 branch extends the direct path to https and every method; those numbers are in the same page, marked "s9/h1 build".</p>
+</blockquote>
+<blockquote>
+<p><strong>Sprint 9.</strong> The direct path now also takes <code>https://</code> and every method (POST, PUT, PATCH, DELETE), with bodies up to 64 KiB, fixed-length or chunked. A request that is not safe to replay is resent only if none of it was written, the same rule net/http uses. Before brench reuses an idle connection for such a request, it checks that the server has not closed it. net/http's background reader does the same. For https, brench uses the same TLS config and ALPN offer (h2, http/1.1). It makes one handshake per host before the run clock starts. A host that picks HTTP/2 stays on net/http, so its protocol does not change. Same laptop, still shared with other jobs, so noisy: <code>scripts/target -tls-h1</code> on 127.0.0.1, in-process engine (<code>BenchmarkEngineExternal</code>), closed loop 50 workers, 5 s. Each round ran <code>BRENCH_HTTP_CLIENT=nethttp</code> and then the default, 3 rounds. CPU is the process's user+sys time.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Run</th>
+<th>CPU per 100k req (nethttp / h1)</th>
+<th>req/s median</th>
+<th>p50 median</th>
+<th>failures</th>
+</tr></thead><tbody>
+<tr><td>HTTPS GET</td><td>6.66, 10.45, 9.13 s / 4.63, 5.39, 5.19 s (median 9.13 to 5.19, <strong>-43%</strong>)</td><td>18.7k / 41.4k</td><td>1.56 / 1.00 ms</td><td>0 / 0</td></tr>
+<tr><td>plain POST <code>{"a":1}</code></td><td>8.18, 8.53, 8.31 s / 5.77, 5.31, 5.05 s (median 8.31 to 5.31, <strong>-36%</strong>)</td><td>37.8k / 45.5k</td><td>1.07 / 0.92 ms</td><td>0 / 0</td></tr>
+</tbody></table></div>
+<p>The req/s and p50 gaps come mostly from the machine load, which swung between rounds (net/http HTTPS ranged from 17k to 49k req/s). Only the CPU per request is a like-for-like figure. A closed run's new-connection count is one per worker on the direct path. net/http reports fewer (19 to 45 for 50 workers): there, a request still waiting for its own dial takes a connection that another request has just freed, and the dial it started is kept for later.</p>
+</blockquote>
 <h2 id="machine">Machine</h2>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -220,9 +250,81 @@
 <tr><td></td><td>128</td><td>off</td><td>0</td><td>498–502</td><td>1,000</td><td>9.2 ms</td><td>475 ms</td></tr>
 </tbody></table></div>
 <ul><li><strong>No refusals on Linux, paced or not</strong>: 0 failed requests in all 84 runs, even with a 128-entry queue, and no connect time near the 1 s SYN retry in the 128 batch (connect max 137 ms). Linux drops a SYN it cannot queue and the client retries; with these queue sizes it never came to that.</li><li><strong>Pacing changes what a closed run measures.</strong> With 1000 workers and a fast local server, a freed connection is handed to a waiting request before the paced dial is due, so the run settles on 50–120 connections instead of 450–760: the server sees far less concurrency than <code>-c 1000</code> asks for. That is a different experiment, not a fix.</li><li><strong>Open runs</strong>: pacing makes no difference to failures and, if anything, adds to the first second's tail.</li><li>Batches are not comparable with each other (the machine's other load differed between them, which shows in the closed-loop throughput); compare paced and unpaced inside one batch, where the runs were interleaved.</li></ul>
-<p>Decision: the default pacing now applies only when brench runs on Windows (<code>loadtest.DefaultDialPacing</code>), where a listener's queue of about 200 refuses the rest (see the FAQ). Linux and macOS run unpaced unless <code>--max-dials-per-sec</code>/<code>maxDialsPerSec</code> asks for pacing. macOS was not measured; its default queue is the 128 of the second batch. Summaries and the script: <code>.agents/handoff/s5-polish-evidence/</code>.</p>
+<p>Decision: the default pacing now applies only when brench runs on Windows (<code>loadtest.DefaultDialPacing</code>), where a listener's queue of about 200 refuses the rest (see the FAQ). Linux and macOS run unpaced unless <code>--max-dials-per-sec</code>/<code>maxDialsPerSec</code> asks for pacing. macOS was not measured then; it is now, below. Summaries and the script: <code>.agents/handoff/s5-polish-evidence/</code>.</p>
+<h2 id="macos--count10-sprint-7">macOS, <code>-count=10</code> (Sprint 7)</h2>
+<p>The same benchmarks on a second, quieter machine. <strong>Quieter, not quiet</strong>: it is the maintainer's everyday laptop, it was running on battery (15% falling to 13% during the batch; Low Power Mode off), the load average was 1.2 to 1.6 before the batch from the desktop session and an idle Docker Desktop VM with four containers, and the laptop has 4 performance and 6 efficiency cores, so the parallel benchmarks mix both kinds.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th></th>
+<th></th>
+</tr></thead><tbody>
+<tr><td>Machine</td><td>MacBook Air, Apple M5, 10 cores (4 performance + 6 efficiency), 24 GB</td></tr>
+<tr><td>OS</td><td>macOS 26.6 (Darwin 25.6.0), arm64</td></tr>
+<tr><td>Go</td><td>go1.27.5 darwin/arm64, GOMAXPROCS 10</td></tr>
+<tr><td>Date</td><td>2026-12-25, brench branch <code>s7/proof</code> (tree of <code>614eafa</code>)</td></tr>
+<tr><td>Command</td><td><code>go test -c</code> per package, then <code>-test.bench=. -test.benchmem -test.count=10</code>; <code>benchstat</code> (median ± 95% CI)</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Benchmark</th>
+<th style="text-align:right">ns/op (median ± CI)</th>
+<th style="text-align:right">B/op</th>
+<th style="text-align:right">allocs/op</th>
+</tr></thead><tbody>
+<tr><td><code>HistogramRecord</code></td><td style="text-align:right">1.91 ± 3%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>HistogramRecordParallel</code></td><td style="text-align:right">0.41 ± 6%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>RecorderRecord</code></td><td style="text-align:right">23.9 ± 3%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>Record</code></td><td style="text-align:right">16.5 ± 3%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>ScheduleAt</code></td><td style="text-align:right">1.62 ± 0%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>ScheduleAtRamp</code></td><td style="text-align:right">1.63 ± 0%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>HistogramMerge</code></td><td style="text-align:right">4,215 ± 4%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>HistogramEncodeDecode</code></td><td style="text-align:right">15,510 ± 1%</td><td style="text-align:right">114,900</td><td style="text-align:right">23</td></tr>
+<tr><td><code>HistogramStats</code></td><td style="text-align:right">4,202 ± 1%</td><td style="text-align:right">48</td><td style="text-align:right">1</td></tr>
+<tr><td><code>RequestTiming</code> (5 clock reads + tracer, one keep-alive request)</td><td style="text-align:right">145 ± 1%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+<tr><td><code>clock.Now</code> / <code>time.Now</code></td><td style="text-align:right">25.8 ± 0% / 25.9 ± 2%</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr>
+</tbody></table></div>
+<p><code>EngineLoopback</code>: <strong>96,700 req/s ± 3%</strong> (95,620 to 100,300 over the 10 runs), 76 allocations and 6.5 KB per request in every run, the same per-request allocation as Windows and Linux. The intervals are 0 to 6% wide here against 10 to 84% on the shared Windows box and WSL2 VM, so this is the most trustworthy table on the page; the absolute numbers are 2 to 5 times lower than on the Intel laptop mostly because the M5 is a faster CPU, not because of the OS. <code>clock.Now</code> is <code>time.Now</code> on macOS (no QPC path), and both cost 26 ns. Raw output: <code>.agents/handoff/s7-proof-evidence/bench-macos-*.txt</code>.</p>
+<h2 id="the-clock-on-macos-sprint-7">The clock on macOS (Sprint 7)</h2>
+<p>Measured on the same Mac with a small probe (<code>.agents/handoff/s7-proof-evidence/clockprobe/</code>, 20,000 steps and 2,000 sleeps each, run twice):</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th></th>
+<th style="text-align:right">min</th>
+<th style="text-align:right">p50</th>
+<th style="text-align:right">p90</th>
+<th style="text-align:right">p99</th>
+</tr></thead><tbody>
+<tr><td>step of <code>time.Since</code> (monotonic, what brench times with)</td><td style="text-align:right">41 ns</td><td style="text-align:right">42 ns</td><td style="text-align:right">42–83 ns</td><td style="text-align:right">84 ns</td></tr>
+<tr><td>step of <code>time.Now().UnixNano()</code> (wall)</td><td style="text-align:right">1 µs</td><td style="text-align:right">1 µs</td><td style="text-align:right">1 µs</td><td style="text-align:right">1 µs</td></tr>
+<tr><td><code>time.Sleep(50µs)</code> overshoot</td><td style="text-align:right">16 µs</td><td style="text-align:right">18 µs</td><td style="text-align:right">20 µs</td><td style="text-align:right">24 µs</td></tr>
+<tr><td><code>time.Sleep(200µs)</code> overshoot</td><td style="text-align:right">10 µs</td><td style="text-align:right">56–57 µs</td><td style="text-align:right">60 µs</td><td style="text-align:right">67–77 µs</td></tr>
+<tr><td><code>time.Sleep(1ms)</code> overshoot</td><td style="text-align:right">8 µs</td><td style="text-align:right">267 µs</td><td style="text-align:right">275 µs</td><td style="text-align:right">290 µs</td></tr>
+</tbody></table></div>
+<ul><li><strong>The monotonic clock is fine-grained</strong>: one tick of the 24 MHz system counter (41.7 ns). <code>brench doctor</code> reports <code>runtime monotonic (nanosecond resolution)</code> and no QPC-style replacement is needed. The wall clock only moves in 1 µs steps, but brench uses it only for report timestamps.</li><li><strong>Timers wake late in proportion to the wait</strong>: about 27% of a 1 ms sleep (0.27 ms), 28% of 200 µs, a fixed 18 µs for 50 µs. That is macOS timer coalescing, not Go. At rates where the gap between slots is around a millisecond, the constant-rate sender's wake-ups are late by a few hundred microseconds, comparable to Windows (0.3 to 0.6 ms). It shows as "started late" time, is counted in corrected latency, and does not lower throughput, because slots are computed from the run start.</li></ul>
+<h2 id="connection-pacing-on-macos-sprint-7">Connection pacing on macOS (Sprint 7)</h2>
+<p>The Linux method above, run natively on the Mac: brench and <code>scripts/target</code> as darwin/arm64 binaries, a fresh target per run, 3 s runs, 7 interleaved pairs per scenario, paced = <code>--max-dials-per-sec 500</code> (the Windows default: burst 50, then 500/s), unpaced = the macOS default. The listen queue is the macOS default, <code>kern.ipc.somaxconn</code> = 128, which Go uses as the backlog; <code>ulimit -n 10240</code>. Medians of 7.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Scenario</th>
+<th>Pacing</th>
+<th>Failed</th>
+<th>Connections opened</th>
+<th style="text-align:right">Throughput</th>
+<th style="text-align:right">First second: p99</th>
+<th style="text-align:right">Run p99</th>
+<th style="text-align:right">Connect max (worst run)</th>
+</tr></thead><tbody>
+<tr><td>closed <code>-c 1000</code> on <code>/</code></td><td>on</td><td>0</td><td>35–49</td><td style="text-align:right">138,258 req/s</td><td style="text-align:right">21.4 ms</td><td style="text-align:right">23.8 ms</td><td style="text-align:right">2.1 ms (6.1)</td></tr>
+<tr><td></td><td>off</td><td>0</td><td>333–444</td><td style="text-align:right">152,861 req/s</td><td style="text-align:right">27.4 ms</td><td style="text-align:right">25.8 ms</td><td style="text-align:right">10.6 ms (15.9)</td></tr>
+<tr><td><code>--rate 1000</code> on <code>/</code></td><td>on</td><td>0</td><td>2–6</td><td style="text-align:right">1,000</td><td style="text-align:right">1.7 ms</td><td style="text-align:right">1.6 ms</td><td style="text-align:right">0.5 ms (1.4)</td></tr>
+<tr><td></td><td>off</td><td>0</td><td>2–7</td><td style="text-align:right">1,000</td><td style="text-align:right">2.7 ms</td><td style="text-align:right">2.2 ms</td><td style="text-align:right">0.7 ms (3.4)</td></tr>
+<tr><td><code>--rate 1000</code> on <code>/stall?every=2&amp;for=500</code></td><td>on</td><td>0</td><td>299–301</td><td style="text-align:right">1,000</td><td style="text-align:right">2.2 ms</td><td style="text-align:right">479 ms</td><td style="text-align:right">1.1 ms (2.6)</td></tr>
+<tr><td></td><td>off</td><td>0</td><td>481–501</td><td style="text-align:right">1,000</td><td style="text-align:right">2.3 ms</td><td style="text-align:right">477 ms</td><td style="text-align:right">3.2 ms (7.2)</td></tr>
+</tbody></table></div>
+<ul><li><strong>No refusals on macOS, paced or not</strong>: 0 failed requests in all 42 runs with the default 128-entry queue, and the slowest connect in any run was 15.9 ms, far from the 1 s SYN retry that a dropped SYN would cost.</li><li><strong>Pacing distorts closed runs here too</strong>: <code>-c 1000</code> shared 35–49 connections instead of 333–444, so the server saw a twentieth of the asked concurrency, and throughput was 10% lower.</li><li><strong>Open runs</strong>: no difference that matters. The paced first-second p99 on <code>/</code> was 1 ms lower (1.7 against 2.7 ms), the opposite of the Linux batch, and both are small. Through stalls the run p99 is the stall itself either way.</li></ul>
+<p>Decision: <strong>macOS stays unpaced by default.</strong> Pacing stays a Windows-only default. Summary and script: <code>.agents/handoff/s7-proof-evidence/pace-macos.sh</code>, <code>pacing-macos-summary.txt</code>.</p>
 <h2 id="what-it-means">What it means</h2>
-<ul><li><strong>Recording is not on the critical path.</strong> Everything brench does per request (two HDR histograms, phase timings, status counters, the per-second window) costs about 0.05 to 0.15 µs and allocates nothing. At 33,587 req/s over 8 workers, one loopback request takes about 240 µs per worker, so bookkeeping is under 0.1% of each request. Against a real network target the share is smaller still.</li><li><strong>The schedule cannot drift.</strong> A constant-rate slot's due time is computed from the run start in 3 to 10 ns, so even 100k req/s spends well under 0.1% of one core on scheduling.</li><li><strong>Allocations come from <code>net/http</code>, not from the engine.</strong> The about 74 allocations per request in the end-to-end benchmark are the HTTP client and the in-process server; the recording path has zero.</li><li><strong>Snapshots and merges are cheap.</strong> Merging and reading percentiles costs tens of microseconds per histogram, once per live update or per agent, not per request.</li></ul>
+<ul><li><strong>Recording is not on the critical path.</strong> Everything brench does per request (two HDR histograms, phase timings, status counters, the per-second window) costs about 0.05 to 0.15 µs on the Intel laptop, 0.02 µs on the M5, and allocates nothing. At 33,587 req/s over 8 workers, one loopback request takes about 240 µs per worker, so bookkeeping is under 0.1% of each request. Against a real network target the share is smaller still.</li><li><strong>The schedule cannot drift.</strong> A constant-rate slot's due time is computed from the run start in 3 to 10 ns, so even 100k req/s spends well under 0.1% of one core on scheduling.</li><li><strong>Allocations come from <code>net/http</code>, not from the engine.</strong> The about 74 allocations per request in the end-to-end benchmark are the HTTP client and the in-process server; the recording path has zero.</li><li><strong>Snapshots and merges are cheap.</strong> Merging and reading percentiles costs tens of microseconds per histogram, once per live update or per agent, not per request.</li></ul>
 <h2 id="caveat-the-clock-on-windows">Caveat: the clock on Windows</h2>
 <p>On this machine Go's <code>time.Now</code> advances in steps of 0.3 to 16 ms (measured: smallest step about 300 µs, median about 540 µs; <code>time.Sleep(50µs)</code> takes about 730 µs), because on Windows Go's clock follows the system timer interrupt. Benchmark timings above are averages over millions of iterations, so they are unaffected. Request latencies are not timed with <code>time.Now</code> on Windows: brench uses <code>QueryPerformanceCounter</code> (0.1 µs steps) for every latency, phase and pacing timestamp, so sub-millisecond latencies are measurable there too. Each counter read costs more than <code>time.Now</code> (roughly 80 ns idle, more under load), and timer wake-ups still run about 0.3 to 0.6 ms late, so fixed-rate runs show a little more generator lateness than on Linux or macOS. <code>brench doctor</code> reports which clock is in use. Details and measurements: <a href="timing.html">timing.md</a>.</p>
 <h2 id="reproduce">Reproduce</h2>

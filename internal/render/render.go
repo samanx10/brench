@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/stats"
 )
 
 // Kind is the type of a brench JSON document.
@@ -396,16 +397,16 @@ func fmtFactor(f float64) string {
 	return strconv.FormatFloat(f, 'f', 2, 64) + "×"
 }
 
+// fmtP formats a p-value: "p = 0.053", "p < 0.001" (see stats.FormatP).
 func fmtP(p float64) string {
-	switch {
-	case math.IsNaN(p):
+	if math.IsNaN(p) {
 		return "p n/a"
-	case p < 0.001:
-		return "p < 0.001"
-	case p < 0.01:
-		return "p = " + strconv.FormatFloat(p, 'f', 3, 64)
 	}
-	return "p = " + strconv.FormatFloat(p, 'f', 2, 64)
+	f := stats.FormatP(p)
+	if strings.HasPrefix(f, "<") {
+		return "p " + f
+	}
+	return "p = " + f
 }
 
 func fmtDate(t time.Time) string {

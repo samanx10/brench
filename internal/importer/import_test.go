@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,5 +238,43 @@ func TestImportOpenAPIErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: err = %v, want %q", tc.spec, err, tc.want)
 		}
+	}
+}
+
+// TestHARMultipartParams: a multipart post exported as params only (no
+// text) is written as multipart again, with a boundary that matches its
+// Content-Type, not as a urlencoded body under a multipart header.
+func TestHARMultipartParams(t *testing.T) {
+	har := []byte(`{"log":{"entries":[{"startedDateTime":"2026-12-25T10:00:00.000Z","time":5,
+	  "request":{"method":"POST","url":"https://app.example.com/upload",
+	    "headers":[{"name":"Content-Type","value":"multipart/form-data; boundary=----WebKitFormBoundaryOLD"}],
+	    "postData":{"mimeType":"multipart/form-data; boundary=----WebKitFormBoundaryOLD",
+	      "params":[{"name":"title","value":"hello"},{"name":"doc","fileName":"a.txt","contentType":"text/plain"}]}},
+	  "response":{"status":200,"headers":[],"content":{"mimeType":"application/json","text":"{}"}}}]}}`)
+	res, err := ImportHARWith(har, HAROptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := res.Config.Scenario.Steps[0]
+	ct := st.Headers["Content-Type"]
+	_, params, err := mime.ParseMediaType(ct)
+	if err != nil || strings.Contains(ct, "OLD") || len(st.Headers) != 1 {
+		t.Fatalf("content type %q (%v), headers %v", ct, err, st.Headers)
+	}
+	r := multipart.NewReader(strings.NewReader(st.Body), params["boundary"])
+	var names []string
+	for {
+		p, err := r.NextPart()
+		if err != nil {
+			break
+		}
+		b, _ := io.ReadAll(p)
+		names = append(names, p.FormName()+"="+string(b)+";"+p.FileName())
+	}
+	if strings.Join(names, " ") != "title=hello; doc=;a.txt" {
+		t.Fatalf("parts %v\n%s", names, st.Body)
+	}
+	if len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "file parts are sent empty") {
+		t.Fatalf("notes %v", res.Notes)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -90,6 +91,10 @@ func WriteJUnit(w io.Writer, r models.FinalResult) error {
 			Text:    strings.Join(r.Assertions.Failures, "\n"),
 		}
 		suite.Failures = 1
+	} else if r.SLO != nil && !r.SLO.Pass {
+		miss := sloMisses(r.SLO)
+		tc.Failure = &junitFailure{Message: "SLO missed: " + strings.Join(miss, "; "), Text: strings.Join(miss, "\n")}
+		suite.Failures = 1
 	}
 	suite.TestCases = []junitCase{tc}
 	if _, err := io.WriteString(w, xml.Header); err != nil {
@@ -120,8 +125,10 @@ func runLabel(r models.FinalResult) string {
 	return methodURL(c)
 }
 
-// protocolNote says what one "request" is in a WebSocket or gRPC run.
-func protocolNote(c models.TestConfig) string {
+// protocolNote says what one record (a message, handshake, call or round
+// trip: protowords) is in a WebSocket or gRPC run.
+func protocolNote(r models.FinalResult) string {
+	c := r.Test.Config
 	switch c.Protocol {
 	case models.ProtocolWebSocket:
 		mode := models.WSModeEcho
@@ -130,13 +137,25 @@ func protocolNote(c models.TestConfig) string {
 		}
 		switch mode {
 		case models.WSModeConnect:
-			return "Each request is one WebSocket handshake (TCP, TLS, upgrade), then close."
+			return "Each handshake is one new WebSocket connection (TCP, TLS, upgrade), then close."
 		case models.WSModeSubscribe:
-			return "Each request is one received message; req/s is messages per second and latency is the gap since the previous message on that connection."
+			return "Each message is one message the server pushed (msg/s: messages per second); its latency is the gap since the previous message on that connection."
 		}
-		return "Each request is one message round trip on an open WebSocket connection."
+		return "Each message is one round trip on an open WebSocket connection: sent, then echoed back."
 	case models.ProtocolGRPC:
-		return "Each request is one unary gRPC call; errors are counted by gRPC status code."
+		kind := models.GRPCUnary
+		if r.Stream != nil {
+			kind = r.Stream.Kind
+		}
+		switch kind {
+		case models.GRPCServerStream:
+			return "Each call is one server-streaming gRPC call, from the request to the end of the stream; the stream rows show the first message, the gaps between messages and messages per second. Errors are counted by gRPC status code."
+		case models.GRPCClientStream:
+			return "Each call is one client-streaming gRPC call: the messages are sent, the stream is half-closed and the reply is read. Errors are counted by gRPC status code."
+		case models.GRPCBidi:
+			return "Each round trip is one message sent and its reply on an open bidirectional gRPC stream. Errors are counted by gRPC status code."
+		}
+		return "Each call is one unary gRPC call; errors are counted by gRPC status code."
 	}
 	return ""
 }
@@ -187,6 +206,7 @@ const redacted = "[redacted]"
 func redactResult(r models.FinalResult) models.FinalResult {
 	c := r.Test.Config
 	c.Headers = redactHeaders(c.Headers)
+	c.URL = loadtest.RedactURL(c.URL) // user:pass@ and ?token=
 	if c.Body != "" {
 		c.Body = fmt.Sprintf("[redacted: %d bytes]", len(c.Body))
 	}
@@ -196,6 +216,7 @@ func redactResult(r models.FinalResult) models.FinalResult {
 		sc.Steps = make([]models.Step, len(c.Scenario.Steps))
 		for i, st := range c.Scenario.Steps {
 			st.Headers = redactHeaders(st.Headers)
+			st.URL = loadtest.RedactURL(st.URL)
 			if st.Body != "" {
 				st.Body = fmt.Sprintf("[redacted: %d bytes]", len(st.Body))
 			}
@@ -207,32 +228,9 @@ func redactResult(r models.FinalResult) models.FinalResult {
 	return r
 }
 
-// redactProtocol hides WebSocket messages and gRPC request data the way
-// bodies are hidden (size only), and keeps only the file name of a protoset
-// (a full path can name the user). gRPC metadata is in Headers.
-func redactProtocol(c models.TestConfig) models.TestConfig {
-	if c.WebSocket != nil {
-		ws := *c.WebSocket
-		if ws.Message != "" {
-			ws.Message = fmt.Sprintf("[redacted: %d bytes]", len(ws.Message))
-		}
-		if ws.Expect != "" {
-			ws.Expect = fmt.Sprintf("[redacted: %d bytes]", len(ws.Expect))
-		}
-		c.WebSocket = &ws
-	}
-	if c.GRPC != nil {
-		g := *c.GRPC
-		if g.Data != "" {
-			g.Data = fmt.Sprintf("[redacted: %d bytes]", len(g.Data))
-		}
-		if g.Protoset != "" {
-			g.Protoset = g.Protoset[strings.LastIndexAny(g.Protoset, `/\`)+1:] // either separator, on any OS
-		}
-		c.GRPC = &g
-	}
-	return c
-}
+// redactProtocol hides WebSocket messages and gRPC request data (size only)
+// and keeps only a protoset's file name: loadtest.RedactProtocol.
+func redactProtocol(c models.TestConfig) models.TestConfig { return loadtest.RedactProtocol(c) }
 
 func redactHeaders(h map[string]string) map[string]string {
 	if h == nil {

@@ -10,7 +10,7 @@ brench run [URL] [flags]      benchmark a URL or a config file
 brench curl [flags] -- curl … benchmark the request a curl command makes
 brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
 brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
-brench grpc HOST:PORT [flags] benchmark unary gRPC calls
+brench grpc HOST:PORT [flags] benchmark gRPC calls (unary and streaming)
 brench serve [flags]          start the local web UI and HTTP API
 brench vs URL_A URL_B [flags] compare two targets in interleaved rounds
 brench report <file> [flags]  turn a saved JSON report into HTML, posters (SVG/PNG), a badge, Markdown or a static site
@@ -21,11 +21,14 @@ brench llm [flags]            benchmark an OpenAI-compatible streaming endpoint
 brench mcp [flags]            MCP server over stdio, for coding agents
 brench agent [flags]          worker for distributed runs
 brench doctor [URL] [--json]  check this machine (and target) for a trustworthy benchmark
+brench init [URL] [flags]     answer a few questions, get a commented brench.yaml
+brench quickstart [flags]     a 5-second demo on a built-in server, explained (also: brench demo)
+brench completion SHELL       shell completion script for bash, zsh, fish or powershell
 brench version                print version, commit, build date, Go version and platform
 brench help [command]         help for a command
 ```
 
-Running `brench` with no arguments prints help. `brench --version` and `brench -v` work like `brench version`. A first argument that contains `://` or starts with `-` is treated as `brench run`. A bare host such as `brench example.com` is an error (exit 2) with a hint to add the scheme.
+Running `brench` with no arguments prints a short start screen (quickstart, init, one URL); `brench help` lists every command and `brench help glossary` explains the words in a report. `brench --version` and `brench -v` work like `brench version`. A first argument that contains `://` or starts with `-` is treated as `brench run`. A bare host such as `brench example.com` is an error (exit 2) with a hint to add the scheme.
 
 ## brench run
 
@@ -42,13 +45,17 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 |---|---|---|
 | `-c, --concurrency N` | 10 | Closed loop: number of connections. Fixed rate: the default in-flight limit. |
 | `-d, --duration D` | 10s | How long to measure. `10s`, `2m`, `1m30s` or plain seconds. Fractions round up to whole seconds, with a note. |
+| `-n, --requests N` | | Stop after N measured requests (closed loop, like `hey -n`/`oha -n`). Without `-d` the duration becomes a cap of `MAX_DURATION_SECONDS` (3600 s); with `-d` whichever comes first ends the run, and brench notes when the duration did. The run counts as completed and its measured window ends with the last of the N requests, so throughput is N over that time. With `--rate`, N must be a multiple of the rate (no `--ramp`): the duration becomes N / rate, because a fixed schedule sends rate x duration requests. Not with `vs`, `gate`, `--agents` or `ws --mode subscribe`. |
 | `-r, --rate N` | 0 (off) | Requests per second on a fixed schedule. Selects the constant-rate executor. |
+| `--max-rate N` | | Closed loop capped at N requests per second in total (the same as `--executor closed --rate N`). This is a throttle, not a schedule: when the server slows down brench sends less, so queueing is not measured. Use `--rate` for that. Not with `--rate`. |
+| `--stages LIST` | | Arrival rate over time, as `DURATION:RATE` pairs: `30s:100,1m:100,30s:0` ramps from 0 to 100 req/s over 30 s, holds 100 for a minute and ramps down to 0 over 30 s (each stage moves linearly from the previous rate, like k6 stages). Sets the duration (the sum) and `--rate` (the peak) and selects constant-rate, so latency counts from each intended send time. The report's `targetRps` is the average the schedule asked for over the measured window. In a config file: `stages: [{durationSeconds: 30, rate: 100}, ...]`. Not with `--rate`, `--max-rate`, `--ramp`, `--warmup`, `-n`, `vs`, `gate` or `--agents`. |
 | `--executor E` | auto | `closed` or `constant-rate`. Auto means constant-rate when a rate is set, otherwise closed. `--executor closed --rate N` throttles the connections instead. |
 | `--max-in-flight N` | see note | Constant rate: most requests open at once. More arrivals are counted as dropped. |
 | `--max-dials-per-sec N` | 500 on Windows, no limit elsewhere | New connections per second after a burst of 50; `0` = no limit. Keeps a slow target's accept queue from overflowing ("connection refused") while the pool grows. Also applies to `vs`, `gate` and `run --agents` (split across agents like the rate); in a config file or the API it is `maxDialsPerSec` (`-1` = no limit). See [FAQ](faq.md). |
 | `--warmup D` | 0 | Send load for D first and leave it out of every number. |
 | `--ramp D` | 0 | Closed: start connections gradually over D. Constant rate: ramp the rate up from 0 over D. Must not be longer than the duration. |
 | `--timeout D` | 10s | Per-request timeout, 1 to 60 seconds. |
+| `--seed N` | random | Seed each worker's random numbers (weighted step picks, `{{.RandInt}}`), so worker i draws the same sequence every run. Which worker sends which request still depends on timing. `{{randInt lo hi}}` stays random. |
 
 `--max-in-flight` default: with `--rate` and neither `-c` nor `--max-in-flight`, brench allows 1,000 requests in flight (or `MAX_WORKERS` if that is lower). With `-c N` it allows N. `--executor constant-rate` without a rate is a usage error.
 
@@ -56,22 +63,81 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-m, --method M` | GET | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. |
-| `-H, --header "K: V"` | | Request header. Repeat for more. |
-| `-b, --body S` | | Request body. |
+| `-m, -X, --method M` | GET | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. |
+| `-H, --header "K: V"` | | Request header. Repeat for more. Beats `--header-file`. |
+| `--header-file PATH` | | Headers from a file: one `Name: value` per line; blank lines and `#` comments are skipped. |
+| `-b, --body S` | | Request body. `-b @file` reads it from a file, like `curl -d @file` (use `--body-file` for a body that really starts with `@`). |
 | `--body-file PATH` | | Read the request body from a file. Use either this or `--body`. |
+| `--content-type T` | | Sets `Content-Type`, e.g. `application/json`. Refused together with `-H "Content-Type: ..."`. |
+| `-u, --basic-auth USER:PASS` | | HTTP basic auth (`Authorization: Basic ...`). `user:` is an empty password. |
+| `--bearer TOKEN` | | `Authorization: Bearer TOKEN`. Pass `"$TOKEN"` from your shell so it stays out of your history. Not with `--basic-auth` or `-H Authorization`. |
 | `-f, --config PATH` | | YAML or JSON config file. See [Config files](config.md). |
 | `--name S` | | Label for the run in reports and history. |
 
-`Host`, `Content-Length` and `Connection` headers are dropped, because Go's HTTP client sets them.
+`Host`, `Content-Length` and `Connection` headers are dropped, because Go's HTTP client sets them. Authorization values never reach a report (see [Writing to stdout](#writing-to-stdout)).
+
+The URL, header values and body can use templates: `{{.RandInt}}` (a random number per request), `{{randInt 1 100}}`, `{{upper .Vars.name}}` and values that earlier steps extract (`{{.Vars.token}}`). See [Config files](config.md).
+
+### TLS
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--cacert FILE` | system roots | Also trust this PEM CA certificate: a self-signed or private-CA server. Repeatable. The system roots stay trusted. |
+| `--cert FILE` | | Client certificate (PEM) for mutual TLS. |
+| `--key FILE` | | Its private key (PEM). May be left out when the `--cert` file holds the key too. |
+| `-k, --insecure` | off | Do not check the server's certificate. For test servers only; not with `--cacert`. |
+| `--sni NAME` | URL host | TLS server name to send (and check the certificate against). |
+| `--tls-min V` | 1.2 | Lowest TLS version: `1.0`, `1.1`, `1.2` or `1.3`. |
+
+The TLS flags work for `run`, `curl`, `ws` (wss://), `grpc` (the TLS default; not with `--plaintext`), `vs` and `gate`. A run whose requests fail with "TLS failure" prints a hint to use `--cacert` or `-k`. `brench curl` turns curl's `-k` into `--insecure`.
+
+```bash
+brench https://localhost:8443/ --allow-private --cacert ./dev-ca.pem
+brench https://api.internal/ --cert client.pem --key client-key.pem --cacert corp-ca.pem
+```
+
+### Connection
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--http1` | | HTTP/1.1 only: h2 is not offered in the TLS handshake. |
+| `--http2` | | HTTP/2 only: h2 over TLS (a server without h2 fails every request), h2c with prior knowledge over `http://`. |
+| `-x, --proxy URL` | none | Send requests through an `http://`, `https://` or `socks5://` proxy. `--proxy env` uses `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. Without `--proxy` brench never uses a proxy, even when those variables are set, because a proxy changes what is measured. A loopback or private proxy needs `--allow-private`. |
+| `--resolve HOST:PORT:ADDR` | | Connect to the IP ADDR for HOST:PORT, like `curl --resolve`. The URL, `Host` header, TLS name and certificate check keep HOST. Repeatable. |
+| `--connect-to HOST:PORT:HOST2:PORT2` | | Connect to HOST2:PORT2 for HOST:PORT, like `curl --connect-to`; an empty HOST2 keeps HOST. Repeatable. |
+| `--connect-timeout D` | 10s | Timeout for each TCP connect: `500ms`, `2s` or seconds. |
+| `--max-conns N` | no cap | At most N connections per host, open and idle. Requests wait for a free one, and the wait counts in latency. |
+| `--disable-keepalive` | | A new connection (and TLS handshake) for every request. Not with `--max-conns`. |
+
+`--resolve` and `--connect-to` keep the private-address guard: the address actually dialled must be public unless `--allow-private` is set. They and `--connect-timeout` also apply to `ws` and `grpc`; the other connection flags are HTTP only. `--http2`, `--proxy`, `--max-conns` and `--disable-keepalive` send every request through Go's net/http client instead of brench's direct HTTP/1.1 path (see `BRENCH_HTTP_CLIENT` below). The TLS and connection flags configure this machine's client, so `run --agents` refuses them: each agent uses its own defaults.
+
+### Thresholds (`--slo`)
+
+`--slo LIST` checks the finished run against service-level objectives and exits 1 when one is missed:
+
+```bash
+brench https://api.example.com/ --rate 500 -d 1m --slo 'p99<250ms,error-rate<0.1%,rps>=490'
+```
+
+| Metric | Unit | Value from |
+|---|---|---|
+| `p50` `p90` `p95` `p99` `p999` `avg` `min` `max` | `ms` (default), `s`, `us`, `ns`, `m` | The headline latency: from the intended send time with `--rate`, service time in a closed loop. |
+| `error-rate`, `success-rate` | `%` (default) | Failed or successful requests over all measured requests. |
+| `rps` | requests per second | Measured-window throughput. |
+| `requests`, `failed`, `dropped` | count | Totals. |
+
+Operators are `<`, `<=`, `>` and `>=`; checks are separated by commas, spaces are ignored. Aliases: `median` (p50), `p99.9` (p999), `mean` (avg), `errors` (error-rate), `throughput` (rps). `--slo` is repeatable and beats `slo:` in a config file. A run that measured no requests fails every rate and latency check ("not measured"). The terminal report gets an SLO section, `--quiet` says `SLO met` or `SLO MISSED (...)`, Markdown gets a table and JUnit a failure. The JSON report gets `slo` (see [report schema](../report-schema.md)). Not with `vs` or `gate`; `brench gate` judges regressions instead.
 
 ### Output
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `-o, --output F` | text | `json`, `md`, `junit`, `html`, `csv` (per-second windows) or `csv:steps` (per-step table of a scenario run) prints that format to stdout (the terminal report moves to stderr); `text` is the default report and `quiet` is `-q`. A file name ending in `.json`, `.md`, `.xml`, `.html` or `.csv` writes that format to the file; `FILE.steps.csv` writes the per-step table. |
 | `--json PATH` | | Write the full report (schema v2) as JSON. |
-| `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion fails. |
+| `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion or SLO check fails. |
 | `--md PATH` | | Write a Markdown summary for a PR comment or a CI job summary. |
+| `--html PATH` | | Write the self-contained HTML report (the same as `brench report --html`). |
+| `--csv PATH` | | Write the per-second windows as CSV: `t_s,requests,throughput_per_s,ok,failed,p50_ms,p95_ms,p99_ms,max_ms,in_flight,dropped` (columns in [reading results](reading-results.md)). |
 | `--share-dir DIR` | | Write the HTML report, posters, badge and JSON into DIR. See [Share](share.md). |
 | `-q, --quiet` | | Print one summary line instead of the full report. |
 | `--no-color` | | No ANSI colours. Also off with `NO_COLOR`, `TERM=dumb`, or when output is not a terminal. |
@@ -89,14 +155,14 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 | `--agent-insecure` | | Plaintext TCP to agents started with `--insecure`. Warns; only for loopback or an ssh tunnel. |
 | `--agent-cmd CMD` | `brench agent --stdio` | Remote command for `ssh://` agents, if `brench` is not on the remote `PATH`. |
 
-Older flag names still work as hidden aliases: `--workers` (`-c`), `--rps` (`-r`), `--url`, `--ramp-up` (`--ramp`), `-X` (`-m`) and `--markdown` (`--md`).
+Older and alternative flag names still work as hidden aliases: `--workers` (`-c`), `--rps` (`-r`), `--url`, `--ramp-up` (`--ramp`), `--markdown` (`--md`), `--ca-cert` (`--cacert`), `--user` (`--basic-auth`), `--http1.1` (`--http1`) and `--no-keepalive` (`--disable-keepalive`). `--agents` also works with the `brench <URL>` shortcut.
 
 ### Writing to stdout
 
-Use `-` as the path for `--json`, `--junit` or `--md` to write that output to stdout. The human report then goes to stderr, so the two never mix:
+Use `-o FORMAT`, or `-` as the path for `--json`, `--junit`, `--md`, `--html` or `--csv`, to write that output to stdout (only one at a time). The human report then goes to stderr, so the two never mix:
 
 ```bash
-brench run -f bench.yaml --json - | jq '.latency.p99'
+brench run -f bench.yaml -o json | jq '.latency.p99'
 brench run -f bench.yaml --md - >> "$GITHUB_STEP_SUMMARY"
 ```
 
@@ -171,7 +237,7 @@ Read from curl: the URL, `-X`, `-H`, `-d`/`--data`, `--data-raw`, `--data-binary
 
 ```text
 brench import har <file.har> [flags]
-brench import openapi <spec.yaml|spec.json> [flags]
+brench import openapi <spec.yaml|spec.json|https://.../openapi.yaml> [flags]
 ```
 
 Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries go to stderr. Generated configs set `workers: 10` and `durationSeconds: 30`; flags on `brench run -f` override them. Guide: [Import](import.md).
@@ -186,12 +252,13 @@ Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries 
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--weighted` | off | Weighted scenario: each distinct request once, weighted by how often it was recorded. |
+| `--weighted` | off | Weighted scenario: each distinct request once, weighted by how often it was recorded. Values are still chained; a step waits until the step producing its value has run for that user (counted as skipped). |
 | `--include-host H` | all | Keep only this host and its subdomains. Repeat, or `a,b`. |
 | `--exclude-static` | true | Leave out images, CSS, scripts, fonts and media. `--exclude-static=false` keeps them. |
 | `--keep-browser-headers` | off | Keep `sec-ch-*`, `sec-fetch-*` and similar headers. |
 | `--no-dedupe` | off | Keep repeated identical requests. |
 | `--no-think-time` | off | No pauses between steps. |
+| `--keep-redirects` | off | Keep a recorded `3xx` and the request that followed it as two steps. By default they are folded into one (`GET /a -> /b`), since brench follows redirects itself. See [redirects](import.md#redirects). |
 | `--no-correlate` | off | Replay recorded values as they are: no automatic `extract` chaining of tokens, ids and CSRF values, and no cookie jar. See [correlation](import.md#correlation-tokens-ids-and-cookies). |
 | `--show-secrets` | off | Keep secret values instead of `${env:NAME}` placeholders. |
 
@@ -205,7 +272,7 @@ Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries 
 | `--seed N` | 0 | Seed for values generated from schemas when the spec has no example; the same seed gives the same config. |
 | `--no-generate` | off | Never generate values: skip operations whose parameters or body have no example. |
 | `--allow-remote-refs` | off | Fetch `$ref`s to `http(s)` URLs, with the run's safety rules. |
-| `--allow-private` | off | With `--allow-remote-refs`: allow private and loopback addresses for those fetches. |
+| `--allow-private` | off | Allow private and loopback addresses when fetching the spec from a URL or remote `$ref`s. |
 
 ## brench ws
 
@@ -213,7 +280,7 @@ Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries 
 brench ws ws://HOST/PATH | wss://HOST/PATH [ws flags] [run flags]
 ```
 
-`brench websocket` is the same command. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file`, `-f` and `--agents`; `-H` headers go on the upgrade request. Guide: [WebSocket](websocket.md).
+`brench websocket` is the same command. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file` and `-f` (`--agents` works); `-H` headers go on the upgrade request. Guide: [WebSocket](websocket.md).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -228,19 +295,25 @@ brench ws ws://HOST/PATH | wss://HOST/PATH [ws flags] [run flags]
 
 ```text
 brench grpc HOST:PORT --method package.Service/Method [grpc flags] [run flags]
+brench grpc HOST:PORT --list [-H "key: value"] [--plaintext | --insecure] [--allow-private]
 ```
 
-Unary calls with the request built from JSON, message types from server reflection or `--protoset`. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file`, `-f` and `--agents`; `-H "key: value"` sends metadata. Errors are counted as `grpc <Code>`. Guide: [gRPC](grpc.md).
+Unary, server-streaming, client-streaming and bidi calls (the kind comes from the descriptor) with the request built from JSON, message types from server reflection (v1, then v1alpha), `--proto` or `--protoset`. Every [run flag](#brench-run) works except `-m`, `-b`, `--body-file` and `-f` (`--agents` works); `-H "key: value"` sends metadata. Errors are counted as `grpc <Code>`. Guide: [gRPC](grpc.md).
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--method M` | required | `package.Service/Method`. |
+| `--list` | | List the server's methods by reflection (name, kind, request -> reply type, a `--data` template) instead of running, with the same discovery as the web UI; `-H` goes along as metadata and is never printed. Exit 1 when discovery fails. |
+| `--method M` | required | `package.Service/Method` (not with `--list`). |
 | `--data JSON` | empty message | Request message as protobuf JSON. |
 | `--data-file PATH` | | Read the request JSON from a file. |
 | `--plaintext` | TLS | HTTP/2 without TLS (h2c). |
 | `--insecure` | verify | Skip TLS certificate checks (self-signed servers). |
 | `--protoset FILE` | reflection | FileDescriptorSet (`protoc --descriptor_set_out=F --include_imports`, `buf build -o F`). |
+| `--proto FILE` | reflection | `.proto` source parsed in-process (repeatable). |
+| `--import-path DIR` | current dir | Where `--proto` files and imports are found (repeatable). |
 | `--connections N` | 1 | HTTP/2 connections the senders share, 1 to 64. |
+| `--stream-messages N` | | Client streaming: messages per call (default 10); server streaming: stop after N; bidi: reopen the stream after N round trips. |
+| `--stream-rate N` | | Client streaming: messages/s inside a call; bidi: round trips/s per stream (fixed schedule of N × `-c`). |
 
 `brench run -f FILE` runs a config with `protocol: websocket` or `protocol: grpc` too ([report schema](../report-schema.md)).
 
@@ -258,7 +331,7 @@ Starts the local web UI and HTTP API. See [Web UI](web-ui.md).
 | `--max-workers N` | `MAX_WORKERS` | 1000 | Safety cap on workers. |
 | `--max-duration N` | `MAX_DURATION_SECONDS` | 3600 | Safety cap on duration, in seconds. |
 | `--max-rps N` | `MAX_REQUESTS_PER_SECOND` | 10000 | Safety cap on requests per second. |
-| `--cors ORIGINS` | `CORS_ALLOW_ORIGINS` | * | CORS allow list. |
+| `--cors ORIGINS` | `CORS_ALLOW_ORIGINS` | (same origin) | Other origins (comma-separated, or `*`) that may call the API from a browser. Without it, POSTs and WebSocket upgrades from another origin get 403, and a loopback server refuses a `Host` that is not a loopback name. |
 | `--pprof` | `ENABLE_PPROF` | false | Expose `/debug/pprof`. |
 | `--shutdown-timeout D` | `SHUTDOWN_TIMEOUT` | 10s | Graceful shutdown timeout. |
 | `--expand-env` | | false | Fill `${env:NAME}` placeholders in configs sent to `POST /api/tests`, for `--env-allow` names only. Off: placeholders are sent as written. |
@@ -291,7 +364,7 @@ Benchmarks two targets in interleaved rounds and prints a verdict with a confide
 ## brench report
 
 ```text
-brench report <result.json> [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]]
+brench report <result.json> [--html out] [--svg out] [--png out] [--og out] [--og-png out] [--badge out] [--badge-png out] [--md out] [--share-dir DIR] [--site DIR [--base-url URL]]
 ```
 
 Reads a saved JSON file (`brench run --json`, `brench vs --json` or `brench llm --json`; `-` reads stdin) and detects whether it is a run, a comparison or an LLM run. With no output flags it prints the summary to the terminal. At most one output can use `-` (stdout).
@@ -304,6 +377,7 @@ Reads a saved JSON file (`brench run --json`, `brench vs --json` or `brench llm 
 | `--og PATH` | Social card, 1200×630. |
 | `--og-png PATH` | Social card as PNG. |
 | `--badge PATH` | Small badge, for example `p99 12ms @ 5k rps`. |
+| `--badge-png PATH` | The badge as a 2× PNG (40 px tall). |
 | `--md PATH` | Markdown summary. |
 | `--share-dir DIR` | All of the above plus `result.json` into DIR. |
 | `--site DIR` | Static site: `index.html` with Open Graph tags, PNG/SVG cards, badge, JSON. |
@@ -317,17 +391,21 @@ Guide: [Share and badges](share.md).
 ```text
 brench share <result.json> [--server URL] [--token T] [--dry-run]
 brench share --delete URL --delete-token T
+brench share --list --admin-token T [--server URL]
+brench share --admin-delete URL|ID --admin-token T
 ```
 
-Uploads a redacted result to a `brench share-server` and prints the link and a delete token. Nothing is uploaded without `--server` or `BRENCH_SHARE_SERVER`. `--dry-run` prints the exact body that would be sent and uploads nothing. `brench run`, `brench vs` and `brench llm` take `--share URL` to upload straight after the run (the link goes to stderr; `BRENCH_SHARE_TOKEN` is used). A refused or failed upload exits 3.
+Uploads a redacted result to a `brench share-server` and prints the link and a delete token. Nothing is uploaded without `--server` or `BRENCH_SHARE_SERVER`. `--dry-run` prints the exact body that would be sent and uploads nothing. `brench run`, `brench vs` and `brench llm` take `--share URL` to upload straight after the run (the link goes to stderr; `BRENCH_SHARE_TOKEN` is used). A refused or failed upload exits 3. `--expires 7d` asks the server to delete the report sooner than its `--max-age`. With the server's admin token, `--list` prints every stored report (id, kind, upload time, size, expiry) and `--admin-delete` removes any of them; `BRENCH_SHARE_ADMIN_TOKEN` is read.
 
 ## brench share-server
 
 ```text
-brench share-server --data DIR [--listen 127.0.0.1:8090] [--public-url URL] [--token T] [--max-bytes N] [--rate N] [--theme T]
+brench share-server --data DIR [--listen 127.0.0.1:8090] [--public-url URL] [--token T] [--admin-token T]
+                    [--max-bytes N] [--max-age 90d] [--max-reports N] [--max-total-bytes N]
+                    [--rate N] [--trusted-proxies CIDR,...] [--theme T] [--quiet]
 ```
 
-Self-hosted share service: stores uploads in DIR and serves `/r/{id}` (report with link-preview tags), `/r/{id}/og.png`, `og.svg`, `poster.png`, `poster.svg`, `badge.svg`, `/r/{id}.json`, and `DELETE /api/share/{id}` with the delete token. Routes, limits and security: [Share links](share.md#share-links).
+Self-hosted share service: stores uploads in DIR and serves `/r/{id}` (report with link-preview tags), `/r/{id}/og.png`, `og.svg`, `poster.png`, `poster.svg`, `badge.svg`, `badge.png`, `/r/{id}.json`, and `DELETE /api/share/{id}` with the delete token. Reports expire after `--max-age` (90 days by default); `--max-reports` and `--max-total-bytes` evict the oldest; `--admin-token` turns on `/api/admin/reports`; `--trusted-proxies` lets a reverse proxy's `X-Forwarded-For` count. Routes, limits, security and deployment: [Share links](share.md#share-links), [Deploy a share server](share.md#deploy-a-share-server).
 
 ## brench gate
 
@@ -440,12 +518,20 @@ The agent applies its own `MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND` and `MAX_DURA
 ## brench doctor
 
 ```bash
-brench doctor                          # this machine
-brench doctor http://127.0.0.1:8080/   # also: is the target on this machine?
-brench doctor --json                   # machine-readable
+brench doctor                                    # this machine
+brench doctor https://api.example.com/health     # also: connect once and read the answer
+brench doctor http://127.0.0.1:3000/ --allow-private
+brench doctor --offline --json                   # resolve only, machine-readable
 ```
 
-Checks the things that quietly distort a benchmark and says what to do about each. It changes nothing and sends nothing; a URL is only resolved, never requested. Each check is `ok`, `warn` (fix it, or say so next to the number), `info` or `unknown` (could not be checked on this OS). The exit code is 0 unless the arguments are wrong (2).
+Checks the things that quietly distort a benchmark, or make it fail, and says what to do about each. It changes nothing. With a URL it resolves the host and, unless `--offline`, connects once: TCP, the TLS handshake for `https://` (version, HTTP/2, certificate expiry) and one GET, so a wrong port, an untrusted certificate or a 401 shows up before the benchmark does. Private and loopback targets are contacted only with `--allow-private`. Each check is `ok`, `warn` (fix it, or say so next to the number), `info`, `unknown` (could not be checked on this OS) or `fail` (a benchmark would fail). Exit code: 0 when nothing failed (warnings do not fail it), 1 when a check failed, 2 for bad arguments.
+
+| Flag | Meaning |
+|---|---|
+| `--allow-private` | Let doctor connect to a private or loopback target. |
+| `--offline` | Do not connect to the target (only resolve it). |
+| `--json` | Print the checks as JSON. |
+| `--no-color` | Accepted for consistency; doctor never prints colours. |
 
 | Check | What it looks at |
 |---|---|
@@ -455,21 +541,86 @@ Checks the things that quietly distort a benchmark and says what to do about eac
 | `ephemeral-ports` | The outgoing port range (`/proc/sys/net/ipv4/ip_local_port_range`, `sysctl`, `netsh`); warns below 16384 ports. |
 | `time-wait` | How many new connections per second the port range sustains if the target closes connections (ports / TIME_WAIT: 60 s Linux, 30 s macOS, 120 s Windows). |
 | `accept-queue` | Windows only: a local server queues about 200 unaccepted connections and refuses the rest; how brench paces new connections (`--max-dials-per-sec`). |
-| `clock` | Linux clock source (warns if not `tsc`); on macOS the measured `time.Now` step. On Windows, the clock brench times latency with: `QueryPerformanceCounter` (0.1 µs steps) instead of Go's runtime clock, which moves in 0.3 to 1 ms steps there; warns if `BRENCH_CLOCK=runtime` forces the coarse clock or the counter is unavailable. See [timing.md](../timing.md). |
+| `clock` | Linux clock source (warns if not `tsc`); on macOS the measured `time.Now` step. On Windows, the clock brench times latency with: `QueryPerformanceCounter` (0.1 µs steps) instead of Go's runtime clock; warns if `BRENCH_CLOCK=runtime` forces the coarse clock or the counter is unavailable. See [timing.md](../timing.md). |
 | `power` | Linux CPU governor and turbo, the Windows power plan, macOS Low Power Mode. |
+| `battery` | Running on battery (Windows `Win32_Battery`, Linux sysfs, macOS `pmset`): warns, since CPUs slow down on battery. |
+| `machine` | Container markers, a cgroup v2 CPU quota, and whether this is a VM: numbers from a VM or a capped container are not bare-metal numbers. |
+| `proxy` | Which `HTTP(S)_PROXY`/`NO_PROXY` variables are set (names only, never values). brench sends load direct unless `brench run --proxy` is given. |
 | `target` | With a URL: loopback targets share CPUs with brench (warn), private targets need `--allow-private`. Resolved addresses are not printed. |
+| `reachable` | With a URL: the one connection above. `fail` for no DNS, refused, TLS failure or a port not speaking HTTP; the status code is read with advice for 401/403/404/405/429/5xx/3xx. Addresses are stripped from errors. |
 
-`--json` prints `{schema: "brench.doctor/v1", os, arch, checks: [{name, status, finding, advice}], summary: {ok, warn, info, unknown}, verdict}`. Check names are stable; new checks may be added.
+`--json` prints `{schema: "brench.doctor/v1", os, arch, checks: [{name, status, finding, advice}], summary: {ok, warn, info, unknown, fail}, verdict}`. Check names are stable; new checks and the `fail` status are additive (Sprint 10), so consumers should accept them.
+
+## brench init
+
+```bash
+brench init                                   # ask me (on a terminal)
+brench init https://api.example.com/health -y
+brench init https://api.example.com/items --mode rate --rate 200 -d 1m -y
+brench init https://old.example.com --mode compare --url-b https://new.example.com -y
+brench init --mode har --har session.har -y
+brench init 127.0.0.1:50051 --mode grpc --grpc-method pkg.Svc/Get --plaintext -y
+```
+
+Asks what you want to test and writes a commented config file (`brench.yaml`) plus the exact command to run it. On a terminal it asks questions; with `--yes`, or when stdin is not a terminal (CI, scripts, pipes), it uses the flags and defaults and asks nothing (`--ask` forces the questions, for Git Bash/mintty on Windows). The file is checked with the same rules `brench run -f` uses before it is written, an existing file is not overwritten without `--force`, and nothing is sent to the target. Printed commands carry `--allow-private` when the target needs it.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-m, --mode M` | `quick` | `quick` (10 connections, 10 s), `max` (more connections, ramp-up, warmup), `rate` (N req/s on a schedule with a p99 limit), `compare` (A vs B with `brench vs`), `har` (replay a HAR via `brench import har`), `grpc`, `ws`. |
+| `-d, --duration D` | 10s quick, 30s otherwise | How long to measure. |
+| `-r, --rate N` | 100 | Requests per second (rate mode). |
+| `-c, --concurrency N` | 10 (50 for max) | Connections. |
+| `--url-b URL` | | The second URL (compare). |
+| `--har FILE` | | The HAR file to replay (har). |
+| `--grpc-method M`, `--data JSON`, `--plaintext` | | gRPC method, request JSON (default `{}`) and h2c. |
+| `--message S` | `ping` | WebSocket message to echo. |
+| `--name S` | from the host | Run name in reports. |
+| `-o, --output PATH` | `brench.yaml` | Where to write the config (`-` = stdout). |
+| `--force` | | Overwrite an existing file. |
+| `-y, --yes` | | Ask nothing: use the flags and defaults. |
+| `--ask` | | Ask even when stdin does not look like a terminal. |
+
+## brench quickstart
+
+```bash
+brench quickstart            # also: brench demo
+brench quickstart --both     # the same server closed-loop too: coordinated omission, measured
+```
+
+Your first benchmark with nothing to set up: brench starts a small demo server inside itself on 127.0.0.1 (a random free port), runs 5 s at 200 req/s on a fixed schedule, prints the normal report and then explains it from the run's own numbers (p50 and p99, why they differ, coordinated omission, whether the numbers can be trusted). The demo server answers at once except for a `--stall-ms` pause every 2 seconds, like a garbage-collection pause. Nothing leaves the machine.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-d, --duration D` | 5s | How long to measure. |
+| `-r, --rate N` | 200 | Requests per second on a fixed schedule. |
+| `--stall-ms MS` | 200 | How long the demo server pauses every 2 s (0 = never). |
+| `--both` | | Also run it closed-loop (10 connections, each waits for its answer) and compare the two p99s. |
+| `--port P` | 0 (any free port) | Demo server port on 127.0.0.1. |
+| `--json PATH` | | Also save the full report as JSON. |
+| `--no-color`, `--no-live` | | No colours; plain progress line instead of the live dashboard. |
+
+Exit codes: 0 done, 2 bad flags, 3 the demo could not run.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | The run finished and every assertion passed, or there were none. |
-| 1 | The run finished and at least one assertion failed. `brench gate`: a regression was found. |
+| 0 | The run finished and every assertion and SLO check passed, or there were none. |
+| 1 | The run finished and at least one assertion or `--slo` check failed. `brench gate`: a regression was found. |
 | 2 | Usage or config error, including a target the safety rules block. |
 | 3 | The run could not start or failed, or an output file could not be written. A distributed run where some agents did not report also exits 3. |
 | 130 | Stopped with Ctrl-C. The partial report is still printed and written. |
+
+## Shell completion
+
+`brench completion bash|zsh|fish|powershell` prints a completion script for commands and flags (taken from each command's help, so every documented flag completes):
+
+```bash
+echo 'source <(brench completion bash)' >> ~/.bashrc
+echo 'source <(brench completion zsh)' >> ~/.zshrc
+brench completion fish > ~/.config/fish/completions/brench.fish
+brench completion powershell | Out-String | Invoke-Expression   # add to $PROFILE
+```
 
 ## Environment variables
 
@@ -485,7 +636,9 @@ Checks the things that quietly distort a benchmark and says what to do about eac
 | `MAX_RESPONSE_BODY_BYTES` | 1048576 | Response bytes read per request (1 MiB). |
 | `DEFAULT_TIMEOUT_SECONDS` | 10 | Timeout when none is given. |
 | `NO_COLOR` | | Any value turns colours off. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | | Read only with `--proxy env`. |
 | `BRENCH_SHARE_SERVER` | | Default `--server` for `brench share`. |
 | `BRENCH_SHARE_TOKEN` | | Upload token for `brench share`, `--share` and the default `--token` of `brench share-server`. |
+| `BRENCH_HTTP_CLIENT` | | `nethttp` sends every HTTP request through Go's net/http client. By default HTTP/1.1 requests use brench's own HTTP/1.1 path, which costs about half the CPU per request; the numbers measured are the same. That covers `http://` and `https://` with any method and a body up to 64 KiB. A request that may have reached the server is never resent, the same rule net/http uses. An `https://` host takes the direct path only if a handshake before the run shows it picks HTTP/1.1, so a server that speaks HTTP/2 still gets HTTP/2. `Expect: 100-continue`, larger bodies, WebSocket and gRPC always use net/http. Use it for an A/B or to rule the direct path out. Read when each run starts. |
 
 `brench serve` also reads `HOST`, `PORT`, `STORE_PATH`, `MAX_HISTORY`, `CORS_ALLOW_ORIGINS`, `ENABLE_PPROF` and `SHUTDOWN_TIMEOUT` (table above).

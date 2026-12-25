@@ -82,6 +82,7 @@ type shard struct {
 type stepAcc struct {
 	latency    Histogram
 	ok, failed int64
+	skipped    int64 // weighted picks deferred: a value the step uses was not set yet
 	status     map[int]int64
 	errors     map[string]int64
 }
@@ -90,6 +91,7 @@ func (a *stepAcc) merge(o *stepAcc) {
 	a.latency.Merge(&o.latency)
 	a.ok += o.ok
 	a.failed += o.failed
+	a.skipped += o.skipped
 	for k, v := range o.status {
 		a.status[k] += v
 	}
@@ -196,7 +198,20 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 			latency: corrected,
 			status:  int32(rec.status),
 			step:    int32(rec.step),
+			proto:   rec.proto,
+			failed:  !ok,
+			errCat:  rec.errCat,
 		})
+	}
+	sh.mu.Unlock()
+}
+
+// skip counts a weighted pick of step that was deferred because a value it
+// uses was not set yet (another step ran instead). Measured window only.
+func (r *recorder) skip(sh *shard, step int) {
+	sh.mu.Lock()
+	if step >= 0 && step < len(sh.steps) {
+		sh.steps[step].skipped++
 	}
 	sh.mu.Unlock()
 }
@@ -351,6 +366,7 @@ func (t *totals) stepStats(names []string) []models.StepStats {
 			Failed:      a.failed,
 			Latency:     a.latency.Stats(),
 			StatusCodes: a.status,
+			Skipped:     a.skipped,
 		}
 		if len(a.errors) > 0 {
 			out[i].Errors = a.errors

@@ -1,12 +1,20 @@
 package loadtest
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/samanx10/brench/internal/clock"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -151,4 +159,143 @@ func BenchmarkEngineLoopback(b *testing.B) {
 		secs += fr.DurationSec
 	}
 	b.ReportMetric(float64(reqs)/secs, "req/s")
+}
+
+// BenchmarkEngineExternal runs the engine against a target in another
+// process, named by BRENCH_BENCH_URL (for example scripts/target on
+// 127.0.0.1), so a CPU profile of the benchmark holds the load generator
+// only. BRENCH_BENCH_RATE switches to constant-rate at that many requests
+// per second. BRENCH_BENCH_METHOD and BRENCH_BENCH_BODY set the request
+// (default GET, no body); BRENCH_BENCH_CA names a PEM certificate to trust
+// for an https target (scripts/target -tls-cert). Skipped when
+// BRENCH_BENCH_URL is unset.
+//
+//	BRENCH_BENCH_URL=http://127.0.0.1:18800/ go test -run='^$' \
+//	  -bench=EngineExternal -cpuprofile cpu.out ./internal/loadtest
+func BenchmarkEngineExternal(b *testing.B) {
+	url := os.Getenv("BRENCH_BENCH_URL")
+	if url == "" {
+		b.Skip("BRENCH_BENCH_URL not set")
+	}
+	cfg := models.TestConfig{URL: url, DurationSeconds: 3, Workers: 50, TimeoutSeconds: 5,
+		Method: os.Getenv("BRENCH_BENCH_METHOD"), Body: os.Getenv("BRENCH_BENCH_BODY")}
+	if d, _ := strconv.Atoi(os.Getenv("BRENCH_BENCH_SECONDS")); d > 0 {
+		cfg.DurationSeconds = d
+	}
+	var tlsCfg *tls.Config
+	if ca := os.Getenv("BRENCH_BENCH_CA"); ca != "" {
+		pem, err := os.ReadFile(ca)
+		if err != nil {
+			b.Fatal(err)
+		}
+		pool := x509.NewCertPool()
+		pool.AppendCertsFromPEM(pem)
+		tlsCfg = &tls.Config{RootCAs: pool}
+	}
+	if r, _ := strconv.Atoi(os.Getenv("BRENCH_BENCH_RATE")); r > 0 {
+		cfg.Executor = models.ExecutorConstantRate
+		cfg.RequestsPerSecond = r
+	}
+	var reqs int64
+	var secs float64
+	for b.Loop() {
+		e := NewEngine("bench", cfg, testLimits())
+		e.tlsConfig = tlsCfg
+		if err := e.Start(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+		e.Wait()
+		fr := e.FinalResult()
+		if fr.Metrics.FailedRequests > 0 {
+			b.Logf("%d failed: %v", fr.Metrics.FailedRequests, fr.Errors)
+		}
+		b.Logf("requests %d failed %d p50 %.3f ms p99 %.3f ms new conns %d", fr.Metrics.TotalRequests, fr.Metrics.FailedRequests,
+			fr.Metrics.P50LatencyMs, fr.Metrics.P99LatencyMs, newConns(fr))
+		reqs += fr.Metrics.TotalRequests
+		secs += fr.DurationSec
+	}
+	b.ReportMetric(float64(reqs)/secs, "req/s")
+}
+
+// BenchmarkNewRequest is the request a sender builds per iteration of a
+// step with nothing templated: "static" copies a prepared request,
+// "parse" is what every request cost before (parse the URL, fill a new
+// Request).
+func BenchmarkNewRequest(b *testing.B) {
+	p, err := newPlan(models.TestConfig{URL: "http://127.0.0.1:18800/items?page=2", Method: "POST", Body: `{"a":1}`})
+	if err != nil {
+		b.Fatal(err)
+	}
+	e := &Engine{plan: p}
+	s := &sender{e: e, ctx: context.Background()}
+	st := &p.steps[0]
+	b.Run("static", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := s.newRequest(0, st); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("parse", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			req, err := http.NewRequestWithContext(s.ctx, st.method, st.url, bytes.NewReader(st.body))
+			if err != nil {
+				b.Fatal(err)
+			}
+			req.Header = st.header
+		}
+	})
+}
+
+// BenchmarkSendLateness measures how late senders wake for their slots:
+// 2000 slots/s for one second, claimed by 100 senders the way openLoop
+// claims them (shared counter, sleepUntil the slot), with no request sent.
+// Lateness is clock.Since(slot) right after the wake-up; it is the part of
+// corrected latency the load generator adds by itself. Reports p50, p99 and
+// max in microseconds. The CPU the waiting costs is not measured here:
+// compare process CPU on a real constant-rate run.
+func BenchmarkSendLateness(b *testing.B) {
+	const rate, senders = 2000, 100
+	sched := newRateSchedule(rate, 0)
+	var h Histogram
+	for b.Loop() {
+		var next atomic.Int64
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		start := clock.Now().Add(10 * time.Millisecond)
+		for range senders {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var local Histogram
+				for {
+					k := next.Add(1) - 1
+					due := sched.at(k)
+					if due >= time.Second {
+						break
+					}
+					t := start.Add(due)
+					sleepUntil(context.Background(), t)
+					local.Record(clock.Since(t))
+				}
+				mu.Lock()
+				h.Merge(&local)
+				mu.Unlock()
+			}()
+		}
+		wg.Wait()
+	}
+	us := func(q float64) float64 { return float64(h.Quantile(q)) / 1e3 }
+	b.ReportMetric(us(0.5), "p50-µs")
+	b.ReportMetric(us(0.99), "p99-µs")
+	b.ReportMetric(float64(h.Max())/1e3, "max-µs")
+}
+
+func newConns(fr models.FinalResult) int64 {
+	if fr.Phases == nil {
+		return 0
+	}
+	return fr.Phases.NewConns
 }

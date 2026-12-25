@@ -35,6 +35,10 @@ func fakeDoctorEnv() doctorEnv {
 		lookupIP:  func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("93.184.216.34")}, nil },
 		fdLimit:   func() (uint64, uint64, error) { return 1 << 20, 1 << 20, nil },
 		clockStep: func() time.Duration { return 100 * time.Nanosecond },
+		getenv:    func(string) string { return "" },
+		probe: func(string) probeResult {
+			return probeResult{connect: 3 * time.Millisecond, tlsVersion: "TLS 1.3", alpn: "h2", certDays: 60, status: 200, ttfb: 9 * time.Millisecond}
+		},
 	}
 }
 
@@ -54,7 +58,7 @@ func TestDoctorHealthyMachine(t *testing.T) {
 	if rep.Summary[docWarn] != 0 {
 		t.Fatalf("healthy box warned: %+v", rep.Checks)
 	}
-	want := []string{"build", "cpus", "open-files", "ephemeral-ports", "time-wait", "clock", "power", "target"}
+	want := []string{"build", "cpus", "open-files", "ephemeral-ports", "time-wait", "clock", "power", "battery", "machine", "proxy", "target", "reachable"}
 	if len(rep.Checks) != len(want) {
 		t.Fatalf("checks %+v", rep.Checks)
 	}
@@ -122,7 +126,7 @@ func TestDoctorTargetClassification(t *testing.T) {
 		"http://[::1]:9/":        docWarn,
 		"http://lan.example/":    docInfo,
 		"https://8.8.8.8/":       docOK,
-		"http://nope.invalid/":   docWarn,
+		"http://nope.invalid/":   docFail, // brench run would fail the same way
 	}
 	for u, want := range cases {
 		c := checkTarget(env, u)

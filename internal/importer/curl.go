@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,6 +142,7 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		user        string
 		noteSet     = map[string]bool{}
 		headerOrder []Header
+		removed     = map[string]bool{} // lower-case names removed with -H "Name:"
 		forms       []formPart
 		vars        = map[string]string{}
 		globoff     bool
@@ -190,9 +192,12 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 			if n == "" {
 				return fmt.Errorf(`%s %q: the header has no name`, flagShown, v)
 			}
-			if val == "" {
-				return nil // "Name:" removes a header curl would add
+			if val == "" { // "Name:" removes a header curl would add, and earlier -H Name: value
+				removed[strings.ToLower(n)] = true
+				headerOrder = slices.DeleteFunc(headerOrder, func(h Header) bool { return strings.EqualFold(h.Name, n) })
+				return nil
 			}
+			delete(removed, strings.ToLower(n))
 			headerOrder = append(headerOrder, Header{n, val})
 		case "data", "data-ascii":
 			s, err := readAt(flagShown, v, true)
@@ -394,13 +399,15 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 	if s := strings.ToLower(parsed.Scheme); s != "http" && s != "https" {
 		return req, notes, fmt.Errorf("the curl command's URL uses %s: brench benchmarks http and https only", parsed.Scheme)
 	}
-	// curl reads user:password@ in the URL as basic auth.
-	if parsed.User != nil && user == "" {
-		user = parsed.User.String()
-		if p, ok := parsed.User.Password(); ok {
-			user = parsed.User.Username() + ":" + p
-		} else {
-			user = parsed.User.Username()
+	// curl reads user:password@ in the URL as basic auth (-u wins). The
+	// URL never keeps them: they would end up in configs and reports.
+	if parsed.User != nil {
+		if user == "" {
+			if p, ok := parsed.User.Password(); ok {
+				user = parsed.User.Username() + ":" + p
+			} else {
+				user = parsed.User.Username()
+			}
 		}
 		parsed.User = nil
 		u = parsed.String()
@@ -443,6 +450,9 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 	}
 
 	has := func(name string) bool {
+		if removed[strings.ToLower(name)] {
+			return true // removed on purpose: no default either
+		}
 		for _, h := range headerOrder {
 			if strings.EqualFold(h.Name, name) {
 				return true

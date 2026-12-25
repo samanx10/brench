@@ -1,0 +1,8 @@
+DONE
+somaxconn=128 ncpu=10 Darwin 25.6.0 ulimit-n=10240
+('closed1000', 'off') n=7 req/s med 152861 | first-second req med 147642 p99 med 27.4 ms | run p99 med 25.8 | connect max med 10.6 (max 15.9) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 333-444 []
+('closed1000', 'on') n=7 req/s med 138258 | first-second req med 129810 p99 med 21.4 ms | run p99 med 23.8 | connect max med 2.1 (max 6.1) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 35-49 []
+('open1000', 'off') n=7 req/s med 1000 | first-second req med 1000 p99 med 2.7 ms | run p99 med 2.2 | connect max med 0.7 (max 3.4) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 2-7 []
+('open1000', 'on') n=7 req/s med 1000 | first-second req med 1000 p99 med 1.7 ms | run p99 med 1.6 | connect max med 0.5 (max 1.4) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 2-6 []
+('open1000stall', 'off') n=7 req/s med 1000 | first-second req med 1000 p99 med 2.3 ms | run p99 med 477.2 | connect max med 3.2 (max 7.2) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 481-501 []
+('open1000stall', 'on') n=7 req/s med 1000 | first-second req med 1000 p99 med 2.2 ms | run p99 med 478.7 | connect max med 1.1 (max 2.6) ms | failed [0, 0, 0, 0, 0, 0, 0] | conns 299-301 []

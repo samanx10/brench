@@ -1,0 +1,25 @@
+  brench  gRPC brench.target.Target/Stream 127.0.0.1:18830                                                        ● live
+  8 connections (closed loop) · 5 s measured
+
+  ███████████████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   68%  3s / 5s · 2s left
+
+  rate   1,210 calls/s                in flight  8
+  calls  3,620                        errors     3 (0.1%)
+
+  latency            p50        p99      p99.9
+  service        6.10 ms    9.80 ms    14.2 ms   call sent to reply
+  closed loop: queueing is hidden; use --rate N to see it
+
+  streams  3,620                messages  72,400 received                msg/s  24,180
+  first msg     0.420 ms    1.90 ms    3.10 ms   intended start to first message
+  gap           0.280 ms   0.810 ms    2.40 ms   between messages of one stream
+
+  p99 /s  ▂▂█                                                                                                    4.80 ms
+  calls/s ██▆                                                                                                     98,400
+          last 3 s · peak p99 4.80 ms · peak 141,800 calls/s
+
+  spread  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆███████████████▅▅▅▅▅▅▅▅▅▅▅▅▅▅▅▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+          0.050 ms                                        log scale                                         6.40 ms
+
+  errors  grpc Unavailable 3
+  Ctrl-C stops early and still prints the report

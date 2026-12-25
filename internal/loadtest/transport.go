@@ -83,6 +83,10 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 	}
 	if tlsCfg == nil {
 		tlsCfg = &tls.Config{}
+	} else {
+		// net/http adds its ALPN list to the transport's config in place:
+		// never share a caller's config between runs.
+		tlsCfg = tlsCfg.Clone()
 	}
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	dial := dialer.DialContext
@@ -120,8 +124,38 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 			if len(via) >= 3 {
 				return http.ErrUseLastResponse
 			}
-			return checkRedirectTarget(req.URL, limits.AllowPrivate)
+			if err := checkRedirectTarget(req.URL, limits.AllowPrivate); err != nil {
+				return err
+			}
+			redirectCookies(req)
+			return nil
 		},
+	}
+}
+
+// jarKey carries the sender of a request in its context, so a redirect can
+// reach the sender's cookie jar. The client is shared by every sender, so it
+// has no jar of its own.
+type jarKey struct{}
+
+// redirectCookies gives the scenario cookie jar the cookies a redirect
+// response set (a login that answers 303 with Set-Cookie) and sends the jar's
+// cookies for the new URL, as a browser does. net/http has already copied the
+// first request's Cookie header (same host) or dropped it (another host);
+// that copy is replaced by what the jar holds now.
+func redirectCookies(req *http.Request) {
+	s, _ := req.Context().Value(jarKey{}).(*sender)
+	if s == nil || s.jar == nil {
+		return
+	}
+	if r := req.Response; r != nil && r.Request != nil {
+		if rc := r.Cookies(); len(rc) > 0 {
+			s.storeCookies(r.Request.URL, rc)
+		}
+	}
+	req.Header.Del("Cookie")
+	for _, c := range s.jar.Cookies(req.URL) {
+		req.AddCookie(c)
 	}
 }
 

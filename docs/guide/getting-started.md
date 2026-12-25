@@ -1,6 +1,8 @@
 # Getting started
 
-Install brench, run your first benchmark and read the report. It takes about five minutes.
+Install brench, run your first benchmark and read the report. It takes about five minutes, and you need no server of your own for the first run.
+
+The path: [install](#install) → [first run in 10 seconds](#your-first-run-in-10-seconds) → [read the result](#reading-the-report) → [test your own service](#test-your-own-service) → [next steps](#next-steps). Words you do not know are in the [glossary](glossary.md); copy-paste commands for common tasks are in the [recipes](recipes.md).
 
 ## Install
 
@@ -19,9 +21,62 @@ Other ways to get it:
 - **Docker, from source.** The image runs the web UI. Build it with `docker build -t brench .`, then publish the port on loopback only: `docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench`.
 - **Release builds.** Install scripts that check the SHA-256 (`scripts/install.sh` for Linux and macOS, `scripts/install.ps1` for Windows), archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image `ghcr.io/samanx10/brench` are all set up in the release pipeline, but **no release has been published yet**: they work from the first tagged release, v0.2.0. Until then use `go install` or build from source. [Install](../install.md) has every option and its status.
 
-Before a benchmark you care about, run `brench doctor`. It checks this machine for things that quietly distort numbers (open-file limit, outgoing ports, CPUs and `GOMAXPROCS`, the clock brench measures with, the power plan or CPU governor, how the binary was built) and, given a URL, whether the target shares the machine with the load. It changes nothing and sends nothing. See [brench doctor](cli.md#brench-doctor).
+Type `brench` with nothing after it for a short start screen, and `brench help` for every command.
 
-## Your first run
+## Your first run in 10 seconds
+
+```bash
+brench quickstart
+```
+
+brench starts a small demo server inside itself on `127.0.0.1` (only your machine can reach it), sends 200 requests per second at it for 5 seconds, prints the normal report and then explains it in plain English: what p50 and p99 mean, why they differ, what coordinated omission is, and a checklist of whether the result can be trusted. The demo server pauses for 200 ms every 2 seconds, like a garbage-collection pause, so the explanation has something to show.
+
+The end of the output looks like this (numbers from a Windows laptop):
+
+```text
+What these numbers mean
+
+  p50  1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
+  p99  189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
+                 slow end users notice: one page load makes dozens of requests.
+
+  Measured just now on the same server:
+    closed loop, 10 connections   p99 4.60 ms
+    fixed rate, 200   req/s       p99 189 ms
+
+Can you trust this result?
+
+  [ok] 1,000 requests: enough for p99 (p99.9 wants 10,000 or more).
+  [ok] no failed requests.
+  [ok] every scheduled request was sent; none were dropped.
+  [! ] the server ran on this machine, so it shared CPUs with brench. ...
+  [! ] 5 s is short. Real tests run 30 s to a few minutes, with --warmup 5s, and more than once.
+```
+
+The two p99 lines come from `brench quickstart --both`, which also runs the same server the way most quick load tools do (each connection waits for its answer before sending again). That run reports a far smaller p99 (41 times smaller in the run above), because it stops sending while the server is paused and so barely sees the pauses. Flags: `-d 10s`, `--rate 500`, `--stall-ms 0` (no pauses), `--json result.json` to keep the report; `brench help quickstart` lists them.
+
+## Test your own service
+
+```bash
+brench init
+```
+
+`brench init` asks what you want to test, then writes a commented `brench.yaml` and prints the command to run it:
+
+| Choice | What you get |
+|---|---|
+| Quick check | 10 connections for 10 s: is it up, how fast is a typical request? |
+| Find max throughput | 50 connections, ramp-up and warmup: how many requests/s can it serve? |
+| Fixed rate | N requests/s on a schedule with a p99 limit: the SLO question |
+| Compare two URLs | the shared load for `brench vs A B`: is B faster? |
+| Replay a HAR | a browser recording turned into steps (`brench import har`) |
+| gRPC / WebSocket | a config with `protocol: grpc` or `protocol: websocket` |
+
+It asks only when stdin is a terminal; Git Bash (mintty) on Windows does not look like one, so add `--ask` there. In a script or CI, give the answers as flags and nothing is asked: `brench init https://api.example.com/items --mode rate --rate 200 -d 1m -y`. It checks the URL (a missing `https://` is pointed out), adds `--allow-private` to the printed command when the target is on your machine or network, refuses to overwrite a file without `--force`, and validates the file with the same rules `brench run -f` uses before writing it. `brench help init` has every flag.
+
+Before a benchmark you care about, run `brench doctor https://your.service/`. It checks this machine for things that quietly distort numbers (open-file limit, outgoing ports, CPUs and `GOMAXPROCS`, the clock brench measures with, the power plan or CPU governor, running on battery, containers and VMs, proxy variables, how the binary was built) and then connects to the target once: DNS, TCP, the TLS handshake and one GET, so a wrong port, a bad certificate or a `401` shows up now instead of as 100% errors. It exits 1 when something would make the benchmark fail. Private and loopback targets are only contacted with `--allow-private`; `--offline` skips the connection. It changes nothing on your machine.
+
+## Benchmark a URL directly
 
 ```bash
 brench https://example.com -c 50 -d 10s
@@ -139,6 +194,9 @@ Use `-` as the path to write to stdout. The human report then moves to stderr, s
 
 ## Next steps
 
+- [Recipes](recipes.md): common tasks as copy-paste commands.
+- [Glossary](glossary.md): p50, p99, coordinated omission, open and closed load, req/s and throughput.
+- [Example configs](../../examples/README.md): ready-to-run files for every protocol, with measured runs.
 - [Your first honest benchmark](../launch/tutorial-first-benchmark.md): a 10-minute tutorial that walks through a run, an SLO check and a comparison.
 - [Concepts](concepts.md): percentiles, coordinated omission and open versus closed load, explained from zero.
 - [CLI reference](cli.md): every command and flag.

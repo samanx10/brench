@@ -126,7 +126,10 @@ func String(s string, lookup Lookup) (string, error) {
 }
 
 // Config fills placeholders in every url, header value and body of cfg (top
-// level and every scenario step). Errors name the field.
+// level and every scenario step), the WebSocket message and the gRPC
+// request data. Errors name the field. The websocket and grpc blocks are
+// copied before they change, so a copy of cfg taken earlier (to show or
+// store placeholders) keeps its text.
 func Config(cfg *models.TestConfig, lookup Lookup) error {
 	do := func(at string, u, body *string, h map[string]string) error {
 		var err error
@@ -146,6 +149,22 @@ func Config(cfg *models.TestConfig, lookup Lookup) error {
 	if err := do("", &cfg.URL, &cfg.Body, cfg.Headers); err != nil {
 		return err
 	}
+	if w := cfg.WebSocket; w != nil && Has(w.Message) {
+		c := *w
+		var err error
+		if c.Message, err = String(w.Message, lookup); err != nil {
+			return fmt.Errorf("websocket.message: %w", err)
+		}
+		cfg.WebSocket = &c
+	}
+	if g := cfg.GRPC; g != nil && Has(g.Data) {
+		c := *g
+		var err error
+		if c.Data, err = String(g.Data, lookup); err != nil {
+			return fmt.Errorf("grpc.data: %w", err)
+		}
+		cfg.GRPC = &c
+	}
 	if cfg.Scenario != nil {
 		for i := range cfg.Scenario.Steps {
 			st := &cfg.Scenario.Steps[i]
@@ -157,8 +176,8 @@ func Config(cfg *models.TestConfig, lookup Lookup) error {
 	return nil
 }
 
-// Uses reports whether any url, header value or body of cfg holds a
-// ${env:NAME} placeholder.
+// Uses reports whether any url, header value, body, WebSocket message or
+// gRPC data of cfg holds a ${env:NAME} placeholder.
 func Uses(cfg models.TestConfig) bool {
 	check := func(u, body string, h map[string]string) bool {
 		if Has(u) || Has(body) {
@@ -172,6 +191,9 @@ func Uses(cfg models.TestConfig) bool {
 		return false
 	}
 	if check(cfg.URL, cfg.Body, cfg.Headers) {
+		return true
+	}
+	if cfg.WebSocket != nil && Has(cfg.WebSocket.Message) || cfg.GRPC != nil && Has(cfg.GRPC.Data) {
 		return true
 	}
 	if cfg.Scenario != nil {
@@ -190,11 +212,20 @@ type Text struct {
 	url, body string
 	headers   map[string]string
 	steps     []Text
+	// wsMessage and grpcData are the protocol payloads (top level only).
+	wsMessage, grpcData string
+	hasWS, hasGRPC      bool
 }
 
 // Save copies the text fields of cfg.
 func Save(cfg models.TestConfig) Text {
 	t := Text{url: cfg.URL, body: cfg.Body, headers: copyMap(cfg.Headers)}
+	if cfg.WebSocket != nil {
+		t.wsMessage, t.hasWS = cfg.WebSocket.Message, true
+	}
+	if cfg.GRPC != nil {
+		t.grpcData, t.hasGRPC = cfg.GRPC.Data, true
+	}
 	if cfg.Scenario != nil {
 		for _, st := range cfg.Scenario.Steps {
 			t.steps = append(t.steps, Text{url: st.URL, body: st.Body, headers: copyMap(st.Headers)})
@@ -207,6 +238,16 @@ func Save(cfg models.TestConfig) Text {
 // storage), so expanded values do not leave the process.
 func (t Text) Restore(cfg models.TestConfig) models.TestConfig {
 	cfg.URL, cfg.Body, cfg.Headers = t.url, t.body, copyMap(t.headers)
+	if cfg.WebSocket != nil && t.hasWS {
+		w := *cfg.WebSocket
+		w.Message = t.wsMessage
+		cfg.WebSocket = &w
+	}
+	if cfg.GRPC != nil && t.hasGRPC {
+		g := *cfg.GRPC
+		g.Data = t.grpcData
+		cfg.GRPC = &g
+	}
 	if cfg.Scenario != nil {
 		sc := *cfg.Scenario
 		sc.Steps = append([]models.Step(nil), sc.Steps...)

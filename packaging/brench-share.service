@@ -1,0 +1,46 @@
+# systemd unit for brench share-server (self-hosted share links).
+#   sudo install -m 0755 brench /usr/local/bin/brench
+#   sudo install -m 0644 packaging/brench-share.service /etc/systemd/system/brench-share.service
+#   sudo install -d -m 0700 /etc/brench
+#   printf 'BRENCH_SHARE_TOKEN=%s\nBRENCH_SHARE_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" \
+#     | sudo tee /etc/brench/share.env >/dev/null && sudo chmod 0600 /etc/brench/share.env
+#   edit --public-url below, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now brench-share
+# Listens on 127.0.0.1 only; put Caddy or nginx in front for TLS (docs/guide/share.md#deploy-a-share-server).
+# Reports live in /var/lib/brench-share: back up that directory.
+[Unit]
+Description=brench share server (self-hosted share links)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=brench-share
+StateDirectoryMode=0700
+EnvironmentFile=-/etc/brench/share.env
+ExecStart=/usr/local/bin/brench share-server \
+  --data /var/lib/brench-share \
+  --listen 127.0.0.1:8090 \
+  --public-url https://bench.example.com \
+  --trusted-proxies 127.0.0.1,::1 \
+  --max-age 90d \
+  --max-total-bytes 1073741824
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

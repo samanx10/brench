@@ -3,8 +3,8 @@
 
   [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 10s · 10s left
 
-  [2mrate[0m      [1m-[0m[2m / [0m1,000 req/s                [2min flight[0m  [1m0[0m[2m / 10[0m                [2mbacklog[0m  [1m0[0m
-  [2mrequests[0m  [1m0[0m                              [2merrors[0m     [1m0[0m
+  [2mcompleted[0m  [1m-[0m req/s[2m · target [0m1,000                [2min flight[0m  [1m0[0m[2m / 10[0m                [2mbacklog[0m  [1m0[0m
+  [2mrequests[0m   [1m0[0m                                     [2merrors[0m     [1m0[0m
 
   [2magents                    status                req/s   errors        p99        clock[0m
   agent 1  [2m127.0.0.1:18311  [0m[33mready      [0m               -        -          -      +0.4 ms

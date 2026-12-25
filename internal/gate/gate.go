@@ -157,9 +157,16 @@ var extractors = []extractor{
 	{"errorRate", "%", true, errorRate},
 }
 
+// errorRate is the failed share in percent. A run that sent load and
+// completed no request at all failed completely (100), as brench vs counts
+// it: a dead build must not read as 0% errors. An empty result (no config,
+// nothing was run) has no error rate.
 func errorRate(r models.FinalResult) float64 {
-	if r.Metrics.TotalRequests == 0 && r.SuccessRate == 0 {
-		return 0
+	if r.Metrics.TotalRequests == 0 {
+		if r.Test.Config.URL == "" && r.Test.Config.Scenario == nil {
+			return 0
+		}
+		return 100
 	}
 	return math.Max(0, 100-r.SuccessRate)
 }

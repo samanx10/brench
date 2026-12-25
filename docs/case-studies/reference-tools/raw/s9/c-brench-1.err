@@ -1,0 +1,4 @@
+brench: gRPC brench.target.Target/Echo 127.0.0.1:18692
+  50 connections (closed loop) · measuring 10 s · Ctrl-C to stop
+brench: 5/10s  142,851.0 calls/s  p99 0.711 ms  0 errors  50 in flight  714,971 requests
+brench: 10/10s  138,912.0 calls/s  p99 0.728 ms  0 errors  1,414,517 requests

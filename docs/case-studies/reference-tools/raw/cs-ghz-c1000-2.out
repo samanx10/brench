@@ -1,0 +1,135 @@
+{
+ "date": "2026-12-25T07:02:31Z",
+ "endReason": "timeout",
+ "options": {
+  "call": "brench.target.Target/Echo",
+  "host": "127.0.0.1:18672",
+  "insecure": true,
+  "rps": 1000,
+  "load-schedule": "const",
+  "load-start": 0,
+  "load-end": 0,
+  "load-step": 0,
+  "load-step-duration": 0,
+  "load-max-duration": 0,
+  "concurrency": 1000,
+  "concurrency-schedule": "const",
+  "concurrency-start": 0,
+  "concurrency-end": 0,
+  "concurrency-step": 1,
+  "concurrency-step-duration": 0,
+  "concurrency-max-duration": 0,
+  "total": 2147483647,
+  "connections": 1,
+  "duration": 10000000000,
+  "timeout": 20000000000,
+  "dial-timeout": 10000000000,
+  "data": {
+   "message": "hi",
+   "stallEveryS": 2,
+   "stallForMs": 500
+  },
+  "binary": false,
+  "CPUs": 6
+ },
+ "count": 9999,
+ "total": 10006881213,
+ "average": 64022415,
+ "fastest": 102625,
+ "slowest": 522756542,
+ "rps": 999.2124206501261,
+ "errorDistribution": {
+  "rpc error: code = Unavailable desc = error reading from server: read tcp 127.0.0.1:40150->127.0.0.1:18672: use of closed network connection": 429
+ },
+ "statusCodeDistribution": {
+  "OK": 9570,
+  "Unavailable": 429
+ },
+ "latencyDistribution": [
+  {
+   "percentage": 10,
+   "latency": 322750
+  },
+  {
+   "percentage": 25,
+   "latency": 564792
+  },
+  {
+   "percentage": 50,
+   "latency": 2074416
+  },
+  {
+   "percentage": 75,
+   "latency": 10876750
+  },
+  {
+   "percentage": 90,
+   "latency": 272476625
+  },
+  {
+   "percentage": 95,
+   "latency": 390674209
+  },
+  {
+   "percentage": 99,
+   "latency": 488771167
+  }
+ ],
+ "histogram": [
+  {
+   "mark": 0.000102625,
+   "count": 1,
+   "frequency": 0.0001044932079414838
+  },
+  {
+   "mark": 0.0523680167,
+   "count": 7655,
+   "frequency": 0.7998955067920586
+  },
+  {
+   "mark": 0.10463340839999999,
+   "count": 260,
+   "frequency": 0.027168234064785787
+  },
+  {
+   "mark": 0.15689880009999999,
+   "count": 232,
+   "frequency": 0.024242424242424242
+  },
+  {
+   "mark": 0.20916419179999998,
+   "count": 211,
+   "frequency": 0.022048066875653083
+  },
+  {
+   "mark": 0.2614295835,
+   "count": 207,
+   "frequency": 0.021630094043887146
+  },
+  {
+   "mark": 0.3136949752,
+   "count": 207,
+   "frequency": 0.021630094043887146
+  },
+  {
+   "mark": 0.3659603669,
+   "count": 212,
+   "frequency": 0.022152560083594567
+  },
+  {
+   "mark": 0.4182257586,
+   "count": 210,
+   "frequency": 0.0219435736677116
+  },
+  {
+   "mark": 0.4704911503,
+   "count": 208,
+   "frequency": 0.02173458725182863
+  },
+  {
+   "mark": 0.522756542,
+   "count": 167,
+   "frequency": 0.017450365726227796
+  }
+ ]
+}

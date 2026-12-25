@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -220,4 +221,71 @@ func TestProgressLineFitsNarrowTerminals(t *testing.T) {
 			t.Errorf("%d columns: wide line lost its stats: %q", cols, tui.StripANSI(line))
 		}
 	}
+}
+
+// The plain progress line uses the run's rate unit.
+func TestProgressLineSpeaksTheProtocol(t *testing.T) {
+	a, _, errb, _ := ttyApp(t, true, true, map[string]string{"COLUMNS": "120"})
+	cfg := models.TestConfig{Protocol: models.ProtocolWebSocket, URL: "ws://h/", Workers: 5, DurationSeconds: 10, RequestsPerSecond: 200}
+	p := a.newProgress(cfg, false, timeNowForTest())
+	p.update(models.MetricsSnapshot{TotalRequests: 10, Interval: &models.IntervalStat{RPS: 200, P99Ms: 4}})
+	if out := tui.StripANSI(errb.String()); !strings.Contains(out, "200.0 msg/s") || strings.Contains(out, "req/s") {
+		t.Errorf("progress line: %q", out)
+	}
+}
+
+func TestReportPercentileHintsUseProtocolWords(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*models.FinalResult)
+		want   []string
+	}{
+		{"ws echo", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolWebSocket
+		}, []string{"half of messages were faster", "the single slowest message", "messages that took up to each time", "from each message's scheduled send time"}},
+		{"ws subscribe", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolWebSocket
+			r.Test.Config.WebSocket = &models.WebSocketConfig{Mode: models.WSModeSubscribe}
+		}, []string{"half of gaps were shorter", "the longest gap", "gap since the previous message"}},
+		{"ws connect", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolWebSocket
+			r.Test.Config.WebSocket = &models.WebSocketConfig{Mode: models.WSModeConnect}
+		}, []string{"half of handshakes were faster"}},
+		{"grpc unary", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolGRPC
+		}, []string{"half of calls were faster", "the single slowest call", "(send to reply)", "behind slow calls", "calls started late"}},
+		{"grpc server stream", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolGRPC
+			r.Stream = &models.StreamStats{Kind: models.GRPCServerStream, Streams: 10, Messages: 40}
+		}, []string{"half of calls were faster", "Calls ", "calls/s"}}, // one stream is one call
+		{"grpc bidi", func(r *models.FinalResult) {
+			r.Test.Config.Protocol = models.ProtocolGRPC
+			r.Stream = &models.StreamStats{Kind: models.GRPCBidi, Streams: 2, Messages: 40}
+		}, []string{"half of round trips were faster", "Round trips", "round trips/s"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := fixtureConstantRate()
+			r.Test.Config.URL = "ws://127.0.0.1:18090/ws"
+			c.mutate(&r)
+			out := render(r, ReportOptions{})
+			assertPlain(t, out)
+			assertContains(t, out, c.want...)
+			if strings.Contains(out, "half of requests") || strings.Contains(out, "slowest request") || strings.Contains(out, "req/s") ||
+				strings.Contains(out, "requests queued") || strings.Contains(out, "requests started late") {
+				t.Errorf("request wording in a %s report:\n%s", c.name, out)
+			}
+			if regexp.MustCompile(`(Round trips|Handshakes)\S`).MatchString(out) {
+				t.Errorf("a long totals label runs into its number:\n%s", out)
+			}
+			if q := quietLine(r); strings.Contains(q, "req/s") || strings.Contains(q, " requests in ") {
+				t.Errorf("request wording in a %s quiet line: %s", c.name, q)
+			}
+		})
+	}
+	r := fixtureSchema1()
+	r.Test.Config.Protocol = models.ProtocolGRPC
+	r.Latency.Count = 50
+	r.Latency.P999 = 12
+	assertContains(t, render(r, ReportOptions{}), "needs 100+ calls", "needs 1,000+ calls")
 }

@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="p99-hiding.html">The hidden p99</a></li>
 <li><a href="is-it-faster.html" aria-current="page">Is it actually faster?</a></li>
 <li><a href="llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="../reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="p99-hiding.html">The hidden p99</a></li>
 <li><a href="is-it-faster.html" aria-current="page">Is it actually faster?</a></li>
 <li><a href="llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="../reference/install.html">Install</a></li>
@@ -165,9 +173,12 @@ brench vs "http://127.0.0.1:18230/sleep?ms=10" "http://127.0.0.1:18231/sleep?ms=
 <h3 id="a-run-that-did-not-detect-it">A run that did not detect it</h3>
 <p>We ran the 6-round 10% case once more later, through <a href="https://github.com/samanx10/brench/blob/main/examples/vs/two-versions.sh">examples/vs/two-versions.sh</a>, at a busier moment (p50 was around 17–21 ms instead of 11–12 ms). Result: p50 1.16x, 95% CI 0.92x–1.65x, p = 0.045, and verdict "no significant difference". The p-value was under 0.05, but the CI included 1.0, so brench did not count it. Same code, same servers, noisier machine, different answer. That is the honest behaviour: when noise grows, the tool should say less, not more.</p>
 <h2 id="why-interleaving-matters-two-gate-runs">Why interleaving matters: two gate runs</h2>
-<p><code>brench gate</code> answers the same question for CI, but it runs the baseline first and the current build afterwards, not interleaved. On a busy machine that matters. Two real runs of <a href="https://github.com/samanx10/brench/blob/main/examples/ci/gate-local.sh">examples/ci/gate-local.sh</a> (5 baseline runs, then 5 current runs, on the same target):</p>
+<p><code>brench gate</code> answers the same question for CI. It has two modes (<a href="../reference/ci.html">docs/ci.md</a>): <strong>sequential</strong> (<code>--baseline</code> or <code>--baseline-url</code>: the baseline runs, then later the current build), and <strong>interleaved</strong> (<code>--baseline-target URL</code>), which measures the baseline and the current build in alternating paired rounds like <code>brench vs</code> and is the recommended mode. The two runs below are why. Both are real runs of <a href="https://github.com/samanx10/brench/blob/main/examples/ci/gate-local.sh">examples/ci/gate-local.sh</a>, which uses sequential mode (5 baseline runs, then 5 current runs, on the same target):</p>
 <ul><li><strong>First version of the script</strong> (closed loop, <code>-c 4 -d 3s</code>, PR 2 = 5 ms → 7 ms): the <strong>no-change</strong> PR failed the gate (p50 1.54x, CI 1.19x–2.87x, p = 0.008; throughput 0.61x), and the <strong>real slowdown passed</strong> (p50 1.01x, p = 0.548). The machine got busier between the baseline and the current runs, and nothing in a sequential design can separate that from a code change. Full output: <a href="is-it-faster/gate/sequential-run-1.txt">gate/sequential-run-1.txt</a>.</li><li><strong>Current script</strong> (open model <code>--rate 100 -d 4s</code>, PR 2 = 5 ms → 20 ms): the no-change PR passed (p50 1.13x, CI 0.57x–2.35x, p = 0.690) and the 4x slowdown failed (p50 2.01x, CI 1.29x–9.51x, p = 0.008). Full output: <a href="is-it-faster/gate/sequential-run-2.txt">gate/sequential-run-2.txt</a>.</li></ul>
-<p>The statistics did their job in both runs: given 5 slow-looking runs and 5 fast-looking runs, p = 0.008 is the right answer. The design is what failed. Interleaving the gate like <code>brench vs</code> is item 1 on the <a href="https://github.com/samanx10/brench/blob/main/docs/ROADMAP.md">roadmap</a>. Until then, run the gate on a dedicated or quiet runner, and treat a single failure on a shared laptop with suspicion.</p>
+<p>These runs were recorded before the gate gated on a subset of metrics with a multiple-comparison correction, so their p-values are each metric's own test. The statistics did their job in both: given 5 slow-looking runs and 5 fast-looking runs, p = 0.008 is the right answer. The design is what failed.</p>
+<p>What the gate does now:</p>
+<ul><li><strong>Interleaved mode</strong> (<code>--baseline-target</code>, <code>--rounds N</code>, default 8 with the default metrics) runs baseline and current right after each other in every round, alternating the order, and tests the paired per-round ratios current/baseline with an exact Wilcoxon signed-rank test. A slow stretch slows both sides of the rounds it hits, so drift cancels in the ratio.</li><li><strong>Gated metrics</strong> default to <strong>p50, throughput and errorRate</strong> (<code>--metrics</code>); p95 and p99 are measured and shown but marked "not gated". The gated p-values are <strong>Holm–Bonferroni adjusted</strong> together, and a gated metric fails only when its adjusted p &lt; <code>--alpha</code> (0.05) and the change is worse than <code>--max-regression</code>. With three gated metrics the smallest p must beat 0.05/3, which needs at least 7 paired rounds; the default of 8 leaves room for one round going the other way.</li></ul>
+<p>If you cannot start the base build in the same job and must use sequential mode, run it on a dedicated or quiet runner, and treat a single failure on a shared laptop with suspicion.</p>
 <h2 id="caveats">Caveats</h2>
 <ul><li><strong>Loopback on a busy Windows laptop.</strong> A 10 ms sleep measured a merged p50 between 10.9 and 21 ms depending on the moment. Absolute numbers here describe this machine, not the target.</li><li><strong>Each configuration ran once</strong> (the 6-round 10% case twice). These are illustrations of how the verdict behaves, not a power study. A proper one would repeat each case many times and count how often the difference is detected.</li><li><strong>Per-round values, not per-request.</strong> The test compares one value per round (for example each round's p50), so the sample size is the number of rounds, not the 12,000 requests. That is deliberate: requests within a round are not independent.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/case-studies/is-it-actually-faster.md">docs/case-studies/is-it-actually-faster.md</a></p>

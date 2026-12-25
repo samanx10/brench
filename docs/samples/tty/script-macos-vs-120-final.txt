@@ -1,0 +1,37 @@
+
+  brench vs  A vs B
+  fixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A
+    A  A             http://127.0.0.1:18660/
+    B  B             http://127.0.0.1:18661/sleep?ms=2
+
+  Result   cancelled (interrupted: finished rounds only)
+  Verdict  Not enough rounds to compare: 1 per side, at least 3 are needed (6
+           is the default).
+
+  metric               A           B     B/A          95% CI         p  better
+  p50           0.944 ms     2.85 ms    3.0x       3.0x–3.0x     1.000  -
+  p95            1.78 ms     3.00 ms   1.68x     1.68x–1.69x     1.000  -
+  p99            1.99 ms     3.06 ms   1.56x     1.54x–1.58x     1.000  -
+  p99.9          2.93 ms     6.65 ms   1.94x      1.61x–2.3x     1.000  -
+  throughput     200.0/s     200.0/s   1.00x     1.00x–1.00x     1.000  -
+  errorRate        0.00%       0.00%   1.00x     1.00x–1.00x     1.000  -
+  B/A is the median of per-round values; better needs p < alpha and a change
+  above 5%. Values are all rounds merged.
+
+  Side by side                                   longer bar = larger value
+    p50        A ██████████░░░░░░░░░░░░░░░░░░░░ 0.944 ms
+               B ██████████████████████████████ 2.85 ms
+    p99        A ███████████████████░░░░░░░░░░░ 1.99 ms
+               B ██████████████████████████████ 3.06 ms
+    throughput A ██████████████████████████████ 200.0/s
+               B ██████████████████████████████ 200.0/s
+
+  Rounds   order      p99 A      p99 B     req/s A     req/s B
+      1    A,B      1.99 ms    3.15 ms     200.0/s     200.0/s
+      2    B,A            -    3.06 ms           -     200.0/s  partial: B only
+
+  Requests  A 400 · B 800
+  brench dev · go1.27.5 · darwin/arm64 · 10 CPUs · both sides measured from
+  this machine
+  vs vs-1798180991424528000
+EXIT=130

@@ -66,7 +66,7 @@ func newWSClient(e *Engine, cfg models.TestConfig) (*wsClient, error) {
 		url:    cfg.URL,
 		header: h,
 		dialer: &websocket.Dialer{
-			NetDialContext:   protoDialer(e.limits, dials),
+			NetDialContext:   e.transportOpts.wrapDial(protoDialer(e.limits, dials)),
 			TLSClientConfig:  tlsCfg,
 			HandshakeTimeout: timeout,
 			ReadBufferSize:   4096,
@@ -171,7 +171,7 @@ func (s *wsSession) connect(ctx context.Context) (int, string) {
 	return noStatus, ""
 }
 
-func (s *wsSession) do(ctx context.Context) (int, string) {
+func (s *wsSession) do(ctx context.Context, _ time.Time, _ bool) (int, string) {
 	if s.c.mode == models.WSModeConnect {
 		status, cat := s.connect(ctx)
 		if cat != "" {
@@ -290,7 +290,11 @@ func (s *sender) subscribeLoop() {
 			}
 		}
 		stop := context.AfterFunc(s.ctx, func() { _ = conn.NetConn().Close() })
-		_ = conn.SetReadDeadline(time.Now().Add(clock.Until(e.measureEnd)))
+		// The deadline is on the wall clock and measureEnd on the measurement
+		// clock; they can disagree by a few ms (QPC on Windows), so a deadline
+		// at exactly measureEnd sometimes fired just before it and was counted
+		// as a timeout. Pad it: reads past measureEnd are not counted anyway.
+		_ = conn.SetReadDeadline(time.Now().Add(clock.Until(e.measureEnd) + 100*time.Millisecond))
 		var prev time.Time
 		for {
 			if prev.IsZero() {

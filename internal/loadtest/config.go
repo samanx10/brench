@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/slo"
 )
 
 // PrivateHint is how a user allows private targets, appended to every
@@ -150,6 +151,14 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	if err := validateScenarioShape(c.Scenario); err != nil {
 		return err
 	}
+	if err := validateStages(c); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.SLO) != "" {
+		if _, err := slo.Parse(c.SLO); err != nil {
+			return fmt.Errorf("slo: %v (--slo, slo in a config file)", err)
+		}
+	}
 	if c.DurationSeconds < 1 || c.DurationSeconds > limits.MaxDurationSeconds {
 		return fmt.Errorf("duration is %ds but must be between 1 and %d seconds (--duration/-d, durationSeconds in a config file); MAX_DURATION_SECONDS raises the cap", c.DurationSeconds, limits.MaxDurationSeconds)
 	}
@@ -284,7 +293,9 @@ func checkDNSPrivate(host string) error {
 }
 
 func isPrivateIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	// Unspecified (0.0.0.0, ::) connects to the local host on Linux and
+	// macOS: http://[::]:port/ reached loopback services.
+	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
 	}
 	// 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, fe80::/10
@@ -299,6 +310,8 @@ func isPrivateIP(ip net.IP) bool {
 		case ip4[0] == 127:
 			return true
 		case ip4[0] == 0:
+			return true
+		case ip4[0] == 100 && ip4[1]&0xc0 == 64: // 100.64.0.0/10 shared (CGNAT, Tailscale)
 			return true
 		}
 		return false

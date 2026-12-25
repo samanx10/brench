@@ -53,6 +53,10 @@ Flags:
                           a call naming any other variable is refused
 
 Setup for Claude Code:  claude mcp add brench -- brench mcp
+Examples:
+  claude mcp add brench -- brench mcp
+  claude mcp add brench -- brench mcp --allow-private --max-duration 60
+
 More: docs/agents.md
 `
 

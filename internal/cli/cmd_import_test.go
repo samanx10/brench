@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -250,5 +253,69 @@ func TestCurlPrintConfigGlobAndForm(t *testing.T) {
 	if cfg.Method != "POST" || !strings.HasPrefix(cfg.Headers["Content-Type"], "multipart/form-data; boundary=") ||
 		!strings.Contains(cfg.Body, "filename=\"up.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n") {
 		t.Fatalf("form config %+v", cfg)
+	}
+}
+
+// TestImportOpenAPIFromURL: a spec given as a URL is fetched with the run's
+// safety rules (loopback refused without --allow-private), its relative
+// server URL and $refs on its own host resolve against it, a $ref to
+// another host still needs --allow-remote-refs, and a HAR URL is refused.
+func TestImportOpenAPIFromURL(t *testing.T) {
+	var hits atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("/specs/api.yaml", func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, `openapi: 3.0.3
+info: {title: Remote API}
+servers: [{url: /v1}]
+paths:
+  /pets/{id}:
+    get:
+      operationId: getPet
+      parameters:
+        - {name: id, in: path, required: true, schema: {$ref: 'common.yaml#/Id'}}
+`)
+	})
+	mux.HandleFunc("/specs/common.yaml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "Id: {type: integer, minimum: 42, maximum: 42}\n")
+	})
+	mux.HandleFunc("/specs/other.yaml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `openapi: 3.0.3
+servers: [{url: https://api.example.com}]
+paths:
+  /x:
+    get:
+      parameters:
+        - {name: id, in: query, required: true, schema: {$ref: 'http://localhost:1/far.yaml#/Id'}}
+`)
+	})
+	mux.HandleFunc("/specs/big.yaml", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("#"), 4<<20+10))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a, _, errb, _ := testApp(t)
+	if code := a.Main([]string{"import", "openapi", srv.URL + "/specs/api.yaml"}); code != ExitUsage || !strings.Contains(errb.String(), "fetching") || hits.Load() != 0 {
+		t.Fatalf("loopback without --allow-private: exit %d hits %d: %s", code, hits.Load(), errb)
+	}
+	a, out, errb, _ := testApp(t)
+	if code := a.Main([]string{"import", "openapi", srv.URL + "/specs/api.yaml", "--allow-private"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	if !strings.Contains(out.String(), "url: "+srv.URL+"/v1/pets/42") || !strings.Contains(out.String(), "from api.yaml") || !strings.Contains(out.String(), "name: Remote API") {
+		t.Fatalf("config:\n%s", out)
+	}
+	a, _, errb, _ = testApp(t)
+	if code := a.Main([]string{"import", "openapi", srv.URL + "/specs/other.yaml", "--allow-private"}); code != ExitUsage || !strings.Contains(errb.String(), "--allow-remote-refs") {
+		t.Fatalf("other host: exit %d: %s", code, errb)
+	}
+	a, _, errb, _ = testApp(t)
+	if code := a.Main([]string{"import", "openapi", srv.URL + "/specs/big.yaml", "--allow-private"}); code != ExitUsage || !strings.Contains(errb.String(), "larger than 4 MiB") {
+		t.Fatalf("big: exit %d: %s", code, errb)
+	}
+	a, _, errb, _ = testApp(t)
+	if code := a.Main([]string{"import", "har", srv.URL + "/x.har"}); code != ExitUsage || !strings.Contains(errb.String(), "is a URL") {
+		t.Fatalf("har url: exit %d: %s", code, errb)
 	}
 }

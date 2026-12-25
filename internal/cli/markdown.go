@@ -18,11 +18,14 @@ func WriteMarkdown(w io.Writer, r models.FinalResult) error {
 	md := &mdWriter{b: &b}
 	md.title(r)
 	md.summaryTable(r)
+	md.findings(r)
 	md.omission(r)
 	md.assertions(r.Assertions)
+	md.slo(r.SLO)
 	md.histogram(r.Histogram)
 	md.responses(r)
 	md.phases(r.Phases)
+	md.stream(r.Stream)
 	md.steps(r.Steps)
 	md.footer(r)
 	_, err := io.WriteString(w, b.String())
@@ -54,6 +57,8 @@ func (m *mdWriter) title(r models.FinalResult) {
 		badge = " ❌ run failed"
 	case r.Assertions != nil && !r.Assertions.Passed:
 		badge = " ❌ assertions failed"
+	case r.SLO != nil && !r.SLO.Pass:
+		badge = " ❌ SLO missed"
 	case r.Test.Status == models.StatusCancelled:
 		badge = " ⚠️ cancelled"
 	case r.Assertions != nil && r.Assertions.Passed:
@@ -72,7 +77,7 @@ func (m *mdWriter) title(r models.FinalResult) {
 	}
 	lead = append(lead, loadParts(r)...)
 	m.p("%s", strings.Join(lead, " · "))
-	if n := protocolNote(cfg); n != "" {
+	if n := protocolNote(r); n != "" {
 		m.p("")
 		m.p("%s", n)
 	}
@@ -89,17 +94,18 @@ func (m *mdWriter) summaryTable(r models.FinalResult) {
 	if lat.P999 > 0 {
 		p999 = fmtMs(lat.P999)
 	}
-	m.p("| Requests | Throughput | Success | p50 | p90 | p95 | p99 | p99.9 | max |")
+	w := wordsOf(r)
+	m.p("| %s | Throughput | Success | p50 | p90 | p95 | p99 | p99.9 | max |", w.Title())
 	m.p("|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-	m.p("| %s | %s req/s | %s | %s | %s | %s | **%s** | %s | %s |", fmtInt(r.Metrics.TotalRequests), fmtRate(r.Throughput),
+	m.p("| %s | %s %s | %s | %s | %s | %s | **%s** | %s | %s |", fmtInt(r.Metrics.TotalRequests), fmtRate(r.Throughput), w.Rate,
 		fmtPct(r.SuccessRate), fmtMs(lat.P50), fmtMs(lat.P90), fmtMs(lat.P95), fmtMs(lat.P99), p999, fmtMs(lat.Max))
 	m.p("")
 	var notes []string
 	if r.Metrics.FailedRequests > 0 {
-		notes = append(notes, fmtInt(r.Metrics.FailedRequests)+" failed requests")
+		notes = append(notes, fmtInt(r.Metrics.FailedRequests)+" failed "+w.Many)
 	}
 	if d := r.Metrics.DroppedIterations; d > 0 {
-		notes = append(notes, fmtInt(d)+" scheduled requests dropped (max in flight was full)")
+		notes = append(notes, fmtInt(d)+" scheduled "+w.Many+" dropped (max in flight was full)")
 	}
 	if st := r.ServiceTime; st != nil && st.P99 > 0 {
 		notes = append(notes, "service-time p99 "+fmtMs(st.P99))
@@ -114,7 +120,7 @@ func (m *mdWriter) omission(r models.FinalResult) {
 	if r.Metrics.TotalRequests == 0 {
 		return
 	}
-	om := r.Omission
+	om, w := r.Omission, wordsOf(r)
 	exec := effectiveExecutor(r.Test.Config)
 	if om != nil && om.Executor != "" {
 		exec = om.Executor
@@ -126,22 +132,47 @@ func (m *mdWriter) omission(r models.FinalResult) {
 			kind = "WARNING"
 		}
 		m.p("> [!%s]", kind)
-		text := fmt.Sprintf("**Coordinated omission:** service time p99 (send to response) = %s. Measured from when each request was due, users waited p99 = %s",
+		text := fmt.Sprintf(w.Say("**Coordinated omission:** service time p99 (send to response) = %s. Measured from when each request was due, users waited p99 = %s"),
 			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms))
 		if om.HiddenP99Ms > 0 {
 			text += fmt.Sprintf(" (%s of queueing)", fmtMs(om.HiddenP99Ms))
 		}
 		text += "."
 		if om.Verdict != "" {
-			text += " " + om.Verdict
+			text += " " + w.Say(om.Verdict)
 		}
 		m.p("> %s", text)
 		m.p("")
 	case exec == models.ExecutorClosed:
 		m.p("> [!NOTE]")
-		m.p("> Closed-loop run (fixed concurrency): latency is service time and hides queueing. Run with `--rate N` to measure what users would wait at a fixed request rate.")
+		m.p("> %s", w.Say("Closed-loop run (fixed concurrency): latency is service time and hides queueing. Run with `--rate N` to measure what users would wait at a fixed request rate."))
 		m.p("")
 	}
+}
+
+func (m *mdWriter) slo(r *models.SLOResult) {
+	if r == nil {
+		return
+	}
+	if r.Pass {
+		m.p("**SLO:** ✅ all %d checks met", len(r.Checks))
+	} else {
+		m.p("**SLO:** ❌ %d of %d checks missed", len(sloMisses(r)), len(r.Checks))
+	}
+	m.p("")
+	m.p("| Check | Actual | Result |")
+	m.p("|---|---|---|")
+	for _, c := range r.Checks {
+		res, actual := "✅ met", strconv.FormatFloat(c.Actual, 'f', -1, 64)+c.Unit
+		if !c.Pass {
+			res = "❌ missed"
+		}
+		if !c.Measured {
+			actual = "not measured"
+		}
+		m.p("| `%s %s %s%s` | %s | %s |", c.Metric, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit, actual, res)
+	}
+	m.p("")
 }
 
 func (m *mdWriter) assertions(a *models.AssertionResult) {
@@ -274,16 +305,60 @@ func (m *mdWriter) phases(ph *models.PhaseStats) {
 	m.p("")
 }
 
+func (m *mdWriter) stream(st *models.StreamStats) {
+	if st == nil {
+		return
+	}
+	msgs := fmtInt(st.Messages) + " messages " + streamMessagesWord(st.Kind)
+	if st.Kind == models.GRPCBidi {
+		msgs = fmtInt(st.Messages) + " round trips"
+	}
+	m.p("**Streams (%s):** %s streams, %s, %s messages/s.", st.Kind, fmtInt(st.Streams), msgs, fmtRate(st.MessagesPerSecond))
+	m.p("")
+	var rows [][2]any
+	for _, row := range []struct {
+		name string
+		l    *models.LatencyStats
+	}{{"First message (from intended start)", st.FirstMessage}, {"Gap between messages", st.Gap}, {"Half-close to reply", st.AfterClose}} {
+		if row.l != nil {
+			rows = append(rows, [2]any{row.name, row.l})
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	m.p("| Stream timing | p50 | p99 | Count |")
+	m.p("|---|---:|---:|---:|")
+	for _, r := range rows {
+		l := r[1].(*models.LatencyStats)
+		m.p("| %s | %s | %s | %s |", r[0], fmtMs(l.P50), fmtMs(l.P99), fmtInt(l.Count))
+	}
+	m.p("")
+}
+
 func (m *mdWriter) steps(steps []models.StepStats) {
 	if len(steps) == 0 {
 		return
 	}
 	m.p("<details><summary>Steps</summary>")
 	m.p("")
-	m.p("| Step | Requests | Failed | p50 | p99 |")
-	m.p("|---|---:|---:|---:|---:|")
+	skipped := false
 	for _, st := range steps {
-		m.p("| %s | %s | %s | %s | %s |", cell(st.Name), fmtInt(st.Requests), fmtInt(st.Failed), fmtMs(st.Latency.P50), fmtMs(st.Latency.P99))
+		skipped = skipped || st.Skipped > 0
+	}
+	if skipped { // weighted picks that waited for a value (not requests)
+		m.p("| Step | Requests | Failed | p50 | p99 | Skipped |")
+		m.p("|---|---:|---:|---:|---:|---:|")
+	} else {
+		m.p("| Step | Requests | Failed | p50 | p99 |")
+		m.p("|---|---:|---:|---:|---:|")
+	}
+	for _, st := range steps {
+		row := fmt.Sprintf("| %s | %s | %s | %s | %s |", cell(st.Name), fmtInt(st.Requests), fmtInt(st.Failed), fmtMs(st.Latency.P50), fmtMs(st.Latency.P99))
+		if skipped {
+			row += " " + fmtInt(st.Skipped) + " |"
+		}
+		m.p("%s", row)
 	}
 	m.p("")
 	m.p("</details>")

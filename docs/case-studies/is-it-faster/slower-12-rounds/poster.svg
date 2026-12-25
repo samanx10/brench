@@ -2,20 +2,17 @@
 <title id="t">v1 (10 ms) vs v2 (11 ms) · brench vs</title>
 <desc id="d">No significant difference at p99 (ratio 1.9× (95% CI 0.62×–3.4×) · p = 0.05) p50: v1 (10 ms) 10.9 ms, v2 (11 ms) 12.2 ms. p99: v1 (10 ms) 32.2 ms, v2 (11 ms) 53.2 ms. throughput: v1 (10 ms) 200 req/s, v2 (11 ms) 200 req/s. 12 interleaved rounds × 5 s · constant rate 200 req/s · 2 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
 <rect width="1080" height="1350" fill="#16181d"/>
-<rect x="72.0" y="89.5" width="4.8" height="10.5" rx="1.0" fill="#93a8f0"/>
-<rect x="79.5" y="82.5" width="4.8" height="17.6" rx="1.0" fill="#93a8f0"/>
-<rect x="87.0" y="76.6" width="4.8" height="23.4" rx="1.0" fill="#93a8f0"/>
-<text x="101.1" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="72.0,97.6 77.3,97.6 81.3,81.6 86.7,97.6 90.7,89.6 96.0,89.6" fill="none" stroke="#93a8f0" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="102.6" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="789.0" y="77.0" width="219.0" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="898.5" y="96.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">COMPARISON · 12 ROUNDS</text>
 <rect x="72.0" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#5b9cf2"/>
 <text x="116.8" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"><tspan font-size="56.0" font-weight="700" fill="#eceae5">v1 (10 ms)</tspan><tspan font-size="39.2" fill="#8b909b"> vs </tspan></text>
 <rect x="474.6" y="185.3" width="28.0" height="28.0" rx="3.0" fill="#f2884b"/>
 <text x="519.4" y="220.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="56.0" font-weight="700" fill="#eceae5">v2 (11 ms)</text>
-<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">NO SIGNIFICANT DIFFERENCE</text>
-<text x="68.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="150.0" font-weight="700" letter-spacing="-5.4" fill="#b4b8c2">1.9×</text>
-<text x="373.1" y="423.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" font-weight="600" fill="#eceae5">same p99</text>
-<text x="373.1" y="480.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="45.0" fill="#b4b8c2">within noise</text>
+<text x="72.0" y="330.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">SAME P99, WITHIN NOISE</text>
+<text x="70.0" y="435.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="75.0" font-weight="700" letter-spacing="-1.9" fill="#eceae5">No significant difference</text>
+<text x="72.0" y="483.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="30.0" fill="#b4b8c2">at p99 between v1 (10 ms) and v2 (11 ms)</text>
 <text x="72.0" y="537.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="25.5" font-variant-numeric="tabular-nums" fill="#eceae5">v1 (10 ms) 32.2 ms  ·  v2 (11 ms) 53.2 ms</text>
 <text x="72.0" y="574.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#b4b8c2">ratio 1.9× (95% CI 0.62×–3.4×) · p = 0.05</text>
 <text x="72.0" y="607.5" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.5" fill="#b4b8c2">v2 (11 ms) had the lower p99 in 2 of 12 paired rounds</text>

@@ -9,6 +9,8 @@ import { html, render, icon, toast, trusted, fmtMs, fmtLat, fmtRate, fmtPct, fmt
 import { HINT } from './hints.js';
 import { getJson, mountShare, fmtP, times } from './share.js';
 import { dialsVal, dialsError, clearDialsIfValid } from './config.js';
+import { initHelp } from './help.js';
+import { protoOf, wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, protoError, markInvalid, wsUrlError, grpcTargetError } from './proto.js';
 
 const TERMINAL = ['completed', 'failed', 'cancelled'];
 const NAMES = { p50: 'p50', p90: 'p90', p95: 'p95', p99: 'p99', p999: 'p99.9', throughput: 'Throughput', errorRate: 'Error rate', ttft: 'TTFT', itl: 'ITL' };
@@ -25,6 +27,9 @@ export function initCompare(el, opts = {}) { root = el; if (opts.announce) annou
 /** called when the Compare tab is selected */
 export function enterCompare() { if (state === 'idle') loadList(); }
 
+// "A · checkout" when a side has its own label; just "A" when its label is the letter.
+const tagged = (tag, label) => (label && label !== tag ? `${tag} · ${label}` : tag);
+const named = (label, tag) => (label && label !== tag ? label : '');
 const sideLabel = (c, s) => (c[s] && c[s].label) || (c.config && c.config[s === 'a' ? 'labelA' : 'labelB']) || s.toUpperCase();
 const sideTarget = (c, s) => (c[s] && c[s].target) || (c.config && c.config[s === 'a' ? 'targetA' : 'targetB']) || '';
 export const listOf = (d) => (Array.isArray(d) ? d : (d && (d.comparisons || d.items || d.results || d.runs)) || []);
@@ -110,23 +115,30 @@ function formMarkup() {
     <div class="panel-head"><div class="panel-title"><h2 id="cmp-new-h">New comparison</h2>
       <p class="hint">Both targets get the same load. Rounds alternate A, B, B, A… so drift on this machine hits both. Only test systems you own or may test.</p></div></div>
     <form class="cmp-form" id="cmpForm" novalidate>
+      <fieldset class="seg seg3" style="margin:0">
+        <legend class="sr-only">Protocol</legend>
+        <label><input type="radio" name="cfProto" value="http" checked><span class="seg-title">HTTP</span><span class="seg-sub">GET requests</span></label>
+        <label><input type="radio" name="cfProto" value="websocket"><span class="seg-title">WebSocket</span><span class="seg-sub">messages</span></label>
+        <label><input type="radio" name="cfProto" value="grpc"><span class="seg-title">gRPC</span><span class="seg-sub">calls and streams</span></label>
+      </fieldset>
       <div class="cmp-sides">
         <fieldset class="cmp-side"><legend class="label">Side A</legend>
           <label class="field"><span>Label</span><input id="cfLabelA" type="text" maxlength="40" value="A" autocomplete="off"></label>
-          <label class="field"><span>URL</span><input id="cfTargetA" type="url" inputmode="url" placeholder="https://a.example.com/health" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span class="cf-url-lbl">URL</span><input id="cfTargetA" type="url" inputmode="url" placeholder="https://a.example.com/health" spellcheck="false" autocomplete="off"></label>
         </fieldset>
         <fieldset class="cmp-side"><legend class="label">Side B</legend>
           <label class="field"><span>Label</span><input id="cfLabelB" type="text" maxlength="40" value="B" autocomplete="off"></label>
-          <label class="field"><span>URL</span><input id="cfTargetB" type="url" inputmode="url" placeholder="https://b.example.com/health" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span class="cf-url-lbl">URL</span><input id="cfTargetB" type="url" inputmode="url" placeholder="https://b.example.com/health" spellcheck="false" autocomplete="off"></label>
         </fieldset>
       </div>
+      ${wsFieldsMarkup('cf')}${grpcFieldsMarkup('cf')}
       <fieldset class="seg" style="margin:0">
         <legend class="sr-only">How load is generated</legend>
         <label><input type="radio" name="cfExec" value="constant-rate" checked><span class="seg-title">Fixed rate</span><span class="seg-sub">open model · like real users</span></label>
         <label><input type="radio" name="cfExec" value="closed"><span class="seg-title">Concurrency</span><span class="seg-sub">closed model · N clients</span></label>
       </fieldset>
       <div class="grid4">
-        <label class="field" id="cfRateF"><span>Rate (req/s)</span><input id="cfRate" type="number" min="1" max="10000" value="200"><span class="hint">Sent on schedule, to each side.</span></label>
+        <label class="field" id="cfRateF"><span>Rate (per second)</span><input id="cfRate" type="number" min="1" max="10000" value="200"><span class="hint">Sent on schedule, to each side.</span></label>
         <label class="field" id="cfWorkersF" hidden><span>Workers</span><input id="cfWorkers" type="number" min="1" max="1000" value="32"><span class="hint">Clients that wait for each reply.</span></label>
         <label class="field"><span>Rounds</span><input id="cfRounds" type="number" min="3" max="50" value="6"><span class="hint">Per side. At least 3 for a test.</span></label>
         <label class="field"><span>Round (s)</span><input id="cfRoundS" type="number" min="1" max="600" value="10"><span class="hint">Load per side per round.</span></label>
@@ -135,6 +147,20 @@ function formMarkup() {
       <details class="sect cmp-adv" id="cfAdvanced">
         <summary><span class="label">Advanced</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
         <div class="sect-body">
+          <div class="grid2" id="cfHttpAdv">
+            <label class="field" data-help="method"><span>Method</span>
+              <select id="cfMethod"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option></select></label>
+            <label class="field" data-help="timeout"><span>Timeout (s)</span><input id="cfTimeout" type="number" min="1" max="60" value="10"></label>
+          </div>
+          <label class="field" data-help="headers"><span id="cfHdrLbl">Headers <span class="muted">(one per line)</span></span>
+            <textarea id="cfHeaders" rows="2" spellcheck="false" placeholder="Authorization: Bearer …"></textarea>
+            <span class="hint">Name: value, one per line, sent to both sides. Values are never written to reports.</span></label>
+          <label class="field" id="cfBodyF" data-help="body"><span>Body</span>
+            <textarea id="cfBody" rows="2" spellcheck="false" placeholder='{"name":"user-{{.RandInt}}"}'></textarea></label>
+          <div class="grid2">
+            <label class="field"><span>Significance (alpha)</span><input id="cfAlpha" type="number" min="0.001" max="0.5" step="0.001" value="0.05"><span class="hint">Chance of calling noise a difference. 0.05 is the usual choice.</span></label>
+            <label class="field"><span>Smallest change that counts (%)</span><input id="cfMinChange" type="number" min="0" max="99" step="0.5" value="5"><span class="hint">Smaller differences are reported, never called a win.</span></label>
+          </div>
           <label class="field"><span>New connections per second</span>
             <input id="cfDials" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="cfDialsHint">
             <span class="hint" id="cfDialsHint">Paces how fast each side opens connections. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency, the same way on both sides.</span>
@@ -145,20 +171,78 @@ function formMarkup() {
         <button class="btn btn-primary" type="submit" id="cfStart">${icon('play')}Start comparison</button>
         <span class="hint" id="cfTotal"></span>
       </div>
+      <div class="cli-eq">
+        <div class="row" style="justify-content:space-between"><span class="label">Same comparison from a terminal</span><button class="btn btn-sm" type="button" id="cfCopyCli">Copy</button></div>
+        <pre><code id="cfCli"></code></pre>
+      </div>
     </form>
   </section>`;
+}
+
+/** "Name: value" lines -> { headers, bad } (bad = the first line without a colon). */
+export function readHeaderLines(text) {
+  const headers = {};
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const i = line.indexOf(':');
+    if (i <= 0) return { headers, bad: line.trim() };
+    headers[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return { headers, bad: '' };
+}
+const vshq = (v) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(String(v)) ? String(v) : `'${String(v).replace(/'/g, `'\\''`)}'`);
+// brench vs has HTTP flags only: WebSocket and gRPC comparisons run from here or the API.
+function vsCli(f, pr) {
+  if (pr !== 'http') return '# brench vs compares HTTP targets; WebSocket and gRPC comparisons run from this page or POST /api/compare';
+  const v = (id) => f.querySelector(`#${id}`).value.trim();
+  const closed = f.querySelector('input[name="cfExec"]:checked').value === 'closed';
+  const p = ['brench vs', vshq(v('cfTargetA') || 'https://a.example.com/health'), vshq(v('cfTargetB') || 'https://b.example.com/health')];
+  if (v('cfLabelA') && v('cfLabelA') !== 'A') p.push('--label-a', vshq(v('cfLabelA')));
+  if (v('cfLabelB') && v('cfLabelB') !== 'B') p.push('--label-b', vshq(v('cfLabelB')));
+  p.push('--rounds', v('cfRounds') || 6, '--round', `${v('cfRoundS') || 10}s`);
+  // the same load the form sends: 64 senders and 256 in flight at a fixed rate
+  if (closed) p.push('-c', v('cfWorkers') || 32); else p.push('--rate', v('cfRate') || 200, '-c', 64, '--max-in-flight', 256);
+  if (v('cfWarm') && v('cfWarm') !== '0') p.push('--warmup', `${v('cfWarm')}s`);
+  if (v('cfMethod') !== 'GET') p.push('-m', v('cfMethod'));
+  Object.entries(readHeaderLines(f.querySelector('#cfHeaders').value).headers).forEach(([k, x]) => p.push('-H', vshq(`${k}: ${x}`)));
+  if (f.querySelector('#cfBody').value) p.push('-b', vshq(f.querySelector('#cfBody').value));
+  if (v('cfTimeout') && v('cfTimeout') !== '10') p.push('--timeout', `${v('cfTimeout')}s`);
+  if (v('cfAlpha') && Number(v('cfAlpha')) !== 0.05) p.push('--alpha', v('cfAlpha'));
+  if (v('cfMinChange') !== '' && Number(v('cfMinChange')) !== 5) p.push('--min-change', `${v('cfMinChange')}%`);
+  const d = dialsVal(f.querySelector('#cfDials'));
+  if (d === -1) p.push('--max-dials-per-sec', 0); else if (d > 0) p.push('--max-dials-per-sec', d);
+  if (/^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[::1\])/i.test(v('cfTargetA') + ' ') || /^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[::1\])/i.test(v('cfTargetB'))) p.push('--allow-private');
+  return p.join(' ');
 }
 
 function wireForm() {
   const f = root.querySelector('#cmpForm'); if (!f) return;
   const $f = (id) => f.querySelector(`#${id}`);
+  const proto = () => f.querySelector('input[name="cfProto"]:checked').value;
+  const PH = { http: ['https://a.example.com/health', 'https://b.example.com/health'], websocket: ['wss://a.example.com/socket', 'wss://b.example.com/socket'], grpc: ['a.example.com:443', 'b.example.com:443'] };
   const sync = () => {
+    const pr = proto();
+    showProto(f, 'cf', pr);
+    f.querySelectorAll('.cf-url-lbl').forEach((l) => { l.textContent = pr === 'grpc' ? 'Target (host:port)' : 'URL'; });
+    [['cfTargetA', 0], ['cfTargetB', 1]].forEach(([id, i]) => { $f(id).placeholder = PH[pr][i]; $f(id).type = pr === 'grpc' ? 'text' : 'url'; });
+    const sub = pr === 'websocket' && $f('cfWsMode').value === 'subscribe';
+    const fixed = f.querySelector('input[name="cfExec"][value="constant-rate"]');
+    fixed.disabled = sub;
+    if (sub && fixed.checked) f.querySelector('input[name="cfExec"][value="closed"]').checked = true;
     const closed = f.querySelector('input[name="cfExec"]:checked').value === 'closed';
     $f('cfRateF').hidden = closed; $f('cfWorkersF').hidden = !closed;
     const rounds = Number($f('cfRounds').value) || 0, rs = Number($f('cfRoundS').value) || 0, w = Number($f('cfWarm').value) || 0;
     const total = rounds * rs * 2 + w * 2;
+    $f('cfHttpAdv').querySelector('#cfMethod').closest('.field').hidden = pr !== 'http';
+    $f('cfBodyF').hidden = pr !== 'http';
+    render($f('cfHdrLbl'), html`${pr === 'grpc' ? 'Metadata' : pr === 'websocket' ? 'Upgrade headers' : 'Headers'} <span class="muted">(one per line)</span>`);
+    $f('cfCli').textContent = vsCli(f, pr);
     $f('cfTotal').textContent = total ? `Takes about ${total >= 120 ? `${Math.round(total / 60)} min` : `${total}\u202Fs`} (${rounds} rounds × ${rs}\u202Fs × 2 sides${w ? ` + ${w}\u202Fs warmup each` : ''}).` : '';
   };
+  wireProto(f, 'cf', { onChange: () => sync(), target: () => $f('cfTargetA').value, headers: () => readHeaderLines($f('cfHeaders').value).headers });
+  initHelp(f);
+  $f('cfCopyCli').addEventListener('click', () => navigator.clipboard.writeText($f('cfCli').textContent).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true)));
+  f.querySelectorAll('input[name="cfProto"]').forEach((r) => r.addEventListener('change', sync));
   f.addEventListener('input', sync); sync();
   $f('cfDials').addEventListener('input', () => clearDialsIfValid($f('cfDials')));
   f.addEventListener('submit', async (e) => {
@@ -166,27 +250,38 @@ function wireForm() {
     const closed = f.querySelector('input[name="cfExec"]:checked').value === 'closed';
     const num = (id) => Number($f(id).value);
     const tA = $f('cfTargetA').value.trim(), tB = $f('cfTargetB').value.trim();
-    const bad = [['cfTargetA', tA], ['cfTargetB', tB]].find(([, u]) => !/^https?:\/\/[^\s]+$/i.test(u));
+    const pr = proto();
+    const targetErr = (u) => (pr === 'websocket' ? wsUrlError(u) : pr === 'grpc' ? grpcTargetError(u) : (/^https?:\/\/[^\s]+$/i.test(u) ? '' : 'Both sides need an http:// or https:// URL'));
+    const bad = [['cfTargetA', tA], ['cfTargetB', tB]].find(([, u]) => targetErr(u));
     f.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
-    if (bad) { $f(bad[0]).setAttribute('aria-invalid', 'true'); $f(bad[0]).focus(); toast('Both sides need an http:// or https:// URL', true); return; }
+    if (bad) { $f(bad[0]).setAttribute('aria-invalid', 'true'); $f(bad[0]).focus(); toast(targetErr(bad[1]), true); return; }
+    const protoPart = readProto(f, 'cf', pr);
+    const pe = protoError('cf', { ...protoPart, requestsPerSecond: closed ? 0 : num('cfRate') || 200 });
+    if (pe) { markInvalid(f, pe[1]); toast(pe[0], true); return; }
     const dialsMsg = dialsError($f('cfDials'));
     if (dialsMsg) { $f('cfAdvanced').open = true; $f('cfDials').focus(); toast(dialsMsg, true); return; }
     if (num('cfRounds') < 3) { toast('Use at least 3 rounds, or the significance test cannot say anything', true); return; }
+    const hl = readHeaderLines($f('cfHeaders').value);
+    if (hl.bad) { $f('cfAdvanced').open = true; $f('cfHeaders').setAttribute('aria-invalid', 'true'); $f('cfHeaders').focus(); toast(`Headers: "${hl.bad.slice(0, 40)}" is not Name: value`, true); return; }
+    const alpha = num('cfAlpha'), minPct = $f('cfMinChange').value.trim() === '' ? 5 : num('cfMinChange');
+    if (!(alpha > 0 && alpha < 1)) { $f('cfAdvanced').open = true; $f('cfAlpha').focus(); toast('Significance (alpha) must be between 0 and 1, for example 0.05', true); return; }
+    if (!(minPct >= 0 && minPct < 100)) { $f('cfAdvanced').open = true; $f('cfMinChange').focus(); toast('Smallest change must be a percentage from 0 to 99', true); return; }
     const roundSeconds = num('cfRoundS') || 10;
     const dials = dialsVal($f('cfDials'));
     const cfg = {
       base: {
-        url: tA, method: 'GET', headers: {}, body: '', durationSeconds: roundSeconds,
+        url: tA, method: pr === 'http' ? $f('cfMethod').value : 'GET', headers: hl.headers, body: pr === 'http' ? $f('cfBody').value : '', durationSeconds: roundSeconds,
         executor: closed ? 'closed' : 'constant-rate',
         workers: closed ? num('cfWorkers') || 32 : 64,
         requestsPerSecond: closed ? 0 : num('cfRate') || 200,
         maxInFlight: closed ? 0 : 256,
-        rampUpSeconds: 0, timeoutSeconds: 10, warmupSeconds: num('cfWarm') || 0,
+        rampUpSeconds: 0, timeoutSeconds: num('cfTimeout') || 10, warmupSeconds: num('cfWarm') || 0,
         ...(dials ? { maxDialsPerSec: dials } : {}),
+        ...protoPart,
       },
       targetA: tA, targetB: tB,
       labelA: $f('cfLabelA').value.trim() || 'A', labelB: $f('cfLabelB').value.trim() || 'B',
-      rounds: num('cfRounds') || 6, roundSeconds, alpha: 0.05, minChange: 0.05,
+      rounds: num('cfRounds') || 6, roundSeconds, alpha, minChange: minPct / 100,
     };
     const btn = $f('cfStart'); btn.disabled = true;
     const r = await getJson('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
@@ -272,7 +367,16 @@ function statusPill(s) {
   return html`<span class="${map[s] || 'pill pill-live'}">${s || 'unknown'}</span>`;
 }
 const fmtVal = (m, x) => (!isNum(x) ? '—' : m.unit === 'ms' ? fmtLat(x) : m.unit === '%' ? fmtPct(x, x && x < 0.1 ? 3 : 2) : m.unit === 'req/s' ? fmtRate(x) : x.toFixed(2));
-const unitTxt = (m) => (m.unit === '%' ? '' : m.unit);
+// Protocol words of the comparison on screen (set by showComparison): metric
+// rows say msg/s or calls/s, not req/s, for WebSocket and gRPC.
+let cw = protoOf({});
+const unitTxt = (m) => (m.unit === '%' ? '' : m.unit === 'req/s' ? cw.rate : m.unit);
+function mhint(name) {
+  if (cw.proto === 'http') return MHINT[name] || '';
+  if (name === 'throughput') return `${cw.Many} that finished per second. Higher is better.`;
+  if (name === 'errorRate') return cw.proto === 'grpc' ? 'Share of calls that ended with a status other than OK. Lower is better.' : `Share of ${cw.many} that failed. Lower is better.`;
+  return (MHINT[name] || '').replace(/\brequests?\b/g, (x) => (x.endsWith('s') ? cw.many : cw.one));
+}
 export const fmtX = (r) => (!isNum(r) || r <= 0 ? '—' : `${r < 0.1 || (r > 0.95 && r < 1.05) ? r.toFixed(3) : r >= 10 ? r.toFixed(1) : r.toFixed(2)}×`);
 
 /** "rust 2.9× faster", or "no significant difference" */
@@ -284,7 +388,7 @@ function phrase(m, la, lb) {
   const f = r >= 1 ? r : 1 / r;
   const mag = f >= 1.5 ? `${f.toFixed(1)}×` : `${((f - 1) * 100).toFixed(0)}%`;
   if (m.unit === 'ms') return `${who} ${mag} faster`;
-  if (m.unit === 'req/s') return `${who} ${mag} more req/s`;
+  if (m.unit === 'req/s') return `${who} ${mag} more ${cw.rate}`;
   if (m.name === 'errorRate') return `${who} ${mag} fewer errors`;
   return `${who} ${mag} ${m.lowerIsBetter ? 'lower' : 'higher'}`;
 }
@@ -300,9 +404,11 @@ export function showComparison(c, ctx = {}) {
   const emptyA = !(c.a?.result?.metrics?.totalRequests), emptyB = !(c.b?.result?.metrics?.totalRequests);
   const winner = c.winner === 'a' ? la : c.winner === 'b' ? lb : '';
   const env = c.environment;
+  const words = protoOf(base, env || c.a?.result?.environment);
+  cw = words;
   const load = base.executor === 'closed'
-    ? `${fmtInt(base.workers)} concurrent clients${base.requestsPerSecond ? `, throttled to ${fmtInt(base.requestsPerSecond)}\u202Freq/s` : ''}`
-    : `${fmtInt(base.requestsPerSecond)}\u202Freq/s fixed rate`;
+    ? `${fmtInt(base.workers)} concurrent ${words.proto === 'http' ? 'clients' : 'connections'}${base.requestsPerSecond ? `, throttled to ${fmtInt(base.requestsPerSecond)}\u202F${words.rate}` : ''}`
+    : `${fmtInt(base.requestsPerSecond)}\u202F${words.rate} fixed rate${words.proto === 'http' ? '' : ` · ${words.label}${base.grpc && base.grpc.method ? ` ${base.grpc.method}` : ''}`}`;
 
   render(root, html`
     ${ctx.banner || ''}
@@ -316,8 +422,8 @@ export function showComparison(c, ctx = {}) {
       </div>
       <h2>${c.name || `${la} vs ${lb}`}</h2>
       <dl class="cmp-targets">
-        <div><dt><span class="ab-tag">A</span>${la}</dt><dd>${sideTarget(c, 'a')}</dd></div>
-        <div><dt><span class="ab-tag ab-tag-b">B</span>${lb}</dt><dd>${sideTarget(c, 'b')}</dd></div>
+        <div><dt><span class="ab-tag">A</span>${named(la, 'A')}</dt><dd>${sideTarget(c, 'a')}</dd></div>
+        <div><dt><span class="ab-tag ab-tag-b">B</span>${named(lb, 'B')}</dt><dd>${sideTarget(c, 'b')}</dd></div>
       </dl>
       <p class="rhead-meta">
         <span>${whenTag(c.createdAt)}</span>
@@ -332,7 +438,7 @@ export function showComparison(c, ctx = {}) {
       <span class="label" id="cmp-v-h">Verdict</span>
       <p class="quote">${c.verdict ? times(c.verdict) : (winner ? `${winner} is better.` : 'No significant difference.')}</p>
       <p class="hint">${winner
-        ? `Winner: ${winner} (${c.winner.toUpperCase()}). Based on the metrics marked significant below; the ratio is always shown next to the raw numbers.`
+        ? `Winner: ${tagged(c.winner.toUpperCase(), winner)}. Based on the metrics marked significant below; the ratio is always shown next to the raw numbers.`
         : 'Neither side won: no metric differed by more than run-to-run noise and the minimum change. That is a real result, not a failure.'}</p>
     </section>
 
@@ -340,11 +446,11 @@ export function showComparison(c, ctx = {}) {
       <div class="panel-head"><div class="panel-title"><h2 id="cmp-t-h">Side by side</h2>
         <p class="hint">A and B are all rounds merged. B/A is the median of per-round ratios, with its 95% confidence interval. p is the chance of a difference this big if the two were really the same.</p></div></div>
       <div class="tbl-scroll"><table class="tbl cmp-tbl">
-        <thead><tr><th scope="col">Metric</th><th scope="col" class="r">A · ${la}</th><th scope="col" class="r">B · ${lb}</th><th scope="col" class="r">B/A</th><th scope="col" class="r">95% CI</th><th scope="col" class="r">p</th><th scope="col">Significant</th><th scope="col">Result</th></tr></thead>
+        <thead><tr><th scope="col">Metric</th><th scope="col" class="r">${tagged('A', la)}</th><th scope="col" class="r">${tagged('B', lb)}</th><th scope="col" class="r">B/A</th><th scope="col" class="r">95% CI</th><th scope="col" class="r">p</th><th scope="col">Significant</th><th scope="col">Result</th></tr></thead>
         <tbody>${metrics.map((m) => html`<tr>
-          <td><b>${NAMES[m.name] || m.name}</b> <span class="muted">${unitTxt(m)}</span><span class="hint">${MHINT[m.name] || ''}</span></td>
-          <td class="num r" data-label="${`A · ${la}`}">${emptyA ? 'n/a' : fmtVal(m, m.a)}</td>
-          <td class="num r" data-label="${`B · ${lb}`}">${emptyB ? 'n/a' : fmtVal(m, m.b)}</td>
+          <td><b>${NAMES[m.name] || m.name}</b> <span class="muted">${unitTxt(m)}</span><span class="hint">${mhint(m.name)}</span></td>
+          <td class="num r" data-label="${tagged('A', la)}">${emptyA ? 'n/a' : fmtVal(m, m.a)}</td>
+          <td class="num r" data-label="${tagged('B', lb)}">${emptyB ? 'n/a' : fmtVal(m, m.b)}</td>
           <td class="num r" data-label="B/A"><b>${emptyA || emptyB ? 'n/a' : fmtX(m.ratio)}</b></td>
           <td class="num r" data-label="95% CI">${fmtX(m.ciLow)}–${fmtX(m.ciHigh)}</td>
           <td class="num r" data-label="p">${fmtP(m.p)}</td>
@@ -373,7 +479,9 @@ export function showComparison(c, ctx = {}) {
           <div><dt>Timeout</dt><dd>${fmtInt(base.timeoutSeconds)}\u202Fs</dd></div>
           <div><dt>Alpha</dt><dd>${cfg.alpha ?? '—'}</dd></div>
           <div><dt>Min change</dt><dd>${isNum(cfg.minChange) ? fmtPct(cfg.minChange * 100, 0) : '—'}</dd></div>
-          <div><dt>Method</dt><dd>${base.method || 'GET'}</dd></div>
+          ${words.proto === 'websocket' ? html`<div><dt>Mode</dt><dd>${words.mode}</dd></div>`
+            : words.proto === 'grpc' ? html`<div><dt>Method</dt><dd>${(base.grpc && base.grpc.method) || '—'}</dd></div>`
+              : html`<div><dt>Method</dt><dd>${base.method || 'GET'}</dd></div>`}
           ${env ? html`<div><dt>brench</dt><dd>${env.brenchVersion}</dd></div><div><dt>Go</dt><dd>${env.goVersion}</dd></div>
             <div><dt>OS / arch</dt><dd>${env.os}/${env.arch}</dd></div><div><dt>CPUs</dt><dd>${fmtInt(env.cpus)} (GOMAXPROCS ${fmtInt(env.gomaxprocs)})</dd></div>` : ''}
         </dl>
@@ -457,7 +565,7 @@ function roundsPanel(metrics, la, lb) {
   return html`<section class="panel" aria-labelledby="cmp-d-h">
     <div class="panel-head"><div class="panel-title"><h2 id="cmp-d-h">Every round</h2>
       <p class="hint">One dot per round. The tick is the median. If the two rows overlap a lot, the sides are hard to tell apart; if they sit apart, the difference is steady.</p></div>
-      <span class="legend"><span><span class="ab-tag">A</span> ${la}</span><span><span class="ab-tag ab-tag-b">B</span> ${lb}</span></span></div>
+      <span class="legend"><span><span class="ab-tag">A</span> ${named(la, 'A')}</span><span><span class="ab-tag ab-tag-b">B</span> ${named(lb, 'B')}</span></span></div>
     <div class="rd-grid">${usable.map(cell)}</div>
   </section>`;
 }

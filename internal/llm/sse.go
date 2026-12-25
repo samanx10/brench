@@ -22,6 +22,9 @@ type sseReader struct {
 	r    *bufio.Reader
 	data bytes.Buffer
 	has  bool
+	// skipLF: the last line ended in CR, so a LF right after it is the
+	// rest of that line end (CRLF).
+	skipLF bool
 }
 
 func newSSEReader(r io.Reader) *sseReader {
@@ -73,31 +76,38 @@ func (s *sseReader) next() ([]byte, error) {
 	}
 }
 
+// readLine returns the next line without its end. Lines end in LF, CRLF or
+// a lone CR (the SSE spec allows all three; a CR-only stream was read as one
+// line). After a CR, a LF that follows belongs to the same line end: it is
+// skipped when the next line starts, so a line is never held back waiting
+// for the byte after its CR.
 func (s *sseReader) readLine() ([]byte, error) {
 	var buf []byte
 	for {
-		chunk, err := s.r.ReadSlice('\n')
-		if len(buf)+len(chunk) > maxSSELine {
+		b, err := s.r.ReadByte()
+		if err != nil {
+			if len(buf) > 0 && errors.Is(err, io.EOF) {
+				return buf, nil // last line without an end: EOF comes next call
+			}
+			return nil, err
+		}
+		if s.skipLF {
+			s.skipLF = false
+			if b == '\n' {
+				continue
+			}
+		}
+		switch b {
+		case '\n':
+			return buf, nil
+		case '\r':
+			s.skipLF = true
+			return buf, nil
+		}
+		if len(buf) >= maxSSELine {
 			return nil, errLineTooLong
 		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			buf = append(buf, chunk...)
-			continue
-		}
-		if err != nil {
-			if len(chunk) == 0 && len(buf) == 0 {
-				return nil, err
-			}
-			if !errors.Is(err, io.EOF) {
-				return nil, err
-			}
-			// last line without a newline: treat as a line, EOF comes next call
-		}
-		if buf != nil {
-			chunk = append(buf, chunk...)
-		}
-		chunk = bytes.TrimRight(chunk, "\r\n")
-		return chunk, nil
+		buf = append(buf, b)
 	}
 }
 

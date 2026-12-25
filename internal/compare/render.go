@@ -6,13 +6,16 @@ import (
 	"math"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/stats"
 )
 
 // TextOptions control the terminal report.
 type TextOptions struct {
 	Color       bool
 	Interrupted bool
+	Width       int // terminal columns; 0 means 80. Wider terminals get wider label columns.
 }
 
 const (
@@ -23,8 +26,9 @@ const (
 	ansiReset = "\x1b[0m"
 )
 
-// RenderText writes the side-by-side terminal report. Plain lines stay within
-// 80 columns.
+// RenderText writes the side-by-side terminal report. Plain table lines stay
+// within o.Width columns (80 when unset); padding counts runes, not bytes, so
+// "0.32x–0.36x" lines up with the header.
 func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	paint := func(code, s string) string {
 		if !o.Color {
@@ -32,14 +36,26 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		}
 		return code + s + ansiReset
 	}
-	la, lb := clip(c.A.Label, 12), clip(c.B.Label, 12)
+	width := o.Width
+	if width <= 0 {
+		width = 80
+	}
+	// The metric table is 50 fixed columns plus two value columns (as wide as
+	// the side labels, 11 at least) and the "better" column.
+	const tableFixed = 50
+	vw := max(11, min(max(runeLen(c.A.Label), runeLen(c.B.Label)), (width-tableFixed)/3))
+	bw := max(6, width-tableFixed-2*vw)
+	la, lb := clip(c.A.Label, vw), clip(c.B.Label, vw)
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s  %s vs %s\n", paint(ansiBold, "brench vs"), la, lb)
 	for _, line := range wrap(Method(c.Config), 74) {
 		fmt.Fprintln(w, "  "+paint(ansiDim, line))
 	}
-	fmt.Fprintf(w, "    A  %-12s  %s\n", la, clip(c.Config.TargetA, 60))
-	fmt.Fprintf(w, "    B  %-12s  %s\n", lb, clip(c.Config.TargetB, 60))
+	fa, fb := clip(c.A.Label, max(12, width/3)), clip(c.B.Label, max(12, width/3))
+	lw := max(12, runeLen(fa), runeLen(fb))
+	tw := max(20, width-9-lw)
+	fmt.Fprintf(w, "    A  %s  %s\n", padR(fa, lw), clip(c.Config.TargetA, tw))
+	fmt.Fprintf(w, "    B  %s  %s\n", padR(fb, lw), clip(c.Config.TargetB, tw))
 	fmt.Fprintln(w)
 	status := c.Status
 	if o.Interrupted {
@@ -53,18 +69,36 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		}
 		fmt.Fprintln(w, head+paint(ansiBold, line))
 	}
+	// The practical reading: by how much, in the metric's unit, and how sure.
+	rd := insights.ReadComparison(c)
+	for i, line := range wrap(rd.Headline, 68) {
+		head := "  In short "
+		if i > 0 {
+			head = "           "
+		}
+		fmt.Fprintln(w, head+line)
+	}
+	for i, line := range wrap(rd.Noise, 68) {
+		head := "  Noise    "
+		if i > 0 {
+			head = "           "
+		}
+		fmt.Fprintln(w, head+paint(ansiDim, line))
+	}
 	fmt.Fprintln(w)
 
 	// Side-by-side table. A side that sent no requests has no metrics: n/a.
 	emptyA, emptyB := noRequests(c.A), noRequests(c.B)
-	fmt.Fprintf(w, "  %-10s %11s %11s %7s %15s %9s  %s\n", "metric", la, lb, "B/A", "95% CI", "p", "better")
+	row := func(name, a, b, ratio, ci, p, better string) {
+		fmt.Fprintf(w, "  %s %s %s %s %s %s  %s\n", padR(name, 10), padL(a, vw), padL(b, vw), padL(ratio, 7), padL(ci, 15), padL(p, 9), better)
+	}
+	row("metric", la, lb, "B/A", "95% CI", "p", "better")
 	for _, m := range c.Metrics {
 		better := "-"
 		if m.Significant {
-			better = paint(ansiGreen, clip(map[string]string{"a": c.A.Label, "b": c.B.Label}[m.Better], 12))
+			better = paint(ansiGreen, clip(map[string]string{"a": c.A.Label, "b": c.B.Label}[m.Better], bw))
 		}
-		fmt.Fprintf(w, "  %-10s %11s %11s %7s %15s %9s  %s\n",
-			displayName(m.Name), sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB),
+		row(displayName(m.Name), sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB),
 			ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
 	fmt.Fprintln(w, paint(ansiDim, "  B/A is the median of per-round values; better needs p < alpha and a change"))
@@ -154,6 +188,13 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### brench vs: %s vs %s\n\n", mdEscape(c.A.Label), mdEscape(c.B.Label))
 	fmt.Fprintf(&b, "**%s**\n\n", mdEscape(c.Verdict))
+	if rd := insights.ReadComparison(c); rd.Headline != "" {
+		fmt.Fprintf(&b, "In short: %s.", mdEscape(rd.Headline))
+		if rd.Noise != "" {
+			fmt.Fprintf(&b, " %s", mdEscape(rd.Noise))
+		}
+		b.WriteString("\n\n")
+	}
 	fmt.Fprintf(&b, "A: `%s` · B: `%s`  \n", mdCode(c.Config.TargetA), mdCode(c.Config.TargetB))
 	fmt.Fprintf(&b, "%s\n\n", mdEscape(Method(c.Config)))
 	fmt.Fprintf(&b, "| Metric | %s | %s | B/A | 95%% CI | p | Better |\n", mdEscape(c.A.Label), mdEscape(c.B.Label))
@@ -244,10 +285,7 @@ func ciText(m models.VsMetric) string {
 }
 
 func pText(p float64) string {
-	if p < 0.001 {
-		return "<0.001"
-	}
-	return fmt.Sprintf("%.3f", p)
+	return strings.ReplaceAll(stats.FormatP(p), " ", "")
 }
 
 func pct(f float64) string {
@@ -313,6 +351,13 @@ func commas(n int64) string {
 	}
 	return string(out)
 }
+
+func runeLen(s string) int { return len([]rune(s)) }
+
+// padL and padR pad to n runes (fmt's %10s counts bytes, so "–" and "…"
+// would come out short).
+func padL(s string, n int) string { return strings.Repeat(" ", max(0, n-runeLen(s))) + s }
+func padR(s string, n int) string { return s + strings.Repeat(" ", max(0, n-runeLen(s))) }
 
 func clip(s string, n int) string {
 	r := []rune(s)

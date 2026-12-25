@@ -11,10 +11,13 @@
 //	GET    /login               HTML form with a hidden csrf_token; sets the pre-session cookie psid
 //	POST   /login               form username, password, csrf_token (must match psid);
 //	                            JSON {"access_token", "user": {"id"}}, sets the session cookie sid
-//	POST   /api/items           Bearer token, sid cookie and X-CSRF-Token; 201 {"item": {"id"}} and Location
+//	POST   /api/items           Bearer token, sid cookie and X-CSRF-Token; 201 {"item": {"id"}} and an
+//	                            absolute Location (http://host/api/items/ID)
 //	GET    /api/items/{id}      Bearer token and sid; the item must belong to the user
 //	GET    /api/items?owner=ID  Bearer token; owner must be the token's user
 //	DELETE /api/items/{id}      Bearer token, sid and X-CSRF-Token; 204
+//	GET    /welcome             sid cookie; 303 to /home and sets the cookie seen on the redirect
+//	GET    /home                sid cookie and the seen cookie the redirect set
 //
 // The password is the one -password sets (default "demo-pass"). It only
 // listens on loopback addresses: it is a test kit, not a service.
@@ -38,6 +41,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,7 +79,7 @@ func main() {
 }
 
 type session struct {
-	user, csrf string
+	user, csrf, seen string
 }
 
 type item struct{ owner, name string }
@@ -88,6 +92,9 @@ type App struct {
 	sessions map[string]session
 	tokens   map[string]string // access token -> sid
 	items    map[string]item
+	// HomeHits counts GET /home: a replay that runs the recorded follow-up
+	// of the /welcome redirect as a step of its own sends it twice.
+	HomeHits atomic.Int64
 }
 
 // NewApp returns the app's handler.
@@ -192,7 +199,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.items[id] = item{owner: s.user, name: in.Name}
 		a.mu.Unlock()
-		w.Header().Set("Location", "/api/items/"+id)
+		w.Header().Set("Location", "http://"+r.Host+"/api/items/"+id)
 		writeJSON(w, http.StatusCreated, map[string]any{"item": map[string]any{"id": id, "name": in.Name}})
 	case r.URL.Path == "/api/items" && r.Method == http.MethodGet:
 		s, ok := a.auth(w, r, false, false)
@@ -238,9 +245,48 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"item": map[string]any{"id": id, "name": it.name}})
+	case r.URL.Path == "/welcome" && r.Method == http.MethodGet:
+		sid, s, ok := a.cookieSession(w, r)
+		if !ok {
+			return
+		}
+		s.seen = randID("seen_")
+		a.mu.Lock()
+		a.sessions[sid] = s
+		a.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "seen", Value: s.seen, Path: "/", HttpOnly: true})
+		http.Redirect(w, r, "/home", http.StatusSeeOther)
+	case r.URL.Path == "/home" && r.Method == http.MethodGet:
+		a.HomeHits.Add(1)
+		_, s, ok := a.cookieSession(w, r)
+		if !ok {
+			return
+		}
+		if c, err := r.Cookie("seen"); err != nil || s.seen == "" || c.Value != s.seen {
+			http.Error(w, "the cookie /welcome set on its redirect is missing", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<!doctype html><title>Home</title><p>Welcome back.</p>\n")
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// cookieSession is the session of the sid cookie (pages, not the API).
+func (a *App) cookieSession(w http.ResponseWriter, r *http.Request) (string, session, bool) {
+	c, err := r.Cookie("sid")
+	if err != nil {
+		http.Error(w, "no session cookie", http.StatusUnauthorized)
+		return "", session{}, false
+	}
+	a.mu.Lock()
+	s, ok := a.sessions[c.Value]
+	a.mu.Unlock()
+	if !ok {
+		http.Error(w, "unknown session", http.StatusUnauthorized)
+	}
+	return c.Value, s, ok
 }
 
 // harNV, harEntry and friends are the HAR 1.2 subset Record writes.
@@ -321,6 +367,7 @@ func (rc *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method == http.MethodGet && req.URL.Path == "/login" {
 		e.ResourceType = "document"
 	}
+
 	e.Request.Method, e.Request.URL, e.Request.HTTPVersion = req.Method, req.URL.String(), "HTTP/1.1"
 	e.Request.Headers = headerList(req.Header)
 	if req.Body != nil {
@@ -430,6 +477,10 @@ func Record(base, password string) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := do("DELETE", "/api/items/"+created.Item.ID, "", "", withCSRF, 204); err != nil {
+		return nil, err
+	}
+	// The client follows the 303 (two HAR entries, as a browser records them).
+	if _, err := do("GET", "/welcome", "", "", nil, 200); err != nil {
 		return nil, err
 	}
 	har := map[string]any{"log": map[string]any{

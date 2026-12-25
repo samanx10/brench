@@ -9,6 +9,8 @@ go run ./scripts/target &      # http://127.0.0.1:18090, loopback only
 go build -o brench .           # or: go install github.com/samanx10/brench@latest
 ```
 
+New to brench? `brench quickstart` needs no server at all (it starts one inside brench), and `brench init` writes a commented config like these for your own service.
+
 Loopback is blocked by default, so local runs need `--allow-private`. The scripts build their own copies of `brench`, `target` and `fakellm` into a temp directory and stop them on exit; set `BRENCH=/path/to/brench` to use one you already have. They need bash (Git Bash works on Windows) and curl.
 
 | Recipe | Files | Time |
@@ -18,7 +20,12 @@ Loopback is blocked by default, so local runs need `--allow-private`. The script
 | [SLO check at a fixed rate](#slo-check-at-a-fixed-rate) | `slo-check.yaml`, `constant-rate.yaml` | 25 s |
 | [Traffic mix](#traffic-mix) | `scenario.yaml` | 30 s |
 | [Authenticated POST](#authenticated-post) | `auth.yaml` | 15 s |
-| [Is v2 slower than v1?](#is-v2-slower-than-v1) | `vs/two-versions.sh` | about 1 min |
+| [Ramp up the rate](#ramp-up-the-rate) | `ramp-up.yaml` | 20 s |
+| [Replay a browser recording (HAR)](#replay-a-browser-recording-har) | `har/local-session.har` | 30 s |
+| [gRPC unary and streaming](#grpc-unary-and-streaming) | `grpc-unary.yaml`, `grpc-stream.yaml` | 10 s each |
+| [WebSocket echo](#websocket-echo) | `websocket-echo.yaml` | 10 s |
+| [CI thresholds](#ci-thresholds) | `ci-thresholds.yaml` | 18 s |
+| [Is v2 slower than v1?](#is-v2-slower-than-v1) | `vs/two-versions.sh`, `compare.yaml` | about 1 min |
 | [CI regression gate](#ci-regression-gate) | `ci/gate-local.sh`, `ci/perf.yml` | about 1.5 min |
 | [LLM sweep (fakellm or Ollama)](#llm-sweep-fakellm-or-ollama) | `llm/sweep.sh` | about 1 min |
 | [Load from several machines over ssh](#load-from-several-machines-over-ssh) | (commands below) | |
@@ -77,6 +84,59 @@ brench run -f examples/auth.yaml -H "Authorization: Bearer $TOKEN" --allow-priva
 
 Overriding `-d` below its `rampUpSeconds` (5) is rejected with "rampUpSeconds must be between 0 and duration"; add `--ramp 0` if you shorten it.
 
+## Ramp up the rate
+
+`ramp-up.yaml` climbs from 0 to 500 req/s over 10 s, then holds. The per-second rows of the report show where latency starts to rise as the load grows. brench has one ramp per run (`rampUpSeconds`), not multi-stage profiles; for steps, run the file once per rate (the loop is in the file's comments).
+
+```bash
+brench run -f examples/ramp-up.yaml --allow-private
+```
+
+Checked with `-d 12`: 3,500 requests (10 s of ramp, 2 s at 500 req/s), p99 4.67 ms, exit 0.
+
+## Replay a browser recording (HAR)
+
+`har/local-session.har` is a hand-written recording of three requests to the test server: a page, a JSON call and a POST. Record your own in the browser (DevTools > Network > right-click > "Save all as HAR with content"), then turn it into a config:
+
+```bash
+brench init examples/har/local-session.har -o session.yaml -y     # same as: brench import har ... -o session.yaml
+brench run -f session.yaml --allow-private -d 10s
+```
+
+Each request becomes a step, run in order per virtual user, with the browser's pause as `thinkTimeMs`. Secrets become `${env:NAME}` placeholders. `go test ./internal/cli` imports this file and validates the result. More options: [import guide](../docs/guide/import.md).
+
+## gRPC unary and streaming
+
+`grpc-unary.yaml` calls `Echo` at 300 calls/s; `grpc-stream.yaml` opens 20 server streams per second of 20 messages each. Both use server reflection on `scripts/grpctarget`.
+
+```bash
+go run ./scripts/grpctarget &      # 127.0.0.1:18550
+brench run -f examples/grpc-unary.yaml --allow-private
+brench run -f examples/grpc-stream.yaml --allow-private
+```
+
+Checked with `-d 4`: unary 1,200 calls, p99 34.3 ms on a busy laptop; streaming 80 calls, p50 105 ms (20 messages 5 ms apart), both exit 0.
+
+## WebSocket echo
+
+`websocket-echo.yaml` keeps 20 sockets open and sends 200 round trips per second on a schedule, each timed from when it was due.
+
+```bash
+brench run -f examples/websocket-echo.yaml --allow-private
+```
+
+Checked with `-d 4`: 800 messages, p99 7.04 ms, exit 0.
+
+## CI thresholds
+
+`ci-thresholds.yaml` is the job to run after a deploy to staging: 100 req/s with a warmup, and limits on p95, p99, errors, throughput and status codes. Exit code 1 fails the job.
+
+```bash
+brench run -f examples/ci-thresholds.yaml --allow-private --junit brench.xml --md summary.md
+```
+
+Checked with `-d 4`: 400 requests, p99 6.96 ms, assertions passed. Thresholds catch a slow service; for "did this pull request make it slower?" use the gate below.
+
 ## Is v2 slower than v1?
 
 Two copies of the test server stand in for two builds: v1 answers in 10 ms, v2 in 11 ms. `brench vs` runs them in interleaved rounds and says whether the difference is real.
@@ -86,7 +146,7 @@ bash examples/vs/two-versions.sh             # 6 rounds of 5 s per side
 ROUNDS=12 bash examples/vs/two-versions.sh   # more rounds, tighter verdict
 ```
 
-It writes `vs-out/vs.json` and a poster, card, badge and Markdown summary in `vs-out/share/`. On a busy laptop, 6 rounds sometimes detect the 10% change at p50 and sometimes do not; 12 rounds did. The [case study](../docs/case-studies/is-it-actually-faster.md) has the numbers. For your own service, start both versions and run only the `brench vs` line with your URLs.
+It writes `vs-out/vs.json` and a poster, card, badge and Markdown summary in `vs-out/share/`. On a busy laptop, 6 rounds sometimes detect the 10% change at p50 and sometimes do not; 12 rounds did. The [case study](../docs/case-studies/is-it-actually-faster.md) has the numbers. For your own service, start both versions and run only the `brench vs` line with your URLs. `compare.yaml` holds the shared load (a fixed 200 req/s) so the command stays short: `brench vs URL_A URL_B -f examples/compare.yaml`.
 
 ## CI regression gate
 

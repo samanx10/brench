@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 // serveReportHTML renders the self-contained HTML report for one run.
@@ -80,6 +81,7 @@ type rvOmission struct {
 	Facts                  []rvFact
 	Closed                 string
 	Suggest                string
+	One, Reply             string // "request"/"response", or the protocol's words
 }
 type rvPhase struct {
 	Name, Color, P50, P99, Hint string
@@ -91,6 +93,7 @@ type rvStep struct {
 	Name, Requests, Failed, P50, P95, P99, Max string
 	Codes                                      string
 	HasFailed                                  bool
+	Skipped                                    string // weighted picks that waited for a value; shown only when the run has any
 }
 type rvCode struct{ Code, Meaning, Count, Share, Color string }
 type rvKV struct{ K, V string }
@@ -102,6 +105,7 @@ type reportView struct {
 	When, Measured, Warmup, EnvLine, Error     string
 	AssertShown, AssertPassed                  bool
 	AssertFailures                             []string
+	SLO                                        *rvSLO
 	Summary                                    []rvMetric
 	Om                                         rvOmission
 	Cumulative                                 bool
@@ -114,6 +118,7 @@ type reportView struct {
 	Phases                                     []rvPhase
 	PhaseNote                                  string
 	Steps                                      []rvStep
+	StepSkipped                                bool
 	StepNote                                   string
 	Codes                                      []rvCode
 	Errors                                     []rvErr
@@ -122,6 +127,28 @@ type reportView struct {
 	Banners                                    []rvBanner
 	Open                                       bool
 	PrecisionNote                              string
+	// protocol words (rptProtoView): HTTP defaults, or WebSocket / gRPC
+	Proto                                          bool
+	SampleOutcomes                                 bool // WebSocket/gRPC samples carry ok: failures are coloured
+	ProtoLabel, RateUnit, LatLabel, InfLabel, One  string
+	ScatterHint, HistHint, OmHead                  string
+	Outcomes                                       []rvErr
+	OutcomeHead, OutcomeHint, CodesHead, CodesHint string
+	// gRPC streaming (FinalResult.stream): totals and per-message timings
+	Stream *rvStream
+	// Insight: verdict card and Findings panel (internal/insights)
+	Insight *rvInsight
+}
+
+// rvStream is the "Streams" panel of a gRPC streaming run.
+type rvStream struct {
+	Head, Hint string
+	Totals     []rvKV
+	Rows       []rvStreamRow
+}
+
+type rvStreamRow struct {
+	Name, Hint, Count, P50, P90, P99, Max string
 }
 
 type rvBanner struct {
@@ -161,7 +188,8 @@ func rptFmtMsExact(v float64) string { return rptFmtMs(v) }
 // rptNN is the narrow no-break space (U+202F) that joins a number to its unit.
 const rptNN = "\u202f"
 
-// rptSubMs matches subMs in util.js: 3 significant figures (0.412, 0.0371), and
+// rptSubMs matches fmtMs in util.js below 1 ms: 3 significant figures (0.412,
+// 0.0371) without padding zeros past 1 µs (0.003, not 0.00300), and
 // "< 0.001" rather than a 0 that was never measured.
 func rptSubMs(v float64) string {
 	if math.Abs(v) < 0.001 {
@@ -170,7 +198,13 @@ func rptSubMs(v float64) string {
 		}
 		return "< 0.001"
 	}
-	return strconv.FormatFloat(v, 'f', 2-int(math.Floor(math.Log10(math.Abs(v)))), 64)
+	s := strconv.FormatFloat(v, 'f', 2-int(math.Floor(math.Log10(math.Abs(v)))), 64)
+	// Past the third decimal (1 µs, the engine's unit) a trailing zero is
+	// padding, not a measured digit: 0.003 rather than 0.00300.
+	for len(s)-strings.IndexByte(s, '.')-1 > 3 && strings.HasSuffix(s, "0") {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // rptZeroHint matches ZERO_LAT_HINT in util.js. A latency recorded as exactly 0 is
@@ -367,6 +401,9 @@ func buildReportView(fr models.FinalResult) reportView {
 		target = "WebSocket " + cfg.URL
 	case models.ProtocolGRPC:
 		target = "gRPC " + cfg.URL
+		if cfg.GRPC != nil && cfg.GRPC.Method != "" {
+			target += " " + cfg.GRPC.Method
+		}
 	}
 	if cfg.Scenario != nil && len(cfg.Scenario.Steps) > 0 {
 		mode := cfg.Scenario.Mode
@@ -431,6 +468,7 @@ func buildReportView(fr models.FinalResult) reportView {
 	if a := fr.Assertions; a != nil {
 		v.AssertShown, v.AssertPassed, v.AssertFailures = true, a.Passed, a.Failures
 	}
+	v.SLO = rptSLO(fr.SLO)
 
 	// summary
 	keyLabel := "p99 latency"
@@ -539,7 +577,8 @@ func buildReportView(fr models.FinalResult) reportView {
 	}
 	if len(ts) > 0 {
 		v.HasSeries = true
-		ser := []rptSvgSeries{{Name: "achieved", Color: "var(--accent)", Vals: rps, Width: 1.8, Area: true}}
+		rateUnit := protowords.Of(cfg, fr.Environment, fr.Stream).Rate
+		ser := []rptSvgSeries{{Name: "achieved", Color: "var(--accent)", Vals: rps, Width: 1.8, Area: true, Unit: rateUnit}}
 		for _, d := range drop {
 			if d > 0 {
 				v.HasDropped = true
@@ -551,10 +590,10 @@ func buildReportView(fr models.FinalResult) reportView {
 		}
 		v.RateSVG = rptTimeSVG(ts, ser, xMax, fr.TargetRPS, rptFmtRate, "Throughput per second", 220)
 		v.LatSVG = rptTimeSVG(ts, []rptSvgSeries{
-			{Name: "p50", Color: "var(--p50)", Vals: p50, Width: 1.5},
-			{Name: "p95", Color: "var(--accent)", Vals: p95, Width: 1.5},
-			{Name: "p99", Color: "var(--p99)", Vals: p99, Width: 2},
-			{Name: "max", Color: "var(--pmax)", Vals: mx, Width: 1, Dash: true},
+			{Name: "p50", Color: "var(--p50)", Vals: p50, Width: 1.5, Unit: "ms"},
+			{Name: "p95", Color: "var(--accent)", Vals: p95, Width: 1.5, Unit: "ms"},
+			{Name: "p99", Color: "var(--p99)", Vals: p99, Width: 2, Unit: "ms"},
+			{Name: "max", Color: "var(--pmax)", Vals: mx, Width: 1, Dash: true, Unit: "ms"},
 		}, xMax, 0, rptFmtAxis, "Latency per second, ms", 220)
 		if len(failedS) > 0 {
 			intf := func(x float64) string { return rptFmtThousands(x) }
@@ -705,7 +744,11 @@ func buildReportView(fr models.FinalResult) reportView {
 		}
 		for i, st := range fr.Steps {
 			v.Steps = append(v.Steps, rvStep{Idx: i + 1, Name: st.Name, Requests: rptFmtInt(st.Requests), Failed: rptFmtInt(st.Failed), HasFailed: st.Failed > 0,
-				P50: rptLat(st.Latency.P50), P95: rptLat(st.Latency.P95), P99: rptLat(st.Latency.P99), Max: rptLat(st.Latency.Max), Codes: rptCodeSummary(st.StatusCodes)})
+				P50: rptLat(st.Latency.P50), P95: rptLat(st.Latency.P95), P99: rptLat(st.Latency.P99), Max: rptLat(st.Latency.Max), Codes: rptCodeSummary(st.StatusCodes), Skipped: rptFmtInt(st.Skipped)})
+			v.StepSkipped = v.StepSkipped || st.Skipped > 0
+		}
+		if v.StepSkipped {
+			v.StepNote += "Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures). "
 		}
 	}
 
@@ -818,6 +861,15 @@ func buildReportView(fr models.FinalResult) reportView {
 	if legacy {
 		add("Schema", "1 (older brench)")
 	}
+	v.RateUnit, v.LatLabel, v.InfLabel, v.One = "req/s", "Latency, ms", "requests waiting for a response", "request"
+	v.ScatterHint = "Each dot is one request: when it was due (x) and how long it took (y). Up to 5,000 picked at random."
+	v.HistHint = "How many requests took each amount of time. A long tail to the right is where users suffer. Latency axis is logarithmic."
+	v.OmHead = "Queueing is not visible in this run"
+	v.Om.One, v.Om.Reply = "request", "response"
+	if w := rptWordsOf(cfg, fr.Environment); w.proto != "http" {
+		rptProtoView(&v, fr, w, total, failed)
+	}
+	v.Insight = rptInsight(fr)
 	return v
 }
 
@@ -845,8 +897,9 @@ type rptSvgSeries struct {
 	Vals                   []float64
 	Width                  float64
 	Dash, Bar, Area, Right bool
-	Int                    bool // whole-number values: integer axis ticks
-	Ghost                  bool // thin, translucent bar drawn behind the lines
+	Int                    bool   // whole-number values: integer axis ticks
+	Ghost                  bool   // thin, translucent bar drawn behind the lines
+	Unit                   string // tooltip unit: "ms", a rate unit, or "" for counts
 }
 
 // rptAxisInt is the axis for counts: whole-number steps of at least 1, and a
@@ -1072,6 +1125,21 @@ func rptTimeSVGAt(z rptSize, rptH float64, ts []float64, series []rptSvgSeries, 
 		}
 		fmt.Fprintf(&sb, `<path d="%s" style="fill:none;stroke:%s;stroke-width:%s;stroke-linejoin:round%s"/>`, d.String(), s.Color, rptF1(s.Width), dash)
 	}
+	// hover columns: one per second, with the values of that second as a
+	// native tooltip (no script: the report makes no requests and runs no JS)
+	for i, x := range ts {
+		var tip []string
+		for _, s := range series {
+			if i < len(s.Vals) && (!s.Right || hasRight) {
+				tip = append(tip, s.Name+" "+rptTip(s, s.Vals[i]))
+			}
+		}
+		if len(tip) == 0 {
+			continue
+		}
+		fmt.Fprintf(&sb, `<rect class="hov" x="%s" y="%s" width="%s" height="%s"><title>%s</title></rect>`, rptF1(X(math.Max(x-1, 0))), rptF1(t), rptF1(math.Max(slot, 1)), rptF1(ph),
+			template.HTMLEscapeString(fmt.Sprintf("second %s: %s", strconv.FormatFloat(x, 'f', -1, 64), strings.Join(tip, " · "))))
+	}
 	sb.WriteString(`</svg>`)
 	return template.HTML(sb.String()) // #nosec: only numbers and escaped text
 }
@@ -1122,19 +1190,27 @@ func rptScatterSVGAt(z rptSize, samples []models.Sample, xMax, p99 float64) temp
 	}
 	groups := []struct {
 		color string
-		match func(int) bool
+		match func(models.Sample) bool
 		w     float64
 		op    string
 	}{
-		{"var(--ok)", func(c int) bool { return c > 0 && c < 400 }, 2.6, ".55"},
-		{"var(--c4xx)", func(c int) bool { return c >= 400 && c < 500 }, 3.6, ".9"},
-		{"var(--c5xx)", func(c int) bool { return c >= 500 }, 3.6, ".9"},
-		{"var(--net)", func(c int) bool { return c == 0 }, 4, ".95"},
+		// WebSocket and gRPC samples carry ok (no HTTP status): a failure
+		// is drawn like a 5xx. Older samples without it keep status rules
+		// (their -1 status reads as a success, as before outcomes existed).
+		{"var(--ok)", func(s models.Sample) bool {
+			if s.OK != nil {
+				return *s.OK
+			}
+			return s.Status != 0 && s.Status < 400
+		}, 2.6, ".55"},
+		{"var(--c4xx)", func(s models.Sample) bool { return s.OK == nil && s.Status >= 400 && s.Status < 500 }, 3.6, ".9"},
+		{"var(--c5xx)", func(s models.Sample) bool { return s.OK != nil && !*s.OK || s.OK == nil && s.Status >= 500 }, 3.6, ".9"},
+		{"var(--net)", func(s models.Sample) bool { return s.OK == nil && s.Status == 0 }, 4, ".95"},
 	}
 	for _, g := range groups {
 		var d strings.Builder
 		for _, s := range samples {
-			if g.match(s.Status) {
+			if g.match(s) {
 				fmt.Fprintf(&d, "M%s %sh0", rptF1(X(s.T)), rptF1(Y(s.LatencyMs)))
 			}
 		}
@@ -1311,7 +1387,7 @@ h1{font-size:22px;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere}h2{font-
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px;break-inside:avoid}
 .banner{border:1px solid var(--warn);background:var(--warnbg);border-radius:8px;padding:12px 16px;font-size:13px}.banner.fail{border-color:var(--fail);background:var(--failbg)}
 .flag{display:inline-block;margin-left:6px;padding:1px 4px;border-radius:3px;border:1px solid var(--warn);background:var(--warnbg);color:var(--warn);font:600 10px/1.2 var(--sans);letter-spacing:.04em;text-transform:uppercase;vertical-align:1px}
-.verdict{border-radius:8px;padding:12px 16px;font-size:13px;border:1px solid}.verdict.pass{border-color:var(--pass);background:var(--passbg)}.verdict.fail{border-color:var(--fail);background:var(--failbg)}.verdict ul{margin:6px 0 0;padding-left:20px}
+.verdict{border-radius:8px;padding:12px 16px;font-size:13px;border:1px solid}.verdict.pass{border-color:var(--pass);background:var(--passbg)}.verdict.fail{border-color:var(--fail);background:var(--failbg)}.verdict ul{margin:6px 0 0;padding-left:20px}.verdict ul.slo-list{list-style:none;padding-left:0}.verdict ul.slo-list li{margin-top:4px}
 .readouts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:hidden}
 .ro{padding:16px;border-left:1px solid var(--line);display:grid;gap:4px;align-content:start}.ro:first-child{border-left:0}.ro.key{background:var(--sunk)}
 .ro .v{font:500 26px/1.1 var(--mono);letter-spacing:-.03em;white-space:nowrap}.ro.key .v{font-size:36px}.ro .v small{font-size:13px;color:var(--muted);letter-spacing:0}.na{color:var(--muted);text-decoration:underline dotted;text-underline-offset:2px;cursor:help}.ro .sub{font:12px/1.3 var(--mono);color:var(--muted)}
@@ -1343,11 +1419,18 @@ table.cards td[data-label]::before{content:attr(data-label) " ";font:600 11px/1.
 table.cards tr{display:grid;gap:2px;padding:8px 0;border-bottom:1px solid var(--line)}table.cards tr:last-child{border-bottom:0}
 table.cards td{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border:0;padding:0;text-align:right;overflow-wrap:anywhere}table.cards td[colspan],table.cards td.c-head{display:block;text-align:left}table.cards td.c-head{font-weight:600}
 table.cards td.c-wide{display:grid;gap:2px;text-align:left}.tscroll{overflow-x:visible}}
-@media print{body{background:#fff}:root{color-scheme:light}main{padding:0;max-width:none}.panel,.om,.readouts{break-inside:avoid}}
+.headline{border:1px solid var(--line);border-left:4px solid var(--pass);border-radius:8px;background:var(--surface);padding:16px 20px;display:grid;gap:6px;break-inside:avoid}.headline.t-medium{border-left-color:var(--warn)}.headline.t-low{border-left-color:var(--fail)}
+.hl-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.hl-v{font-size:18px;font-weight:600;line-height:1.35;max-width:60ch;overflow-wrap:anywhere}.hl-k{font-size:13px;color:var(--muted)}.hl-n{font-size:13px}
+.findings{list-style:none;margin:10px 0 0;padding:0;display:grid}.findings li{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 12px;padding:10px 0;border-top:1px solid var(--line);break-inside:avoid}.findings li:first-child{border-top:0}.findings p{margin-top:2px;font-size:13px}.findings b{overflow-wrap:anywhere}
+.sev{font:600 10px/1.6 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:1px 6px;border-radius:3px;border:1px solid var(--strong);color:var(--muted);align-self:start;justify-self:start}.f-critical .sev{color:var(--fail);background:var(--failbg);border-color:var(--fail)}.f-warning .sev{color:var(--warn);background:var(--warnbg);border-color:var(--warn)}
+code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}code.f{white-space:nowrap}
+.chart .hov{fill:var(--ink);opacity:0}.chart .hov:hover{opacity:.06}
+@media (max-width:600px){.findings li{grid-template-columns:1fr}.hl-v{font-size:16px}}
+@media print{body{background:#fff}:root{color-scheme:light}main{padding:0;max-width:none}.panel,.om,.readouts{break-inside:avoid}.chart .hov{display:none}.headline{border-left-width:4px}}
 </style></head>
 <body><main>
 <header style="display:grid;gap:8px">
-  <div class="pills"><span class="brand">brench</span><span class="{{.StatusClass}}">{{.Status}}</span><span class="pill">{{.Mode}}</span>{{if .Legacy}}<span class="pill warn">schema 1</span>{{end}}{{if .AssertShown}}{{if .AssertPassed}}<span class="pill pass">gates passed</span>{{else}}<span class="pill fail">gates failed</span>{{end}}{{end}}</div>
+  <div class="pills"><span class="brand">brench</span><span class="{{.StatusClass}}">{{.Status}}</span>{{if .ProtoLabel}}<span class="pill">{{.ProtoLabel}}</span>{{end}}<span class="pill">{{.Mode}}</span>{{if .Legacy}}<span class="pill warn">schema 1</span>{{end}}{{if .AssertShown}}{{if .AssertPassed}}<span class="pill pass">gates passed</span>{{else}}<span class="pill fail">gates failed</span>{{end}}{{end}}{{with .SLO}}{{if .Pass}}<span class="pill pass">SLO met</span>{{else}}<span class="pill fail">SLO missed</span>{{end}}{{end}}</div>
   <h1>{{.Title}}</h1>
   {{if .Target}}<p class="mono hint">{{.Target}}</p>{{end}}
   <p class="meta">{{if .When}}<span>{{.When}}</span>{{end}}<span>measured {{.Measured}}{{if .Warmup}} after {{.Warmup}} warmup{{end}}</span>{{if .EnvLine}}<span>{{.EnvLine}}</span>{{end}}</p>
@@ -1356,27 +1439,34 @@ table.cards td.c-wide{display:grid;gap:2px;text-align:left}.tscroll{overflow-x:v
 {{range .Banners}}<div class="banner{{if .Fail}} fail{{end}}"><strong>{{.Head}}</strong> {{.Body}}</div>{{end}}
 {{if .Legacy}}<div class="banner">Saved by an older brench (schema 1). Its percentiles came from a sample and its time series is cumulative. Histogram, scatter, phases and the omission check were not recorded.</div>{{end}}
 {{if .AssertShown}}<div class="verdict {{if .AssertPassed}}pass{{else}}fail{{end}}"><strong>{{if .AssertPassed}}Every gate held.{{else}}Gates failed.{{end}}</strong>{{if .AssertFailures}}<ul>{{range .AssertFailures}}<li>{{.}}</li>{{end}}</ul>{{end}}</div>{{end}}
+{{with .SLO}}<div class="verdict {{if .Pass}}pass{{else}}fail{{end}}" aria-label="Service-level objective"><strong>{{if .Pass}}SLO met{{else}}SLO missed{{end}}</strong> <code>{{.Spec}}</code><ul class="slo-list">{{range .Checks}}<li><span class="pill {{if .Pass}}pass{{else}}fail{{end}}">{{if .Pass}}ok{{else}}miss{{end}}</span> {{.Line}}</li>{{end}}</ul></div>{{end}}
+
+{{with .Insight}}<section class="headline {{.TrustClass}}" aria-label="Verdict"><div class="hl-top"><span class="label">What this means</span><span class="pill {{.TrustPill}}"{{if .TrustWhy}} title="{{.TrustWhy}}"{{end}}>trust: {{.Trust}}</span></div>
+<p class="hl-v">{{.Verdict}}</p>{{if .Key}}<p class="hl-k num">{{.Key}}</p>{{end}}{{if .TrustWhy}}<p class="hint">Trust is {{.Trust}}: {{.TrustWhy}}.</p>{{end}}{{if .Next}}<p class="hl-n"><strong>Next:</strong> {{.Next}}</p>{{end}}</section>{{end}}
 
 <section class="readouts" aria-label="Summary">{{range .Summary}}<div class="ro{{if .Key}} key{{end}}"><span class="label">{{.Label}}</span><span class="v">{{.Value}}{{if .Unit}}<small>&#8239;{{.Unit}}</small>{{end}}</span>{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}<span class="hint">{{.Hint}}</span></div>{{end}}</section>
 
 {{with .Om}}{{if .Corrected}}<section class="om{{if .Bad}} bad{{end}}">
   <h2>Coordinated omission check</h2>
-  {{if .Same}}<p class="quote">No hidden queueing: p99 <span class="num">{{ms .UsersP99}}</span> either way{{if .SameSvc}} (service time <span class="num">{{ms .SameSvc}}</span>){{end}}.</p>{{else}}<p class="quote">Service time p99 (send to response) = <span class="num">{{ms .ServiceP99}}</span>. Measured from when each request was due, your users waited <span class="num{{if .Bad}} hot{{end}}">{{ms .UsersP99}}</span>.</p>{{end}}
-  <div class="truth"><span class="hint"><b>{{ms .ServiceP99}}</b>send to response</span><div class="track"><div class="bar" style="width:{{pct .SvcW}}"></div></div>
+  {{if .Same}}<p class="quote">No hidden queueing: p99 <span class="num">{{ms .UsersP99}}</span> either way{{if .SameSvc}} (service time <span class="num">{{ms .SameSvc}}</span>){{end}}.</p>{{else}}<p class="quote">Service time p99 (send to {{.Reply}}) = <span class="num">{{ms .ServiceP99}}</span>. Measured from when each {{.One}} was due, your users waited <span class="num{{if .Bad}} hot{{end}}">{{ms .UsersP99}}</span>.</p>{{end}}
+  <div class="truth"><span class="hint"><b>{{ms .ServiceP99}}</b>send to {{.Reply}}</span><div class="track"><div class="bar" style="width:{{pct .SvcW}}"></div></div>
   <span class="hint"><b>{{ms .UsersP99}}</b>what users waited</span><div class="track stack"><div class="bar u" style="width:{{pct .SvcW}}"></div>{{if .HasHidden}}<div class="hid" style="width:{{pct .HiddenW}}"></div><span class="delta">{{.Delta}}</span>{{end}}</div></div>
   {{if and .Verdict (not .Same)}}<p>{{.Verdict}}</p>{{end}}
   <div class="facts">{{range .Facts}}<div><span class="label">{{.Label}}</span><div class="v">{{.Value}}</div>{{if .Line}}<p class="fline{{if .Warn}} warn{{end}}">{{.Line}}</p>{{end}}<p class="hint">{{.Hint}}</p></div>{{end}}</div>
-</section>{{else}}<section class="om"><h2>Queueing is not visible in this run</h2><p>{{.Closed}}</p>{{if .Verdict}}<p>{{.Verdict}}</p>{{end}}{{if .Suggest}}<p class="hint">{{.Suggest}}</p>{{end}}</section>{{end}}{{end}}
+</section>{{else}}<section class="om"><h2>{{$.OmHead}}</h2><p>{{.Closed}}</p>{{if .Verdict}}<p>{{.Verdict}}</p>{{end}}{{if .Suggest}}<p class="hint">{{.Suggest}}</p>{{end}}</section>{{end}}{{end}}
+
+{{with .Insight}}{{if .Findings}}<section class="panel"><h2>Findings</h2><p class="hint">What these numbers show, most important first. Every rule and threshold is explained in the brench guide, "Reading results".</p>
+<ul class="findings">{{range .Findings}}<li class="f-{{.Sev}}"><span class="sev">{{.SevLabel}}</span><div><b>{{.Title}}</b>{{if .Detail}}<p>{{.Detail}}</p>{{end}}{{if .Next}}<p class="hint"><strong>Next:</strong> {{.Next}}</p>{{end}}</div></li>{{end}}</ul></section>{{end}}{{end}}
 
 <section class="panel"><h2>Second by second</h2><p class="hint">{{if .Cumulative}}Running values since the start (schema 1), not per-second windows: slowdowns look smaller than they were.{{else}}One point per second of the run, for that second only. Not a running average.{{end}}</p>
-{{if .HasSeries}}<div class="g2" style="margin-top:12px"><div><div class="chead"><span class="label">Throughput, req/s</span><span class="legend"><span><i class="ln" style="background:var(--accent)"></i>achieved</span>{{if .Open}}<span><i class="ln dash" style="color:var(--pmax)"></i>target</span>{{end}}{{if .HasDropped}}<span><i style="background:var(--c4xx)"></i>dropped (right axis)</span>{{end}}</span></div>{{.RateSVG}}</div>
-<div><div class="chead"><span class="label">Latency, ms</span><span class="legend"><span><i class="ln" style="background:var(--p50)"></i>p50</span><span><i class="ln" style="background:var(--accent)"></i>p95</span><span><i class="ln" style="background:var(--p99)"></i>p99</span><span><i class="ln dash" style="color:var(--pmax)"></i>max</span></span></div>{{.LatSVG}}</div></div>
+{{if .HasSeries}}<div class="g2" style="margin-top:12px"><div><div class="chead"><span class="label">Throughput, {{.RateUnit}}</span><span class="legend"><span><i class="ln" style="background:var(--accent)"></i>achieved</span>{{if .Open}}<span><i class="ln dash" style="color:var(--pmax)"></i>target</span>{{end}}{{if .HasDropped}}<span><i style="background:var(--c4xx)"></i>dropped (right axis)</span>{{end}}</span></div>{{.RateSVG}}</div>
+<div><div class="chead"><span class="label">{{.LatLabel}}</span><span class="legend"><span><i class="ln" style="background:var(--p50)"></i>p50</span><span><i class="ln" style="background:var(--accent)"></i>p95</span><span><i class="ln" style="background:var(--p99)"></i>p99</span><span><i class="ln dash" style="color:var(--pmax)"></i>max</span></span></div>{{.LatSVG}}</div></div>
 {{if .InfSVG}}<div class="g2" style="margin-top:20px"><div><div class="chead"><span class="label">Failed per second</span>{{if .ErrSVG}}<span class="legend"><span><i style="background:var(--c5xx)"></i>failed</span></span>{{end}}</div>{{if .ErrSVG}}{{.ErrSVG}}{{else}}<p class="zero">0 failed in every second.</p>{{end}}</div>
-<div><div class="chead"><span class="label">In flight</span><span class="legend"><span><i class="ln" style="background:var(--inflight)"></i>requests waiting for a response</span></span></div>{{.InfSVG}}</div></div>{{end}}
+<div><div class="chead"><span class="label">In flight</span><span class="legend"><span><i class="ln" style="background:var(--inflight)"></i>{{.InfLabel}}</span></span></div>{{.InfSVG}}</div></div>{{end}}
 {{else}}<p class="empty" style="margin-top:12px">No time series was saved for this run.</p>{{end}}</section>
 
-<section class="panel"><div class="chead"><div><h2>Every request, over time</h2><p class="hint">Each dot is one request: when it was due (x) and how long it took (y). Up to 5,000 picked at random.</p></div>
-<span class="legend"><span><i class="dot" style="background:var(--ok)"></i>2xx/3xx</span><span><i class="dot" style="background:var(--c4xx)"></i>4xx</span><span><i class="dot" style="background:var(--c5xx)"></i>5xx</span><span><i class="dot" style="background:var(--net)"></i>no response</span><span><i class="ln dash" style="color:var(--p99)"></i>p99</span></span></div>
+<section class="panel"><div class="chead"><div><h2>Every {{.One}}, over time</h2><p class="hint">{{.ScatterHint}}</p></div>
+{{if .Proto}}<span class="legend"><span><i class="dot" style="background:var(--ok)"></i>{{if .SampleOutcomes}}succeeded{{else}}{{.One}}{{end}}</span>{{if .SampleOutcomes}}<span><i class="dot" style="background:var(--c5xx)"></i>failed</span>{{end}}<span><i class="ln dash" style="color:var(--p99)"></i>p99</span></span>{{else}}<span class="legend"><span><i class="dot" style="background:var(--ok)"></i>2xx/3xx</span><span><i class="dot" style="background:var(--c4xx)"></i>4xx</span><span><i class="dot" style="background:var(--c5xx)"></i>5xx</span><span><i class="dot" style="background:var(--net)"></i>no response</span><span><i class="ln dash" style="color:var(--p99)"></i>p99</span></span>{{end}}</div>
 {{if .HasSamples}}{{.ScatterSVG}}<p class="hint">{{.SamplesNote}}</p>{{else}}<p class="empty">Per-request samples were not recorded for this run.</p>{{end}}</section>
 
 <div class="two pd">
@@ -1384,29 +1474,39 @@ table.cards td.c-wide{display:grid;gap:2px;text-align:left}.tscroll{overflow-x:v
 <table class="pct{{if .HasService}} svc{{end}}" style="margin-top:10px"><thead><tr><th>Pct</th><th class="r">{{.LatHeader}}</th>{{if .HasService}}<th class="r">Service, ms</th>{{end}}<th class="mean">Meaning</th></tr></thead><tbody>
 {{$svc := .HasService}}{{range .Pcts}}<tr{{if .HL}} class="hl"{{end}}><td class="mono"><b>{{.Label}}</b></td><td class="num r">{{na .Value}}{{if .LowN}}<span class="flag">low n</span>{{end}}</td>{{if $svc}}<td class="num r hint svc">{{na .Service}}</td>{{end}}<td class="mean"><div class="mb"><i style="width:{{pct .Bar}}"></i></div><span class="hint">{{.Hint}}</span></td></tr>{{end}}
 </tbody></table><p class="hint" style="margin-top:8px">{{.AvgLine}}</p><p class="hint" style="margin-top:4px">{{.PrecisionNote}}</p></section>
-<section class="panel"><h2>Distribution</h2><p class="hint">How many requests took each amount of time. A long tail to the right is where users suffer. Latency axis is logarithmic.</p>
+<section class="panel"><h2>Distribution</h2><p class="hint">{{.HistHint}}</p>
 {{if .HasHist}}<div style="margin-top:12px">{{.HistSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">No histogram was recorded for this run.</p>{{end}}</section>
 </div>
 
-<section class="panel"><h2>Where the time went</h2>{{if .Phases}}<p class="hint">{{.PhaseNote}}</p>
+{{if not .Proto}}<section class="panel"><h2>Where the time went</h2>{{if .Phases}}<p class="hint">{{.PhaseNote}}</p>
 <span class="label" style="display:block;margin-top:12px">share of an average request</span>
 <div class="phasebar" style="margin-top:4px" role="img" aria-label="Share of an average request, by phase">{{range .Phases}}{{if gt .Flex 0.0}}<div style="{{flex .Flex}};{{bg .Color}}" title="{{.Name}}"></div>{{end}}{{end}}</div>
 <div class="phases">{{range .Phases}}<div><span class="label"><span class="dot" style="{{bg .Color}}"></span>{{.Name}}</span>{{if .Skipped}}<div class="v hint">not needed</div>{{else}}<div class="v">{{ms .P50}} <small class="hint">p50</small> · {{ms .P99}} <small class="hint">p99</small></div>{{end}}<p class="hint">{{.Hint}}</p></div>{{end}}</div>
-{{else}}<p class="empty" style="margin-top:12px">Phase timings were not recorded for this run.</p>{{end}}</section>
+{{else}}<p class="empty" style="margin-top:12px">Phase timings were not recorded for this run.</p>{{end}}</section>{{end}}
 
 {{if .Steps}}<section class="panel"><h2>Per step</h2><p class="hint">{{.StepNote}}</p>
-<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Step</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th><th class="r">Max ms</th><th>Statuses</th></tr></thead><tbody>
-{{range .Steps}}<tr><td class="c-head"><span class="hint num">{{.Idx}}</span> <b>{{.Name}}</b></td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td><td class="num r" data-label="Max">{{na .Max}}</td><td class="mono hint c-wide" data-label="Statuses">{{.Codes}}</td></tr>{{end}}
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Step</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th><th class="r">Max ms</th>{{if $.StepSkipped}}<th class="r">Skipped</th>{{end}}<th>Statuses</th></tr></thead><tbody>
+{{range .Steps}}<tr><td class="c-head"><span class="hint num">{{.Idx}}</span> <b>{{.Name}}</b></td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td><td class="num r" data-label="Max">{{na .Max}}</td>{{if $.StepSkipped}}<td class="num r" data-label="Skipped">{{.Skipped}}</td>{{end}}<td class="mono hint c-wide" data-label="Statuses">{{.Codes}}</td></tr>{{end}}
 </tbody></table></div></section>{{end}}
 
-<div class="two">
+{{with .Stream}}<section class="panel"><h2>{{.Head}}</h2><p class="hint">{{.Hint}}</p><dl style="margin-top:8px">{{range .Totals}}<div><dt>{{.K}}</dt><dd class="num">{{.V}}</dd></div>{{end}}</dl>{{if .Rows}}<table class="cards" style="margin-top:8px"><thead><tr><th>Timing</th><th class="r">Count</th><th class="r">p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">max</th></tr></thead><tbody>
+{{range .Rows}}<tr><td class="c-head">{{.Name}}<br><span class="hint">{{.Hint}}</span></td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="p50">{{.P50}}</td><td class="num r" data-label="p90">{{.P90}}</td><td class="num r" data-label="p99">{{.P99}}</td><td class="num r" data-label="max">{{.Max}}</td></tr>{{end}}
+</tbody></table>{{end}}</section>{{end}}
+{{if .Proto}}<div{{if .Codes}} class="two"{{end}}>
+<section class="panel"><h2>{{.OutcomeHead}}</h2><p class="hint">{{.OutcomeHint}}</p><table class="cards" style="margin-top:8px"><thead><tr><th>{{if eq .OutcomeHead "gRPC status"}}Status{{else}}Outcome{{end}}</th><th class="r">Count</th><th class="r">Share</th></tr></thead><tbody>
+{{range .Outcomes}}<tr><td class="c-head"><span class="mono">{{.Name}}</span>{{if .Hint}}<br><span class="hint">{{.Hint}}</span>{{end}}</td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="Share">{{.Share}}</td></tr>{{end}}
+</tbody></table></section>
+{{if .Codes}}<section class="panel"><h2>{{.CodesHead}}</h2><p class="hint">{{.CodesHint}}</p><table class="cards" style="margin-top:8px"><thead><tr><th>Code</th><th>Meaning</th><th class="r">Count</th><th class="r">Share</th></tr></thead><tbody>
+{{range .Codes}}<tr><td class="num c-head"><span class="dot" style="{{bg .Color}}"></span>{{.Code}}</td><td data-label="Meaning">{{.Meaning}}</td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="Share">{{.Share}}</td></tr>{{end}}
+</tbody></table></section>{{end}}
+</div>{{else}}<div class="two">
 <section class="panel"><h2>Status codes</h2><table class="cards" style="margin-top:8px"><thead><tr><th>Code</th><th>Meaning</th><th class="r">Count</th><th class="r">Share</th></tr></thead><tbody>
 {{range .Codes}}<tr><td class="num c-head"><span class="dot" style="{{bg .Color}}"></span>{{.Code}}</td><td data-label="Meaning">{{.Meaning}}</td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="Share">{{.Share}}</td></tr>{{else}}<tr><td colspan="4" class="hint">No responses recorded.</td></tr>{{end}}
 </tbody></table></section>
 <section class="panel"><h2>Network errors</h2><table class="cards" style="margin-top:8px"><thead><tr><th>Error</th><th class="r">Count</th><th class="r">Of all</th></tr></thead><tbody>
 {{range .Errors}}<tr><td class="c-head"><span class="mono">{{.Name}}</span>{{if .Hint}}<br><span class="hint">{{.Hint}}</span>{{end}}</td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="Of all">{{.Share}}</td></tr>{{else}}<tr><td colspan="3" class="hint">No network errors.</td></tr>{{end}}
 </tbody></table></section>
-</div>
+</div>{{end}}
 
 <section class="panel"><h2>Setup</h2><p class="hint" style="margin-bottom:12px">Compare runs only when these match. brench never records host names, user names or IPs; header values and bodies are never written to reports.</p>
 <dl>{{range .Setup}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>{{end}}</dl></section>

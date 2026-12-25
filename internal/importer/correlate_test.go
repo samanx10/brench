@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/samanx10/brench/internal/models"
 )
@@ -49,9 +50,34 @@ func TestImportHARCorrelatedGolden(t *testing.T) {
 			t.Fatalf("--no-correlate changed step %+v", st)
 		}
 	}
+
+	// Weighted mode chains the same values with plain references: the
+	// engine holds a step back until its values are set for that user.
 	res, err = ImportHARWith(readFixture(t, "sessionapp.har"), HAROptions{Weighted: true})
-	if err != nil || len(res.Correlations) != 0 || len(res.Notes) != 1 {
+	if err != nil || len(res.Correlations) == 0 || len(res.Notes) != 1 || !res.Config.Scenario.Cookies {
 		t.Fatalf("weighted: %v %+v %v", err, res.Correlations, res.Notes)
+	}
+	cfg = res.Config
+	env = Secrets(&cfg, true)
+	b.Reset()
+	b.Write(render(t, cfg, env, res.Skipped))
+	for _, c := range res.Correlations {
+		fmt.Fprintf(&b, "# correlated %s\n", c)
+	}
+	golden(t, "sessionapp.weighted.golden.yaml", b.Bytes())
+	if len(env) != 1 || env[0] != "PASSWORD" {
+		t.Fatalf("weighted: only the password is a secret to set, got %v", env)
+	}
+	for _, st := range cfg.Scenario.Steps {
+		if a := st.Headers["Authorization"]; a != "" && a != "Bearer {{.Vars.access_token}}" {
+			t.Fatalf("weighted auth %q", a)
+		}
+		if strings.Contains(st.URL+st.Body+st.Headers["X-Csrf-Token"], "(or ") {
+			t.Fatalf("recorded fallback kept: %+v", st)
+		}
+	}
+	if u := cfg.Scenario.Steps[3].URL; !strings.Contains(u, "/{{slice .Vars.location 1}}") || strings.Contains(u, "item_id") {
+		t.Fatalf("weighted location URL %q", u)
 	}
 }
 
@@ -175,5 +201,74 @@ func TestCorrelateLocationAndFormBody(t *testing.T) {
 	}
 	if steps[2].Body != "next={{urlquery .Vars.location}}&x=1" {
 		t.Fatalf("form body %q", steps[2].Body)
+	}
+}
+
+// TestCorrelateAbsoluteLocation: a Location with the step's own origin
+// becomes https://host/{{relpath .Vars.location}}; the same path on another
+// host stays as recorded; a longer path is not a match.
+func TestCorrelateAbsoluteLocation(t *testing.T) {
+	steps, corr := importSteps(t, []fakeEntry{
+		{method: "POST", url: "https://api.example.com/orders",
+			respHeaders: map[string]string{"Location": "https://API.example.com/orders/ord-4711a"}, respBody: `{"note":"x"}`},
+		{method: "GET", url: "https://api.example.com/orders/ord-4711a?expand=1"},
+		{method: "GET", url: "https://api.example.com/orders/ord-4711a/lines"},
+		{method: "GET", url: "https://api.example.com/orders/ord-4711ab"},
+		{method: "GET", url: "https://mirror.example.com/orders/ord-4711a",
+			reqHeaders: map[string]string{"Referer": "https://API.example.com/orders/ord-4711a"}},
+	})
+	want := []string{
+		"https://api.example.com/orders",
+		"https://api.example.com/{{relpath .Vars.location}}?expand=1",
+		"https://api.example.com/{{relpath .Vars.location}}/lines",
+		"https://api.example.com/orders/ord-4711ab",
+		"https://mirror.example.com/orders/ord-4711a",
+	}
+	for i, w := range want {
+		if steps[i].URL != w {
+			t.Errorf("step %d URL %q, want %q", i+1, steps[i].URL, w)
+		}
+		if _, err := template.New("").Funcs(template.FuncMap{"relpath": func(any) string { return "" }}).Parse(steps[i].URL); err != nil {
+			t.Errorf("%s: %v", steps[i].URL, err)
+		}
+	}
+	if steps[4].Headers["Referer"] != "{{.Vars.location}}" {
+		t.Errorf("a header takes the whole URL: Referer %q", steps[4].Headers["Referer"])
+	}
+	if steps[0].Extract["location"] != "header:Location" || steps[1].Name != "GET /{location}" {
+		t.Fatalf("extract %v name %q (%v)", steps[0].Extract, steps[1].Name, corr)
+	}
+}
+
+// TestCorrelateWeighted: weighted mode chains values with plain references
+// (the engine defers a step until its values are set), and no recorded
+// secret is kept.
+func TestCorrelateWeighted(t *testing.T) {
+	res, err := ImportHARWith(fakeHAR(t, []fakeEntry{
+		{method: "POST", url: "https://api.example.com/login", respBody: `{"token":"tok-55667788","user":{"id":"u-123456"}}`},
+		{method: "GET", url: "https://api.example.com/users/u-123456",
+			reqHeaders: map[string]string{"Authorization": "Bearer tok-55667788"}},
+		{method: "GET", url: "https://api.example.com/users/u-123456",
+			reqHeaders: map[string]string{"Authorization": "Bearer tok-55667788"}},
+	}), HAROptions{Weighted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := res.Config.Scenario.Steps
+	if len(steps) != 2 || steps[1].Weight != 2 || len(res.Correlations) != 2 || len(res.Notes) != 1 {
+		t.Fatalf("steps %+v corr %v notes %v", steps, res.Correlations, res.Notes)
+	}
+	if steps[1].URL != "https://api.example.com/users/{{.Vars.user_id}}" ||
+		steps[1].Headers["Authorization"] != "Bearer {{.Vars.token}}" {
+		t.Fatalf("step 2 %+v", steps[1])
+	}
+	cfg := res.Config
+	if env := Secrets(&cfg, true); len(env) != 0 || cfg.Scenario.Steps[1].Headers["Authorization"] != "Bearer {{.Vars.token}}" {
+		t.Fatalf("redacted: %v %q", env, cfg.Scenario.Steps[1].Headers["Authorization"])
+	}
+	for _, st := range cfg.Scenario.Steps {
+		if _, err := template.New("").Parse(st.URL + st.Headers["Authorization"]); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

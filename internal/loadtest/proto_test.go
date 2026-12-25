@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -270,5 +271,45 @@ func TestGRPCProtoset(t *testing.T) {
 	fr := runEngine(t, cfg)
 	if fr.Metrics.TotalRequests == 0 || fr.Metrics.FailedRequests != 0 {
 		t.Fatalf("total %d errors %v", fr.Metrics.TotalRequests, fr.Errors)
+	}
+}
+
+// WebSocket and gRPC samples have no HTTP status, so they carry their
+// outcome (ok, and the error category of a failure); HTTP samples do not.
+func TestProtoSamplesCarryOutcome(t *testing.T) {
+	addr := grpcServer(t)
+	check := func(name string, fr models.FinalResult, wantOK bool, wantErr string) {
+		t.Helper()
+		if len(fr.Samples) == 0 {
+			t.Fatalf("%s: no samples", name)
+		}
+		for _, s := range fr.Samples {
+			if s.OK == nil || *s.OK != wantOK || s.Error != wantErr {
+				t.Fatalf("%s: sample %+v ok %v, want ok %v error %q", name, s, s.OK, wantOK, wantErr)
+			}
+		}
+	}
+	cfg := grpcCfg(addr, `{"code":14}`)
+	cfg.DurationSeconds, cfg.Workers = 1, 2
+	check("grpc failing", runEngine(t, cfg), false, "grpc Unavailable")
+	cfg = grpcCfg(addr, `{"message":"x"}`)
+	cfg.DurationSeconds, cfg.Workers = 1, 2
+	check("grpc ok", runEngine(t, cfg), true, "")
+
+	u := wsServer(t) + "/ws/echo"
+	wc := ws("", "hello")
+	wc.Expect = "nope"
+	check("ws mismatch", runEngine(t, models.TestConfig{URL: u, Protocol: models.ProtocolWebSocket, WebSocket: wc,
+		DurationSeconds: 1, Workers: 2, TimeoutSeconds: 5}), false, errUnexpected)
+	check("ws connect", runEngine(t, models.TestConfig{URL: u, Protocol: models.ProtocolWebSocket, WebSocket: ws(models.WSModeConnect, ""),
+		DurationSeconds: 1, RequestsPerSecond: 20, MaxInFlight: 4, TimeoutSeconds: 5, MaxDialsPerSec: -1}), true, "")
+
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer h.Close()
+	fr := runEngine(t, models.TestConfig{URL: h.URL, Method: "GET", DurationSeconds: 1, Workers: 2, TimeoutSeconds: 5})
+	for _, s := range fr.Samples {
+		if s.OK != nil || s.Error != "" || s.Status != 503 {
+			t.Fatalf("http sample %+v must keep only its status", s)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package compare
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/stats"
@@ -156,11 +157,17 @@ func Verdict(a, b models.VsSide, ms []models.VsMetric, alpha float64) (winner, s
 // (timeouts), so their latency says nothing about the server.
 const MaxErrorRateForWinner = 5.0
 
+// MinErrorRateGap is the error-rate difference (percentage points) a
+// significant difference must exceed to refuse a winner: 1 failure in 100k
+// on one side is "significant" against a clean side, but says nothing
+// about the latency of the other 99,999 (the gate uses the same 1 pp).
+const MinErrorRateGap = 1.0
+
 // failureVerdict refuses a winner when either side failed many requests or the
 // error rates differ significantly, and says why in one sentence. "" = no objection.
 func failureVerdict(a, b models.VsSide, ms []models.VsMetric) string {
 	m, ok := metricByName(ms, "errorRate")
-	if !ok || (m.A <= MaxErrorRateForWinner && m.B <= MaxErrorRateForWinner && !m.Significant) {
+	if !ok || (m.A <= MaxErrorRateForWinner && m.B <= MaxErrorRateForWinner && (!m.Significant || math.Abs(m.A-m.B) <= MinErrorRateGap)) {
 		return ""
 	}
 	worse, worseVal, otherLabel, otherVal := b.Label, m.B, a.Label, m.A
@@ -253,10 +260,11 @@ func fmtX(x float64) string {
 
 // fmtP formats a p-value: "p < 0.001" or "p = 0.026".
 func fmtP(p float64) string {
-	if p < 0.001 {
-		return "p < 0.001"
+	f := stats.FormatP(p)
+	if strings.HasPrefix(f, "<") {
+		return "p " + f
 	}
-	return fmt.Sprintf("p = %.3f", p)
+	return "p = " + f
 }
 
 func trimFloat(v float64, decimals int) string {

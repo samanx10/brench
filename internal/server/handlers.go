@@ -116,22 +116,14 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 		cfg.DurationSeconds = 10
 	}
 
-	// only one active test at a time
+	// only one active test at a time (checked again below, under the same
+	// lock that claims the slot: validation resolves names and takes time)
 	s.mu.Lock()
-	if s.current != nil {
-		st := s.current.Status()
-		if st == models.StatusRunning || st == models.StatusStarting || st == models.StatusStopping {
-			s.mu.Unlock()
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "another test is already running", "activeTestId": s.current.ID()})
-			return
-		}
-	}
-	if busy := s.activeCompareLocked(); busy != "" {
-		s.mu.Unlock()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a comparison is running", "activeCompareId": busy})
+	busy := s.busyLocked(w)
+	s.mu.Unlock()
+	if busy {
 		return
 	}
-	s.mu.Unlock()
 
 	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -158,12 +150,22 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	engine := loadtest.NewEngine(id, cfg, s.limits)
 	s.mu.Lock()
+	if s.busyLocked(w) {
+		s.mu.Unlock()
+		s.shownConfigs.Delete(id)
+		return
+	}
 	s.current = engine
 	s.engines[id] = engine
+	s.testStarting = true // the engine is idle until Start: still busy
 	s.mu.Unlock()
 
 	// start async - use background context so engine outlives the HTTP request
-	if err := engine.Start(context.Background()); err != nil {
+	err := engine.Start(context.Background())
+	s.mu.Lock()
+	s.testStarting = false
+	s.mu.Unlock()
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -173,8 +175,25 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":     id,
 		"status": engine.Status(),
-		"config": shown,
+		"config": loadtest.RedactProtocol(shown),
 	})
+}
+
+// busyLocked writes a 409 and reports true when a test or a comparison is
+// running or being started. Caller holds s.mu.
+func (s *Server) busyLocked(w http.ResponseWriter) bool {
+	if s.current != nil {
+		st := s.current.Status()
+		if s.testStarting || st == models.StatusRunning || st == models.StatusStarting || st == models.StatusStopping {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "another test is already running", "activeTestId": s.current.ID()})
+			return true
+		}
+	}
+	if busy := s.activeCompareLocked(); busy != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a comparison is running", "activeCompareId": busy})
+		return true
+	}
+	return false
 }
 
 func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +219,9 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 	if s.store != nil {
 		list, total, err := s.store.List(limit, offset)
 		if err == nil {
+			for i := range list { // history saved before redaction existed
+				list[i].Test.Config = loadtest.RedactCredentials(list[i].Test.Config)
+			}
 			// merge active engines not yet persisted (to show running tests) if on first page
 			if offset == 0 {
 				s.mu.Lock()
@@ -291,7 +313,7 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
 			result := s.shownResult(engine)
-			writeJSON(w, http.StatusOK, result)
+			writeJSON(w, http.StatusOK, withInsights(result))
 			return
 		}
 		if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {
@@ -317,8 +339,9 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 	// fallback to store for completed runs no longer in memory
 	if s.store != nil {
 		if fr, found := s.store.Get(id); found {
+			fr.Test.Config = loadtest.RedactCredentials(fr.Test.Config)
 			if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
-				writeJSON(w, http.StatusOK, fr)
+				writeJSON(w, http.StatusOK, withInsights(fr))
 				return
 			}
 			if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {

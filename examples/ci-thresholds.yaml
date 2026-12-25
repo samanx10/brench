@@ -1,0 +1,26 @@
+# CI gate with thresholds: run it in a pipeline after deploying to staging.
+# brench exits 1 when any assertion fails, 0 when all pass, so the job fails
+# on a breach. --junit gives the CI a test result, --md a job summary.
+#
+#   brench run -f examples/ci-thresholds.yaml --allow-private \
+#     --junit brench.xml --md "$GITHUB_STEP_SUMMARY"
+#   echo $?     # 0 = within limits, 1 = a limit was broken
+#
+# Thresholds catch a slow service; they cannot tell a small regression from
+# noise. For "did this pull request make it slower?" use brench gate, which
+# compares against a baseline with a significance test (docs/guide/ci.md).
+name: ci-staging-thresholds
+url: http://127.0.0.1:18090/sleep?ms=5
+method: GET
+requestsPerSecond: 100          # your expected traffic, on a fixed schedule
+maxInFlight: 100
+warmupSeconds: 3                # not counted: cold caches and new connections
+durationSeconds: 15
+timeoutSeconds: 5
+assertions:
+  maxP95Ms: 50                  # milliseconds
+  maxP99Ms: 100
+  maxErrorRate: 0.5             # percent of requests
+  minRps: 95                    # the load really was offered
+  requireStatus:                # every response must be one of these
+    200: true

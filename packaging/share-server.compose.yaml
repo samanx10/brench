@@ -1,0 +1,33 @@
+# brench share-server with Docker Compose, published on 127.0.0.1 only.
+#   export BRENCH_SHARE_TOKEN=$(openssl rand -hex 24) BRENCH_SHARE_ADMIN_TOKEN=$(openssl rand -hex 24)
+#   docker compose -f packaging/share-server.compose.yaml up -d
+# Put a TLS reverse proxy on the host in front of 127.0.0.1:8090 and set
+# --public-url to the address users reach. Docker's port publishing makes the
+# proxy's connection arrive from the bridge gateway, so trust the bridge
+# subnet (172.16.0.0/12 covers Docker's defaults; narrow it to your network).
+# Back up the share_data volume (docs/guide/share.md#back-up).
+services:
+  share:
+    build: ..
+    image: brench:local
+    command:
+      - share-server
+      - --data=/data/share
+      - --listen=0.0.0.0:8090
+      - --public-url=https://bench.example.com
+      - --trusted-proxies=172.16.0.0/12
+      - --max-age=90d
+      - --max-total-bytes=1073741824
+    environment:
+      BRENCH_SHARE_TOKEN: ${BRENCH_SHARE_TOKEN:?set BRENCH_SHARE_TOKEN}
+      BRENCH_SHARE_ADMIN_TOKEN: ${BRENCH_SHARE_ADMIN_TOKEN:-}
+    ports: ["127.0.0.1:8090:8090"]
+    volumes:
+      - share_data:/data
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+volumes:
+  share_data:

@@ -31,11 +31,19 @@ export async function getJson(url, opts) {
  */
 const CAP_KEY = 'brench.share-images';
 let capPromise = null;
+let capsPromise = null;
+/**
+ * What this server can do (GET /api/capabilities): { share, allowPrivate, demo: { path, usable },
+ * limits }. Older servers have no such endpoint: they resolve to {} and the UI offers less.
+ */
+export function capabilities() {
+  if (!capsPromise) capsPromise = getJson('/api/capabilities').then((r) => (r.ok && r.data && typeof r.data === 'object' ? r.data : {}));
+  return capsPromise;
+}
 export function shareImagesAvailable() {
   try { const c = sessionStorage.getItem(CAP_KEY); if (c === '1' || c === '0') return Promise.resolve(c === '1'); } catch { /* storage off */ }
   if (!capPromise) {
-    capPromise = getJson('/api/capabilities').then((r) => {
-      const d = r.ok && r.data ? r.data : {};
+    capPromise = capabilities().then((d) => {
       const yes = d.share === true || (Array.isArray(d.features) && d.features.includes('share'));
       try { sessionStorage.setItem(CAP_KEY, yes ? '1' : '0'); } catch { /* storage off */ }
       return yes;

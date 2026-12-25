@@ -2,10 +2,8 @@
 <title id="t">v1 (10 ms) vs v1 copy (10 ms) · brench vs</title>
 <desc id="d">No significant difference at p99 (ratio 1.2× (95% CI 0.34×–4.3×) · p = 0.82) p50: v1 (10 ms) 20.6 ms, v1 copy (10 ms) 20.8 ms. p99: v1 (10 ms) 411 ms, v1 copy (10 ms) 275 ms. throughput: v1 (10 ms) 200 req/s, v1 copy (10 ms) 200 req/s. 6 interleaved rounds × 5 s · constant rate 200 req/s · 2 s warmup · Mann–Whitney U, bootstrap 95% CI.</desc>
 <rect width="1200" height="630" fill="#16181d"/>
-<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#93a8f0"/>
-<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#93a8f0"/>
-<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#93a8f0"/>
-<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="64.0,81.9 68.6,81.9 72.1,68.1 76.7,81.9 80.2,75.0 84.8,75.0" fill="none" stroke="#93a8f0" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90.5" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="925.7" y="61.0" width="210.3" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="1030.8" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">COMPARISON · 6 ROUNDS</text>
 <rect x="64.0" y="132.7" width="22.0" height="22.0" rx="3.0" fill="#5b9cf2"/>
@@ -13,10 +11,9 @@
 <rect x="380.4" y="132.7" width="22.0" height="22.0" rx="3.0" fill="#f2884b"/>
 <text x="415.6" y="160.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="44.0" font-weight="700" fill="#eceae5">v1 copy (10 ms)</text>
 <text x="64.0" y="196.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="17.0" font-variant-numeric="tabular-nums" fill="#b4b8c2">127.0.0.1:18230/sleep  vs  127.0.0.1:18231/sleep</text>
-<text x="64.0" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.4" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">NO SIGNIFICANT DIFFERENCE</text>
-<text x="60.0" y="376.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="112.0" font-weight="700" letter-spacing="-4.0" fill="#b4b8c2">1.2×</text>
-<text x="288.8" y="331.4" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="33.6" font-weight="600" fill="#eceae5">same p99</text>
-<text x="288.8" y="374.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="33.6" fill="#b4b8c2">within noise</text>
+<text x="64.0" y="262.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.4" font-weight="600" letter-spacing="1.4" fill="#b4b8c2">SAME P99, WITHIN NOISE</text>
+<text x="62.0" y="340.4" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="46.2" font-weight="700" letter-spacing="-1.2" fill="#eceae5">No significant difference</text>
+<text x="64.0" y="376.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="22.4" fill="#b4b8c2">at p99 between v1 (10 ms) and v1 copy (10 ms)</text>
 <text x="64.0" y="416.6" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="19.0" font-variant-numeric="tabular-nums" fill="#eceae5">v1 (10 ms) 411 ms  ·  v1 copy (10 ms) 275 ms</text>
 <text x="64.0" y="444.6" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="16.8" fill="#b4b8c2">ratio 1.2× (95% CI 0.34×–4.3×) · p = 0.82</text>
 <text x="64.0" y="469.2" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="16.8" fill="#b4b8c2">v1 copy (10 ms) had the lower p99 in 3 of 6 paired rounds</text>

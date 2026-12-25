@@ -20,7 +20,11 @@ type protoFlag struct {
 }
 
 var wsFlags = []protoFlag{{"mode", true}, {"message", true}, {"message-file", true}, {"expect", true}, {"binary", false}, {"rate-per-conn", true}}
-var grpcFlags = []protoFlag{{"method", true}, {"data", true}, {"data-file", true}, {"plaintext", false}, {"insecure", false}, {"protoset", true}, {"connections", true}}
+var grpcFlags = []protoFlag{{"method", true}, {"data", true}, {"data-file", true}, {"plaintext", false}, {"insecure", false}, {"protoset", true}, {"connections", true},
+	{"proto", true}, {"import-path", true}, {"stream-messages", true}, {"stream-rate", true}, {"list", false}}
+
+// repeatable flags may be given more than once (values collect, comma-joined).
+var repeatable = map[string]bool{"proto": true, "import-path": true}
 
 func protoFlagNames(fl []protoFlag) []string {
 	out := make([]string, len(fl))
@@ -80,8 +84,11 @@ func takeProtoFlags(args []string, fl []protoFlag) (map[string]string, []string,
 			i++
 			val = args[i]
 		}
-		if _, dup := own[name]; dup {
-			return nil, nil, usagef("--%s given twice", name)
+		if prev, dup := own[name]; dup {
+			if !repeatable[name] {
+				return nil, nil, usagef("--%s given twice", name)
+			}
+			val = prev + "," + val
 		}
 		own[name] = val
 	}
@@ -168,6 +175,9 @@ func (a *App) grpc(args []string) int {
 		return ExitOK
 	}
 	own, rest, err := takeProtoFlags(args, grpcFlags)
+	if err == nil && own["list"] == "true" {
+		return a.grpcList(own, rest)
+	}
 	if err == nil {
 		limits := limitsFromEnv(a.getenv)
 		var data string
@@ -179,6 +189,24 @@ func (a *App) grpc(args []string) int {
 					err = usagef("--connections must be a positive number, got %q", v)
 				}
 			}
+			for _, f := range []struct {
+				name string
+				dst  *int
+				what string
+			}{{"stream-messages", &g.StreamMessages, "messages per stream"}, {"stream-rate", &g.StreamRate, "messages per second per stream"}} {
+				if v, ok := own[f.name]; ok && err == nil {
+					if *f.dst, err = strconv.Atoi(v); err != nil || *f.dst < 1 {
+						err = usagef("--%s must be a positive number of %s, got %q", f.name, f.what, v)
+					}
+				}
+			}
+			g.ProtoFiles, g.ImportPaths = splitList(own["proto"]), splitList(own["import-path"])
+			if err == nil && len(g.ProtoFiles) > 0 && g.Protoset != "" {
+				err = usagef("use either --proto or --protoset, not both")
+			}
+			if err == nil && len(g.ImportPaths) > 0 && len(g.ProtoFiles) == 0 {
+				err = usagef("--import-path needs --proto FILE.proto")
+			}
 			if err == nil {
 				return a.runProto(models.TestConfig{Protocol: models.ProtocolGRPC, GRPC: g}, rest, grpcFlags, grpcHelp)
 			}
@@ -186,6 +214,17 @@ func (a *App) grpc(args []string) int {
 	}
 	fmt.Fprintf(a.stderr, "brench grpc: %v\nRun 'brench help grpc' for usage.\n", err)
 	return ExitUsage
+}
+
+// splitList splits a comma-joined flag value, dropping empty parts.
+func splitList(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // runProto checks the run flags (so a typo of a protocol flag gets a "did
@@ -263,18 +302,39 @@ Examples:
 
 const grpcHelp = `Usage:
   brench grpc HOST:PORT --method package.Service/Method [flags]
+  brench grpc HOST:PORT --list [-H "key: value"] [--plaintext]
 
-Benchmarks unary gRPC calls. The request is --data as protobuf JSON; brench
-finds the message types by server reflection (grpc.reflection.v1), or from
---protoset. Every run flag works (-c, -d, --rate, --warmup, --json, --md,
---allow-private, ...); -H "key: value" sends gRPC metadata.
+Benchmarks gRPC calls: unary, server streaming, client streaming and
+bidirectional streaming (the kind comes from the method's descriptor). The
+request is --data as protobuf JSON; brench finds the message types by server
+reflection (grpc.reflection.v1, falling back to v1alpha), from --proto
+sources or from --protoset. Every run flag works (-c, -d, --rate, --warmup,
+--json, --md, --allow-private, --agents, ...); -H "key: value" sends gRPC
+metadata.
+
+What one request is:
+  unary             one call.
+  server streaming  one call from the request to the end of the stream; the
+                    report adds time to first message (from the intended
+                    start), gaps between messages and messages/s.
+  client streaming  one call: --stream-messages messages (default 10), paced
+                    at --stream-rate if set, then half-close and the reply;
+                    the report adds half-close-to-reply.
+  bidi streaming    one round trip (send a message, read a reply) on a stream
+                    each connection keeps open. --rate gives a total
+                    schedule, --stream-rate N gives N round trips/s per
+                    stream (-c streams); both count latency from the
+                    intended send (coordinated-omission corrected).
 
 Errors are counted by gRPC status code ("grpc Unavailable", "grpc
 DeadlineExceeded", ...). statusCodes in the report stay empty: gRPC calls have
 no HTTP status.
 
 Flags:
-      --method M          package.Service/Method (required)
+      --list              list the server's methods by reflection (kind, request and
+                          reply types, a JSON template) instead of running; takes
+                          -H metadata, --plaintext/--insecure and --allow-private
+      --method M          package.Service/Method (required unless --list)
       --data JSON         request message as JSON (default: empty message)
       --data-file PATH    read the request JSON from a file
       --plaintext         HTTP/2 without TLS (h2c), for local and test servers
@@ -282,10 +342,22 @@ Flags:
       --protoset FILE     FileDescriptorSet instead of reflection:
                           protoc --descriptor_set_out=FILE --include_imports x.proto
                           (or buf build -o FILE)
+      --proto FILE        .proto source instead of reflection (repeatable;
+                          parsed in-process, no protoc needed)
+      --import-path DIR   where --proto files and their imports are found
+                          (repeatable; default the current directory)
       --connections N     HTTP/2 connections the workers share (default 1, max 64)
+      --stream-messages N client streaming: messages per call (default 10);
+                          server streaming: stop after N messages; bidi:
+                          reopen the stream after N round trips
+      --stream-rate N     client streaming: messages/s inside a call; bidi:
+                          round trips/s per stream (sets the schedule)
 
 Examples:
   brench grpc api.example.com:443 --method helloworld.Greeter/SayHello --data '{"name":"x"}' -c 20 -d 30s
   brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' --rate 300 -H "authorization: Bearer $TOKEN"
   brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Stream --data '{"count":20,"intervalMs":5}' --rate 20
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Chat --stream-rate 50 -c 10
+  brench grpc api.example.com:443 --proto api/v1/shop.proto --import-path api --method shop.v1.Catalog/Get --data '{"id":7}'
 `

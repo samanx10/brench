@@ -1,0 +1,2 @@
+/ref/run-batch2.sh: line 11:   567 Aborted                 "$@" > $O/$n.out 2> $O/$n.err
+cpu user=0.331 sys=1.247 wall=2.276

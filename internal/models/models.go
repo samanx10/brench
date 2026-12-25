@@ -77,6 +77,12 @@ type Step struct {
 	// steps of the same iteration as {{.Vars.<name>}}.
 	Extract     map[string]string `json:"extract,omitempty" yaml:"extract,omitempty"`
 	ThinkTimeMs int               `json:"thinkTimeMs,omitempty" yaml:"thinkTimeMs,omitempty"` // pause after this step (sequence mode)
+	// NeedsCookies names cookies this step needs from the scenario's cookie
+	// jar (scenario.cookies: true). Weighted mode only: a pick of the step
+	// waits, like a step whose template uses a value another step extracts,
+	// until the virtual user's jar holds every named cookie (set by any
+	// step, any path). Sequence mode runs steps in order and ignores it.
+	NeedsCookies []string `json:"needsCookies,omitempty" yaml:"needsCookies,omitempty"`
 }
 
 // Scenario groups multiple steps (login → create → fetch)
@@ -122,6 +128,23 @@ type TestConfig struct {
 	Protocol  string           `json:"protocol,omitempty" yaml:"protocol,omitempty"`
 	WebSocket *WebSocketConfig `json:"websocket,omitempty" yaml:"websocket,omitempty"`
 	GRPC      *GRPCConfig      `json:"grpc,omitempty" yaml:"grpc,omitempty"`
+	// SLO is a list of service-level checks evaluated once the run has
+	// finished, for example "p99<200ms,error-rate<1%,rps>1000" (brench run
+	// --slo). The engine ignores it; the CLI writes the outcome to
+	// FinalResult.SLO. See docs/report-schema.md.
+	SLO string `json:"slo,omitempty" yaml:"slo,omitempty"`
+	// Stages shape a constant-rate run's arrival rate: each stage moves the
+	// rate linearly from the previous stage's rate (0 before the first) to
+	// its own over its duration, like k6 stages. durationSeconds is then the
+	// sum of the stages and requestsPerSecond the highest stage rate.
+	// No ramp-up or warmup with stages. CLI: --stages 30s:100,1m:100,30s:0.
+	Stages []Stage `json:"stages,omitempty" yaml:"stages,omitempty"`
+}
+
+// Stage is one part of a staged arrival rate (TestConfig.Stages).
+type Stage struct {
+	DurationSeconds int `json:"durationSeconds" yaml:"durationSeconds"`
+	Rate            int `json:"rate" yaml:"rate"` // requests per second at the end of the stage
 }
 
 // Protocols a run can speak.
@@ -168,6 +191,49 @@ type GRPCConfig struct {
 	Protoset string `json:"protoset,omitempty" yaml:"protoset,omitempty"`
 	// Connections is how many HTTP/2 connections workers share (default 1).
 	Connections int `json:"connections,omitempty" yaml:"connections,omitempty"`
+	// ProtoFiles are .proto sources compiled locally (CLI only), with
+	// ImportPaths as the search path for them and their imports.
+	ProtoFiles  []string `json:"protoFiles,omitempty" yaml:"protoFiles,omitempty"`
+	ImportPaths []string `json:"importPaths,omitempty" yaml:"importPaths,omitempty"`
+	// DescriptorSet is an inline, binary FileDescriptorSet (base64 in JSON).
+	// A distributed controller compiles --proto/--protoset into it, so agents
+	// never read a file path from the network.
+	DescriptorSet []byte `json:"descriptorSet,omitempty" yaml:"-"`
+	// StreamMessages: client streaming sends this many messages per call
+	// (default 10); server streaming stops reading after this many (0 = until
+	// the server ends the stream); bidi closes and reopens the stream after
+	// this many round trips (0 = one stream for the whole run).
+	StreamMessages int `json:"streamMessages,omitempty" yaml:"streamMessages,omitempty"`
+	// StreamRate paces client-streaming sends inside one call (messages per
+	// second, 0 = as fast as possible).
+	StreamRate int `json:"streamRate,omitempty" yaml:"streamRate,omitempty"`
+}
+
+// gRPC call kinds, from the method descriptor.
+const (
+	GRPCUnary        = "unary"
+	GRPCServerStream = "server-streaming"
+	GRPCClientStream = "client-streaming"
+	GRPCBidi         = "bidi-streaming"
+)
+
+// StreamStats is the streaming part of a gRPC report. The main latency
+// rows are one whole call for server and client streaming (from the
+// intended start) and one round trip for bidi.
+type StreamStats struct {
+	Kind string `json:"kind"` // GRPCServerStream, GRPCClientStream or GRPCBidi
+	// Streams is how many calls (streams) were measured; Messages how many
+	// messages they carried (received for server streaming, sent for client
+	// streaming, round trips for bidi).
+	Streams           int64   `json:"streams"`
+	Messages          int64   `json:"messages"`
+	MessagesPerSecond float64 `json:"messagesPerSecond"`
+	// FirstMessage: server streaming, intended start to first message.
+	FirstMessage *LatencyStats `json:"firstMessage,omitempty"`
+	// Gap: server streaming, between consecutive messages of one stream.
+	Gap *LatencyStats `json:"gap,omitempty"`
+	// AfterClose: client streaming, half-close to the server's reply.
+	AfterClose *LatencyStats `json:"afterClose,omitempty"`
 }
 
 // Limits holds safety guardrails (from env)
@@ -275,8 +341,15 @@ type HistogramBucket struct {
 type Sample struct {
 	T         float64 `json:"t"`         // seconds since the measured window began (intended start)
 	LatencyMs float64 `json:"latencyMs"` // corrected latency (from intended start)
-	Status    int     `json:"status"`    // 0 = network error
+	Status    int     `json:"status"`    // 0 = network error, -1 = no HTTP status (WebSocket message, gRPC call)
 	Step      string  `json:"step,omitempty"`
+	// OK is the outcome of a WebSocket or gRPC sample, which has no HTTP
+	// status to read it from: true = succeeded, false = failed. Absent on
+	// HTTP samples (use status) and on samples saved before Sprint 8.
+	OK *bool `json:"ok,omitempty"`
+	// Error is a failed WebSocket or gRPC sample's error category, as in
+	// FinalResult.errors (e.g. "grpc Unavailable").
+	Error string `json:"error,omitempty"`
 }
 
 // PhaseStats breaks request time down with net/http/httptrace. Phases that did not
@@ -317,6 +390,11 @@ type StepStats struct {
 	Latency     LatencyStats     `json:"latency"`
 	StatusCodes map[int]int64    `json:"statusCodes"`
 	Errors      map[string]int64 `json:"errors,omitempty"`
+	// Skipped (weighted scenarios) counts the times this step was picked
+	// before a value it uses ({{.Vars.x}} that another step extracts) was
+	// set for that virtual user: a step that was ready ran instead. Not a
+	// request and not a failure.
+	Skipped int64 `json:"skipped,omitempty"`
 }
 
 // Environment records where a run happened, so results are comparable.
@@ -330,11 +408,16 @@ type Environment struct {
 	GOMAXPROCS    int    `json:"gomaxprocs"`
 	// Protocol is what the run spoke when it was not plain HTTP, with the
 	// mode: "websocket echo", "websocket connect", "websocket subscribe",
-	// "grpc unary".
+	// "grpc unary", "grpc server-streaming", "grpc client-streaming",
+	// "grpc bidi-streaming".
 	Protocol string `json:"protocol,omitempty"`
 	// Agents describes each load generator of a distributed run (brench run
 	// --agents); the fields above then describe the controller. Never hostnames.
 	Agents []AgentEnv `json:"agents,omitempty"`
+	// InsecureTLS is true when certificate checks were off (brench run -k/
+	// --insecure against https or wss): TLS still ran, but the numbers are
+	// not comparable with a run that verified the certificate.
+	InsecureTLS bool `json:"insecureTls,omitempty"`
 }
 
 // AgentEnv is one agent of a distributed run.
@@ -381,4 +464,27 @@ type FinalResult struct {
 	// Partial is true when a distributed run is missing one or more agents:
 	// totals, throughput and percentiles cover only the agents that reported.
 	Partial bool `json:"partial,omitempty"`
+	// Stream is set for gRPC streaming runs.
+	Stream *StreamStats `json:"stream,omitempty"`
+	// SLO is the outcome of TestConfig.SLO (brench run --slo); absent when
+	// no SLO was given.
+	SLO *SLOResult `json:"slo,omitempty"`
+}
+
+// SLOResult is the outcome of the service-level checks of a run.
+type SLOResult struct {
+	Pass   bool       `json:"pass"`   // every check passed
+	Spec   string     `json:"spec"`   // the checks as written, normalised
+	Checks []SLOCheck `json:"checks"` // one per check, in the order written
+}
+
+// SLOCheck is one service-level check such as p99<200ms.
+type SLOCheck struct {
+	Metric    string  `json:"metric"`    // p50, p90, p95, p99, p999, avg, min, max, error-rate, success-rate, rps, requests, failed, dropped
+	Op        string  `json:"op"`        // <, <=, >, >=
+	Threshold float64 `json:"threshold"` // in Unit
+	Unit      string  `json:"unit"`      // ms for latency, % for rates, rps, or "" for counts
+	Actual    float64 `json:"actual"`    // the run's value in Unit (0 when Measured is false)
+	Measured  bool    `json:"measured"`  // false when the run had no requests to measure: the check fails
+	Pass      bool    `json:"pass"`
 }

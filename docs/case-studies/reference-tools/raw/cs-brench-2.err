@@ -1,0 +1,5 @@
+brench: gRPC brench.target.Target/Echo 127.0.0.1:18672
+  fixed rate 1,000 req/s (open model) · max 1,000 in flight · measuring 10 s
+  Ctrl-C to stop
+brench: 5/10s  1,000.0 req/s  p99 254 ms  0 errors  261 in flight  4,758 requests
+brench: 10/10s  1,000.0 req/s  p99 559 ms  0 errors  10 in flight  9,990 requests

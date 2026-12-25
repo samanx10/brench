@@ -1,0 +1,22 @@
+
+
+  █ TOTAL RESULTS 
+
+    HTTP
+    http_req_duration..............: min=15.04µs med=222.37µs p(90)=644.91µs p(99)=1.61ms p(99.9)=3.65ms max=12.9ms 
+      { expected_response:true }...: min=15.04µs med=222.37µs p(90)=644.91µs p(99)=1.61ms p(99.9)=3.65ms max=12.9ms 
+    http_req_failed................: 0.00%   0 out of 1490270
+    http_reqs......................: 1490270 148982.90471/s
+
+    EXECUTION
+    iteration_duration.............: min=22.29µs med=234.2µs  p(90)=663.62µs p(99)=1.67ms p(99.9)=3.86ms max=12.93ms
+    iterations.....................: 1490270 148982.90471/s
+    vus............................: 50      min=50           max=50
+    vus_max........................: 50      min=50           max=50
+
+    NETWORK
+    data_received..................: 170 MB  17 MB/s
+    data_sent......................: 106 MB  11 MB/s
+
+
+

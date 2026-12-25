@@ -3,8 +3,9 @@
 
   [36m████████████████████████████████[0m[2m░░░░░░░░░░░░░░░░░░░░[0m   62%  6s / 10s · 4s left
 
-  [2mrate[0m      [1m1,000[0m[2m / [0m1,000 req/s     [2min flight[0m  [1m10[0m[2m / 10[0m     [2mbacklog[0m  [1m[33m212[0m[0m[33m waiting[0m
-  [2mrequests[0m  [1m6,184[0m                   [2merrors[0m     [1m0[0m
+  [2mcompleted[0m  [1m1,000[0m req/s[2m · target [0m1,000                [2min flight[0m  [1m10[0m[2m / 10[0m
+  [2mbacklog[0m    [1m[33m212[0m[0m[33m waiting[0m                               [2mrequests[0m   [1m6,184[0m
+  [2merrors[0m     [1m0[0m
 
   [2mlatency            p50        p99      p99.9[0m
   corrected  [1m   0.412 ms[0m[1m     482 ms[0m[1m     499 ms[0m   [2mfrom each scheduled send[0m

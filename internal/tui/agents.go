@@ -54,7 +54,7 @@ func agentRows(f RunFrame, p pen, in int) []string {
 	if nameW > 0 {
 		head += padR("", nameW)
 	}
-	head += padR("status", sw) + padL("req/s", rw) + padL("errors", ew)
+	head += padR("status", sw) + padL(f.words().RateLabel(rw-1), rw) + padL("errors", ew)
 	if showP99 {
 		head += padL("p99", pw)
 	}

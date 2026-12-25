@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -112,9 +120,11 @@
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#modes">Modes</a></li>
+<li><a href="#in-the-web-ui">In the web UI</a></li>
 <li><a href="#limits-and-safety">Limits and safety</a></li>
 <li><a href="#errors">Errors</a></li>
 <li><a href="#config-file">Config file</a></li>
+<li><a href="#distributed">Distributed</a></li>
 <li><a href="#measured-on-the-test-server">Measured on the test server</a></li>
 </ul></nav>
 <article class="doc">
@@ -142,6 +152,8 @@ brench ws wss://example.com/socket --mode connect --rate 50 -d 20s</code></pre>
 <p>Measures how fast the server accepts new WebSocket connections. Use <code>--rate</code> for a fixed number of handshakes per second. New connections are paced on Windows like HTTP dials (<code>--max-dials-per-sec</code>, default 500/s after a burst of 50); pass <code>--max-dials-per-sec 0</code> to turn that off.</p>
 <h3 id="subscribe">subscribe</h3>
 <p><code>-c</code> connections open once, send <code>--message</code> once if you give one (a subscribe request), then count what arrives. Throughput is messages per second over all connections; the percentiles are gaps between consecutive messages on one connection, which shows a feed that bunches up or pauses. The first message on each connection only starts the clock and is not counted, so with <code>-c 4</code> you see four fewer messages than were sent. <code>--rate</code> is refused: the server sets the pace. A connection that drops is counted as an error and re-opened after one second.</p>
+<h2 id="in-the-web-ui">In the web UI</h2>
+<p><code>brench serve</code> runs the same thing from the browser: pick <em>WebSocket</em> in the run or compare form, then the URL, mode, message (text or binary), <em>expect</em> and, for echo at a fixed rate, the rate per connection. See <a href="web-ui.html#run-view-configure-a-run">Web UI</a>. The report says messages and <code>msg/s</code>, shows an outcomes table instead of HTTP status codes, and reads a subscribe run as gaps. Run history keeps only the size of the message and the expect text.</p>
 <h2 id="limits-and-safety">Limits and safety</h2>
 <ul><li>Private and loopback hosts are refused unless <code>--allow-private</code>, checked before the run and again on every connection the dialer opens (after DNS), exactly as for HTTP.</li><li><code>--message</code> is limited to <code>MAX_BODY_BYTES</code> (1 MB by default). Replies are read up to the response size limit (1 MB); a larger one closes the connection and counts as <code>message over the size limit</code>.</li><li>Each message waits at most <code>--timeout</code> (default 10 s) for its reply.</li><li>No ambient proxy is used.</li></ul>
 <h2 id="errors">Errors</h2>
@@ -169,6 +181,8 @@ requestsPerSecond: 500
 maxInFlight: 50
 durationSeconds: 30</code></pre>
 <p>Run it with <code>brench run -f ws.yaml</code>. Scenarios are HTTP only.</p>
+<h2 id="distributed">Distributed</h2>
+<p><code>brench ws URL ... --agents LIST</code> spreads the connections and the rate over agents like an HTTP run (see <a href="distributed.html">distributed</a>). In subscribe mode each agent opens its share of <code>-c</code> connections; the merged gap percentiles come from the agents' histograms merged bucket by bucket, so they are exact, and messages per second add up. Agents must run a brench with WebSocket and gRPC agent support (it announces <code>proto1</code>); an older agent is refused with a message naming its version.</p>
 <h2 id="measured-on-the-test-server">Measured on the test server</h2>
 <p><code>scripts/target</code> has <code>/ws/echo?delay_ms=N&amp;every=S&amp;for=MS</code> (echo after N ms, with stalls like <code>/stall</code>) and <code>/ws/subscribe?rate=N&amp;size=B</code>. On a Windows 11 laptop (8 CPUs, Go 1.27.5, loopback, other work running):</p>
 <div class="table-wrap"><table>

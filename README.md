@@ -6,17 +6,35 @@
 
 *A real run against a local server that freezes for 500 ms every 2 seconds. At 1,000 requests per second on a fixed schedule, p99 is 511 ms. A closed-loop run of the same server with 10 connections reports p99 = 22.5 ms. [Why the two differ](docs/case-studies/p99-your-load-tester-is-hiding.md).*
 
-## 30-second quickstart
+## Install
 
 ```bash
-go install github.com/samanx10/brench@latest           # Go 1.27.5 or newer
+go install github.com/samanx10/brench@latest     # Go 1.27.5 or newer; puts brench in $(go env GOPATH)/bin
+```
 
+Prebuilt binaries, Homebrew, Scoop and Docker are set up for the first tagged release; until then use `go install` or build from source. [docs/install.md](docs/install.md) has every option and its status.
+
+## Your first benchmark in 30 seconds
+
+No server needed: brench brings a small demo one along.
+
+```bash
+brench quickstart
+```
+
+It starts the demo server on 127.0.0.1, sends 200 requests per second for 5 seconds, prints the report and then explains it in plain English: what p50 and p99 mean, why they differ here, what coordinated omission is, and whether the result can be trusted. Add `--both` to also run it the way most quick load tools do and see the two p99s side by side (4.60 ms against 189 ms on a laptop, same server).
+
+Then point it at something of yours:
+
+```bash
+brench init                                        # a few questions, a commented brench.yaml and the command to run it
+brench doctor https://your-service.example/health  # this machine and the target: TLS, a 401, a wrong port, battery, VM
 brench https://your-service.example/health --rate 200 -d 30s --share-dir out/
 ```
 
-That sends 200 requests per second for 30 seconds, measures each one from when it was due, prints the report, and writes an HTML report, posters, a badge, a Markdown summary and the JSON into `out/`. Use a service you own or may test. Testing on your own machine? Add `--allow-private`; loopback and private addresses are blocked by default.
+The last line sends 200 requests per second for 30 seconds, measures each one from when it was due, prints the report, and writes an HTML report, posters, a badge, a Markdown summary and the JSON into `out/`. Use a service you own or may test. On your own machine add `--allow-private`; loopback and private addresses are blocked by default.
 
-Already have a curl? `brench curl -c 50 -d 30s -- curl https://your-service.example/items -H 'Accept: application/json'`. A browser HAR file or an OpenAPI spec works too: see the [import guide](docs/guide/import.md).
+Already have a curl? `brench curl -c 50 -d 30s -- curl https://your-service.example/items -H 'Accept: application/json'`. A browser HAR file or an OpenAPI spec works too: see the [import guide](docs/guide/import.md). New to load testing? [Getting started](docs/guide/getting-started.md), [recipes](docs/guide/recipes.md) (copy-paste commands for common tasks) and the [glossary](docs/guide/glossary.md) (p50, p99, open and closed load) are written for you.
 
 ## Why it is different
 
@@ -36,13 +54,13 @@ Already have a curl? `brench curl -c 50 -d 30s -- curl https://your-service.exam
 | Scenarios | YAML: weighted or ordered steps, JSON extraction | JavaScript | single URL | targets list | Lua scripts |
 | A/B comparison | `brench vs`: interleaved rounds, significance test | not built in | not built in | not built in | not built in |
 | CI gates | assertions, exit codes, JUnit, Markdown, `brench gate` | thresholds with a failing exit code | none built in | none built in | none built in |
-| Protocols | HTTP/1.1, HTTP/2 | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
+| Protocols | HTTP/1.1, HTTP/2, WebSocket, unary gRPC | HTTP, WebSocket, gRPC and more | HTTP/1.1, HTTP/2 | HTTP/1.1, HTTP/2 | HTTP/1.1 |
 
-All of these are good tools; this is how they differ as of December 2026, as far as we know. Pick **k6** for JavaScript scripting, more protocols or large managed tests (it is far more mature), **oha** for a quick terminal look, **vegeta** as a Go library or with Unix pipes, **wrk2** for very high rates from a small C binary. More in [How brench compares](#how-brench-compares).
+All of these are good tools; this is how they differ as of December 2026, as far as we know. Pick **k6** for JavaScript scripting, more protocols or large managed tests (it is far more mature), **oha** for a quick terminal look, **vegeta** as a Go library or with Unix pipes, **wrk2** for fixed-rate load from a small C binary. More in [How brench compares](#how-brench-compares).
 
 ## See it on real numbers
 
-- **[Case studies](docs/case-studies/README.md)**, run on a laptop with exact commands, raw JSON and caveats: [the p99 your load tester is hiding](docs/case-studies/p99-your-load-tester-is-hiding.md) (22.5 ms vs 511 ms), [is it actually faster?](docs/case-studies/is-it-actually-faster.md) (`vs` on identical and 10%-slower servers), [finding the knee of an LLM server](docs/case-studies/llm-streaming-knee.md).
+- **[Case studies](docs/case-studies/README.md)**, run on a laptop with exact commands, raw JSON and caveats: [the p99 your load tester is hiding](docs/case-studies/p99-your-load-tester-is-hiding.md) (22.5 ms vs 511 ms), [is it actually faster?](docs/case-studies/is-it-actually-faster.md) (`vs` on identical and 10%-slower servers), [finding the knee of an LLM server](docs/case-studies/llm-streaming-knee.md), and [brench next to oha, k6, vegeta, wrk2 and ghz](docs/case-studies/reference-tools.md) (same target and machine: 95–97% of oha's closed-loop throughput with 12% more CPU per request, the least CPU of five tools at a fixed 10,000 req/s; every open-model tool reports a stall that oha's default hides at p90).
 - **[Cookbook](examples/README.md)**: ready-to-run configs and scripts for a REST smoke test, a login-and-token flow, an SLO check, `vs` of two versions, a CI gate, an LLM sweep, distributed runs and MCP setup.
 - **[Your first honest benchmark in 10 minutes](docs/launch/tutorial-first-benchmark.md)** if you are new to load testing, and the [reviewer brief](docs/launch/reviewer-brief.md) (what to check, known limitations) if you are not.
 
@@ -78,6 +96,8 @@ go install github.com/samanx10/brench@latest   # puts brench in $(go env GOPATH)
 From the first tagged release (v0.2.0) there are also prebuilt binaries: an install script that checks the SHA-256 (`curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh`, or `scripts/install.ps1` on Windows), archives for Linux, macOS and Windows on amd64 and arm64, and the image `ghcr.io/samanx10/brench`. See [docs/install.md](docs/install.md) for every option.
 
 ```bash
+brench quickstart                              # a 5 s demo on a built-in server, explained
+brench init                                    # questions in, a commented brench.yaml out
 brench https://example.com -c 50 -d 10s        # 50 connections for 10 seconds
 brench https://example.com --rate 200 -d 30s   # 200 requests per second, on a schedule
 brench serve                                   # web UI on http://127.0.0.1:8080
@@ -176,6 +196,9 @@ brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tok
 brench mcp [flags]            MCP server on stdio for coding agents
 brench agent [flags]          load agent for distributed runs (run --agents)
 brench serve [flags]          start the local web UI
+brench quickstart [flags]     a 5-second demo on a built-in server, explained in plain English
+brench init [URL] [flags]     a commented config from a few questions (or flags with --yes)
+brench doctor [URL] [flags]   check this machine and the target before a benchmark
 brench version                print version, commit, build date, Go version and platform
 brench help [command]         help for a command
 ```
@@ -445,7 +468,7 @@ brench serve --port 9000 --allow-private
 
 The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print. Comparisons from `brench vs` and LLM runs are kept too (`compares.json` and `llm-runs.json` next to the history file). Guide: [docs/guide/web-ui.md](docs/guide/web-ui.md).
 
-`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, `*`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
+`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, same origin only), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
 
 The UI talks to a small JSON API you can script against:
 
@@ -492,7 +515,7 @@ When to pick something else:
 - **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, WebSocket and unary gRPC, or run large managed distributed tests. It is far more mature than brench.
 - **oha** for a quick, pretty look at an endpoint from the terminal.
 - **vegeta** when you want a Go library or to compose attacks and reports with Unix pipes.
-- **wrk2** for very high request rates from a small C binary with Lua hooks.
+- **wrk2** for fixed-rate load from a small C binary with Lua hooks.
 
 brench aims at the gap between them: honest open-model numbers by default when you give a rate, explanations a beginner can follow, and reports that drop straight into CI and pull requests.
 

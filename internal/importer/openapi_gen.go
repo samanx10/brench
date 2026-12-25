@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,20 @@ type gen struct {
 	s     *spec
 	rng   *rand.Rand
 	stack map[*omap]bool
-	count int // values generated (for the note)
+	count int      // values generated (for the note)
+	notes []string // values that could not meet the schema, said once each
+
+	skipExample bool // the next value call ignores example and default
+	nodes       int  // schema nodes visited for the current top-level value
+}
+
+func (g *gen) note(n string) {
+	for _, have := range g.notes {
+		if have == n {
+			return
+		}
+	}
+	g.notes = append(g.notes, n)
 }
 
 func newGen(s *spec, seed uint64) *gen {
@@ -27,9 +41,26 @@ func newGen(s *spec, seed uint64) *gen {
 
 const maxGenDepth = 6
 
+// Budgets for one generated value (a body or a parameter): a small spec
+// whose schemas fan out (each level has W properties of the next) made
+// W^6 values and hung the import. Past softGenNodes only required
+// properties are filled; past maxGenNodes nothing more is.
+const (
+	softGenNodes = 2000
+	maxGenNodes  = 20000
+)
+
 // value returns an example for schema, or false when it cannot make one
 // (no schema, a cycle, too deep).
 func (g *gen) value(schema any, depth int) (any, bool) {
+	if depth == 0 {
+		g.nodes = 0
+	}
+	g.nodes++
+	if g.nodes > maxGenNodes {
+		g.note(fmt.Sprintf("a schema expands to more than %d values: the example was cut short (give the spec an example to send instead)", maxGenNodes))
+		return nil, false
+	}
 	sc := g.s.obj(schema)
 	if sc == nil || depth > maxGenDepth || g.stack[sc] {
 		return nil, false
@@ -37,12 +68,15 @@ func (g *gen) value(schema any, depth int) (any, bool) {
 	g.stack[sc] = true
 	defer delete(g.stack, sc)
 
+	// skipExample: a uniqueItems array needs another item than the example.
+	skip := g.skipExample
+	g.skipExample = false
 	for _, f := range []string{"const", "example", "default"} {
-		if v, ok := sc.m[f]; ok && v != nil {
+		if v, ok := sc.m[f]; ok && v != nil && (f == "const" || !skip) {
 			return v, true
 		}
 	}
-	if ex, ok := sc.get("examples").([]any); ok && len(ex) > 0 {
+	if ex, ok := sc.get("examples").([]any); ok && len(ex) > 0 && !skip {
 		return ex[0], true
 	}
 	if enum, ok := sc.get("enum").([]any); ok && len(enum) > 0 {
@@ -100,16 +134,34 @@ func (g *gen) value(schema any, depth int) (any, bool) {
 		if v, ok := num(sc.get("minItems")); ok && v > 1 {
 			n = int(math.Min(v, 5))
 		}
+		if v, ok := num(sc.get("maxItems")); ok && v >= 0 && int(v) < n {
+			n = int(v)
+		}
+		unique, _ := sc.get("uniqueItems").(bool)
 		out := make([]any, 0, n)
-		for range n {
+		seen := map[string]bool{}
+		for tries := 0; len(out) < n && tries < n*10; tries++ {
+			g.skipExample = unique && len(out) > 0
 			v, ok := g.value(sc.get("items"), depth+1)
+			g.skipExample = false
 			if !ok {
 				break
 			}
+			if unique {
+				// Items are equal when their JSON is (object keys keep schema order).
+				k, err := json.Marshal(v)
+				if err != nil || seen[string(k)] {
+					continue
+				}
+				seen[string(k)] = true
+			}
 			out = append(out, v)
 		}
-		if len(out) == 0 && sc.get("items") != nil {
+		if len(out) == 0 && sc.get("items") != nil && n > 0 {
 			return nil, false
+		}
+		if unique && len(out) < n {
+			g.note(fmt.Sprintf("an array with uniqueItems got %d distinct items, fewer than its minItems %d: the item schema allows too few values", len(out), n))
 		}
 		g.count++
 		return out, true
@@ -161,6 +213,10 @@ func (g *gen) object(sc *omap, depth int) (*omap, bool) {
 	}
 	if props != nil {
 		for _, k := range props.keys {
+			if !required[k] && g.nodes > softGenNodes {
+				g.note(fmt.Sprintf("a schema expands to more than %d values: optional properties past that were left out", softGenNodes))
+				continue
+			}
 			p := g.s.obj(props.get(k))
 			if p != nil {
 				if ro, _ := p.get("readOnly").(bool); ro && !required[k] {
@@ -302,11 +358,26 @@ func (g *gen) str(sc *omap) string {
 		words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"}
 		s = words[g.rng.IntN(len(words))]
 	}
-	if v, ok := num(sc.get("minLength")); ok && len(s) < int(v) {
-		s += strings.Repeat("x", int(v)-len(s))
+	minLen, maxLen := 0, -1
+	if v, ok := num(sc.get("minLength")); ok && v > 0 {
+		minLen = int(v)
 	}
-	if v, ok := num(sc.get("maxLength")); ok && v >= 0 && len(s) > int(v) {
-		s = s[:int(v)]
+	if v, ok := num(sc.get("maxLength")); ok && v >= 0 {
+		maxLen = int(v)
+	}
+	if len(s) < minLen {
+		s += strings.Repeat("x", minLen-len(s))
+	}
+	if maxLen >= 0 && len(s) > maxLen {
+		s = s[:maxLen]
+	}
+	if pattern, ok := sc.get("pattern").(string); ok && pattern != "" {
+		if re, err := regexp.Compile(pattern); err != nil || !re.MatchString(s) {
+			if p, ok := fromPattern(g.rng, pattern, minLen, maxLen); ok {
+				return p
+			}
+			g.note(fmt.Sprintf("no value matching pattern %q could be generated (brench reads common regexes: classes, groups, alternation, repeats; not lookarounds or backreferences); %q was sent instead: add an example to the spec (or --param for a parameter)", pattern, s))
+		}
 	}
 	return s
 }

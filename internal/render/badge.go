@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 // Badge colours. Green only when an assertion passed (methodology §7).
@@ -108,7 +109,7 @@ func RunBadgeText(r models.FinalResult) (string, string, string) {
 		return "brench", "no requests measured", BadgeMuted
 	}
 	n, u := msParts(r.Latency.P99)
-	msg := fmt.Sprintf("p99 %s%s @ %s rps", n, u, fmtCompact(r.Throughput))
+	msg := fmt.Sprintf("p99 %s%s @ %s %s", n, u, fmtCompact(r.Throughput), protowords.Of(r.Test.Config, r.Environment, r.Stream).Short)
 	if r.SuccessRate < 99.95 {
 		msg += " · " + fmtPct(100-r.SuccessRate) + " err"
 	}
@@ -117,23 +118,33 @@ func RunBadgeText(r models.FinalResult) (string, string, string) {
 
 // VsBadge: "brench vs | Rust 2.9× faster at p99".
 func VsBadge(c models.Comparison) string {
+	return Badge(VsBadgeText(c))
+}
+
+// VsBadgeText returns the label, message and colour of a comparison badge.
+func VsBadgeText(c models.Comparison) (string, string, string) {
 	v := buildVsView(c)
 	if v.head == nil {
-		return Badge("brench vs", "no metrics", BadgeMuted)
+		return "brench vs", "no metrics", BadgeMuted
 	}
 	h := v.head
 	if h.winner == "" {
-		return Badge("brench vs", v.labelA+" ≈ "+v.labelB+" at "+h.label, BadgeMuted)
+		return "brench vs", v.labelA + " ≈ " + v.labelB + " at " + h.label, BadgeMuted
 	}
-	return Badge("brench vs", fit(v.side(h.winner), 11, 140, false)+" "+h.headlineText, BadgeNeutral)
+	return "brench vs", fit(v.side(h.winner), 11, 140, false) + " " + h.headlineText, BadgeNeutral
 }
 
 // LLMBadge: "brench llm | TTFT p50 182 ms · 1.2k tok/s".
 func LLMBadge(l models.LLMRun) string {
+	return Badge(LLMBadgeText(l))
+}
+
+// LLMBadgeText returns the label, message and colour of an LLM run badge.
+func LLMBadgeText(l models.LLMRun) (string, string, string) {
 	v := buildLLMView(l)
 	if v.best == nil {
-		return Badge("brench llm", "no levels measured", BadgeMuted)
+		return "brench llm", "no levels measured", BadgeMuted
 	}
 	n, u := msParts(v.first.TTFT.P50)
-	return Badge("brench llm", fmt.Sprintf("TTFT p50 %s%s · %s tok/s", n, u, fmtCompact(v.best.OutputTokensPerSec)), BadgeNeutral)
+	return "brench llm", fmt.Sprintf("TTFT p50 %s%s · %s tok/s", n, u, fmtCompact(v.best.OutputTokensPerSec)), BadgeNeutral
 }

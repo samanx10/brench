@@ -76,7 +76,7 @@ func omissionVerdict(r *models.OmissionReport, corrected, service, serviceP50, t
 		v = fmt.Sprintf("Users waited %s at p99 from the intended send time, %s the service-time p99 (send to response) of %s: "+
 			"requests queued before they could be sent while the target was slow. %s",
 			fmtDur(corrected), fmtRatio(ratio), fmtDur(service), closedLoopNote)
-	case serviceP50 > 0 && service > stallRatio*serviceP50 && service-serviceP50 > time.Millisecond &&
+	case serviceStalledDur(service, serviceP50) &&
 		ttfbP99 >= 0 && 2*ttfbP99 < service:
 		// Slow requests, but not slow to first byte: the time went before the
 		// request was written or after the first byte arrived, on the client.
@@ -84,7 +84,7 @@ func omissionVerdict(r *models.OmissionReport, corrected, service, serviceP50, t
 			"is only %s at p99: most of the slow requests' time was spent in the load generator (connection setup, or the "+
 			"process not getting CPU), not at the target. Check the load generator's CPU before trusting the tail.",
 			fmtDur(corrected), fmtDur(service), fmtDur(ttfbP99))
-	case serviceP50 > 0 && service > stallRatio*serviceP50 && service-serviceP50 > time.Millisecond:
+	case serviceStalledDur(service, serviceP50):
 		// Requests went out on schedule, but the target itself stalled: the
 		// stall is in service time. Do not call that "no queueing".
 		v = fmt.Sprintf("p99 from the intended send time (%s) is within 10%% of service time (%s): requests went out on schedule, "+
@@ -112,11 +112,15 @@ func fmtRatio(x float64) string {
 	return fmt.Sprintf("%.1fx", x)
 }
 
-// fmtDur formats a latency for sentences: 850 µs, 4.2 ms, 1.31 s.
+// fmtDur formats a latency for sentences: 0.850 ms, 4.20 ms, 42.0 ms, 1.31 s.
+// Sub-millisecond values stay in ms (to 1 µs), so one sentence never mixes
+// "1.54 ms" with "629 µs".
 func fmtDur(d time.Duration) string {
 	switch {
+	case d < time.Microsecond:
+		return "<0.001 ms"
 	case d < time.Millisecond:
-		return fmt.Sprintf("%d µs", d.Microseconds())
+		return fmt.Sprintf("%.3f ms", float64(d.Microseconds())/1e3)
 	case d < 10*time.Millisecond:
 		return fmt.Sprintf("%.2f ms", float64(d)/1e6)
 	case d < time.Second:
@@ -150,4 +154,16 @@ func environment() *models.Environment {
 		CPUs:          runtime.NumCPU(),
 		GOMAXPROCS:    runtime.GOMAXPROCS(0),
 	}
+}
+
+// ServiceStalled reports a stall tail in service time: p99 more than
+// stallRatio (5) times p50 and over a millisecond above it. The engine's
+// omission verdict, the CLI verdict line and MCP explain_result all use this
+// one test, so the headline and the omission section agree.
+func ServiceStalled(st *models.LatencyStats) bool {
+	return st != nil && st.P50 > 0 && st.P99 > stallRatio*st.P50 && st.P99-st.P50 > 1
+}
+
+func serviceStalledDur(p99, p50 time.Duration) bool {
+	return p50 > 0 && p99 > stallRatio*p50 && p99-p50 > time.Millisecond
 }

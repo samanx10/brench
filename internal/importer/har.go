@@ -24,6 +24,11 @@ type HAROptions struct {
 	MaxSteps      int      // 0 = MaxSteps
 	KeepBrowserHd bool     // keep sec-ch-*, sec-fetch-* and similar browser-only headers
 	NoCorrelate   bool     // replay recorded values as they are: no extract chaining, no cookie jar
+	// KeepRedirects keeps a recorded 3xx and the request the browser made
+	// to follow it as two steps. By default the follow-up is folded into
+	// the 3xx step: the replay client follows the redirect itself, so
+	// keeping both would send the follow-up twice.
+	KeepRedirects bool
 }
 
 // HARResult is a HAR import: the config, what was left out and the values
@@ -65,9 +70,16 @@ type harNV struct {
 }
 
 type harPost struct {
-	MimeType string  `json:"mimeType"`
-	Text     string  `json:"text"`
-	Params   []harNV `json:"params"`
+	MimeType string     `json:"mimeType"`
+	Text     string     `json:"text"`
+	Params   []harParam `json:"params"`
+}
+
+type harParam struct {
+	Name        string `json:"name"`
+	Value       string `json:"value"`
+	FileName    string `json:"fileName"`
+	ContentType string `json:"contentType"`
 }
 
 var staticTypes = map[string]bool{
@@ -134,7 +146,9 @@ type harStep struct {
 	end           time.Time
 	count         int
 	haveTimestamp bool
-	resp          *harResponse
+	resp          *harResponse   // the final response (after folded redirects)
+	via           []*harResponse // the folded 3xx responses, in order
+	redirect      string         // where the folded redirects ended, for the step name
 }
 
 // ImportHAR turns a browser HAR export into a scenario config: sequence mode
@@ -145,40 +159,54 @@ func ImportHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, error) 
 	return r.Config, r.Skipped, err
 }
 
-// ImportHARWith is ImportHAR with correlation: in sequence mode (unless
-// o.NoCorrelate) values a response produced and a later request sent back
-// become extract rules and {{.Vars.<name>}} references, and cookies the
-// responses set are left to a cookie jar (scenario cookies: true).
+// ImportHARWith is ImportHAR with correlation: unless o.NoCorrelate, values
+// a response produced and a later request sent back become extract rules and
+// {{.Vars.<name>}} references (weighted mode: with the recorded value as the
+// fallback), and cookies the responses set are left to a cookie jar
+// (scenario cookies: true).
 func ImportHARWith(data []byte, o HAROptions) (HARResult, error) {
 	var res HARResult
-	cfg, skipped, steps, err := importHAR(data, o)
-	res.Skipped = skipped
+	cfg, skipped, steps, notes, err := importHAR(data, o)
+	res.Skipped, res.Notes = skipped, notes
 	if err != nil {
 		return res, err
 	}
-	if !o.Weighted && !o.NoCorrelate {
+	if !o.NoCorrelate {
 		resps := make([]*harResponse, len(steps))
+		vias := make([][]*harResponse, len(steps))
 		jar := false
 		for i, s := range steps {
 			resps[i] = s.resp
 			if s.resp != nil && len(s.resp.setCookies()) > 0 {
 				jar = true
 			}
+			vias[i] = s.via
+			for _, v := range s.via {
+				if len(v.setCookies()) > 0 {
+					jar = true
+				}
+			}
 		}
-		res.Correlations = correlate(cfg.Scenario.Steps, resps, jar)
+		res.Correlations = correlate(cfg.Scenario.Steps, resps, vias, jar)
 		cfg.Scenario.Cookies = jar
-	} else if o.Weighted && !o.NoCorrelate {
-		res.Notes = append(res.Notes, "weighted mode sends unrelated single requests, so no values are chained between them (use sequence mode for a session)")
+		if !o.Weighted {
+			// Sequence mode replays in order: the setter has always run.
+			for i := range cfg.Scenario.Steps {
+				cfg.Scenario.Steps[i].NeedsCookies = nil
+			}
+		}
+		if o.Weighted && (len(res.Correlations) > 0 || jar) {
+			res.Notes = append(res.Notes, "weighted mode picks steps at random: a chained value is the one the producing step last returned to that virtual user, and a step picked before that step has run waits (a ready step runs instead; the report counts it as skipped, not failed); cookies come from the jar, and values a step uses up (a spent CSRF token, a deleted item) can still fail when picked again: sequence mode replays a session in order")
+		}
 	}
 	res.Config = cfg
 	return res, nil
 }
 
-func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harStep, error) {
-	var cfg models.TestConfig
+func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skipped, steps []*harStep, notes []string, err error) {
 	var hf harFile
 	if err := json.Unmarshal(data, &hf); err != nil {
-		return cfg, nil, nil, fmt.Errorf("not a HAR file (want the JSON your browser's Network tab saves with \"Save all as HAR\"): %v", err)
+		return cfg, nil, nil, nil, fmt.Errorf("not a HAR file (want the JSON your browser's Network tab saves with \"Save all as HAR\"): %v", err)
 	}
 	if o.MaxBodyBytes <= 0 {
 		o.MaxBodyBytes = 1 << 20
@@ -186,10 +214,18 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 	if o.MaxSteps <= 0 {
 		o.MaxSteps = MaxSteps
 	}
-	var skipped []Skipped
-	var steps []*harStep
 	seen := map[string]*harStep{}
-	for _, e := range hf.Log.Entries {
+	entries := hf.Log.Entries
+	var follow []int // follow[i]: the entry that followed entry i's redirect, or -1
+	if !o.KeepRedirects {
+		follow = redirectFollowUps(entries)
+	}
+	dropped := make([]bool, len(entries)) // follow-ups folded into their redirect's step
+	var folded []string
+	for ei, e := range entries {
+		if dropped[ei] {
+			continue
+		}
 		what := e.Request.Method + " " + e.Request.URL
 		u, err := url.Parse(e.Request.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -227,14 +263,37 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 		headers := joinHeaders(hs)
 		if pd := e.Request.PostData; pd != nil {
 			body = pd.Text
-			if body == "" && len(pd.Params) > 0 {
+			multipart := strings.HasPrefix(strings.ToLower(strings.TrimSpace(pd.MimeType)), "multipart/form-data")
+			switch {
+			case body != "" || len(pd.Params) == 0:
+			case multipart:
+				// Only the fields were exported: write them as multipart
+				// again, with a boundary of our own in the Content-Type.
+				parts := make([]formPart, len(pd.Params))
+				files := false
+				for i, p := range pd.Params {
+					parts[i] = formPart{name: p.Name, value: p.Value, filename: p.FileName, ctype: p.ContentType, isFile: p.FileName != ""}
+					files = files || (p.FileName != "" && p.Value == "")
+				}
+				var boundary string
+				body, boundary = multipartBody(parts)
+				for k := range headers {
+					if strings.EqualFold(k, "content-type") {
+						delete(headers, k)
+					}
+				}
+				headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
+				if files {
+					notes = append(notes, shorten(what)+": the HAR has no file contents, so its file parts are sent empty")
+				}
+			default:
 				parts := make([]string, len(pd.Params))
 				for i, p := range pd.Params { // in the order the browser sent them
 					parts[i] = url.QueryEscape(p.Name) + "=" + url.QueryEscape(p.Value)
 				}
 				body = strings.Join(parts, "&")
 			}
-			if pd.MimeType != "" && !hasHeader(e.Request.Headers, "content-type") {
+			if pd.MimeType != "" && !hasHeader(e.Request.Headers, "content-type") && (!multipart || body == pd.Text) {
 				headers["Content-Type"] = pd.MimeType
 			}
 		}
@@ -245,6 +304,16 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 		key := method + " " + e.Request.URL + "\x00" + body
 		start, terr := time.Parse(time.RFC3339Nano, e.StartedDateTime)
 		dur := time.Duration(math.Max(e.Time, 0) * float64(time.Millisecond))
+		// The replay client follows this entry's redirect (at most
+		// maxFollowedRedirects hops): the entries the browser made to
+		// follow it are the same requests, so they are folded into this step.
+		var hops []int
+		if follow != nil {
+			for j := follow[ei]; j >= 0 && len(hops) < maxFollowedRedirects; j = follow[j] {
+				hops = append(hops, j)
+				dropped[j] = true
+			}
+		}
 		if prev, ok := seen[key]; ok && (o.Weighted || !o.NoDedupe) {
 			prev.count++
 			continue
@@ -259,11 +328,31 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 			key: key, start: start, end: start.Add(dur), count: 1, haveTimestamp: terr == nil,
 			resp: &e.Response,
 		}
+		if len(hops) > 0 {
+			chain := []string{method + " " + pathOf(e.Request.URL)}
+			for _, j := range hops {
+				f := &entries[j]
+				hs2.via = append(hs2.via, hs2.resp)
+				hs2.resp = &f.Response
+				if fs, err := time.Parse(time.RFC3339Nano, f.StartedDateTime); err == nil && hs2.haveTimestamp {
+					if fe := fs.Add(time.Duration(math.Max(f.Time, 0) * float64(time.Millisecond))); fe.After(hs2.end) {
+						hs2.end = fe
+					}
+				}
+				chain = append(chain, strings.ToUpper(f.Request.Method)+" "+redirectLabel(e.Request.URL, f.Request.URL))
+			}
+			hs2.redirect = redirectLabel(e.Request.URL, entries[hops[len(hops)-1]].Request.URL)
+			folded = append(folded, strings.Join(chain, " -> "))
+		}
 		seen[key] = hs2
 		steps = append(steps, hs2)
 	}
+	if len(folded) > 0 {
+		notes = append(notes, fmt.Sprintf("folded %d recorded redirect(s) into the step that the redirect answered, which follows it on replay (--keep-redirects keeps them as separate steps): %s",
+			len(folded), strings.Join(folded, "; ")))
+	}
 	if len(steps) == 0 {
-		return cfg, skipped, nil, fmt.Errorf("no requests left to benchmark after filtering (%d entries in the file); try --keep-static or another --include-host", len(hf.Log.Entries))
+		return cfg, skipped, nil, notes, fmt.Errorf("no requests left to benchmark after filtering (%d entries in the file); try --keep-static or another --include-host", len(hf.Log.Entries))
 	}
 	if !o.Weighted {
 		// Sequence: order by start time (HAR files are usually ordered already).
@@ -284,7 +373,11 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 	names := map[string]int{}
 	for i, s := range steps {
 		st := s.step
-		st.Name = uniqueName(names, st.Method+" "+pathOf(st.URL))
+		name := st.Method + " " + pathOf(st.URL)
+		if s.redirect != "" {
+			name += " -> " + s.redirect
+		}
+		st.Name = uniqueName(names, name)
 		if o.Weighted {
 			st.Weight = s.count
 		} else if !o.NoThinkTime && i+1 < len(steps) && s.haveTimestamp && steps[i+1].haveTimestamp {
@@ -301,7 +394,7 @@ func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harS
 		mode = models.ScenarioWeighted
 	}
 	cfg.Scenario = &models.Scenario{Mode: mode, Steps: out}
-	return cfg, skipped, steps, nil
+	return cfg, skipped, steps, notes, nil
 }
 
 // browserOnlyAlways are headers no client sets by hand, kept out even with
@@ -341,4 +434,117 @@ func shorten(s string) string {
 		return s[:97] + "..."
 	}
 	return s
+}
+
+// maxFollowedRedirects is how many redirects the replay client follows for
+// one request (the engine's CheckRedirect stops at the third): a longer
+// recorded chain keeps its later hops as steps of their own.
+const maxFollowedRedirects = 2
+
+// redirectFollowUps finds, for each recorded 3xx entry, the entry the
+// browser made to follow it: the first of the next few entries whose method
+// is the one a redirect of that status asks for (303, and 301/302 after
+// anything but GET or HEAD, become GET without a body; 307/308 keep method
+// and body; Go's client does the same) and whose URL is the Location
+// resolved against the request URL. follow[i] is that entry, or -1. An
+// entry is the follow-up of one redirect at most.
+func redirectFollowUps(entries []harEntry) []int {
+	const window = 10 // parallel requests can come between the two
+	follow := make([]int, len(entries))
+	claimed := make([]bool, len(entries))
+	for i := range entries {
+		follow[i] = -1
+		e := &entries[i]
+		method, target, keepBody, ok := redirectTarget(e)
+		if !ok {
+			continue
+		}
+		start, terr := time.Parse(time.RFC3339Nano, e.StartedDateTime)
+		for j := i + 1; j < len(entries) && j <= i+window; j++ {
+			f := &entries[j]
+			if claimed[j] || !strings.EqualFold(f.Request.Method, method) {
+				continue
+			}
+			fu, err := url.Parse(f.Request.URL)
+			if err != nil {
+				continue
+			}
+			fu.Fragment, fu.RawFragment = "", ""
+			if fu.String() != target {
+				continue
+			}
+			if keepBody && postText(e) != postText(f) {
+				continue
+			}
+			if fs, err := time.Parse(time.RFC3339Nano, f.StartedDateTime); err == nil && terr == nil && fs.Before(start) {
+				continue
+			}
+			follow[i], claimed[j] = j, true
+			break
+		}
+	}
+	return follow
+}
+
+// redirectTarget is what following entry e's redirect sends: method, URL
+// (Location resolved against the request URL, no fragment) and whether the
+// body goes along. ok is false when e is not a redirect with a Location.
+func redirectTarget(e *harEntry) (method, target string, keepBody, ok bool) {
+	method = strings.ToUpper(e.Request.Method)
+	switch e.Response.Status {
+	case 301, 302, 303:
+		if method != "GET" && method != "HEAD" {
+			method = "GET"
+		}
+	case 307, 308:
+		keepBody = true
+	default:
+		return "", "", false, false
+	}
+	loc := ""
+	for _, h := range e.Response.Headers {
+		if strings.EqualFold(h.Name, "location") {
+			loc = h.Value
+			break
+		}
+	}
+	if loc == "" {
+		loc = e.Response.RedirectURL
+	}
+	base, err := url.Parse(e.Request.URL)
+	if loc == "" || err != nil {
+		return "", "", false, false
+	}
+	ref, err := url.Parse(strings.TrimSpace(loc))
+	if err != nil {
+		return "", "", false, false
+	}
+	u := base.ResolveReference(ref)
+	u.Fragment, u.RawFragment = "", ""
+	return method, u.String(), keepBody, true
+}
+
+func postText(e *harEntry) string {
+	if e.Request.PostData == nil {
+		return ""
+	}
+	return e.Request.PostData.Text
+}
+
+// redirectLabel names where a redirect went: the path on the same origin,
+// the whole URL without its query on another.
+func redirectLabel(from, to string) string {
+	fu, err1 := url.Parse(from)
+	tu, err2 := url.Parse(to)
+	if err1 != nil || err2 != nil {
+		return to
+	}
+	p := tu.Path
+	if p == "" {
+		p = "/"
+	}
+	if strings.EqualFold(fu.Scheme, tu.Scheme) && strings.EqualFold(fu.Host, tu.Host) {
+		return p
+	}
+	return tu.Scheme + "://" + tu.Host + p
 }

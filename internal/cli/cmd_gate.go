@@ -87,6 +87,12 @@ uses the same configuration. Output flags of 'run' (--junit) are not used.
 
 Exit codes: 0 no regression (or too noisy without --fail-on-noise),
 1 regression (or too noisy with --fail-on-noise), 2 usage error, 3 a run failed.
+
+Examples:
+  brench gate --baseline-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private -c 10 -d 5s
+  brench gate --save-baseline base.json https://staging.example.com/api --rate 200 -d 10s
+  brench gate --baseline base.json https://staging.example.com/api --rate 200 -d 10s --md - >> "$GITHUB_STEP_SUMMARY"
+  brench gate --baseline base.json --current cur1.json --current cur2.json --metrics p50,p99
 `
 
 type gateOptions struct {
@@ -444,7 +450,16 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 	if opts.jsonOut != "" || opts.junitOut != "" || opts.mdOut != "" {
 		fmt.Fprintln(a.stderr, "note: run output flags are ignored by gate; use the gate --json/--md")
 	}
+	if err := opts.rejectFlags(runOnlyFlags, "is a brench run flag; gate judges a regression with --max-regression and --metrics"); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return nil, ExitUsage
+	}
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return nil, ExitUsage
+	}
+	setup, err := opts.engineSetup(cfg)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return nil, ExitUsage
@@ -465,6 +480,9 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 	var out []models.FinalResult
 	for i := 1; i <= g.runs; i++ {
 		eng := loadtest.NewEngine(fmt.Sprintf("gate-%d-%d", time.Now().UnixNano(), i), cfg, limits)
+		if setup != nil {
+			setup(eng)
+		}
 		if err := eng.Start(context.Background()); err != nil {
 			fmt.Fprintf(a.stderr, "brench: run %d failed to start: %v\n", i, err)
 			return nil, ExitRunFailed
@@ -516,7 +534,16 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	if opts.jsonOut != "" || opts.junitOut != "" || opts.mdOut != "" {
 		fmt.Fprintln(a.stderr, "note: run output flags are ignored by gate; use the gate --json/--md")
 	}
+	if err := opts.rejectFlags(runOnlyFlags, "is a brench run flag; gate judges a regression with --max-regression and --metrics"); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
 	base, limits, notes, err := opts.testConfig(a.getenv)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	setup, err := opts.engineSetup(base)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
@@ -543,6 +570,9 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err) // a private-target error already says how to allow it
 		return ExitUsage
+	}
+	if setup != nil {
+		runner.SetEngineSetup(setup)
 	}
 	cfg = runner.Config()
 	for _, n := range notes {

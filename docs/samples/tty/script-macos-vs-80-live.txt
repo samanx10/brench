@@ -1,0 +1,16 @@
+  brench vs  A A  http://127.0.0.1:18660/                           ● round 2/6
+             B B  http://127.0.0.1:18661/sleep?ms=2
+  fixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A
+
+  ██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░   28%  6s / 24s · 17s left
+  now A A  █████░░░░░░░  0s/2s       200.7 req/s   p99 1.42 ms   0 errors
+
+  median of               A A          B B      B/A
+  rounds                    1            2
+  p50                 1.25 ms      3.11 ms    2.49×
+  p99                 2.33 ms      3.46 ms    1.48×
+  req/s                 200.0        200.0    1.00×
+
+  p99 by round  A ▆   B ██
+
+  running medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last

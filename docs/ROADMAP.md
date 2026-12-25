@@ -33,6 +33,11 @@ they exist in the code; until then they live here. Dates are targets, not promis
   and `brench import openapi` with `${env:NAME}` secrets, exact per-second
   percentiles across agents, pacing on by default only on Windows, CI green
   on Linux, macOS and Windows.
+- **Sprints 6-10** (local branches, not yet released): share links, HAR
+  replay, WebSocket and gRPC, a faster HTTP/1.1 path, one reading of a result
+  (`internal/insights`), `--slo`/`--stages`/TLS flags, a beginner path
+  (`quickstart`, `init`, `doctor URL`) and a security audit. Details under
+  Next.
 
 ## Next
 
@@ -56,13 +61,81 @@ they exist in the code; until then they live here. Dates are targets, not promis
      headers, cookies and regexes; a cookie jar per virtual user).
    - [x] **WebSocket and gRPC load**, with the same honest latency model
      (`brench ws`, `brench grpc`; unary only, reflection or `--protoset`).
-     Not yet: streaming RPCs, `.proto` parsing, web UI fields, distributed
-     runs.
+     Sprint 7: gRPC server/client/bidi streaming, `--proto` parsing,
+     reflection v1alpha fallback, ws/grpc on distributed agents, web UI
+     fields with method discovery, and a Streams panel in the reports.
    - [x] **Import gaps.** OpenAPI external `$ref`s and Swagger 2.0, curl `-F`
      multipart, URL globbing, `--variable` and `-K`, opt-in `${env:}` in
      `serve` and `mcp` (`--expand-env --env-allow`).
    - [x] **PNG export** of posters and social cards, in pure Go
      (`--png`, `--og-png`, `--share-dir`, share server).
+
+4. **Sprint 7** (integrated on branch `sprint7`, not yet released):
+   - [x] gRPC streaming (server, client, bidi), `.proto` sources, reflection
+     v1alpha fallback (runs and the web UI's method discovery), distributed
+     WebSocket and gRPC runs.
+   - [x] WebSocket and gRPC in the web UI: protocol selector, fields, method
+     discovery, protocol-aware web and HTML reports with a Streams panel.
+   - [x] Share server operations: retention (`--max-age`, `--expires`),
+     quotas, admin listing and delete, trusted proxies, PNG cache; badge PNG.
+   - [x] Proof: macOS live view, pacing and clock checks; reference
+     comparisons with oha, k6, vegeta, wrk2 and ghz.
+   - [x] Terminal wording for ws/grpc percentile hints, the Sprint 6
+     leftovers (`${env:}` in ws/grpc payloads, HAR redirects, OpenAPI by URL):
+     done in Sprint 8.
+   - [ ] Open: quiet-host rerun of the wrk2 batch.
+
+5. **Sprint 8** (integrated on branch `sprint8`, not yet released):
+   - [x] Importers: OpenAPI by URL, `pattern`/`uniqueItems`/XML bodies; HAR
+     absolute `Location`, weighted-mode correlation, cookies on redirects,
+     multipart `params`.
+   - [x] WebSocket/gRPC: discovery with metadata, `${env:}` in payloads,
+     live stream rows, sample outcomes, resolved bidi schedule on agents.
+   - [x] Browser pass of the Sprint 7 UI: streaming methods in the forms,
+     protocol words in every report, phone layout fixes.
+   - [x] Engine: direct HTTP/1.1 path for replayable `http://` requests,
+     about half the CPU per request (`BRENCH_HTTP_CLIENT=nethttp` to compare).
+   - [x] One protocol vocabulary for every report (bidi counts round trips).
+   - [x] Done in Sprint 9: re-measure against oha, wrk, k6, vegeta and ghz
+     with the new engine (native macOS); the direct path for https (HTTP/1.1
+     ALPN) and POST; stream rows in the distributed live view.
+   - [ ] Open: wrk2 (closed loop and the second stall run) still needs a
+     source build or Docker.
+
+6. **Sprint 9** (integrated on branch `sprint9`, not yet released):
+   - [x] Engine: the direct HTTP/1.1 path also takes `https://` (one probe
+     handshake per host before the clock; HTTP/2 hosts stay on net/http) and
+     every method with a body up to 64 KiB, with net/http's retry rule.
+   - [x] HAR: a recorded redirect and its follow-up fold into one step
+     (`--keep-redirects` to keep them apart); weighted steps wait for the
+     values they use (`steps[].skipped`, shown in every step table).
+   - [x] Distributed: agents send live stream counters, so `--agents`
+     streaming runs show stream rows; protocol words in distributed lines,
+     Markdown and JUnit.
+   - [x] Proof: reference tools re-measured on the Mac (docs/case-studies/reference-tools.md).
+   - [ ] Open: wrk2; Linux bare-metal numbers; a `brench run` flag to trust
+     a self-signed certificate (HTTPS smoke still goes through the engine
+     benchmark); cookie-only needs in weighted mode; net/http's wantConn
+     hand-off in the h1 pool (new-connection counts differ). (Sprint 10
+     closed the self-signed flag, `--cacert`, and cookie-only needs.)
+
+7. **Sprint 10** (integrated on branch `sprint10`, not yet released): make
+   results valuable and the first hour easy.
+   - [x] One reading of a result (`internal/insights`): terminal, Markdown,
+     HTML, MCP `explain_result` and the web UI show the same ranked findings,
+     trust and next step; the API serves it (`insights`, `POST /api/insights`).
+   - [x] `--slo` (CLI, config, web form, API/MCP via the engine), `--stages`,
+     TLS and connection flags (`--cacert`, `-k`, `--http2`, `--proxy`,
+     `--resolve`, ...), `-n`, `-o FORMAT|FILE`, CSV through one writer,
+     `brench completion`, `brench grpc --list`.
+   - [x] Beginner path: start screen, `brench quickstart`, `brench init`,
+     `brench doctor URL` connecting once, glossary, recipes, web first-run
+     guide with a built-in demo target and field help.
+   - [x] Audit: 21 bugs fixed (serve cross-origin writes, DNS rebinding,
+     credentials in history, LLM key exfiltration, OpenAPI local-file read,
+     h1 Basic auth, dead-build gate pass, ...); CHANGELOG lists the
+     behaviour changes.
+   - [ ] Open: see "Sprint 10 remaining" in `.agents/board.md`.
 
 ## Later
 

@@ -36,7 +36,9 @@ func (s *Server) refuseEnv(c models.VsConfig) error {
 }
 
 // shownResult is e's result with the submitted placeholders in place of
-// the values they were filled with.
+// the values they were filled with. It is what history stores and the API
+// serves, so WebSocket messages and gRPC data are sizes only (like shared
+// outputs) and credentials are hidden; HTTP bodies are kept as sent.
 func (s *Server) shownResult(e *loadtest.Engine) models.FinalResult {
 	fr := e.FinalResult()
 	fr.Test.Config = s.shownConfig(e.ID(), fr.Test.Config)
@@ -44,12 +46,13 @@ func (s *Server) shownResult(e *loadtest.Engine) models.FinalResult {
 }
 
 // shownConfig is cfg, or the submitted config with placeholders when test
-// id was expanded.
+// id was expanded, with protocol payloads redacted (loadtest.RedactProtocol)
+// and credentials hidden (loadtest.RedactCredentials: secret-looking
+// headers, URL userinfo and query secrets; AGENTS.md principle 5).
 func (s *Server) shownConfig(id string, cfg models.TestConfig) models.TestConfig {
 	v, ok := s.shownConfigs.Load(id)
-	if !ok {
-		return cfg
+	if ok {
+		cfg = envexpand.Save(v.(models.TestConfig)).Restore(cfg)
 	}
-	shown := v.(models.TestConfig)
-	return envexpand.Save(shown).Restore(cfg)
+	return loadtest.RedactCredentials(loadtest.RedactProtocol(cfg))
 }

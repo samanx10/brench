@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 )
 
 // runView is everything a run poster shows, computed once.
@@ -22,6 +23,7 @@ type runView struct {
 	note                                   string
 	noteWarn                               bool
 	ladder                                 []ladderRow
+	u                                      protowords.Words
 	intervals                              []models.IntervalStat
 	hint                                   string
 }
@@ -48,7 +50,7 @@ func effectiveExecutor(r models.FinalResult) string {
 
 func buildRunView(r models.FinalResult) runView {
 	cfg := r.Test.Config
-	v := runView{lat: r.Latency, executor: effectiveExecutor(r), intervals: r.Intervals}
+	v := runView{lat: r.Latency, executor: effectiveExecutor(r), intervals: r.Intervals, u: protowords.Of(r.Test.Config, r.Environment, r.Stream)}
 	v.count = r.Latency.Count
 	if v.count == 0 {
 		v.count = r.Metrics.TotalRequests
@@ -94,7 +96,7 @@ func buildRunView(r models.FinalResult) runView {
 	}
 
 	if v.executor == models.ExecutorConstantRate {
-		v.load = fmt.Sprintf("constant rate %s req/s", fmtRate(v.target_rps))
+		v.load = fmt.Sprintf("constant rate %s %s", fmtRate(v.target_rps), v.u.Rate)
 	} else {
 		w := cfg.Workers
 		if w <= 0 {
@@ -102,7 +104,7 @@ func buildRunView(r models.FinalResult) runView {
 		}
 		v.load = fmt.Sprintf("closed loop · %d connections", w)
 		if cfg.RequestsPerSecond > 0 {
-			v.load += fmt.Sprintf(" · throttled to %s req/s", fmtRate(float64(cfg.RequestsPerSecond)))
+			v.load += fmt.Sprintf(" · throttled to %s %s", fmtRate(float64(cfg.RequestsPerSecond)), v.u.Rate)
 		}
 	}
 
@@ -111,7 +113,7 @@ func buildRunView(r models.FinalResult) runView {
 		m[1] += " after " + fmtSeconds(r.WarmupSec) + " warmup"
 	}
 	if r.SchemaVersion >= 2 {
-		m = append(m, "HDR histogram over all "+fmtInt(v.count)+" requests")
+		m = append(m, "HDR histogram over all "+fmtInt(v.count)+" "+v.u.Many)
 	} else {
 		m = append(m, "schema 1 report (sampled percentiles)")
 	}
@@ -142,7 +144,7 @@ func buildRunView(r models.FinalResult) runView {
 
 	switch {
 	case v.executor == models.ExecutorConstantRate && r.Omission != nil && r.Omission.Corrected:
-		v.note = "Latency is measured from each request's scheduled send time, so queueing counts"
+		v.note = "Latency is measured from each " + v.u.One + "'s scheduled send time, so queueing counts"
 		if r.ServiceTime != nil && r.ServiceTime.P99 > 0 {
 			v.note += " (service time alone: p99 " + fmtMs(r.ServiceTime.P99) + ")"
 		}
@@ -152,7 +154,7 @@ func buildRunView(r models.FinalResult) runView {
 		v.noteWarn = true
 	}
 	if r.Omission != nil && r.Omission.DroppedIterations > 0 {
-		v.note = fmt.Sprintf("%s requests could not start (max in flight reached) and are counted as dropped.", fmtInt(r.Omission.DroppedIterations))
+		v.note = fmt.Sprintf("%s %s could not start (max in flight reached) and are counted as dropped.", fmtInt(r.Omission.DroppedIterations), v.u.Many)
 		v.noteWarn = true
 	}
 
@@ -162,11 +164,11 @@ func buildRunView(r models.FinalResult) runView {
 	}
 	switch {
 	case v.count == 0:
-		v.hint = "No requests were measured."
+		v.hint = "No " + v.u.Many + " were measured."
 	case v.count < 100:
-		v.hint = fmt.Sprintf("Only %d requests: p99 is simply the slowest one.", v.count)
+		v.hint = fmt.Sprintf("Only %d %s: p99 is simply the slowest one.", v.count, v.u.Many)
 	default:
-		v.hint = "99 of 100 requests finished faster than this."
+		v.hint = "99 of 100 " + v.u.Many + " finished faster than this."
 	}
 	return v
 }
@@ -233,10 +235,14 @@ func (v runView) readouts() []readout {
 	if v.failed > 0 {
 		failSub = fmtInt(v.failed) + " failed"
 	}
+	okSub := "2xx/3xx, no network error"
+	if !v.u.IsHTTP() {
+		okSub = "no error"
+	}
 	return []readout{
-		{"throughput", fmtRate(v.throughput), "req/s", tpSub},
-		{"requests", fmtInt(v.count), "", failSub},
-		{"success", fmtPct(v.success), "", "2xx/3xx, no network error"},
+		{"throughput", fmtRate(v.throughput), v.u.Rate, tpSub},
+		{v.u.Many, fmtInt(v.count), "", failSub},
+		{"success", fmtPct(v.success), "", okSub},
 		{"slowest", fmtMs(v.lat.Max), "", "max latency"},
 	}
 }
@@ -319,7 +325,7 @@ func (c *canvas) footerTall(L, R, y float64, method, env string) {
 }
 
 func runDesc(v runView) string {
-	return fmt.Sprintf("p99 %s, p50 %s, %s req/s, %s success. %s.", fmtMs(v.lat.P99), fmtMs(v.lat.P50), fmtRate(v.throughput), fmtPct(v.success), v.method)
+	return fmt.Sprintf("p99 %s, p50 %s, %s %s, %s success. %s.", fmtMs(v.lat.P99), fmtMs(v.lat.P50), fmtRate(v.throughput), v.u.Rate, fmtPct(v.success), v.method)
 }
 
 // RunPoster renders the tall 1080x1350 poster for a run.

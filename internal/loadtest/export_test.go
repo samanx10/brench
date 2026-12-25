@@ -1,6 +1,7 @@
 package loadtest
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -86,5 +87,48 @@ func TestEncodeSinceAddsUpToTheWhole(t *testing.T) {
 	}
 	if e, ok := cur.EncodeSince(nil); !ok || e.Count != 500 {
 		t.Fatal("nil prev must encode everything")
+	}
+}
+
+// Weighted picks that waited for a value are counted per agent; the controller
+// sums them per step, and they survive the wire (JSON) on the way.
+func TestMergePartialsSumsSkippedSteps(t *testing.T) {
+	part := func(okA, skipA, okB, skipB int64) *Partial {
+		var ha, hb Histogram
+		for i := int64(0); i < okA; i++ {
+			ha.Record(time.Millisecond)
+		}
+		for i := int64(0); i < okB; i++ {
+			hb.Record(2 * time.Millisecond)
+		}
+		p := &Partial{Status: models.StatusCompleted, DurationSec: 1, OK: okA + okB, Steps: []PartialStep{
+			{Name: "login", OK: okA, Latency: ha.Encode(), StatusCodes: map[int]int64{200: okA}, Skipped: skipA},
+			{Name: "item", OK: okB, Latency: hb.Encode(), StatusCodes: map[int]int64{200: okB}, Skipped: skipB},
+		}}
+		data, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Partial
+		if err := json.Unmarshal(data, &back); err != nil {
+			t.Fatal(err)
+		}
+		return &back
+	}
+	fr, err := MergePartials(models.Test{ID: "x", Status: models.StatusCompleted}, []*Partial{part(5, 0, 40, 7), part(6, 0, 30, 4)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fr.Steps) != 2 {
+		t.Fatalf("steps: %+v", fr.Steps)
+	}
+	if got := fr.Steps[0]; got.Name != "login" || got.Skipped != 0 || got.Requests != 11 {
+		t.Errorf("login: %+v", got)
+	}
+	if got := fr.Steps[1]; got.Name != "item" || got.Skipped != 11 || got.Requests != 70 {
+		t.Errorf("item: skipped %d requests %d, want 11 and 70", got.Skipped, got.Requests)
+	}
+	if fr.Metrics.TotalRequests != 81 {
+		t.Errorf("skipped picks must not count as requests: total %d", fr.Metrics.TotalRequests)
 	}
 }

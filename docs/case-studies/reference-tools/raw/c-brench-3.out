@@ -1,0 +1,48 @@
+
+  brench  gRPC brench.target.Target/Echo 127.0.0.1:18672
+          50 connections (closed loop) · 10 s measured
+          Each request is one unary gRPC call; errors are counted by gRPC
+          status code.
+
+  Result    completed
+  Requests  584,827 in 10 s  ·  58,482.7 req/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 2.23 ms at 58,482.7 req/s with 50 connections;
+            a closed loop hides queueing, --rate N shows it
+
+  Latency                             service time: request sent to response
+    p50       0.776 ms   half of requests were faster than this
+    p90        1.33 ms   9 in 10 were faster
+    p95        1.58 ms   19 in 20 were faster
+    p99        2.23 ms   99 in 100 were faster: the slow end people notice
+    p99.9      4.62 ms   999 in 1,000 were faster
+    max        29.5 ms   the single slowest request
+    mean      0.854 ms   ± 0.572 ms · averages hide the slow tail
+
+  Distribution                            requests that took up to each time
+     ≤ 0.119 ms  █                              0.0%  32
+     ≤ 0.218 ms  █                              0.3%  1,616
+     ≤ 0.399 ms  ███                            5.9%  34,613
+     ≤ 0.730 ms  ██████████████████████        37.6%  220,036
+      ≤ 1.34 ms  ████████████████████████████  46.4%  271,160
+      ≤ 2.44 ms  █████                          9.1%  53,449
+      ≤ 4.47 ms  █                              0.6%  3,266
+      ≤ 8.18 ms  █                              0.1%  413
+      ≤ 15.0 ms  █                              0.0%  110
+      ≤ 29.5 ms  █                              0.0%  132
+
+  Per second                                           one column per second
+    req/s   ▆▇██████▇▆  min 47,163.0 · max 64,263.0
+    p99     ▇▅▅▅▅▅▅▅▇█  min 1.78 ms · max 3.50 ms
+
+  Coordinated omission                   why these numbers can look too good
+    This was a closed-loop run: each connection waited for its response
+    before sending the next request. When the server slows down, brench
+    slows down with it, so queueing never shows up in the latency above.
+    To see what users would wait, rerun at a fixed rate: --rate N
+    Closed-loop run: p99 2.23 ms is service time only. When the target
+    slowed down, the workers sent less, so any queueing users would feel is
+    hidden. Set a rate to measure from the intended send time.
+
+  brench dev · go1.27.5 · linux/arm64 · 6 CPUs, GOMAXPROCS 6 · run cli-1798182069582777259
+

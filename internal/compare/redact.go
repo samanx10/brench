@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -31,7 +32,7 @@ func redactConfig(tc models.TestConfig) models.TestConfig {
 	if tc.Body != "" {
 		tc.Body = fmt.Sprintf("[redacted: %d bytes]", len(tc.Body))
 	}
-	return tc
+	return loadtest.RedactProtocol(tc)
 }
 
 func sensitive(name string) bool {

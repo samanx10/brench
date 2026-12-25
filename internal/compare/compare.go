@@ -154,7 +154,12 @@ type Runner struct {
 	final    *models.Comparison
 	newEng   func(id string, cfg models.TestConfig, limits models.Limits) engine
 	onRunEnd func(side string, round int, fr models.FinalResult)
+	setup    func(*loadtest.Engine) // SetEngineSetup
 }
+
+// SetEngineSetup registers f, called on every round's engine before it
+// starts: the CLI uses it for TLS and transport options. Call it before Start.
+func (r *Runner) SetEngineSetup(f func(*loadtest.Engine)) { r.setup = f }
 
 // engine is the part of loadtest.Engine the runner uses (an interface for tests).
 type engine interface {
@@ -182,9 +187,13 @@ func New(id string, cfg models.VsConfig, limits models.Limits) (*Runner, error) 
 		stopCh:    make(chan struct{}),
 		done:      make(chan struct{}),
 		status:    models.StatusIdle,
-		newEng: func(id string, cfg models.TestConfig, limits models.Limits) engine {
-			return loadtest.NewEngine(id, cfg, limits)
-		},
+	}
+	r.newEng = func(id string, cfg models.TestConfig, limits models.Limits) engine {
+		e := loadtest.NewEngine(id, cfg, limits)
+		if r.setup != nil {
+			r.setup(e)
+		}
+		return e
 	}
 	r.sides[0] = newSideAcc(cfg.LabelA, cfg.TargetA)
 	r.sides[1] = newSideAcc(cfg.LabelB, cfg.TargetB)

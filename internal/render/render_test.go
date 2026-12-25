@@ -58,11 +58,12 @@ func artifacts(base string, d Doc) map[string]string {
 }
 
 var fixtures = map[string]Kind{
-	"run-constant.json":     KindRun,
-	"run-closed.json":       KindRun,
-	"vs-node-rust.json":     KindComparison,
-	"vs-no-difference.json": KindComparison,
-	"llm-ollama.json":       KindLLM,
+	"run-constant.json":           KindRun,
+	"run-closed.json":             KindRun,
+	"vs-node-rust.json":           KindComparison,
+	"vs-no-difference.json":       KindComparison,
+	"vs-throughput-headline.json": KindComparison,
+	"llm-ollama.json":             KindLLM,
 }
 
 func TestGolden(t *testing.T) {
@@ -322,5 +323,83 @@ func TestMarkdownEscapes(t *testing.T) {
 	}
 	if strings.Contains(b.String(), "<script>") || !strings.Contains(b.String(), `a\|b`) {
 		t.Errorf("markdown not escaped:\n%s", b.String())
+	}
+}
+
+// A ratio that is not significant must never be the headline: the big text
+// says there is no significant difference and the ratio stays in the stat line.
+func TestVsNonSignificantRatioIsNotTheHeadline(t *testing.T) {
+	c := *load(t, "vs-no-difference.json").Comparison
+	c.Metrics = append([]models.VsMetric(nil), c.Metrics...)
+	for i := range c.Metrics {
+		if c.Metrics[i].Name == "p99" {
+			c.Metrics[i].A, c.Metrics[i].B, c.Metrics[i].Ratio = 10, 19, 1.9
+			c.Metrics[i].CILow, c.Metrics[i].CIHigh = 0.6, 4.1
+			c.Metrics[i].Significant, c.Metrics[i].Better = false, ""
+		}
+	}
+	for _, svg := range []string{VsPoster(c, Options{Theme: "dark"}), VsOG(c, Options{Theme: "dark"})} {
+		if !strings.Contains(svg, "No significant difference") {
+			t.Fatalf("headline must say no significant difference")
+		}
+		if n, ok := strings.Count(svg, "1.9×"), strings.Count(svg, "ratio 1.9×"); n != ok {
+			t.Errorf("non-significant ratio shown outside the stat line (%d of %d)", n-ok, n)
+		}
+	}
+}
+
+// The mark on posters, cards and PNGs is the trace glyph the web UI and
+// favicon use, not the old bar chart.
+func TestWordmarkIsTheTraceMark(t *testing.T) {
+	p := Options{Theme: "dark"}.palette()
+	c := newCanvas(400, 100, p, "t", "d")
+	before := strings.Count(c.b.String(), "<rect")
+	c.wordmark(20, 60, 30)
+	svg := c.b.String()
+	if !strings.Contains(svg, "<polyline") || strings.Count(svg, "<rect") != before || !strings.Contains(svg, `stroke="`+p.accent+`"`) {
+		t.Fatalf("wordmark is not the trace mark:\n%s", svg)
+	}
+	pts := svg[strings.Index(svg, `points="`)+8:]
+	if n := len(strings.Fields(pts[:strings.Index(pts, `"`)])); n != 6 {
+		t.Errorf("trace mark has %d points, want 6", n)
+	}
+	img, err := Rasterize(c.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The peak of the trace (glyph x=10) is painted in the mark's column.
+	painted := false
+	for y := 20; y < 60; y++ {
+		if img.At(29, y) != img.At(5, 5) {
+			painted = true
+		}
+	}
+	if !painted {
+		t.Error("PNG rasterizer did not paint the trace mark")
+	}
+}
+
+// The poster headline must lead with the metric the verdict was decided on:
+// p99 here is not significant, throughput is, so the poster says throughput.
+func TestVsHeadlineFollowsVerdictMetric(t *testing.T) {
+	d := load(t, "vs-throughput-headline.json")
+	v := buildVsView(*d.Comparison)
+	if v.head == nil || v.head.m.Name != "throughput" || v.head.winner != "b" {
+		t.Fatalf("head = %+v, want significant throughput won by b", v.head)
+	}
+	if !strings.Contains(v.verdictSentence, "the throughput") {
+		t.Errorf("verdict %q", v.verdictSentence)
+	}
+	d = load(t, "vs-no-difference.json")
+	if v := buildVsView(*d.Comparison); v.head == nil || v.head.m.Name != "p99" || !strings.HasPrefix(v.verdictSentence, "No significant difference at p99") {
+		t.Errorf("no-difference head = %+v, verdict %q", v.head, v.verdictSentence)
+	}
+}
+
+func TestFmtPNeverRoundsAcrossAlpha(t *testing.T) {
+	for p, want := range map[float64]string{0.0531: "p = 0.053", 0.0499: "p = 0.049", 0.0004: "p < 0.001", 0.41: "p = 0.41"} {
+		if got := fmtP(p); got != want {
+			t.Errorf("fmtP(%v) = %q, want %q", p, got, want)
+		}
 	}
 }

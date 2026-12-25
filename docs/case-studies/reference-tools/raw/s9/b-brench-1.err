@@ -1,0 +1,7 @@
+brench: GET http://127.0.0.1:18691/stall?every=2&for=500
+  fixed rate 2,000 req/s (open model) · max 1,000 in flight · measuring 20 s
+  Ctrl-C to stop
+brench: 5/20s  2,000.0 req/s  p99 467 ms  0 errors  64 in flight  9,941 requests
+brench: 10/20s  2,000.0 req/s  p99 497 ms  0 errors  20,004 requests
+brench: 15/20s  2,000.0 req/s  p99 466 ms  0 errors  64 in flight  29,941 requests
+brench: 20/20s  2,000.0 req/s  p99 468 ms  0 errors  40,000 requests

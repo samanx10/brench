@@ -107,9 +107,11 @@ func (l mcpLLM) BenchmarkLLM(ctx context.Context, cfg models.LLMConfig, limits m
 		return models.LLMRun{}, fmt.Errorf("%d levels x %ds exceeds the limit of %ds", len(cfg.Concurrency), cfg.DurationSeconds, max)
 	}
 	opt := llm.Options{AllowPrivate: limits.AllowPrivate}
-	if name := l.getenv("BRENCH_LLM_API_KEY_ENV"); name != "" {
-		opt.APIKey = l.getenv(name)
+	key, err := llm.ServiceKey(cfg.BaseURL, l.getenv)
+	if err != nil {
+		return models.LLMRun{}, err
 	}
+	opt.APIKey = key
 	run := llm.Run(ctx, cfg, opt)
 	run.ID = fmt.Sprintf("llm-%d", run.CreatedAt.UnixNano())
 	if run.Environment != nil && l.version != "" && l.version != "dev" && (run.Environment.BrenchVersion == "" || run.Environment.BrenchVersion == "dev") {

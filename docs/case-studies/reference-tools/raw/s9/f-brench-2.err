@@ -1,0 +1,4 @@
+brench: POST http://127.0.0.1:18694/
+  50 connections (closed loop) · measuring 10 s · Ctrl-C to stop
+brench: 5/10s  124,305.0 req/s  p99 1.37 ms  0 errors  49 in flight  620,506 requests
+brench: 10/10s  120,709.0 req/s  p99 1.41 ms  0 errors  1,229,303 requests

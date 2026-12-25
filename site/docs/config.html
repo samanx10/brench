@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html" aria-current="page">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html" aria-current="page">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -122,7 +130,7 @@
 </ul></nav>
 <article class="doc">
 <h2 id="a-first-config-file">A first config file</h2>
-<p>Anything you can say with flags you can put in a file. Files add assertions and scenarios, which have no flags.</p>
+<p>The request and the load model can go in a file as well as on the command line, and files add assertions and scenarios, which have no flags. The TLS and connection flags (<code>--cacert</code>, <code>--cert</code>, <code>-k</code>, <code>--http2</code>, <code>--proxy</code>, <code>--resolve</code>, ...) and <code>-n</code>, <code>--seed</code> and the output flags are command-line only: they describe this machine, not the test. See the <a href="cli.html">CLI reference</a>.</p>
 <pre><code class="language-yaml"># bench.yaml
 name: checkout-api
 url: https://staging.example.com/api/checkout
@@ -166,6 +174,8 @@ brench run -f bench.yaml -d 10s     # a flag overrides the file</code></pre>
 <tr><td><code>rampUpSeconds</code></td><td>0</td><td>Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most <code>durationSeconds</code>.</td></tr>
 <tr><td><code>timeoutSeconds</code></td><td>10</td><td>Per request, 1 to 60.</td></tr>
 <tr><td><code>assertions</code></td><td></td><td>Pass or fail gates. See below.</td></tr>
+<tr><td><code>stages</code></td><td></td><td>A rate that changes over time: a list of <code>{durationSeconds, rate}</code>, the same as <code>--stages</code>. Each stage moves linearly from the previous rate (0 before the first). <code>durationSeconds</code> and <code>requestsPerSecond</code> can be left out: they become the sum and the peak.</td></tr>
+<tr><td><code>slo</code></td><td></td><td>Service-level checks as one string, the same as <code>--slo</code>: <code>"p99&lt;200ms,error-rate&lt;1%,rps&gt;1000"</code>. A missed check exits 1. See <a href="cli.html#thresholds---slo">Thresholds</a>.</td></tr>
 <tr><td><code>scenario</code></td><td></td><td>Several steps instead of one <code>url</code>. See below.</td></tr>
 </tbody></table></div>
 <p>Limits that apply to every config, from the <a href="cli.html#environment-variables">environment variables</a>: <code>workers</code> at most <code>MAX_WORKERS</code> (1000), <code>requestsPerSecond</code> at most <code>MAX_REQUESTS_PER_SECOND</code> (10000), <code>maxInFlight</code> at most 10 times <code>MAX_WORKERS</code> (10000 by default).</p>
@@ -208,6 +218,8 @@ requestsPerSecond: 200</code></pre>
   requireStatus:
     200: true
     201: true</code></pre>
+<p>The same gates read shorter as an <code>slo</code> string, which also covers p50/p90, max, <code>rps</code> floors and counts:</p>
+<pre><code class="language-yaml">slo: "p99&lt;250ms, error-rate&lt;1%, rps&gt;=900"</code></pre>
 <p>For a constant-rate run the latency assertions check latency from the schedule, the number users feel. CI machines are noisy: leave headroom, or use <a href="ci.html"><code>brench gate</code></a> to compare against a baseline with statistics.</p>
 <h2 id="scenarios">Scenarios</h2>
 <p>A scenario replaces the single <code>url</code> with up to 20 steps. It has a <code>mode</code>, an optional <code>name</code> and the <code>steps</code>.</p>
@@ -263,9 +275,11 @@ scenario:
 <tr><td><code>weight</code></td><td>1</td><td>Weighted mode: relative weight.</td></tr>
 <tr><td><code>extract</code></td><td></td><td>Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, <code>_</code>).</td></tr>
 <tr><td><code>thinkTimeMs</code></td><td>0</td><td>Sequence mode: pause after this step, 0 to 60000 ms.</td></tr>
+<tr><td><code>needsCookies</code></td><td>none</td><td>Weighted mode with <code>cookies: true</code>: cookie names this step waits for (see below).</td></tr>
 <tr><td><code>extractor</code></td><td></td><td>Older single dot path, read back as <code>{{.Prev.&lt;field&gt;}}</code>. Still works; prefer <code>extract</code>.</td></tr>
 </tbody></table></div>
-<p>Extracted values are visible to <strong>later steps of the same iteration</strong> as <code>{{.Vars.&lt;name&gt;}}</code>.</p>
+<p>Extracted values are visible to <strong>later steps of the same iteration</strong> as <code>{{.Vars.&lt;name&gt;}}</code>. In weighted mode a worker keeps its values for the whole run, so a step sees what another step last extracted for that virtual user.</p>
+<p><strong>Weighted steps wait for their values.</strong> In weighted mode a step whose URL, headers or body use <code>{{.Vars.x}}</code>, where <code>x</code> is extracted by another step, is not sent until that step has run on the same virtual user. When it is picked too early, a step that is ready runs in its place (picked by weight among the ready steps), and the early pick is counted in that step's <code>skipped</code> in the report: it is neither a request nor a failure. So a mix of one login and fifty reads logs each user in first, then keeps to the weights. A use inside <code>or</code>, <code>and</code>, <code>not</code>, or the condition of <code>if</code>/<code>with</code> (<code>{{(or .Vars.x `default`)}}</code>) says the step can run without the value, so it does not wait; neither does a step for a value only it extracts. If no step is ready (two steps waiting on each other), the picked step is sent as it is. A step that needs only a cookie names it in <code>needsCookies: [sid]</code> (the scenario needs <code>cookies: true</code>): it waits the same way until the virtual user's jar holds every named cookie, whichever step set it; a cookie the server deletes stops counting. <code>import har --weighted</code> fills <code>needsCookies</code> from the recording. Sequence mode always runs the steps in order and never skips.</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Extract value</th>
@@ -282,7 +296,7 @@ scenario:
 <pre><code class="language-yaml">scenario:
   mode: sequence
   cookies: true</code></pre>
-<p><code>cookies: true</code> gives every virtual user (worker) its own cookie jar: cookies a response sets with <code>Set-Cookie</code> are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A <code>Cookie</code> header you set yourself is sent as well. Cookies set by a redirect response that brench follows are not stored. Off by default; <code>brench import har</code> turns it on when the recording has <code>Set-Cookie</code> responses.</p>
+<p><code>cookies: true</code> gives every virtual user (worker) its own cookie jar: cookies a response sets with <code>Set-Cookie</code> are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A <code>Cookie</code> header you set yourself is sent as well. Cookies set by a redirect response that brench follows (a login that answers <code>303</code> with <code>Set-Cookie</code>) are stored too, and the followed request carries the jar's cookies for its own URL. Off by default; <code>brench import har</code> turns it on when the recording has <code>Set-Cookie</code> responses.</p>
 <h2 id="templates">Templates</h2>
 <p>URLs, headers and bodies are Go templates. They are filled in for every request.</p>
 <div class="table-wrap"><table>
@@ -297,8 +311,10 @@ scenario:
 <tr><td><code>{{upper .Vars.name}}</code>, <code>{{lower .Vars.name}}</code></td><td>Upper- or lower-case a value.</td></tr>
 <tr><td><code>{{urlquery .Vars.name}}</code></td><td>The value URL-encoded, for query strings and form bodies.</td></tr>
 <tr><td><code>{{slice .Vars.name 1}}</code></td><td>The value without its first character, for example a Location of <code>/items/42</code> after a URL's own <code>/</code>.</td></tr>
+<tr><td><code>{{relpath .Vars.name}}</code></td><td>The path and query of a URL, absolute or not, without the leading <code>/</code>: <code>https://api.example.com/items/42?x=1</code> and <code>/items/42?x=1</code> both give <code>items/42?x=1</code>.</td></tr>
+<tr><td><code>{{(or .Vars.name `fallback`)}}</code></td><td>The value, or the fallback text while it is not set. In weighted mode a step that uses a value only through <code>or</code> does not wait for it.</td></tr>
 </tbody></table></div>
-<p>The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in <code>https://api.example.com/{{slice .Vars.location 1}}</code>.</p>
+<p>The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in <code>https://api.example.com/{{slice .Vars.location 1}}</code>, or <code>https://api.example.com/{{relpath .Vars.location}}</code> for a <code>Location</code> the server writes as a full URL.</p>
 <h2 id="the-same-config-in-json">The same config in JSON</h2>
 <pre><code class="language-json">{
   "name": "simple-json",
@@ -316,7 +332,7 @@ scenario:
 <pre><code class="language-yaml">url: https://staging.example.com/me?api_key=${env:API_KEY}
 headers:
   Authorization: Bearer ${env:TOKEN}</code></pre>
-<p>When brench loads a file it replaces <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code>, at the top level and in every scenario step, with the environment variable <code>NAME</code>. An unset or empty variable is an error (exit code 2) before any request is sent. Write <code>$${env:NAME}</code> for the literal text <code>${env:NAME}</code>. Shell-style <code>$NAME</code> and <code>${NAME}</code> are left alone. Configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are, unless the operator starts them with <code>--expand-env --env-allow NAME,...</code>; then only the listed variables are filled and results keep the placeholders (<a href="import.html#brench-serve-and-brench-mcp">details</a>). <a href="import.html"><code>brench curl --print-config</code> and <code>brench import</code></a> write these placeholders for you.</p>
+<p>When brench loads a file it replaces <code>${env:NAME}</code> in <code>url</code>, <code>headers</code> and <code>body</code>, at the top level and in every scenario step, and in <code>websocket.message</code> and <code>grpc.data</code>, with the environment variable <code>NAME</code>. Reports keep only the size of a WebSocket message or gRPC request, so a filled payload does not leave the machine. An unset or empty variable is an error (exit code 2) before any request is sent. Write <code>$${env:NAME}</code> for the literal text <code>${env:NAME}</code>. Shell-style <code>$NAME</code> and <code>${NAME}</code> are left alone. Configs sent to <code>brench serve</code> or <code>brench mcp</code> are used as they are, unless the operator starts them with <code>--expand-env --env-allow NAME,...</code>; then only the listed variables are filled and results keep the placeholders (<a href="import.html#brench-serve-and-brench-mcp">details</a>). <a href="import.html"><code>brench curl --print-config</code> and <code>brench import</code></a> write these placeholders for you.</p>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/config.md">docs/guide/config.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="cli.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">CLI reference</span></a><a class="pager-next" href="import.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Import curl, HAR, OpenAPI</span></a></nav>

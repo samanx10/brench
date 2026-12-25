@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -26,6 +27,13 @@ func VsMarkdown(w io.Writer, c models.Comparison) error {
 		}
 		b.WriteString("\n\n")
 	}
+	if rd := insights.ReadComparison(c); rd.Headline != "" {
+		fmt.Fprintf(&b, "In short: %s.", mdCell(rd.Headline))
+		if rd.Noise != "" {
+			fmt.Fprintf(&b, "\n\n> [!NOTE]\n> %s", mdCell(rd.Noise))
+		}
+		b.WriteString("\n\n")
+	}
 	if v.roundsLine != "" {
 		fmt.Fprintf(&b, "%s.\n\n", mdCell(v.roundsLine))
 	}
@@ -33,7 +41,7 @@ func VsMarkdown(w io.Writer, c models.Comparison) error {
 		fmt.Fprintf(&b, "> [!WARNING]\n> %s\n\n", mdCell(c.Error))
 	}
 	fmt.Fprintf(&b, "| Metric | %s | %s | Ratio B/A | 95%% CI | p | Result |\n|---|--:|--:|--:|--:|--:|---|\n", mdCell(v.labelA), mdCell(v.labelB))
-	for _, m := range c.Metrics {
+	for _, m := range v.c.Metrics {
 		r := readMetric(m)
 		res := "no significant difference"
 		if r.winner != "" {

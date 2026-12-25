@@ -47,8 +47,8 @@ Flags:
       --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
       --json FILE          write the LLMRun JSON (- for stdout)
       --md FILE            write a Markdown summary (- for stdout)
-      --share-dir DIR      write report.html, poster.svg/.png, og.svg/.png, badge.svg,
-                           summary.md and result.json into DIR (see brench help report)
+      --share-dir DIR      write report.html, poster.svg/.png, og.svg/.png,
+                           badge.svg/.png, summary.md and result.json into DIR (see brench help report)
       --share URL          upload the redacted result to a brench share server and
                            print the link (see brench help share)
       --name NAME          a label stored with the result

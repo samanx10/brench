@@ -173,3 +173,30 @@ func TestLoadsSchema1HistoryAndSkipsDamagedEntries(t *testing.T) {
 		t.Fatalf("reload: %v count %d", err, s2.Count())
 	}
 }
+
+// History keeps a step's skipped weighted picks across a restart, and a
+// history written before the field existed still loads.
+func TestStoreKeepsSkippedSteps(t *testing.T) {
+	path := t.TempDir() + "/history.json"
+	s, err := NewFileStore(path, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := fakeResult("w", 0)
+	r.Steps = []models.StepStats{{Name: "login", Requests: 5}, {Name: "item", Requests: 50, Skipped: 9}}
+	if err := s.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := NewFileStore(path, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s2.Get("w")
+	if !ok || len(got.Steps) != 2 || got.Steps[1].Skipped != 9 || got.Steps[0].Skipped != 0 {
+		t.Fatalf("reloaded steps: %+v", got.Steps)
+	}
+	var old models.FinalResult
+	if err := json.Unmarshal([]byte(`{"steps":[{"name":"a","requests":3}]}`), &old); err != nil || old.Steps[0].Skipped != 0 {
+		t.Fatalf("old step: %+v %v", old.Steps, err)
+	}
+}

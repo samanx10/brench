@@ -1,0 +1,845 @@
+[?25l  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 24s · 23s left[K
+  [2m0 of 12 side-rounds finished[0m[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    0%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m█[0m[2m░░░░░░░░░░░[0m  0s/2s       199.8 req/s   p99 2.98 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    1%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       199.9 req/s   p99 2.98 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    1%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       199.9 req/s   p99 2.98 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    2%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m███[0m[2m░░░░░░░░░[0m  0s/2s       200.0 req/s   p99 1.88 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    2%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m████[0m[2m░░░░░░░░[0m  0s/2s       200.0 req/s   p99 1.88 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    3%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m█████[0m[2m░░░░░░░[0m  0s/2s       200.0 req/s   p99 1.95 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    3%  0s / 24s · 23s left[K
+  now [1m[35mA[0m[0m A  [36m█████[0m[2m░░░░░░░[0m  0s/2s       200.0 req/s   p99 2.08 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    4%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m██████[0m[2m░░░░░░[0m  1s/2s       200.0 req/s   p99 2.33 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    4%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m███████[0m[2m░░░░░[0m  1s/2s       200.0 req/s   p99 2.37 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    5%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m████████[0m[2m░░░░[0m  1s/2s       200.0 req/s   p99 2.37 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    5%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m████████[0m[2m░░░░[0m  1s/2s       200.0 req/s   p99 2.37 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    6%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m█████████[0m[2m░░░[0m  1s/2s       200.0 req/s   p99 2.33 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    6%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m██████████[0m[2m░░[0m  1s/2s       200.0 req/s   p99 2.35 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    7%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m███████████[0m[2m░[0m  1s/2s       200.0 req/s   p99 2.35 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    7%  1s / 24s · 22s left[K
+  now [1m[35mA[0m[0m A  [36m███████████[0m[2m░[0m  1s/2s       200.0 req/s   p99 2.35 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    0            0[K
+  p50                       -            -        -[K
+  p99                       -            -        -[K
+  req/s                   0.0          0.0        -[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[13A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    8%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [2m░░░░░░░░░░░░[0m  0s/2s       0.0 req/s   p99 -   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    8%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m█[0m[2m░░░░░░░░░░░[0m  0s/2s       198.1 req/s   p99 5.30 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    9%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       199.0 req/s   p99 5.30 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m    9%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       199.4 req/s   p99 5.30 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   10%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m███[0m[2m░░░░░░░░░[0m  0s/2s       199.5 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   10%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m████[0m[2m░░░░░░░░[0m  0s/2s       199.6 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   11%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m█████[0m[2m░░░░░░░[0m  0s/2s       199.7 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   11%  2s / 24s · 21s left[K
+  now [1m[34mB[0m[0m B  [36m█████[0m[2m░░░░░░░[0m  0s/2s       199.8 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   12%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m██████[0m[2m░░░░░░[0m  1s/2s       199.8 req/s   p99 3.47 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   13%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m███████[0m[2m░░░░░[0m  1s/2s       199.8 req/s   p99 3.47 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   13%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m████████[0m[2m░░░░[0m  1s/2s       199.8 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   14%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m████████[0m[2m░░░░[0m  1s/2s       199.8 req/s   p99 3.89 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   14%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m█████████[0m[2m░░░[0m  1s/2s       199.8 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   15%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m██████████[0m[2m░░[0m  1s/2s       199.9 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   15%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m███████████[0m[2m░[0m  1s/2s       199.9 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 1/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   16%  3s / 24s · 20s left[K
+  now [1m[34mB[0m[0m B  [36m███████████[0m[2m░[0m  1s/2s       199.9 req/s   p99 3.57 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            0[K
+  p50                 1.25 ms            -        -[K
+  p99                 2.33 ms            -        -[K
+  req/s                 200.0          0.0        -[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m█[0m   [1m[34mB[0m[0m [K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   16%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [2m░░░░░░░░░░░░[0m  0s/2s       0.0 req/s   p99 -   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   17%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m█[0m[2m░░░░░░░░░░░[0m  0s/2s       197.3 req/s   p99 5.97 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   17%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       198.7 req/s   p99 5.97 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   18%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       199.1 req/s   p99 5.97 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   18%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m███[0m[2m░░░░░░░░░[0m  0s/2s       199.3 req/s   p99 4.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   19%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m████[0m[2m░░░░░░░░[0m  0s/2s       199.5 req/s   p99 4.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   19%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m█████[0m[2m░░░░░░░[0m  0s/2s       199.6 req/s   p99 4.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   20%  4s / 24s · 19s left[K
+  now [1m[34mB[0m[0m B  [36m█████[0m[2m░░░░░░░[0m  0s/2s       199.6 req/s   p99 4.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   20%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m██████[0m[2m░░░░░░[0m  1s/2s       199.7 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   21%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m███████[0m[2m░░░░░[0m  1s/2s       199.7 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   21%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m████████[0m[2m░░░░[0m  1s/2s       199.7 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   22%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m████████[0m[2m░░░░[0m  1s/2s       199.8 req/s   p99 3.73 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m███████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   22%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m█████████[0m[2m░░░[0m  1s/2s       199.8 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   23%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m██████████[0m[2m░░[0m  1s/2s       199.8 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   23%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m███████████[0m[2m░[0m  1s/2s       199.8 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   24%  5s / 24s · 18s left[K
+  now [1m[34mB[0m[0m B  [36m███████████[0m[2m░[0m  1s/2s       199.8 req/s   p99 3.50 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            1[K
+  p50                 1.25 ms      2.99 ms    2.40×[K
+  p99                 2.33 ms      3.47 ms    1.49×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m█[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   25%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [2m░░░░░░░░░░░░[0m  0s/2s       351.4 req/s   p99 2.82 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   25%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m█[0m[2m░░░░░░░░░░░[0m  0s/2s       204.4 req/s   p99 2.82 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   26%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       202.3 req/s   p99 2.82 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m█████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   26%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m██[0m[2m░░░░░░░░░░[0m  0s/2s       201.5 req/s   p99 2.82 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   27%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m███[0m[2m░░░░░░░░░[0m  0s/2s       201.1 req/s   p99 1.37 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   27%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m████[0m[2m░░░░░░░░[0m  0s/2s       200.9 req/s   p99 1.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   28%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m█████[0m[2m░░░░░░░[0m  0s/2s       200.8 req/s   p99 1.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J[15A  [1;36mbrench vs[0m  [1m[35mA[0m[0m A  [2mhttp://127.0.0.1:18660/[0m                           [36m● round 2/6[0m[K
+             [1m[34mB[0m[0m B  [2mhttp://127.0.0.1:18661/sleep?ms=2[0m[K
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m[K
+[K
+  [36m██████████████[0m[2m░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░[0m   28%  6s / 24s · 17s left[K
+  now [1m[35mA[0m[0m A  [36m█████[0m[2m░░░░░░░[0m  0s/2s       200.7 req/s   p99 1.42 ms   0 errors[K
+[K
+  [2mmedian of     [0m          [1m[35mA[0m[0m A          [1m[34mB[0m[0m B[2m      B/A[0m[K
+  rounds                    1            2[K
+  p50                 1.25 ms      3.11 ms    2.49×[K
+  p99                 2.33 ms      3.46 ms    1.48×[K
+  req/s                 200.0        200.0    1.00×[K
+[K
+  p99 by round  [1m[35mA[0m[0m [35m▆[0m   [1m[34mB[0m[0m [34m██[0m[K
+[K
+  [2mrunning medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last[0m[K[J^C[15A[J[?25h
+  [1mbrench vs[0m  A vs B
+  [2mfixed rate 200 req/s · 6 rounds x 2s per side, interleaved A,B,B,A[0m
+    A  A             http://127.0.0.1:18660/
+    B  B             http://127.0.0.1:18661/sleep?ms=2
+
+  Result   cancelled (interrupted: finished rounds only)
+  Verdict  [1mNot enough rounds to compare: 1 per side, at least 3 are needed (6[0m
+           [1mis the default).[0m
+
+  metric               A           B     B/A          95% CI         p  better
+  p50            1.25 ms     3.20 ms    2.5x       2.4x–2.6x     1.000  -
+  p95            2.08 ms     3.34 ms   1.60x     1.60x–1.61x     1.000  -
+  p99            2.33 ms     3.47 ms   1.48x     1.48x–1.49x     1.000  -
+  p99.9          2.98 ms     5.97 ms   1.89x      1.78x–2.0x     1.000  -
+  throughput     200.0/s     200.0/s   1.00x     1.00x–1.00x     1.000  -
+  errorRate        0.00%       0.00%   1.00x     1.00x–1.00x     1.000  -
+[2m  B/A is the median of per-round values; better needs p < alpha and a change[0m
+[2m  above 5%. Values are all rounds merged.[0m
+
+  Side by side                                   longer bar = larger value
+    p50        A [36m████████████░░░░░░░░░░░░░░░░░░[0m 1.25 ms
+               B [36m██████████████████████████████[0m 3.20 ms
+    p99        A [36m████████████████████░░░░░░░░░░[0m 2.33 ms
+               B [36m██████████████████████████████[0m 3.47 ms
+    throughput A [36m██████████████████████████████[0m 200.0/s
+               B [36m██████████████████████████████[0m 200.0/s
+
+  Rounds   order      p99 A      p99 B     req/s A     req/s B
+      1    A,B      2.33 ms    3.47 ms     200.0/s     200.0/s
+      2    B,A            -    3.45 ms           -     200.0/s  partial: B only
+
+  Requests  A 400 · B 800
+  [2mbrench dev · go1.27.5 · darwin/arm64 · 10 CPUs · both sides measured from[0m
+  [2mthis machine[0m
+  vs vs-1798180949291778000
+EXIT=130

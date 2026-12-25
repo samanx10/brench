@@ -81,6 +81,11 @@ func TestTwoPipeAgentsMergeToTheSum(t *testing.T) {
 		if a.Share.Workers != 2 {
 			t.Fatalf("share workers %d, want 2", a.Share.Workers)
 		}
+		// A closed-loop share has no target rate: the report carries the
+		// rate the agent measured.
+		if a.RPS <= 0 || a.RPS > float64(a.Requests) {
+			t.Fatalf("agent %s measured rate %v for %d requests", a.Label, a.RPS, a.Requests)
+		}
 		sum += a.Requests
 	}
 	fr := res.Final

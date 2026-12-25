@@ -1,0 +1,25 @@
+  brench  GET http://127.0.0.1:19080/sleep?ms=20      ● live
+  fixed rate 2,000 req/s (open model) · max 10 in flight · …
+
+  ██████████████░░░░░░░░░░░░░░░░░░   43%  4s / 10s · 6s left
+
+  completed  398.0 req/s · target 2,000
+  in flight  10 / 10
+  backlog    3,204 waiting
+  requests   6,184
+  errors     0
+
+  latency            p50        p99      p99.9
+  corrected       560 ms     1.49 s     1.52 s
+  service        24.1 ms    60.5 ms    70.2 ms
+  ▲ queueing adds 1.43 s to p99: requests waited for a free…
+
+  p99 /s  ▂▄▆█                                        1.52 s
+  req /s  ████                                         398.0
+          last 4 s · peak p99 1.52 s · peak 398.0 req/s
+
+  spread  ▅█▃▂                      ▁   ▁    ▁   ▁   ▁▁▁▂▁▂▁
+          0.210 ms             log scale              501 ms
+
+  errors  none
+  ▲ below target: 398 of 2,000 req/s for 2 s

@@ -64,8 +64,8 @@ func listFiles(t *testing.T, dir string) []string {
 
 func TestDistRunWritesShareDirLikeASingleRun(t *testing.T) {
 	srv := target(t)
-	a1, fp1 := tlsTestAgent(t, "127.0.0.1:18308")
-	a2, fp2 := tlsTestAgent(t, "127.0.0.1:18309")
+	a1, fp1 := tlsTestAgent(t, "127.0.0.1:0")
+	a2, fp2 := tlsTestAgent(t, "127.0.0.1:0")
 	tmp := t.TempDir()
 	distDir, singleDir := filepath.Join(tmp, "dist"), filepath.Join(tmp, "single")
 	jsonPath, mdPath := filepath.Join(tmp, "out", "dist.json"), filepath.Join(tmp, "dist.md")
@@ -116,7 +116,7 @@ func TestDistRunWritesShareDirLikeASingleRun(t *testing.T) {
 
 func TestDistRunWrongPinFailsClearly(t *testing.T) {
 	srv := target(t)
-	addr, fp := tlsTestAgent(t, "127.0.0.1:18310")
+	addr, fp := tlsTestAgent(t, "127.0.0.1:0")
 	other := "sha256:" + strings.Repeat("0", 64)
 	app, out, errb, _ := testApp(t)
 	code := app.Main([]string{"run", srv.URL, "--allow-private", "-c", "1", "-d", "1s", "--agents", addr + "#" + other, "--agent-token", "t"})
@@ -138,8 +138,8 @@ func TestDistRunWrongPinFailsClearly(t *testing.T) {
 
 func TestDistRunLiveDashboard(t *testing.T) {
 	srv := target(t)
-	a1, fp1 := tlsTestAgent(t, "127.0.0.1:18311")
-	a2, fp2 := tlsTestAgent(t, "127.0.0.1:18312")
+	a1, fp1 := tlsTestAgent(t, "127.0.0.1:0")
+	a2, fp2 := tlsTestAgent(t, "127.0.0.1:0")
 	app, out, errb, _ := ttyApp(t, true, true, map[string]string{"COLUMNS": "100"})
 	code := app.Main([]string{"run", srv.URL, "--allow-private", "--rate", "100", "-d", "2s",
 		"--agents", a1 + "#" + fp1 + "," + a2 + "#" + fp2, "--agent-token", "t"})

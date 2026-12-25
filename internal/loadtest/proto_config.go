@@ -97,11 +97,35 @@ func validateGRPC(c models.TestConfig, limits models.Limits) error {
 	if c.GRPC.Connections < 0 || c.GRPC.Connections > maxGRPCConnections {
 		return fmt.Errorf("grpc connections is %d but must be between 0 and %d (--connections, grpc.connections)", c.GRPC.Connections, maxGRPCConnections)
 	}
+	if c.GRPC.StreamMessages < 0 || c.GRPC.StreamMessages > maxStreamMessages {
+		return fmt.Errorf("grpc streamMessages is %d but must be between 0 and %d (--stream-messages)", c.GRPC.StreamMessages, maxStreamMessages)
+	}
+	if c.GRPC.StreamRate < 0 || (limits.MaxRPS > 0 && c.GRPC.StreamRate > limits.MaxRPS) {
+		return fmt.Errorf("grpc streamRate is %d but must be between 0 and %d messages/s (--stream-rate)", c.GRPC.StreamRate, max(limits.MaxRPS, 0))
+	}
+	if len(c.GRPC.DescriptorSet) > maxProtosetBytes {
+		return fmt.Errorf("grpc descriptorSet is over %d MB", maxProtosetBytes>>20)
+	}
+	n := 0
+	for _, set := range []bool{len(c.GRPC.DescriptorSet) > 0, c.GRPC.Protoset != "", len(c.GRPC.ProtoFiles) > 0} {
+		if set {
+			n++
+		}
+	}
+	if n > 1 {
+		return errors.New("give the gRPC message types one way: --proto, --protoset or an inline descriptorSet, not several")
+	}
+	if len(c.GRPC.ImportPaths) > 0 && len(c.GRPC.ProtoFiles) == 0 {
+		return errors.New("--import-path is where --proto files and their imports are found: add --proto FILE.proto")
+	}
 	if c.GRPC.Plaintext && c.GRPC.Insecure {
 		return errors.New("--plaintext turns TLS off, so --insecure (skip certificate checks) has nothing to do: use one of them")
 	}
 	return nil
 }
+
+// maxStreamMessages bounds GRPCConfig.StreamMessages.
+const maxStreamMessages = 1_000_000
 
 // checkHost applies the private-address rule to a host name or literal IP.
 func checkHost(host string, allowPrivate bool) error {
@@ -121,12 +145,16 @@ func checkHost(host string, allowPrivate bool) error {
 // CheckRemoteConfig refuses config fields that name a file on the machine
 // that runs the load. A config that arrives over the network (the serve API,
 // MCP tool calls, a controller talking to an agent) must not make brench read
-// local files: grpc.protoset is such a path. WebSocket and gRPC runs are
-// allowed from those callers with inline data only (message, data, and gRPC
-// server reflection for the message types). Call it before ValidateConfig.
+// local files: grpc.protoset, grpc.protoFiles and grpc.importPaths are such
+// paths. WebSocket and gRPC runs are allowed from those callers with inline
+// data only (message, data, grpc.descriptorSet, or gRPC server reflection
+// for the message types). Call it before ValidateConfig.
 func CheckRemoteConfig(c models.TestConfig) error {
 	if c.GRPC != nil && strings.TrimSpace(c.GRPC.Protoset) != "" {
 		return errors.New("grpc.protoset names a file on this machine and is refused from the API, MCP and agents: use server reflection, or run brench grpc --protoset locally")
+	}
+	if c.GRPC != nil && (len(c.GRPC.ProtoFiles) > 0 || len(c.GRPC.ImportPaths) > 0) {
+		return errors.New("grpc.protoFiles and grpc.importPaths name files on this machine and are refused from the API, MCP and agents: use server reflection, or run brench grpc --proto locally")
 	}
 	return nil
 }

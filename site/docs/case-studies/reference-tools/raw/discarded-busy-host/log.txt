@@ -1,0 +1,31 @@
+a-brench-1 exit=0 cpu user=26.800 sys=8.404 wall=10.058
+a-oha-1 exit=0 cpu user=8.847 sys=11.192 wall=10.688
+a-vegeta-1 exit=0 cpu user=8.328 sys=3.938 wall=11.412
+a-k6-1 exit=0 cpu user=15.886 sys=4.011 wall=10.696
+a-wrk2-1 exit=0 cpu user=1.462 sys=5.774 wall=10.071
+a-brench-2 exit=0 cpu user=6.986 sys=3.659 wall=10.710
+a-oha-2 exit=0 cpu user=6.490 sys=16.330 wall=11.727
+a-vegeta-2 exit=0 cpu user=6.979 sys=4.809 wall=11.112
+a-k6-2 exit=0 cpu user=14.468 sys=5.509 wall=11.232
+a-wrk2-2 exit=0 cpu user=2.712 sys=18.811 wall=10.641
+a-brench-3 exit=0 cpu user=8.442 sys=4.136 wall=11.936
+a-oha-3 exit=0 cpu user=6.256 sys=10.600 wall=11.486
+a-vegeta-3 exit=0 cpu user=7.270 sys=5.262 wall=11.879
+a-k6-3 exit=0 cpu user=12.654 sys=4.985 wall=11.549
+a-wrk2-3 exit=0 cpu user=2.345 sys=10.905 wall=10.418
+a-brench-4 exit=0 cpu user=6.840 sys=4.900 wall=12.449
+a-oha-4 exit=0 cpu user=3.942 sys=6.386 wall=12.841
+a-vegeta-4 exit=0 cpu user=6.683 sys=5.007 wall=10.901
+a-k6-4 exit=0 cpu user=12.197 sys=4.657 wall=11.769
+a-wrk2-4 exit=0 cpu user=2.576 sys=20.027 wall=10.270
+a-brench-5 exit=0 cpu user=8.350 sys=4.961 wall=11.456
+a-oha-5 exit=0 cpu user=5.610 sys=11.242 wall=12.999
+a-vegeta-5 exit=0 cpu user=6.604 sys=4.001 wall=10.764
+a-k6-5 exit=0 cpu user=12.023 sys=3.903 wall=11.384
+a-wrk2-5 exit=0 cpu user=1.752 sys=8.107 wall=10.260
+b-wrk2-c50-1 exit=0 cpu user=1.645 sys=5.669 wall=20.198
+b-wrk2-c1000-1 exit=0 cpu user=3.146 sys=4.632 wall=20.340
+b-wrk2-c50-2 exit=134 /ref/run-batch2.sh: line 11:   567 Aborted                 "$@" > $O/$n.out 2> $O/$n.err
+cpu user=0.331 sys=1.247 wall=2.276
+b-wrk2-c1000-2 exit=0 cpu user=3.520 sys=6.782 wall=20.724
+DONE

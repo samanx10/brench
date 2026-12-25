@@ -188,7 +188,11 @@ export class TimeChart extends Base {
   hover(e) { const r = this.canvas.getBoundingClientRect(); this.hoverX = e.clientX - r.left; this.draw(); }
 }
 
-const statusColor = (code) => ({ ok: '--d-ok', '4xx': '--d-4xx', '5xx': '--d-5xx', net: '--d-net' })[statusClass(code)];
+// WebSocket and gRPC samples carry ok (they have no HTTP status): a failure
+// is drawn like a 5xx. Other samples are classed by their status.
+export const sampleClass = (p) => (p.ok === true ? 'ok' : p.ok === false ? '5xx' : statusClass(p.status));
+const sampleColor = (p) => ({ ok: '--d-ok', '4xx': '--d-4xx', '5xx': '--d-5xx', net: '--d-net' })[sampleClass(p)];
+const sampleLabel = (p) => (p.ok === true ? 'succeeded' : p.ok === false ? (p.error || 'failed') : statusLabel(p.status));
 
 /** Request scatter: x = intended start (s), y = latency (log), colour = status. */
 export class ScatterChart extends Base {
@@ -215,7 +219,7 @@ export class ScatterChart extends Base {
       c.globalAlpha = g === 'ok' ? 0.5 : 0.9;
       const r = g === 'ok' ? 1.6 : 2.4;
       for (const p of s) {
-        if (statusClass(p.status) !== g) continue;
+        if (sampleClass(p) !== g) continue;
         c.beginPath(); c.arc(X(p.t), Y(p.latencyMs), r, 0, Math.PI * 2); c.fill();
       }
     }
@@ -229,7 +233,7 @@ export class ScatterChart extends Base {
     if (this.hp) {
       const p = this.hp;
       c.strokeStyle = cssVar('--ink'); c.lineWidth = 1.5; c.beginPath(); c.arc(X(p.t), Y(p.latencyMs), 5, 0, Math.PI * 2); c.stroke();
-      this.showTip(`<div><i style="background:${col(statusColor(p.status))}"></i><b>${escapeHtml(fmtMs(p.latencyMs))}\u202Fms</b></div><div class="muted">${escapeHtml(statusLabel(p.status))}${p.step ? ' · ' + escapeHtml(p.step) : ''}</div><div class="muted">due at ${escapeHtml(p.t.toFixed(2))}\u202Fs</div>`, X(p.t), Y(p.latencyMs));
+      this.showTip(`<div><i style="background:${col(sampleColor(p))}"></i><b>${escapeHtml(fmtMs(p.latencyMs))}\u202Fms</b></div><div class="muted">${escapeHtml(sampleLabel(p))}${p.step ? ' · ' + escapeHtml(p.step) : ''}</div><div class="muted">due at ${escapeHtml(p.t.toFixed(2))}\u202Fs</div>`, X(p.t), Y(p.latencyMs));
     }
   }
   hover(e) {

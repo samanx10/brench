@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samanx10/brench/internal/dist"
 	"github.com/samanx10/brench/internal/llm"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
@@ -222,5 +223,64 @@ func TestRateMeter(t *testing.T) {
 	}
 	if len(m.pts) > 10 {
 		t.Errorf("kept %d points, want about one second", len(m.pts))
+	}
+}
+
+func TestRunFrameCarriesStream(t *testing.T) {
+	cfg := models.TestConfig{Protocol: models.ProtocolGRPC, URL: "127.0.0.1:1", Executor: models.ExecutorClosed, Workers: 2, DurationSeconds: 5}
+	st := &models.StreamStats{Kind: models.GRPCServerStream, Streams: 3, Messages: 12}
+	f := runFrame(cfg, loadtest.LiveView{Stream: st}, 1)
+	if f.Stream != st {
+		t.Fatalf("frame stream %+v", f.Stream)
+	}
+}
+
+// A bidi --stream-rate run is sent to agents as workers only; once they
+// report their resolved schedule the dashboard shows a fixed-rate run with
+// each agent's target, not a closed loop with no target.
+func TestDistFrameShowsResolvedStreamSchedule(t *testing.T) {
+	cfg := models.TestConfig{Protocol: models.ProtocolGRPC, URL: "127.0.0.1:1", Workers: 4, DurationSeconds: 5,
+		GRPC: &models.GRPCConfig{Method: "p.S/Chat", StreamRate: 10}}
+	l := dist.Live{Phase: "measure", TargetRPS: 40, Agents: []dist.AgentLive{
+		{Label: "agent 1", Status: "measure", RPS: 20, Target: 20},
+		{Label: "agent 2", Status: "measure", RPS: 20, Target: 20},
+	}}
+	f := distFrame(cfg, l, time.Now())
+	if !f.OpenModel || f.TargetRPS != 40 || f.MaxInFlight != 4 || !strings.Contains(f.Load, "fixed rate 40") {
+		t.Fatalf("frame open %v target %v in flight %d load %q", f.OpenModel, f.TargetRPS, f.MaxInFlight, f.Load)
+	}
+	if out := tui.StripANSI(tui.RenderRun(f, tui.Options{Width: 80})); !strings.Contains(out, "20.0 / 20.0") {
+		t.Fatalf("agent rows lack the resolved target:\n%s", out)
+	}
+	f = distFrame(cfg, dist.Live{Phase: "measure"}, time.Now())
+	if f.OpenModel {
+		t.Fatal("before the agents report a schedule the run is closed-loop")
+	}
+}
+
+// `--agents` streaming runs show the same stream rows as a single-process
+// run, from the agents' merged stream counters.
+func TestDistFrameShowsStreamRows(t *testing.T) {
+	cfg := models.TestConfig{Protocol: models.ProtocolGRPC, URL: "127.0.0.1:1", Workers: 4, DurationSeconds: 5,
+		GRPC: &models.GRPCConfig{Method: "p.S/Stream"}}
+	gap := &models.LatencyStats{Count: 40, P50: 5.1, P99: 6.2, P999: 6.9}
+	l := dist.Live{Phase: "measure", Requests: 20,
+		Stream: &models.StreamStats{Kind: models.GRPCServerStream, Streams: 20, Messages: 60, MessagesPerSecond: 30, FirstMessage: gap, Gap: gap},
+		Agents: []dist.AgentLive{{Label: "agent 1", Status: "measure"}, {Label: "agent 2", Status: "measure"}}}
+	f := distFrame(cfg, l, time.Now())
+	if f.Stream != l.Stream || f.Words.Mode != models.GRPCServerStream {
+		t.Fatalf("frame stream %+v words %+v", f.Stream, f.Words)
+	}
+	out := tui.StripANSI(tui.RenderRun(f, tui.Options{Width: 100}))
+	for _, want := range []string{"streams", "messages", "msg/s", "first msg", "gap", "calls/s"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("dist dashboard lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "req/s") {
+		t.Fatalf("gRPC agent table says req/s:\n%s", out)
+	}
+	if f = distFrame(cfg, dist.Live{Phase: "measure"}, time.Now()); f.Stream != nil {
+		t.Fatal("no stream counters, no stream rows")
 	}
 }

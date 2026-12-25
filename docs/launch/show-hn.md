@@ -42,14 +42,16 @@ brench https://your-service.example --rate 200 -d 30s
 
 ## Likely questions and honest answers
 
-**How is this different from wrk2 or vegeta?** Both already do constant-rate load with corrected latency. brench adds service time next to corrected latency, a dropped count, the `vs` statistics, the CI gate, share images, LLM streaming metrics and MCP in the same binary. If you only need open-model HTTP load, wrk2 or vegeta may be all you need.
+**How is this different from wrk2 or vegeta?** Both already do constant-rate load with corrected latency. brench adds service time next to corrected latency, a dropped count, the `vs` statistics, the CI gate, share images, LLM streaming metrics and MCP in the same binary. If you only need open-model HTTP load, wrk2 or vegeta may be all you need. I checked this side by side (docs/case-studies/reference-tools.md): at 2,000 req/s through a 500 ms stall, brench, vegeta, wrk2, k6's arrival-rate executor and oha with `--latency-correction` all reported p90 of about 305 ms; oha's default reported 0.4 ms.
 
-**Are your numbers from a quiet lab machine?** No. They are from a Windows 11 laptop (i5-1135G7, 4 cores / 8 threads, 16 GB) over loopback, with other work running. The case studies say so and show the noise.
+**Is it fast?** Fast enough, not the fastest. In the same container, closed loop with 50 connections, brench did 176k req/s, oha 173k, k6 140k and vegeta 112k, but oha needed less than half of brench's CPU per request, so oha has more headroom. `brench grpc` did 1.8x ghz's calls per second.
+
+**Are your numbers from a quiet lab machine?** No. They are from a Windows 11 laptop (i5-1135G7, 4 cores / 8 threads, 16 GB) over loopback, with other work running. The case studies say so and show the noise. The benchmarks of brench itself and the comparison with other tools were rerun on a quieter Apple M5 laptop (docs/performance.md, docs/case-studies/reference-tools.md); that is quieter, not a lab.
 
 **Can `brench vs` detect a 10% change?** In my runs, 10 ms vs 11 ms was not detected with 4 rounds, detected at p50 in one of two 6-round runs (p = 0.045; the other, at a busier moment, was not), and detected more firmly with 12 rounds (p = 0.002). p99 was never significant at that size on that machine. Two identical servers gave "no significant difference" with 6 and 12 rounds.
 
 **Does the CI gate interleave runs?** Not yet. It runs baseline and current at different times, so drift on a busy machine can produce a false result; I caught one locally. Interleaving is the first roadmap item.
 
-**Protocols?** HTTP/1.1 and HTTP/2. No WebSocket or gRPC load yet.
+**Protocols?** HTTP/1.1, HTTP/2, WebSocket (echo round trips, handshakes, subscribe feeds) and unary gRPC. No streaming RPCs and no HTTP/3.
 
 **Does anything leave my machine?** No. Reports hold no host names, user names, IPs, auth headers or bodies.

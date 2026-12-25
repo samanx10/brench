@@ -1,0 +1,129 @@
+{
+ "date": "2026-12-25T07:00:48Z",
+ "endReason": "timeout",
+ "options": {
+  "call": "brench.target.Target/Echo",
+  "host": "127.0.0.1:18672",
+  "insecure": true,
+  "load-schedule": "const",
+  "load-start": 0,
+  "load-end": 0,
+  "load-step": 0,
+  "load-step-duration": 0,
+  "load-max-duration": 0,
+  "concurrency": 50,
+  "concurrency-schedule": "const",
+  "concurrency-start": 0,
+  "concurrency-end": 0,
+  "concurrency-step": 1,
+  "concurrency-step-duration": 0,
+  "concurrency-max-duration": 0,
+  "total": 2147483647,
+  "connections": 1,
+  "duration": 10000000000,
+  "timeout": 20000000000,
+  "dial-timeout": 10000000000,
+  "data": {
+   "message": "hi"
+  },
+  "binary": false,
+  "CPUs": 6
+ },
+ "count": 319880,
+ "total": 10007877880,
+ "average": 1042743,
+ "fastest": 55250,
+ "slowest": 36833709,
+ "rps": 31962.82007389962,
+ "errorDistribution": {},
+ "statusCodeDistribution": {
+  "OK": 319880
+ },
+ "latencyDistribution": [
+  {
+   "percentage": 10,
+   "latency": 346917
+  },
+  {
+   "percentage": 25,
+   "latency": 508250
+  },
+  {
+   "percentage": 50,
+   "latency": 794833
+  },
+  {
+   "percentage": 75,
+   "latency": 1238625
+  },
+  {
+   "percentage": 90,
+   "latency": 1846792
+  },
+  {
+   "percentage": 95,
+   "latency": 2429250
+  },
+  {
+   "percentage": 99,
+   "latency": 4679750
+  }
+ ],
+ "histogram": [
+  {
+   "mark": 5.525e-05,
+   "count": 1,
+   "frequency": 3.1261723146179817e-06
+  },
+  {
+   "mark": 0.0037330959,
+   "count": 314536,
+   "frequency": 0.9832937351506815
+  },
+  {
+   "mark": 0.007410941799999999,
+   "count": 4043,
+   "frequency": 0.0126391146680005
+  },
+  {
+   "mark": 0.0110887877,
+   "count": 636,
+   "frequency": 0.0019882455920970364
+  },
+  {
+   "mark": 0.014766633599999999,
+   "count": 220,
+   "frequency": 0.000687757909215956
+  },
+  {
+   "mark": 0.0184444795,
+   "count": 136,
+   "frequency": 0.0004251594347880455
+  },
+  {
+   "mark": 0.0221223254,
+   "count": 166,
+   "frequency": 0.000518944604226585
+  },
+  {
+   "mark": 0.025800171299999997,
+   "count": 70,
+   "frequency": 0.00021883206202325873
+  },
+  {
+   "mark": 0.029478017199999998,
+   "count": 31,
+   "frequency": 9.691134175315744e-05
+  },
+  {
+   "mark": 0.033155863099999995,
+   "count": 37,
+   "frequency": 0.00011566837564086533
+  },
+  {
+   "mark": 0.036833709,
+   "count": 4,
+   "frequency": 1.2504689258471927e-05
+  }
+ ]
+}

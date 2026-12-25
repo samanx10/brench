@@ -1,10 +1,13 @@
 package importer
 
 import (
+	"encoding/xml"
 	"errors"
 	"net/mail"
 	"net/netip"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -147,5 +150,116 @@ func TestExternalRefCycleAndMissing(t *testing.T) {
 	_, _, _, err = ImportOpenAPI(spec, OpenAPIOptions{Path: filepath.Join("testdata", "x.yaml")})
 	if err == nil || !strings.Contains(err.Error(), `"Missing" not found`) {
 		t.Fatalf("missing pointer: %v", err)
+	}
+}
+
+func TestPatternValues(t *testing.T) {
+	rng := newGen(&spec{root: &omap{m: map[string]any{}}}, 1).rng
+	for _, p := range []string{
+		`^[A-Z]{3}-\d{4}$`, `^\d{5}(-\d{4})?$`, `^(GET|POST|PUT)$`, `[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`,
+		`^[^/]+$`, `^\+?[1-9]\d{1,14}$`, `^#[0-9a-fA-F]{6}$`, `^v\d+\.\d+\.\d+$`, `^[a-z]+$`, `^\w{2,8}$`,
+		`^\S+$`, `^.{3}$`,
+	} {
+		re := regexp.MustCompile(p)
+		for range 20 {
+			s, ok := fromPattern(rng, p, 0, -1)
+			if !ok || !re.MatchString(s) {
+				t.Fatalf("%s: %q %v", p, s, ok)
+			}
+		}
+	}
+	if s, ok := fromPattern(rng, `^[a-z]+$`, 6, 8); !ok || len(s) < 6 || len(s) > 8 {
+		t.Fatalf("length bounds: %q", s)
+	}
+	for _, p := range []string{`^(?!admin).*$`, `(a)\1`} {
+		if _, ok := fromPattern(rng, p, 0, -1); ok {
+			t.Fatalf("%s should not be supported", p)
+		}
+	}
+}
+
+// TestPatternUniqueAndXMLBodies: pattern drives generated strings (and a
+// pattern brench cannot read is said in a note), uniqueItems arrays hold
+// distinct items, and an XML-only body is written as XML from its schema.
+func TestPatternUniqueAndXMLBodies(t *testing.T) {
+	spec := []byte(`openapi: 3.0.3
+servers: [{url: https://x.example.com}]
+paths:
+  /codes/{code}:
+    get:
+      parameters:
+        - {name: code, in: path, required: true, schema: {type: string, pattern: '^[A-Z]{2}-\d{3}$'}}
+        - {name: who, in: query, required: true, schema: {type: string, pattern: '^(?!root)[a-z]+$'}}
+        - {name: tags, in: query, required: true, explode: false, schema: {type: array, minItems: 3, uniqueItems: true, items: {type: string, enum: [a, b, c]}}}
+        - {name: one, in: query, required: true, explode: false, schema: {type: array, minItems: 3, uniqueItems: true, items: {type: string, example: same}}}
+  /pets:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema: {$ref: '#/components/schemas/Pet'}
+components:
+  schemas:
+    Pet:
+      type: object
+      xml: {name: pet}
+      required: [id, name]
+      properties:
+        id: {type: integer, minimum: 7, maximum: 7, xml: {attribute: true}}
+        name: {type: string, example: 'Rex & <Co>'}
+        tags:
+          type: array
+          xml: {wrapped: true}
+          items: {type: string, enum: [good], xml: {name: tag}}
+        owner:
+          $ref: '#/components/schemas/Owner'
+    Owner:
+      type: object
+      xml: {prefix: o, namespace: 'https://example.com/o'}
+      properties:
+        email: {type: string, format: email, pattern: '^user\d+@example\.com$'}
+`)
+	for seed := uint64(0); seed < 20; seed++ {
+		var notes []string
+		cfg, _, skipped, err := ImportOpenAPI(spec, OpenAPIOptions{Methods: []string{"GET", "POST"}, Seed: seed, OnNote: func(n string) { notes = append(notes, n) }})
+		if err != nil || len(skipped) != 0 {
+			t.Fatal(err, skipped)
+		}
+		get, post := cfg.Scenario.Steps[0], cfg.Scenario.Steps[1]
+		path, q, _ := strings.Cut(strings.TrimPrefix(get.URL, "https://x.example.com/codes/"), "?")
+		if !regexp.MustCompile(`^[A-Z]{2}-\d{3}$`).MatchString(path) {
+			t.Fatalf("code %q", path)
+		}
+		vals, _ := url.ParseQuery(q)
+		tags := strings.Split(vals.Get("tags"), ",")
+		if len(tags) != 3 || tags[0] == tags[1] || tags[1] == tags[2] || tags[0] == tags[2] {
+			t.Fatalf("tags %v", tags)
+		}
+		if one := strings.Split(vals.Get("one"), ","); len(one) != 3 || one[0] != "same" || one[1] == "same" || one[1] == one[2] {
+			t.Fatalf("unique items after the example: %v", one)
+		}
+		joined := strings.Join(notes, "\n")
+		if !strings.Contains(joined, `pattern "^(?!root)[a-z]+$"`) {
+			t.Fatalf("notes %v", notes)
+		}
+		if post.Headers["Content-Type"] != "application/xml" {
+			t.Fatalf("content type %q", post.Headers["Content-Type"])
+		}
+		want := `<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<pet id="7"><name>Rex &amp; &lt;Co&gt;</name><tags><tag>good</tag></tags><o:owner xmlns:o="https://example.com/o"><email>`
+		if !strings.HasPrefix(post.Body, want) || !strings.HasSuffix(post.Body, "</email></o:owner></pet>\n") {
+			t.Fatalf("xml body:\n%s", post.Body)
+		}
+		var doc struct {
+			XMLName xml.Name
+			ID      string `xml:"id,attr"`
+		}
+		if err := xml.Unmarshal([]byte(post.Body), &doc); err != nil || doc.XMLName.Local != "pet" || doc.ID != "7" {
+			t.Fatalf("parse: %v %+v", err, doc)
+		}
+		email := post.Body[strings.Index(post.Body, "<email>")+7 : strings.Index(post.Body, "</email>")]
+		if !regexp.MustCompile(`^user\d+@example\.com$`).MatchString(email) {
+			t.Fatalf("email %q", email)
+		}
 	}
 }

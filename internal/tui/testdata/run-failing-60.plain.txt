@@ -1,0 +1,21 @@
+  brench  checkout API                                ● live
+  50 connections (closed loop) · 5 s measured
+
+  ████████████████████████████░░░░░   84%  4s / 5s · 1s left
+
+  rate      98,400 req/s           in flight  50
+  requests  376,400                errors     43,900 (11.7%)
+
+  latency            p50        p99      p99.9
+  service       0.269 ms    1.26 ms    3.90 ms
+  closed loop: queueing is hidden; use --rate N to see it
+
+  p99 /s  ████                                       1.20 ms
+  req /s  ████                                       100,000
+          last 4 s · peak p99 1.20 ms · peak 100,000 req/s
+
+  spread  ▁▁▁▁▁▁▁▆▆▆▆▆▆▆███████▅▅▅▅▅▅▅▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+          0.050 ms            log scale             6.40 ms
+
+  errors  HTTP 503 43,000 · connection reset 900
+  ▲ errors rising: 31% failed in the last second

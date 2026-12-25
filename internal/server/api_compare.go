@@ -114,7 +114,7 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 	// One active run at a time, shared with single tests.
 	s.mu.Lock()
 	if s.current != nil {
-		if st := s.current.Status(); st == models.StatusRunning || st == models.StatusStarting || st == models.StatusStopping {
+		if st := s.current.Status(); s.testStarting || st == models.StatusRunning || st == models.StatusStarting || st == models.StatusStopping {
 			s.mu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "a test is already running", "activeTestId": s.current.ID()})
 			return

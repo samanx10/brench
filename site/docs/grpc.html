@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gRPC benchmarks · brench docs</title>
-<meta name="description" content="brench grpc sends unary gRPC calls and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with --rate, errors by gRPC status code, and the same terminal, JSON, Markdown and share outputs.">
+<meta name="description" content="brench grpc benchmarks unary, server-streaming, client-streaming and bidirectional-streaming gRPC methods and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with --rate, errors by gRPC status code, and the same terminal,…">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="brench">
 <meta property="og:title" content="gRPC benchmarks · brench docs">
-<meta property="og:description" content="brench grpc sends unary gRPC calls and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with --rate, errors by gRPC status code, and the same terminal, JSON, Markdown and share outputs.">
+<meta property="og:description" content="brench grpc benchmarks unary, server-streaming, client-streaming and bidirectional-streaming gRPC methods and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with --rate, errors by gRPC status code, and the same terminal,…">
 <meta property="og:url" content="https://samanx10.github.io/brench/docs/grpc.html">
 <meta property="og:image" content="https://samanx10.github.io/brench/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -108,11 +116,12 @@
 <header class="doc-head">
 <p class="eyebrow">Guides</p>
 <h1>gRPC benchmarks</h1>
-<p class="lede"><code>brench grpc</code> sends unary gRPC calls and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with <code>--rate</code>, errors by gRPC status code, and the same terminal, JSON, Markdown and share outputs.</p>
+<p class="lede"><code>brench grpc</code> benchmarks unary, server-streaming, client-streaming and bidirectional-streaming gRPC methods and reports them like any other run: HDR percentiles over every call, per-second windows, latency from the intended send time with <code>--rate</code>, errors by gRPC status code, and the same terminal, JSON, Markdown and share outputs. The call kind comes from the method's descriptor; there is no flag for it.</p>
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#flags">Flags</a></li>
 <li><a href="#how-it-finds-the-message-types">How it finds the message types</a></li>
+<li><a href="#in-the-web-ui">In the web UI</a></li>
 <li><a href="#what-is-measured">What is measured</a></li>
 <li><a href="#errors">Errors</a></li>
 <li><a href="#limits-and-safety">Limits and safety</a></li>
@@ -122,8 +131,11 @@
 <article class="doc">
 <pre><code class="language-bash">brench grpc api.example.com:443 --method helloworld.Greeter/SayHello --data '{"name":"x"}' -c 20 -d 30s
 brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' --rate 300 -H "authorization: Bearer $TOKEN"
-brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200</code></pre>
-<p>The target is <code>host:port</code>, without a scheme. Every <a href="cli.html#brench-run">run flag</a> works: <code>-c</code>, <code>-d</code>, <code>--rate</code>, <code>--warmup</code>, <code>--ramp</code>, <code>--timeout</code>, <code>--max-in-flight</code>, <code>--json</code>, <code>--md</code>, <code>--share-dir</code>, <code>--allow-private</code>. <code>-H "key: value"</code> sends gRPC metadata (keys are lower-cased; <code>authorization</code> is redacted in reports).</p>
+brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200
+brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Stream --data '{"count":20,"intervalMs":5}' --rate 20
+brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Chat --stream-rate 50 -c 10
+brench grpc api.example.com:443 --proto api/shop/v1/catalog.proto --import-path api --method shop.v1.Catalog/Get --data '{"id":7}'</code></pre>
+<p>The target is <code>host:port</code>, without a scheme. Every <a href="cli.html#brench-run">run flag</a> works: <code>-c</code>, <code>-d</code>, <code>--rate</code>, <code>--warmup</code>, <code>--ramp</code>, <code>--timeout</code>, <code>--max-in-flight</code>, <code>--json</code>, <code>--md</code>, <code>--share-dir</code>, <code>--allow-private</code>, <code>--agents</code>. <code>-H "key: value"</code> sends gRPC metadata (keys are lower-cased; <code>authorization</code> is redacted in reports).</p>
 <h2 id="flags">Flags</h2>
 <div class="table-wrap"><table>
 <thead><tr>
@@ -131,28 +143,32 @@ brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.T
 <th>Default</th>
 <th>Meaning</th>
 </tr></thead><tbody>
-<tr><td><code>--method M</code></td><td>required</td><td><code>package.Service/Method</code> (<code>package.Service.Method</code> works too). Unary methods only.</td></tr>
+<tr><td><code>--method M</code></td><td>required</td><td><code>package.Service/Method</code> (<code>package.Service.Method</code> works too). Unary or streaming.</td></tr>
 <tr><td><code>--data JSON</code></td><td>empty message</td><td>The request in protobuf JSON (<code>{"fieldName": ...}</code>, the field's JSON name or its proto name).</td></tr>
 <tr><td><code>--data-file PATH</code></td><td></td><td>Read the request JSON from a file.</td></tr>
 <tr><td><code>--plaintext</code></td><td>TLS</td><td>HTTP/2 without TLS (h2c), for local and test servers.</td></tr>
 <tr><td><code>--insecure</code></td><td>verify</td><td>TLS without certificate checks, for self-signed test servers.</td></tr>
+<tr><td><code>--proto FILE</code></td><td>reflection</td><td>Message types from <code>.proto</code> sources, parsed inside brench (repeatable).</td></tr>
+<tr><td><code>--import-path DIR</code></td><td>current directory</td><td>Where <code>--proto</code> files and their imports are found (repeatable).</td></tr>
 <tr><td><code>--protoset FILE</code></td><td>reflection</td><td>Message types from a FileDescriptorSet instead of server reflection.</td></tr>
 <tr><td><code>--connections N</code></td><td>1</td><td>HTTP/2 connections the senders share (max 64).</td></tr>
+<tr><td><code>--stream-messages N</code></td><td>see below</td><td>Client streaming: messages per call (default 10). Server streaming: stop reading after N messages (default: until the server ends the stream). Bidi: close and reopen the stream after N round trips (default: one stream per sender for the whole run).</td></tr>
+<tr><td><code>--stream-rate N</code></td><td>as fast as possible</td><td>Client streaming: messages per second inside one call. Bidi: round trips per second on each stream (<code>-c</code> streams), which sets a fixed schedule. Refused for unary and server streaming.</td></tr>
 </tbody></table></div>
 <h2 id="how-it-finds-the-message-types">How it finds the message types</h2>
-<p>By default brench asks the server through gRPC server reflection (<code>grpc.reflection.v1</code>) for the file that defines the service and the files it imports, builds the request from <code>--data</code> once, and checks that the method exists and is unary before the run starts. A server without reflection gets a clear error pointing at <code>--protoset</code>.</p>
-<p><code>.proto</code> files are not parsed (that would need a protobuf compiler inside brench). Make a descriptor set with the tool you already use and pass it to <code>--protoset</code>:</p>
-<pre><code class="language-bash">protoc --descriptor_set_out=api.protoset --include_imports -I proto proto/shop/catalog.proto
-# or
-buf build -o api.protoset</code></pre>
-<p>Well-known types (<code>google/protobuf/*.proto</code>) are built in, so a set or server that leaves them out still works.</p>
-<p><code>--protoset</code> (<code>grpc.protoset</code>) is for the CLI and config files only. <code>brench serve</code>'s API and distributed-run agents refuse a config that names a protoset, so nobody who can reach the API can make brench read a file on its machine; send gRPC runs through the API with inline <code>grpc.data</code> against a server with reflection. The MCP tools do not run gRPC.</p>
+<p>In this order, before the run starts:</p>
+<ol><li><code>--proto FILE.proto</code> (with <code>--import-path DIR</code>): the sources are parsed and linked inside brench by <a href="https://github.com/bufbuild/protocompile">protocompile</a>, the pure-Go compiler <code>buf</code> uses, so no <code>protoc</code> is needed. Imports are looked up in the import paths (the current directory when none is given); a file given as a path under an import path (<code>--proto api/v1/x.proto --import-path api</code>) is taken relative to it. <code>google/protobuf/*.proto</code> are built in.</li><li><code>--protoset FILE</code>: a FileDescriptorSet (<code>protoc --descriptor_set_out=FILE --include_imports</code>, or <code>buf build -o FILE</code>).</li><li>Server reflection: <code>grpc.reflection.v1</code> first, then <code>grpc.reflection.v1alpha</code> when the server answers v1 with Unimplemented (older grpc-java and grpc-go servers only have v1alpha). A server with neither gets an error pointing at <code>--proto</code> and <code>--protoset</code>.</li></ol>
+<p>brench builds the request from <code>--data</code> once and checks that the method exists. Well-known types are built in, so a set or server that leaves them out still works.</p>
+<p><code>--proto</code>, <code>--import-path</code> and <code>--protoset</code> are for the CLI and config files only. <code>brench serve</code>'s API refuses a config that names them, so nobody who can reach the API can make brench read a file on its machine; send gRPC runs through the API with inline <code>grpc.data</code> against a server with reflection. The MCP tools do not run gRPC. For a distributed run the controller compiles the files and sends the descriptors inline (<code>grpc.descriptorSet</code>): agents never read a path they were sent. Stored reports keep only the file names (no directories) and never the descriptor bytes.</p>
+<p><strong>Why a dependency.</strong> Parsing <code>.proto</code> correctly (imports, options, editions, name resolution) takes a real compiler. protocompile is pure Go (no CGO), Apache-2.0, maintained by Buf and used by <code>buf</code> itself, and it adds only <code>golang.org/x/sync</code>. Without it, users would need <code>protoc</code> or <code>buf</code> installed to make a protoset first.</p>
+<h2 id="in-the-web-ui">In the web UI</h2>
+<p>Pick <em>gRPC</em> in the run or compare form of <code>brench serve</code>, type the target (<code>host:port</code>), tick <em>Plaintext</em> for an h2c server, and press <strong>Discover</strong>: brench lists the server's methods by reflection and fills the data box with a template of the request message (every field at its zero value, 64-bit integers as strings as protobuf JSON writes them). Edit it and start the run; metadata rows go out as gRPC metadata. The terminal line under the form is the matching <code>brench grpc</code> command. The report counts calls and <code>calls/s</code> and has a <strong>gRPC status</strong> table (OK and each status code) in place of HTTP status codes. Discovery is <code>POST /api/grpc/methods</code> (<a href="web-ui.html#http-api">Web UI</a>): same private-target rule as a run, 5 s timeout, and the form's metadata rows are sent with the reflection requests, so a server that lists its methods only to authenticated clients can be listed (the metadata is not stored or echoed). On the command line <code>brench grpc HOST:PORT --list</code> prints the same list (add <code>--plaintext</code> for h2c, <code>--allow-private</code> for a local server), and <code>-H</code> metadata goes with reflection too. Run history keeps only the size of <code>grpc.data</code>.</p>
 <h2 id="what-is-measured">What is measured</h2>
-<ul><li>One "request" is one unary call: from handing the pre-encoded request to gRPC to the end of the reply. Replies are read but not decoded, so the load generator does not spend CPU on them.</li><li><strong>Without <code>--rate</code></strong> (closed loop) each of <code>-c</code> senders calls again as soon as its reply arrives: service time, which hides queueing (the report says so).</li><li><strong>With <code>--rate N</code></strong> call <em>k</em> is due at <code>start + k/N</code> and measured from then; service time is shown beside it. Calls that queue behind a stalled server are counted with their wait.</li><li>Senders share <code>--connections</code> HTTP/2 connections (default 1), multiplexing their calls the way a gRPC client does. Raise it if one connection's stream limit or one server thread becomes the bottleneck.</li><li><code>statusCodes</code> stays empty (gRPC calls have no HTTP status) and <code>phases</code> (DNS, connect, TLS, TTFB) is not reported. <code>environment.protocol</code> is <code>grpc unary</code>.</li></ul>
+<ul><li><strong>Unary.</strong> One "request" is one call: from handing the pre-encoded request to gRPC to the end of the reply. Replies are read but not decoded, so the load generator does not spend CPU on them.</li><li><strong>Server streaming.</strong> One request is one call, from sending the request to the end of the stream (or the <code>--stream-messages</code>th message). The report adds a <strong>Streams</strong> block: streams and messages received, messages/s, <strong>time to first message</strong> measured from the intended start (so with <code>--rate</code> it includes queueing, like the main latency), and the <strong>gap</strong> between consecutive messages of one stream.</li><li><strong>Client streaming.</strong> One request is one call: <code>--stream-messages</code> messages (default 10), sent back to back or paced at <code>--stream-rate</code> from the intended start, then half-close and the reply. The Streams block adds <strong>half-close to reply</strong>, the server's work once it has everything.</li><li><strong>Bidirectional streaming.</strong> One request is one round trip, a message sent and its reply read, on a stream each sender keeps open (reopened after an error and after <code>--stream-messages</code> round trips). Each round trip is one iteration of the executor, so <code>--rate N</code> (a total) or <code>--stream-rate N</code> (per stream: the rate becomes N x <code>-c</code>, with <code>-c</code> in flight) gives a fixed schedule, and latency counts from each message's intended send: messages queued behind a stalled stream count with their wait. A round trip over <code>--timeout</code> counts as <code>grpc DeadlineExceeded</code>.</li><li><strong>Without <code>--rate</code></strong> (closed loop) each of <code>-c</code> senders calls again as soon as its reply arrives: service time, which hides queueing (the report says so).</li><li><strong>With <code>--rate N</code></strong> call <em>k</em> is due at <code>start + k/N</code> and measured from then; service time is shown beside it. Calls that queue behind a stalled server are counted with their wait. Sent + dropped always equals the number of scheduled slots.</li><li>Senders share <code>--connections</code> HTTP/2 connections (default 1), multiplexing their calls the way a gRPC client does. Raise it if one connection's stream limit or one server thread becomes the bottleneck.</li><li><code>statusCodes</code> stays empty (gRPC calls have no HTTP status) and <code>phases</code> (DNS, connect, TLS, TTFB) is not reported. <code>environment.protocol</code> is <code>grpc unary</code>, <code>grpc server-streaming</code>, <code>grpc client-streaming</code> or <code>grpc bidi-streaming</code>; streaming runs add <code>stream</code> to the report (see the <a href="reference/report-schema.html">report schema</a>).</li></ul>
 <h2 id="errors">Errors</h2>
 <p>A call that fails is counted under <code>grpc &lt;Code&gt;</code>: <code>grpc Unavailable</code>, <code>grpc DeadlineExceeded</code> (the call took longer than <code>--timeout</code>), <code>grpc ResourceExhausted</code>, <code>grpc Unimplemented</code>, and so on. <code>blocked: private address</code> means a name resolved to a private address while private targets are not allowed.</p>
 <h2 id="limits-and-safety">Limits and safety</h2>
-<ul><li>Private and loopback hosts are refused unless <code>--allow-private</code>, checked before the run and again by the dialer on every connection (after DNS), exactly as for HTTP.</li><li><code>--data</code> is limited to <code>MAX_BODY_BYTES</code> (1 MB by default) and replies to the response size limit (1 MB); a larger reply fails with <code>grpc ResourceExhausted</code>.</li><li>No ambient proxy is used. Distributed runs (<code>--agents</code>) are HTTP only for now.</li></ul>
+<ul><li>Private and loopback hosts are refused unless <code>--allow-private</code>, checked before the run and again by the dialer on every connection (after DNS), exactly as for HTTP.</li><li><code>--data</code> is limited to <code>MAX_BODY_BYTES</code> (1 MB by default) and replies to the response size limit (1 MB); a larger reply fails with <code>grpc ResourceExhausted</code>.</li><li>No ambient proxy is used.</li><li>Distributed runs (<code>--agents</code>) work: rate, senders and <code>--connections</code> are split across agents, stream totals merge exactly (see <a href="distributed.html">distributed</a>).</li></ul>
 <h2 id="config-file">Config file</h2>
 <pre><code class="language-yaml">protocol: grpc
 url: api.example.com:443
@@ -161,14 +177,18 @@ grpc:
   data: '{"id": 7}'
   # plaintext: true
   # protoset: api.protoset
+  # protoFiles: [api/shop/v1/catalog.proto]
+  # importPaths: [api]
   # connections: 4
+  # streamMessages: 10   # streaming methods only
+  # streamRate: 50
 headers:
   authorization: ${env:TOKEN}
 requestsPerSecond: 300
 durationSeconds: 30</code></pre>
 <p>Run it with <code>brench run -f grpc.yaml</code>.</p>
 <h2 id="measured-on-the-test-server">Measured on the test server</h2>
-<p><code>scripts/grpctarget</code> (127.0.0.1:18550, plaintext, reflection) serves <code>brench.target.Target/Echo</code> with <code>{"message", "delayMs", "code", "stallEveryS", "stallForMs"}</code>. On a Windows 11 laptop (8 CPUs, Go 1.27.5, loopback, other work running):</p>
+<p><code>scripts/grpctarget</code> (127.0.0.1:18550, plaintext, reflection) serves <code>brench.target.Target/Echo</code> with <code>{"message", "delayMs", "code", "stallEveryS", "stallForMs"}</code>, and three streaming methods with the same request plus <code>count</code> and <code>intervalMs</code>: <code>Stream</code> (server streaming: first message after <code>delayMs</code>, then <code>count</code>-1 more <code>intervalMs</code> apart), <code>Collect</code> (client streaming: reads everything, waits the last message's <code>delayMs</code>, replies with the count) and <code>Chat</code> (bidi: replies to each message after its <code>delayMs</code>). Stalls hold every reply and streamed message; <code>-v1alpha-only</code> serves only the older reflection service. On a Windows 11 laptop (8 CPUs, Go 1.27.5, loopback, other work running):</p>
 <div class="table-wrap"><table>
 <thead><tr>
 <th>Run</th>
@@ -180,6 +200,19 @@ durationSeconds: 30</code></pre>
 <tr><td><code>{"code": 8}</code>, <code>-c 4 -d 2s</code></td><td>1,627 calls, all <code>grpc ResourceExhausted</code></td></tr>
 </tbody></table></div>
 <p>The two stall rows are the coordinated-omission check: the closed loop reports a 4 ms p99 for a server that froze for half a second every two seconds; the rate-scheduled run shows what callers arriving at 1,000/s waited.</p>
+<p>Streaming (Sprint 7) on the same laptop, measured while other work held the CPU at 100%, so absolute numbers carry tens of ms of scheduler noise. The in-process tests (<code>internal/loadtest/proto_stream_test.go</code>) assert the shape on every run; at a quieter moment they recovered first message p50 20.8 ms for a 20 ms delay, gap p50 10.4 ms for 10 ms, stream p50 62.3 ms for a 60 ms stream, and a bidi stall corrected p99 of 293 ms against a 12.4 ms service p99.</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Run</th>
+<th>Result</th>
+</tr></thead><tbody>
+<tr><td><code>Stream</code> count 10, delay 20, interval 5, <code>--rate 20 -c 50 -d 3s</code></td><td>60 streams, 600 messages, 200 msg/s, first message p50 28.1 ms, gap p50 6.70 ms</td></tr>
+<tr><td><code>Collect</code> 5 messages at <code>--stream-rate 100</code>, delay 10, <code>--rate 50 -c 20 -d 3s</code></td><td>150 calls, 750 sent, half-close to reply p50 27.1 ms, call p50 73.0 ms</td></tr>
+<tr><td><code>Chat</code> stall 500 ms every 2 s, <code>--stream-rate 20 -c 10 -d 6s</code></td><td>1,165 round trips at 194/s, corrected p99 <strong>1.38 s</strong>, service p99 539 ms</td></tr>
+<tr><td><code>Echo</code> on a <code>-v1alpha-only</code> server, <code>--rate 200 -d 2s</code></td><td>396 calls, 0 errors: reflection fell back to v1alpha</td></tr>
+<tr><td><code>Stream</code> with <code>--proto</code>, two TLS agents, <code>--rate 40 -d 3s</code></td><td>60 + 60 calls, 600 messages merged, gap count 480 = 4 per stream</td></tr>
+<tr><td><code>Chat</code> <code>--stream-rate 20 -c 10</code>, two TLS agents</td><td>merged as fixed rate 200/s, 600 round trips, p50 5.27 ms</td></tr>
+</tbody></table></div>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/grpc.md">docs/guide/grpc.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="websocket.html" rel="prev"><span class="pager-dir">Previous</span><span class="pager-title">WebSocket</span></a><a class="pager-next" href="mcp.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">MCP and agents</span></a></nav>

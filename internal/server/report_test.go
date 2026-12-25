@@ -170,7 +170,8 @@ func TestRptFmtExact(t *testing.T) {
 // Sub-millisecond values keep 3 significant figures and are never rounded to 0;
 // a recorded 0 latency prints n/a with the clock-step hint.
 func TestRptFmtSubMillisecond(t *testing.T) {
-	for in, want := range map[float64]string{0.412: "0.412", 0.0371: "0.0371", 0.548: "0.548", 0.5: "0.500", 0.0004: "< 0.001", 0: "0", 1.234: "1.234", 12.34: "12.34", 486.4: "486.4", 14.857: "14.86", 5.8512: "5.851", 0.7114: "0.711", 12345.6: "12,346"} {
+	for in, want := range map[float64]string{0.412: "0.412", 0.0371: "0.0371", 0.548: "0.548", 0.5: "0.500", 0.0004: "< 0.001", 0: "0", 1.234: "1.234", 12.34: "12.34", 486.4: "486.4", 14.857: "14.86", 5.8512: "5.851", 0.7114: "0.711", 12345.6: "12,346",
+		0.003: "0.003", -0.003: "-0.003", 0.0035: "0.0035", 0.04: "0.040", 0.0012: "0.0012", 0.01: "0.010"} {
 		if got := rptFmtMs(in); got != want {
 			t.Errorf("rptFmtMs(%v) = %q, want %q", in, got, want)
 		}
@@ -338,5 +339,32 @@ func TestRptWhenAndGMT(t *testing.T) {
 	time.Local = time.UTC
 	if got, want := rptWhen(ts), "23 Dec 2026, 14:55 UTC"; got != want {
 		t.Errorf("rptWhen UTC = %q, want %q", got, want)
+	}
+}
+
+// The skipped column (weighted picks that waited for a value) shows only when
+// a run has any, like the terminal and Markdown step tables.
+func TestRenderReportSkippedStepsColumn(t *testing.T) {
+	fr := loadFixture(t)
+	if len(fr.Steps) < 2 {
+		t.Fatal("fixture needs steps")
+	}
+	var buf bytes.Buffer
+	if err := RenderReport(&buf, fr); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), ">Skipped<") {
+		t.Fatal("skipped column shown for a run without skipped picks")
+	}
+	fr.Steps[1].Skipped = 1234
+	buf.Reset()
+	if err := RenderReport(&buf, fr); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{`<th class="r">Skipped</th>`, `data-label="Skipped">1,234<`, `data-label="Skipped">0<`, "not failures"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report is missing %q", want)
+		}
 	}
 }

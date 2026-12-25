@@ -2,10 +2,8 @@
 <title id="t">open model, 1000 req/s · brench</title>
 <desc id="d">p99 511 ms, p50 10.9 ms, 1,000 req/s, 100.00% success. constant rate 1,000 req/s · 20 s measured after 2 s warmup · HDR histogram over all 20,000 requests.</desc>
 <rect width="1200" height="630" fill="#16181d"/>
-<rect x="64.0" y="74.9" width="4.2" height="9.1" rx="1.0" fill="#93a8f0"/>
-<rect x="70.5" y="68.8" width="4.2" height="15.2" rx="1.0" fill="#93a8f0"/>
-<rect x="77.0" y="63.7" width="4.2" height="20.3" rx="1.0" fill="#93a8f0"/>
-<text x="89.2" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="64.0,81.9 68.6,81.9 72.1,68.1 76.7,81.9 80.2,75.0 84.8,75.0" fill="none" stroke="#93a8f0" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90.5" y="84.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="26.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="990.5" y="61.0" width="145.4" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="1063.3" y="80.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">CONSTANT RATE</text>
 <text x="64.0" y="152.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="40.0" font-weight="700" letter-spacing="-0.6" fill="#eceae5">open model, 1000 req/s</text>

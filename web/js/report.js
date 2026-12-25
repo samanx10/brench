@@ -3,7 +3,19 @@ import { html, render, trusted, icon, fmtMs, fmtSecExact, fmtDur, fmtInt, fmtRat
 import { HINT, TILE } from './hints.js';
 import { normalize, intervalsCsv } from './normalize.js';
 import { TimeChart, ScatterChart, HistChart } from './charts.js';
-import { tipMarkup } from './config.js';
+import { tipMarkup, isDemoUrl, copyCli, needsFile, downloadConfig, collectConfig } from './config.js';
+import { reading, whatNext, applyPatch, sloLines } from './summary.js';
+import { getJson } from './share.js';
+import { protoOf, GRPC_CODES, WS_ERRORS, redactedSize } from './proto.js';
+
+const HTTP_WORDS = protoOf({});
+// say: a hint written for HTTP, in the words of another protocol (protowords.Words.Say in Go)
+export function say(text, w = HTTP_WORDS) {
+  if (w.proto === 'http') return text;
+  return String(text).replace(/\bRequests\b/g, w.Many).replace(/\brequests\b/g, w.many).replace(/\brequest\b/g, w.one).replace(/\breq\/s\b/g, w.rate)
+    .replace(/send to response/g, 'send to reply').replace(/its response/g, 'its reply').replace(/a response/g, 'a reply')
+    .replace(/slow responses/g, 'slow replies').replace(/the full response/g, 'the reply');
+}
 
 let charts = [];
 export function destroyCharts() { charts.forEach((c) => c.destroy()); charts = []; }
@@ -35,7 +47,7 @@ export function readout(label, value, unit, sub, hint, extra = '') {
 }
 
 // ---------- per-second charts (shared with the live view) ----------
-export function perSecondMarkup(prefix, { cumulative = false, live = false, open = true } = {}) {
+export function perSecondMarkup(prefix, { cumulative = false, live = false, open = true, words = HTTP_WORDS } = {}) {
   const note = cumulative
     ? html`<div class="banner banner-warn" style="margin-bottom:var(--s-4)">${icon('alert')}<p>This run was saved by an older brench: these lines are <strong>running averages since the start</strong>, not per-second values, so slowdowns look smaller than they were.</p></div>`
     : '';
@@ -43,10 +55,10 @@ export function perSecondMarkup(prefix, { cumulative = false, live = false, open
     <div class="panel-head"><div class="panel-title"><h3 id="${prefix}-ps-h">${live ? 'Live, second by second' : 'Second by second'}</h3><p class="hint">${cumulative ? 'Cumulative values from a schema-1 run.' : HINT.perSecond}</p></div></div>
     ${note}
     <div class="chart-grid2">
-      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Throughput, req/s</span>
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Throughput, ${words.rate}</span>
         <span class="legend"><span><i style="color:var(--accent)"></i>achieved</span>${open ? html`<span><i class="dash" style="color:var(--d-target)"></i>target</span><span data-leg="${`${prefix}-dropped`}" style="display:none"><i class="sq" style="color:var(--warn-strong)"></i>dropped (right axis)</span>` : ''}</span></div>
         <div class="chart-wrap"><canvas class="chart" id="${prefix}-rps"></canvas></div></div>
-      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">Latency, ms</span>
+      <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">${words.gap ? 'Gap between messages, ms' : 'Latency, ms'}</span>
         <span class="legend"><span><i style="color:var(--d-p50)"></i>p50</span><span><i style="color:var(--d-p95)"></i>p95</span><span><i style="color:var(--d-p99)"></i>p99</span><span><i class="dash" style="color:var(--d-max)"></i>max</span></span></div>
         <div class="chart-wrap"><canvas class="chart" id="${prefix}-lat"></canvas></div></div>
     </div>
@@ -56,15 +68,15 @@ export function perSecondMarkup(prefix, { cumulative = false, live = false, open
         <p class="chart-zero" id="${`${prefix}-err-zero`}" hidden>${live ? '0 failed in every second so far.' : '0 failed in every second.'}</p>
         <div class="chart-wrap" id="${`${prefix}-err-wrap`}"><canvas class="chart short" id="${prefix}-err"></canvas></div></div>
       <div><div class="panel-head" style="margin-bottom:var(--s-2)"><span class="label">In flight</span>
-        <span class="legend"><span><i style="color:var(--d-inflight)"></i>requests waiting for a response</span></span></div>
+        <span class="legend"><span><i style="color:var(--d-inflight)"></i>${words.gap ? 'connections waiting for a message' : say('requests waiting for a response', words)}</span></span></div>
         <div class="chart-wrap"><canvas class="chart short" id="${prefix}-inf"></canvas></div></div>
     </div>
   </section>`;
 }
 
-export function mountPerSecond(prefix, { targetRps, xMax, cumulative }) {
+export function mountPerSecond(prefix, { targetRps, xMax, cumulative, words = HTTP_WORDS }) {
   const rps = track(new TimeChart(document.getElementById(`${prefix}-rps`), [
-    { key: 'rps', label: 'achieved', color: '--accent', kind: 'area', unit: '\u202Freq/s' },
+    { key: 'rps', label: 'achieved', color: '--accent', kind: 'area', unit: `\u202F${words.rate}` },
     { key: 'dropped', label: 'dropped', color: '--warn-strong', kind: 'bar', axis: 'right', ghost: true },
   ], { xMax, target: targetRps ? { value: targetRps, label: `target ${fmtRate(targetRps)}` } : null, label: 'Throughput per second', yFmt: fmtRate }));
   const lat = track(new TimeChart(document.getElementById(`${prefix}-lat`), [
@@ -75,10 +87,10 @@ export function mountPerSecond(prefix, { targetRps, xMax, cumulative }) {
   ], { xMax, yFmt: fmtMs, label: 'Latency percentiles per second' }));
   const err = track(new TimeChart(document.getElementById(`${prefix}-err`), [
     { key: 'failed', label: cumulative ? 'failed (total)' : 'failed', color: '--d-5xx', kind: cumulative ? 'line' : 'bar' },
-  ], { xMax, yFmt: fmtInt, integer: true, label: 'Failed requests per second', emptyText: 'No per-second data' }));
+  ], { xMax, yFmt: fmtInt, integer: true, label: `Failed ${words.many} per second`, emptyText: 'No per-second data' }));
   const inf = track(new TimeChart(document.getElementById(`${prefix}-inf`), [
     { key: 'inFlight', label: 'in flight', color: '--d-inflight', width: 1.5 },
-  ], { xMax, yFmt: fmtInt, integer: true, label: 'Requests in flight at the end of each second', emptyText: 'No per-second data' }));
+  ], { xMax, yFmt: fmtInt, integer: true, label: say('Requests in flight at the end of each second', words), emptyText: 'No per-second data' }));
   const zero = document.getElementById(`${prefix}-err-zero`), errWrap = document.getElementById(`${prefix}-err-wrap`);
   const failLeg = document.querySelector(`[data-leg="${prefix}-failed"]`);
   return {
@@ -95,7 +107,7 @@ export function mountPerSecond(prefix, { targetRps, xMax, cumulative }) {
       if (leg) leg.style.display = series.some((s) => s.dropped > 0) ? '' : 'none';
       const last = series[series.length - 1];
       if (last) {
-        rps.canvas.setAttribute('aria-label', `Throughput per second. Latest ${fmtRate(last.rps)} requests per second${targetRps ? `, target ${fmtRate(targetRps)}` : ''}.`);
+        rps.canvas.setAttribute('aria-label', `Throughput per second. Latest ${fmtRate(last.rps)} ${words.many} per second${targetRps ? `, target ${fmtRate(targetRps)}` : ''}.`);
         const p99s = series.map((s) => s.p99Ms).filter(isNum);
         lat.canvas.setAttribute('aria-label', `Latency per second. Worst p99 in any second ${fmtMs(Math.max(...p99s, 0))}\u202Fms.`);
       }
@@ -106,7 +118,11 @@ export function mountPerSecond(prefix, { targetRps, xMax, cumulative }) {
 // ---------- coordinated omission ----------
 // One honest line under "Late starts": did leaving late actually move p99? Amber only when
 // many requests left late (> 5%) and the hidden p99 is real (> 10% of service p99 and > 0.5 ms).
-function lateLine(o, hidden, svc, jitter) {
+function lateLine(o, hidden, svc, jitter, w) {
+  const r = lateText(o, hidden, svc, jitter);
+  return { warn: r.warn, text: say(r.text, w) };
+}
+function lateText(o, hidden, svc, jitter) {
   const pct = o.lateStartsPct || 0;
   const wait = `${fmtMs(o.maxQueueDelayMs)}\u202Fms`;
   const moved = !jitter && hidden > svc * 0.1 && hidden > 0.5;
@@ -128,7 +144,8 @@ function omissionMarkup(v) {
     const same = !bad && (Math.abs(usr - svc) <= svc * 0.1 || hidden < 0.5);
     const scale = Math.max(svc, usr, 0.001) * 1.04;
     const w = (x) => `${Math.max(0.4, (x / scale) * 100).toFixed(2)}%`;
-    const late = lateLine(o, hidden, svc, jitter);
+    const wd = v.words;
+    const late = lateLine(o, hidden, svc, jitter, wd);
     // The engine says "No hidden queueing" only when nothing waited, nothing was dropped and the
     // target did not stall; otherwise its verdict explains the numbers and is shown under the bars.
     const clean = same && /^No hidden queueing/i.test(o.verdict || '');
@@ -136,28 +153,36 @@ function omissionMarkup(v) {
       <div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h3 id="om-h">Coordinated omission check</h3><span class="label">p99, measured two ways</span></div>
       ${clean
         ? html`<p class="quote">No hidden queueing: p99 ${lat(usr)} ${fmtMs(usr) === fmtMs(svc) ? 'either way' : html`either way (service time ${lat(svc)})`}.</p>`
-        : html`<p class="quote">Service time p99 (send to response) = ${lat(svc)}. Measured from when each request was due, your users waited <span class="${bad ? 'hot' : ''}">${lat(usr)}</span>.</p>`}
+        : html`<p class="quote">Service time p99 (send to ${wd.proto === 'http' ? 'response' : 'reply'}) = ${lat(svc)}. Measured from when each ${wd.one} was due, your users waited <span class="${bad ? 'hot' : ''}">${lat(usr)}</span>.</p>`}
       <div class="truth" role="img" aria-label="${`Service time p99 ${fmtLat(svc)}\u202Fms versus user-felt p99 ${fmtLat(usr)}\u202Fms; ${fmtMs(Math.max(0, hidden))}\u202Fms hidden by queueing.`}">
-        <span class="t-label"><b>${lat(svc)}</b>send to response</span>
+        <span class="t-label"><b>${lat(svc)}</b>send to ${wd.proto === 'http' ? 'response' : 'reply'}</span>
         <div class="t-track"><div class="t-bar" style="${trusted(`width:${w(svc)}`)}"></div></div>
         <span class="t-label"><b>${lat(usr)}</b>what users waited</span>
         <div class="t-track t-stack"><div class="t-bar users" style="${trusted(`width:${w(svc)}`)}"></div>${hidden > 0 ? html`<div class="t-hidden" style="${trusted(`width:max(6px, ${w(Math.max(0, hidden))})`)}" title="hidden queueing"></div><span class="t-delta num">+${fmtMs(hidden)}${NNBSP}ms</span>` : ''}</div>
       </div>
-      ${!clean && o.verdict ? html`<p>${o.verdict}</p>` : ''}
+      ${!clean && o.verdict ? html`<p>${say(o.verdict, wd)}</p>` : ''}
       <div class="omission-facts">
-        <div class="fact"><span class="label">${jitter ? 'Gap at p99' : 'Hidden at p99'}</span><div class="v">${fmtMs(Math.max(0, hidden))}\u202Fms</div><p class="hint">${jitter ? HINT.jitter : HINT.hidden}</p></div>
-        <div class="fact"><span class="label">Longest queue wait</span><div class="v">${fmtMs(o.maxQueueDelayMs)}\u202Fms</div><p class="hint">${HINT.maxQueue}</p></div>
-        <div class="fact"><span class="label">Late starts</span><div class="v">${fmtPct(o.lateStartsPct)}</div><p class="${late.warn ? 'fact-line is-warn' : 'fact-line'}">${late.text}</p><p class="hint">${HINT.lateStarts}</p></div>
-        <div class="fact"><span class="label">Dropped</span><div class="v">${fmtInt(o.droppedIterations)}</div><p class="hint">${HINT.dropped}</p></div>
+        <div class="fact"><span class="label">${jitter ? 'Gap at p99' : 'Hidden at p99'}</span><div class="v">${fmtMs(Math.max(0, hidden))}\u202Fms</div><p class="hint">${say(jitter ? HINT.jitter : HINT.hidden, wd)}</p></div>
+        <div class="fact"><span class="label">Longest queue wait</span><div class="v">${fmtMs(o.maxQueueDelayMs)}\u202Fms</div><p class="hint">${say(HINT.maxQueue, wd)}</p></div>
+        <div class="fact"><span class="label">Late starts</span><div class="v">${fmtPct(o.lateStartsPct)}</div><p class="${late.warn ? 'fact-line is-warn' : 'fact-line'}">${late.text}</p><p class="hint">${say(HINT.lateStarts, wd)}</p></div>
+        <div class="fact"><span class="label">Dropped</span><div class="v">${fmtInt(o.droppedIterations)}</div><p class="hint">${say(HINT.dropped, wd)}</p></div>
       </div>
     </section>`;
   }
   const rate = v.throughput ? Math.max(1, Math.round(v.throughput * 0.8)) : null;
+  const w = v.words;
+  if (w.gap) {
+    return html`<section class="omission" aria-labelledby="om-h">
+      <h3 id="om-h">What this subscribe run measures</h3>
+      <p>Subscribe mode sends nothing on a schedule: ${fmtInt(v.cfg.workers)} connection${v.cfg.workers === 1 ? '' : 's'} opened once and counted what the server pushed. Throughput is messages per second over all connections, and the percentiles are the <strong>gaps between consecutive messages on one connection</strong>, so a feed that bunches up or pauses shows in the tail. There is no request to queue, so there is no coordinated omission to correct.</p>
+      <p class="hint">The first message on each connection only starts its clock and is not counted.</p>
+    </section>`;
+  }
   return html`<section class="omission" aria-labelledby="om-h">
     <h3 id="om-h">Queueing is not visible in this run</h3>
-    <p>${v.schema < 2 ? 'This run used the concurrency (closed) model of an older brench.' : 'This run used the concurrency (closed) model.'} Each client waits for its reply before sending again, so when the target slows down, brench slows down with it and never records the wait a real user would have had. These latencies are <strong>service time</strong>.</p>
-    ${o && o.verdict ? html`<p>${o.verdict}</p>` : ''}
-    <p class="hint">To see what users would wait, run in <strong>Fixed rate</strong> mode${rate ? html` at about <span class="num">${fmtInt(rate)}</span> req/s (80% of what this run achieved)` : ''}.</p>
+    <p>${v.schema < 2 ? 'This run used the concurrency (closed) model of an older brench.' : 'This run used the concurrency (closed) model.'} Each ${w.proto === 'http' ? 'client' : 'connection'} waits for its reply before sending again, so when the target slows down, brench slows down with it and never records the wait a real user would have had. These latencies are <strong>service time</strong>.</p>
+    ${o && o.verdict ? html`<p>${say(o.verdict, w)}</p>` : ''}
+    <p class="hint">To see what users would wait, run in <strong>Fixed rate</strong> mode${rate ? html` at about <span class="num">${fmtInt(rate)}</span> ${w.rate} (80% of what this run achieved)` : ''}.</p>
   </section>`;
 }
 
@@ -175,21 +200,69 @@ function percentileTable(v) {
       <td class="v">${isNum(val) && (val > 0 || k !== 'p999') ? lat(val, { exact: true, unit: '' }) : html`<span class="muted">not recorded</span>`}${isThin && isNum(val) && val > 0 ? html`<span class="flag" title="fewer than 1,000 requests">low n</span>` : ''}</td>
       ${S ? html`<td class="svc">${lat(S[k], { exact: true, unit: '' })}</td>` : ''}
       <td class="bar-cell"><div class="mini-bar"><i style="${trusted(`width:${isNum(val) ? Math.max(0.5, Math.log1p(val) / Math.log1p(top) * 100).toFixed(1) : 0}%;${k === 'p99' ? 'background:var(--d-p99)' : ''}`)}"></i></div>
-        <span class="hint">${isThin ? `Only ${fmtInt(v.total)} requests: below 1,000, p99.9 is the max or close to it and not reliable.` : HINT[k]}</span></td>
+        <span class="hint">${isThin ? `Only ${fmtInt(v.total)} ${v.words.many}: below 1,000, p99.9 is the max or close to it and not reliable.` : v.words.gap ? GAP_HINT[k] : say(HINT[k], v.words)}</span></td>
     </tr>`;
   });
   return html`<section class="panel" aria-labelledby="pct-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="pct-h">Latency percentiles</h3><p class="hint">${v.corrected ? HINT.latencyOpen : HINT.latencyClosed}${v.schema < 2 ? ' Older runs computed these from a sample.' : ' From every request, via an HDR histogram.'}</p></div></div>
+    <div class="panel-head"><div class="panel-title"><h3 id="pct-h">${v.words.gap ? 'Gap percentiles' : 'Latency percentiles'}</h3><p class="hint">${v.words.gap ? 'Time between consecutive messages on one connection.' : say(v.corrected ? HINT.latencyOpen : HINT.latencyClosed, v.words)}${v.schema < 2 ? ' Older runs computed these from a sample.' : say(' From every request, via an HDR histogram.', v.words)}</p></div></div>
     <div class="tbl-scroll"><table class="${S ? 'tbl pct-tbl has-svc' : 'tbl pct-tbl'}">
-      <thead><tr><th scope="col">Pct</th><th scope="col" class="r">${v.corrected ? 'Users felt, ms' : 'Latency, ms'}</th>${S ? html`<th scope="col" class="r">Service, ms</th>` : ''}<th scope="col" class="th-mean">Meaning</th></tr></thead>
+      <thead><tr><th scope="col">Pct</th><th scope="col" class="r">${v.corrected ? 'Users felt, ms' : v.words.gap ? 'Gap, ms' : 'Latency, ms'}</th>${S ? html`<th scope="col" class="r">Service, ms</th>` : ''}<th scope="col" class="th-mean">Meaning</th></tr></thead>
       <tbody>${body}</tbody>
     </table></div>
-    <p class="hint" style="margin-top:var(--s-3)">avg ${lat(L.avg, { exact: true })}${isNum(L.stdDev) ? html` · std dev ${lat(L.stdDev, { exact: true })}` : ''} · min ${lat(L.min, { exact: true })} · <span class="num">${fmtInt(L.count || v.total)}</span> requests. ${HINT.avg}</p>
-    <p class="hint" style="margin-top:var(--s-1)">${v.schema < 2 ? 'Precision unknown: older runs sampled latencies.' : HINT.precision}</p>
+    <p class="hint" style="margin-top:var(--s-3)">avg ${lat(L.avg, { exact: true })}${isNum(L.stdDev) ? html` · std dev ${lat(L.stdDev, { exact: true })}` : ''} · min ${lat(L.min, { exact: true })} · <span class="num">${fmtInt(L.count || v.total)}</span> ${v.words.many}. ${say(HINT.avg, v.words)}</p>
+    <p class="hint" style="margin-top:var(--s-1)">${v.schema < 2 ? 'Precision unknown: older runs sampled latencies.' : say(HINT.precision, v.words)}</p>
+  </section>`;
+}
+
+const GAP_HINT = {
+  p50: 'Half of the gaps were shorter than this: the usual pace of the feed.',
+  p90: '9 in 10 gaps were shorter than this.',
+  p95: '95 in 100 gaps were shorter than this.',
+  p99: '1 in 100 gaps was longer than this: the pauses a client notices.',
+  p999: '1 in 1,000 gaps was longer than this. Needs at least 1,000 messages to mean much.',
+  max: 'The longest pause between two messages on one connection.',
+};
+// WebSocket and gRPC: outcomes are "succeeded" plus error classes; HTTP status
+// codes appear only when there are some (a refused upgrade, connect mode's 101).
+function protoOutcomes(v) {
+  const w = v.words;
+  const errs = Object.entries(v.errors).sort((a, b) => b[1] - a[1]);
+  const total = v.total || 1;
+  const grpc = w.proto === 'grpc';
+  const hintOf = (k) => (grpc ? GRPC_CODES[k.replace(/^grpc /, '')] : WS_ERRORS[k]) || ERROR_HINTS[k] || '';
+  const rows = [html`<tr><td class="c-head"><span class="code-dot" style="${trusted('background:var(--d-ok)')}"></span><span class="mono">${grpc ? 'OK' : 'succeeded'}</span><span class="hint">${grpc ? 'The call returned status OK.' : `The ${w.one} completed${w.mode === 'echo' ? ' and a reply came back' : ''}.`}</span></td><td class="num r" data-label="Count">${fmtInt(v.ok)}</td><td class="num r" data-label="Share">${fmtPct(v.ok / total * 100)}</td></tr>`,
+    ...errs.map(([k, n]) => html`<tr><td class="c-head"><span class="code-dot" style="${trusted(`background:var(${/^grpc /.test(k) ? '--d-5xx' : '--d-net'})`)}"></span><span class="mono">${grpc ? k.replace(/^grpc /, '') : k}</span><span class="hint">${hintOf(k)}</span></td><td class="num r" data-label="Count">${fmtInt(n)}</td><td class="num r" data-label="Share">${fmtPct(n / total * 100, 3)}</td></tr>`)];
+  const codes = Object.entries(v.statusCodes);
+  return html`<div class="${codes.length ? 'two-col' : ''}">
+    <section class="panel" aria-labelledby="er-h"><div class="panel-head"><div class="panel-title"><h3 id="er-h">${grpc ? 'gRPC status' : 'Outcomes'}</h3><p class="hint">${grpc ? `Each call by the status it ended with. gRPC calls have no HTTP status code; ${fmtInt(v.failed)} of ${fmtInt(v.total)} failed.` : `Each ${w.one} by how it ended; ${fmtInt(v.failed)} of ${fmtInt(v.total)} failed.`}</p></div></div>
+      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">${grpc ? 'Status' : 'Outcome'}</th><th scope="col" class="r">Count</th><th scope="col" class="r">Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+    ${codes.length ? html`<section class="panel" aria-labelledby="sc-h"><div class="panel-head"><div class="panel-title"><h3 id="sc-h">HTTP status on the upgrade</h3><p class="hint">The status the server answered the WebSocket upgrade with (101 = switched to WebSocket).</p></div></div>
+      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Code</th><th scope="col" class="r">Count</th></tr></thead><tbody>${codes.sort((a, b) => b[1] - a[1]).map(([c, n]) => html`<tr><td class="c-head"><span class="num">${statusLabel(c)}</span> <span class="hint">${Number(c) === 101 ? 'Switching Protocols' : (STATUS_NAMES[c] || '')}</span></td><td class="num r" data-label="Count">${fmtInt(n)}</td></tr>`)}</tbody></table></div></section>` : ''}
+  </div>`;
+}
+
+// gRPC streaming (FinalResult.stream): the main latency is the whole call (or
+// one bidi round trip); this panel shows the timings inside a stream.
+const STREAM_KIND = {
+  'server-streaming': ['Server streaming: the latency above is the whole call. Time to first message is measured from the intended start, so queueing is included.', 'Messages received'],
+  'client-streaming': ['Client streaming: the latency above is the whole call, from the first message sent to the reply.', 'Messages sent'],
+  'bidi-streaming': ['Bidirectional streaming: each measured call above is one message sent and its reply on a long-lived stream.', 'Round trips'],
+};
+export function streamPanel(st) {
+  if (!st || typeof st !== 'object') return '';
+  const [hint, unit] = STREAM_KIND[st.kind] || ['', 'Messages'];
+  const row = (name, tip, l) => (l && l.count ? html`<tr><td class="c-head">${name}<span class="hint">${tip}</span></td><td class="num r" data-label="Count">${fmtInt(l.count)}</td><td class="num r" data-label="p50, ms">${fmtMs(l.p50)}</td><td class="num r" data-label="p90, ms">${fmtMs(l.p90)}</td><td class="num r" data-label="p99, ms">${fmtMs(l.p99)}</td><td class="num r" data-label="max, ms">${fmtMs(l.max)}</td></tr>` : '');
+  const rows = [row('Time to first message', 'From when the call should have started to the first message back.', st.firstMessage),
+    row('Gap between messages', 'Time between consecutive messages of one stream.', st.gap),
+    row('Half-close to reply', "From the client closing its side to the server's reply.", st.afterClose)].filter(Boolean);
+  return html`<section class="panel" aria-labelledby="st-h"><div class="panel-head"><div class="panel-title"><h3 id="st-h">Streams</h3><p class="hint">${hint}</p></div></div>
+    <dl class="env" style="margin:0 0 var(--s-3)"><div><dt>Streams</dt><dd class="num">${fmtInt(st.streams || 0)}</dd></div><div><dt>${unit}</dt><dd class="num">${fmtInt(st.messages || 0)}</dd></div><div><dt>Messages per second</dt><dd class="num">${(st.messagesPerSecond || 0).toFixed(1)}\u202Fmsg/s</dd></div></dl>
+    ${rows.length ? html`<div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Timing (ms)</th><th scope="col" class="r">Count</th><th scope="col" class="r">p50</th><th scope="col" class="r">p90</th><th scope="col" class="r">p99</th><th scope="col" class="r">max</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
   </section>`;
 }
 
 function statusTable(v) {
+  if (v.words.proto !== 'http') return html`${protoOutcomes(v)}${streamPanel(v.raw && v.raw.stream)}`;
   const entries = Object.entries(v.statusCodes).map(([c, n]) => [Number(c), n]).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((a, [, n]) => a + n, 0) || 1;
   const rows = entries.length ? entries.map(([code, n]) => html`<tr>
@@ -216,6 +289,7 @@ const PHASE_SKIP = {
 const PHASES = [['dns', 'DNS', '--d-max'], ['connect', 'Connect', '--d-p50'], ['tls', 'TLS', '--neterr'], ['ttfb', 'Waiting (TTFB)', '--accent'], ['transfer', 'Download', '--d-p99']];
 function phasesMarkup(v) {
   const p = v.phases;
+  if (v.words.proto !== 'http') return ''; // httptrace phases are HTTP only
   if (!p) return html`<section class="panel"><div class="panel-head"><div class="panel-title"><h3>Where the time went</h3></div></div><p class="chart-empty">${v.schema < 2 ? 'Phase timings are not recorded in schema-1 runs.' : 'No phase timings in this run.'}</p></section>`;
   // weight each phase by how many requests paid for it, so the bar shows an average request
   const n = v.total || 1;
@@ -240,16 +314,18 @@ function phasesMarkup(v) {
 function stepsMarkup(v) {
   if (!v.steps.length) return '';
   const mode = (v.cfg.scenario && v.cfg.scenario.mode) || 'weighted';
+  // weighted picks that waited for a value a step uses; the column shows only when a run has any
+  const skipped = v.steps.some((s) => s.skipped > 0);
   const rows = v.steps.map((s, i) => {
     const L = s.latency || {};
     const codes = Object.entries(s.statusCodes || {}).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${statusLabel(c)} ×${fmtInt(n)}`).join(', ');
     return html`<tr><td class="c-head"><span class="num muted">${i + 1}</span> <b>${s.name}</b></td><td class="num r" data-label="Requests">${fmtInt(s.requests)}</td>
-      <td class="num r ${s.failed ? 'delta-up' : ''}" data-label="Failed">${fmtInt(s.failed)}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td><td class="num r" data-label="Max ms">${lat(L.max, { unit: '' })}</td>
+      <td class="num r ${s.failed ? 'delta-up' : ''}" data-label="Failed">${fmtInt(s.failed)}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td><td class="num r" data-label="Max ms">${lat(L.max, { unit: '' })}</td>${skipped ? html`<td class="num r" data-label="Skipped">${fmtInt(s.skipped || 0)}</td>` : ''}
       <td class="mono c-wide" style="font-size:var(--t-12)" data-label="Statuses">${codes}</td></tr>`;
   });
   return html`<section class="panel" aria-labelledby="st-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'}</p></div></div>
-    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Step</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Failed</th><th scope="col" class="r">p50 ms</th><th scope="col" class="r">p95 ms</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Max ms</th><th scope="col">Statuses</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'}${skipped ? ' Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures).' : ''}</p></div></div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Step</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Failed</th><th scope="col" class="r">p50 ms</th><th scope="col" class="r">p95 ms</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Max ms</th>${skipped ? html`<th scope="col" class="r">Skipped</th>` : ''}<th scope="col">Statuses</th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
 }
 
@@ -257,18 +333,26 @@ function envMarkup(v) {
   const e = v.environment; const c = v.cfg;
   const item = (k, val) => html`<div><dt>${k}</dt><dd>${val == null || val === '' ? '—' : val}</dd></div>`;
   const hdrs = Object.keys(c.headers || {});
+  const w = v.words;
+  const sizeOf = (s) => { const n = redactedSize(s); return n !== null ? `${fmtInt(n)} bytes (text not stored)` : s ? `${fmtInt(s.length)} bytes` : 'none'; };
+  const proto = w.proto === 'websocket'
+    ? [item('Protocol', w.label), item('Message', sizeOf(c.websocket && c.websocket.message) + (c.websocket && c.websocket.binary ? ', binary' : '')), item('Expect', c.websocket && c.websocket.expect ? sizeOf(c.websocket.expect) : 'none')]
+    : w.proto === 'grpc'
+      ? [item('Protocol', w.label), item('Method', c.grpc && c.grpc.method), item('Request data', sizeOf(c.grpc && c.grpc.data)), item('Transport', c.grpc && c.grpc.plaintext ? 'plaintext (h2c)' : c.grpc && c.grpc.insecure ? 'TLS, certificate not checked' : 'TLS'), item('Connections', fmtInt((c.grpc && c.grpc.connections) || 1))]
+      : [];
   return html`<section class="panel" aria-labelledby="env-h">
     <div class="panel-head"><div class="panel-title"><h3 id="env-h">Setup</h3><p class="hint">Compare runs only when these match. brench never records host names, user names or IPs.</p></div></div>
     <dl class="env" style="margin:0">
-      ${item('Executor', v.executor === 'constant-rate' ? 'constant-rate (open model)' : 'closed (fixed workers)')}
-      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202Freq/s`) : item('Workers', fmtInt(c.workers))}
-      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202Freq/s` : 'none')}
+      ${proto}
+      ${item('Executor', v.executor === 'constant-rate' ? 'constant-rate (open model)' : w.proto === 'http' ? 'closed (fixed workers)' : 'closed (fixed connections)')}
+      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}`) : item(w.proto === 'http' ? 'Workers' : 'Connections', fmtInt(c.workers))}
+      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : w.gap ? '' : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}` : 'none')}
       ${item('Measured', v.plannedSec && Math.abs(v.durationSec - v.plannedSec) > 0.05 ? `${fmtSecExact(v.durationSec)} of ${fmtSec(v.plannedSec)} planned` : fmtSecExact(v.durationSec))}
       ${item('Warmup', v.warmupSec ? fmtSec(v.warmupSec) + ' (excluded)' : 'none')}
       ${item('Ramp-up', c.rampUpSeconds ? fmtSec(c.rampUpSeconds) : 'none')}
       ${item('Timeout', c.timeoutSeconds ? fmtSec(c.timeoutSeconds) : '—')}
-      ${item('Headers sent', hdrs.length ? hdrs.join(', ') : 'none')}
-      ${item('Requests in latency', v.latency.count ? fmtInt(v.latency.count) : '—')}
+      ${item(w.proto === 'grpc' ? 'Metadata sent' : w.proto === 'websocket' ? 'Upgrade headers' : 'Headers sent', hdrs.length ? hdrs.join(', ') : 'none')}
+      ${item(`${w.Many} in latency`, v.latency.count ? fmtInt(v.latency.count) : '—')}
       ${item('Scatter samples', v.samples.length ? `${fmtInt(v.samples.length)} of ${fmtInt(v.total)}` : 'none')}
       ${item('Histogram', v.schema < 2 ? 'sampled (schema 1)' : `HDR, 1 µs unit, < 0.1% error · ${fmtInt(v.histogram.length)} bars`)}
       ${e ? [item('brench', e.brenchVersion), item('Go', e.goVersion), item('OS / arch', `${e.os}/${e.arch}`), item('CPUs · GOMAXPROCS', `${e.cpus} · ${e.gomaxprocs}`)] : item('Environment', v.schema < 2 ? 'not recorded (schema 1)' : 'not recorded')}
@@ -280,23 +364,101 @@ function envMarkup(v) {
 export function envLine(e) {
   return `brench ${e.brenchVersion} · ${e.goVersion} · ${e.os}/${e.arch} · ${e.cpus} CPUs`;
 }
+// hasOutcomes: WebSocket/gRPC samples saved since Sprint 8 carry ok.
+const hasOutcomes = (v) => v.samples.some((p) => typeof p.ok === 'boolean');
 export function samplesNote(v) {
   const n = v.samples.length;
-  if (n >= v.total) return `All ${fmtInt(v.total)} requests shown. Latency axis is logarithmic.`;
-  return `${fmtInt(n)} of ${fmtInt(v.total)} requests, picked uniformly at random, so the single slowest request (${fmtDur(v.latency.max)}) may not be among them. Latency axis is logarithmic.`;
+  const w = v.words || HTTP_WORDS;
+  const tbl = w.proto === 'grpc' ? 'gRPC status' : 'outcomes';
+  const outcome = w.proto === 'http' ? ''
+    : hasOutcomes(v) ? ` Failed ${w.many} are drawn in red; the ${tbl} table counts them by kind.`
+      : ` Samples do not record each ${w.one}'s outcome, so dots are not coloured by success; failures are counted in the ${tbl} table.`;
+  if (n >= v.total) return `All ${fmtInt(v.total)} ${w.many} shown. Latency axis is logarithmic.${outcome}`;
+  return `${fmtInt(n)} of ${fmtInt(v.total)} ${w.many}, picked uniformly at random, so the single slowest ${w.one} (${fmtDur(v.latency.max)}) may not be among them. Latency axis is logarithmic.${outcome}`;
 }
 function runBanners(v) {
   const out = [];
   if (v.status === 'cancelled') {
     out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>Stopped early.</strong> The measured window ran <span class="num">${fmtSecExact(v.durationSec)}</span>${v.plannedSec ? html` of the planned <span class="num">${fmtSec(v.plannedSec)}</span>` : ''}. Every number below covers only that part.</p></div>`);
   }
+  const w = v.words;
   if (v.total && v.failed === v.total) {
-    const codes = Object.keys(v.statusCodes).map(statusLabel).join(', ');
-    out.push(html`<div class="banner banner-fail">${icon('alert')}<p><strong>Every request failed</strong>${codes ? html` (${codes})` : ''}. The latencies below describe error responses, not your service working.</p></div>`);
+    const codes = w.proto === 'http' ? Object.keys(v.statusCodes).map(statusLabel).join(', ') : Object.keys(v.errors).join(', ');
+    out.push(html`<div class="banner banner-fail">${icon('alert')}<p><strong>Every ${w.one} failed</strong>${codes ? html` (${codes})` : ''}. The latencies below describe errors, not your service working.</p></div>`);
   } else if (v.total && v.failed / v.total > 0.01) {
-    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>${fmtPct(v.failed / v.total * 100)} of requests failed.</strong> Fast errors pull percentiles down, so check status codes before trusting the latency.</p></div>`);
+    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>${fmtPct(v.failed / v.total * 100)} of ${w.many} failed.</strong> Fast errors pull percentiles down, so check ${w.proto === 'grpc' ? 'the gRPC status table' : w.proto === 'websocket' ? 'the outcomes' : 'status codes'} before trusting the latency.</p></div>`);
   }
   return out;
+}
+
+// ---------- plain-English reading (internal/insights) and what next ----------
+const TRUST = { solid: 'Trust: high', caveats: 'Trust: medium', weak: 'Trust: low' };
+const SEV = { critical: 'Critical', warning: 'Warning', info: 'Note' };
+function summaryMarkup(v, ctx, rep, state = 'ready') {
+  const s = reading(rep, { demo: isDemoUrl(v.cfg && v.cfg.url) });
+  const next = whatNext(v, rep);
+  const canAct = !!(ctx.onApply || ctx.onRerun);
+  const main = s ? html`<div class="plain-main">
+        <h3 id="plain-h" class="label">In plain words</h3>
+        <p class="plain-lede">${s.verdict}</p>
+        <div class="trust">
+          <p class="${`trust-level trust-${s.trust.level}`}">${icon(s.trust.level === 'solid' ? 'info' : 'alert')}<strong>${TRUST[s.trust.level]}</strong>${s.trust.why ? html`<span class="trust-why">(${s.trust.why})</span>` : ''}</p>
+          <ul class="finding-list">
+            ${s.findings.map((f) => html`<li class="${`finding sev-${f.severity}`}"><span class="${`sev-tag sev-${f.severity}`}">${SEV[f.severity] || f.severity}</span><div><p class="f-title">${f.title}</p>${f.detail ? html`<p class="f-detail">${f.detail}</p>` : ''}${f.next ? html`<p class="f-next"><strong>Next:</strong> ${f.next}</p>` : ''}</div></li>`)}
+            ${s.notes.map((n) => html`<li class="finding sev-info"><span class="sev-tag sev-info">Note</span><div><p class="f-detail">${n}</p></div></li>`)}
+          </ul>
+        </div>
+      </div>`
+    : html`<div class="plain-main">
+        <h3 id="plain-h" class="label">In plain words</h3>
+        <p class="hint">${state === 'loading' ? 'Reading the result…' : 'The reading of this result is not available here (brench serve could not be reached). The numbers below are complete.'}</p>
+      </div>`;
+  return html`<section class="${`panel plain plain-${s ? s.tone : 'good'}`}" aria-labelledby="plain-h" aria-busy="${state === 'loading' ? 'true' : 'false'}">
+    <div class="plain-grid">
+      ${main}
+      ${next.length ? html`<div class="plain-next">
+        <h3 class="label">What next</h3>
+        <ul class="next-list">${next.map((n) => html`<li>${(n.patch && ctx.onApply) || (n.id === 'rerun' && ctx.onRerun) || n.id === 'compare'
+          ? html`<button class="next-btn" type="button" data-next="${n.id}"><span class="n-label">${n.label}</span><span class="n-why">${n.why}</span></button>`
+          : html`<div class="next-btn is-static"><span class="n-label">${n.label}</span><span class="n-why">${n.why}</span></div>`}</li>`)}</ul>
+        ${canAct ? html`<p class="hint">Suggestions fill the form; nothing starts until you press Start run (Run again starts at once).</p>` : ''}
+      </div>` : ''}
+    </div>
+  </section>`;
+}
+
+function sloMarkup(v) {
+  const s = v.slo;
+  if (!s || !Array.isArray(s.checks) || !s.checks.length) return '';
+  return html`<div class="${s.pass ? 'verdict pass' : 'verdict fail'}" role="status" aria-label="Service-level objective">
+    <div class="verdict-head">${icon(s.pass ? 'info' : 'alert')}${s.pass ? 'SLO met' : 'SLO missed'} <code class="slo-spec">${s.spec || ''}</code></div>
+    <ul class="slo-list">${sloLines(s).map((c) => html`<li><span class="${c.pass ? 'pill pill-pass' : 'pill pill-fail'}">${c.pass ? 'ok' : 'miss'}</span> ${c.text}</li>`)}</ul>
+  </div>`;
+}
+
+// mountSummary renders the reading into its slot and wires the suggestions.
+// A result without one (a sample report, an older saved file) is read by the
+// server on POST /api/insights.
+function mountSummary(root, v, ctx) {
+  const slot = root.querySelector('[data-slot="plain"]');
+  if (!slot) return;
+  const draw = (rep, state) => {
+    render(slot, summaryMarkup(v, ctx, rep, state));
+    slot.querySelectorAll('[data-next]').forEach((b) => b.addEventListener('click', () => {
+      const n = whatNext(v, rep).find((x) => x.id === b.dataset.next);
+      if (!n) return;
+      if (n.id === 'rerun') { if (ctx.onRerun) ctx.onRerun(v.cfg); return; }
+      if (n.id === 'compare') { const t = document.getElementById('tab-compare'); if (t) t.click(); return; }
+      // suggestions add up: each one changes the form as it is now, not the run as it was
+      if (n.patch && ctx.onApply) ctx.onApply(applyPatch(collectConfig(), n.patch), n.label);
+    }));
+  };
+  if (v.insights) { draw(v.insights, 'ready'); return; }
+  draw(null, 'loading');
+  const body = { ...v.raw };
+  delete body.insights;
+  getJson('/api/insights', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((r) => { if (slot.isConnected) draw(r.ok ? r.data : null, 'ready'); });
 }
 
 // ---------- main entry ----------
@@ -306,19 +468,23 @@ export function renderReport(root, raw, ctx = {}) {
   const a = v.assertions;
   const isOpen = v.executor === 'constant-rate';
   const p99 = v.latency.p99;
-  const keyLabel = isOpen && v.corrected ? 'p99 users felt' : 'p99 latency';
+  const w = v.words;
+  const keyLabel = isOpen && v.corrected ? 'p99 users felt' : w.gap ? 'p99 gap' : 'p99 latency';
   const failedPct = v.total ? v.failed / v.total * 100 : 0;
-  const tputSub = v.targetRps ? `target ${fmtRate(v.targetRps)} · ${fmtPct(v.throughput / v.targetRps * 100, 1)}` : (v.executor === 'closed' ? `${fmtInt(v.cfg.workers)} workers` : '');
+  const tputSub = v.targetRps ? `target ${fmtRate(v.targetRps)} · ${fmtPct(v.throughput / v.targetRps * 100, 1)}` : (v.executor === 'closed' ? `${fmtInt(v.cfg.workers)} ${v.words.proto === 'http' ? 'workers' : 'connections'}` : '');
 
   const markup = html`
     ${ctx.banner || ''}
     <header class="rhead">
       <div class="rhead-top">
         ${statusPill(v.status)}
+        ${w.proto !== 'http' ? html`<span class="pill">${w.label}</span>` : ''}
         <span class="pill">${modeName(v.executor)}</span>
         ${v.schema < 2 ? html`<span class="pill pill-warn" title="Saved by an older brench">schema 1</span>` : ''}
         ${a ? html`<span class="${a.passed ? 'pill pill-pass' : 'pill pill-fail'}">${a.passed ? 'gates passed' : 'gates failed'}</span>` : ''}
         <div class="rhead-actions no-print">
+          ${ctx.onRerun && v.cfg && v.cfg.url ? html`<button class="btn btn-sm btn-primary" type="button" data-act="rerun" title="Start the same run again (fills the form with this setup)">${icon('play')}Run again</button>` : ''}
+          ${v.cfg && v.cfg.url ? html`<button class="btn btn-sm" type="button" data-act="cli" title="${needsFile(v.cfg) ? 'Gates and scenarios run from a config file: this saves brench.json' : 'Copy the brench command that repeats this run'}">${icon('term')}${needsFile(v.cfg) ? 'Config file' : 'Copy CLI'}</button>` : ''}
           <button class="btn btn-sm" type="button" data-act="json">${icon('down')}JSON</button>
           <button class="btn btn-sm" type="button" data-act="csv" ${v.series.length ? '' : trusted('disabled title="No per-second data"')}>${icon('down')}CSV</button>
           ${ctx.reportLink === false || !v.id
@@ -344,22 +510,25 @@ export function renderReport(root, raw, ctx = {}) {
       ${!a.passed && a.failures && a.failures.length ? html`<ul>${a.failures.map((f) => html`<li>${f}</li>`)}</ul>` : ''}
     </div>` : ''}
 
-    ${ctx.banner ? '' : tipMarkup('first-report', html`<strong>Reading a report:</strong> start with the big p99, the first number in the summary below, then the omission check under it, which says whether that p99 includes the time requests spent waiting in line. Every number has a one-line explanation under it.`)}
+    ${sloMarkup(v)}
+    <div data-slot="plain"></div>
+    ${ctx.banner ? '' : tipMarkup('first-report', html`<strong>Reading a report:</strong> start with the plain-words reading above, then the big p99 below and the omission check under it, which says whether that p99 includes the time ${v.words.many} spent waiting in line. Every number has a one-line explanation under it.`)}
     <div class="readouts" role="group" aria-label="Summary">
-      ${readout(keyLabel, fmtLat(p99), p99 === 0 ? '' : 'ms', html`p50 ${lat(v.latency.p50)} · max ${lat(v.latency.max)}`, isOpen && v.corrected ? TILE.p99Due : TILE.p99, 'is-key')}
-      ${readout('Throughput', fmtRate(v.throughput), 'req/s', tputSub, TILE.throughput)}
-      ${readout('Success', fmtPct(v.successRate), '', `${fmtInt(v.failed)} failed`, TILE.success, v.total && v.successRate < 99 ? 'is-bad' : '')}
-      ${readout('Requests', fmtInt(v.total), '', v.warmupSec ? 'warmup excluded' : '', TILE.requests)}
-      ${readout('Dropped', isOpen ? fmtInt(v.dropped) : 'n/a', '', isOpen ? `of ${fmtInt(v.total + v.dropped)} scheduled` : '', isOpen ? TILE.dropped : TILE.droppedClosed)}
+      ${readout(keyLabel, fmtLat(p99), p99 === 0 ? '' : 'ms', html`p50 ${lat(v.latency.p50)} · max ${lat(v.latency.max)}`, w.gap ? 'Longest 1 in 100 gaps.' : say(isOpen && v.corrected ? TILE.p99Due : TILE.p99, w), 'is-key')}
+      ${readout('Throughput', fmtRate(v.throughput), w.rate, tputSub, w.gap ? 'Received per second, on average.' : TILE.throughput)}
+      ${readout('Success', fmtPct(v.successRate), '', `${fmtInt(v.failed)} failed`, w.proto === 'grpc' ? 'Returned status OK.' : w.proto === 'websocket' ? (w.gap ? 'Received without an error.' : 'Completed without an error.') : TILE.success, v.total && v.successRate < 99 ? 'is-bad' : '')}
+      ${readout(w.Many, fmtInt(v.total), '', v.warmupSec ? 'warmup excluded' : '', TILE.requests)}
+      ${readout('Dropped', isOpen ? fmtInt(v.dropped) : 'n/a', '', isOpen ? `of ${fmtInt(v.total + v.dropped)} scheduled` : '', say(isOpen ? TILE.dropped : TILE.droppedClosed, w))}
     </div>
 
     ${omissionMarkup(v)}
 
-    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative, open: isOpen }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
+    ${v.series.length ? perSecondMarkup('rep', { cumulative: v.cumulative, open: isOpen, words: w }) : html`<section class="panel"><div class="panel-head"><h3>Second by second</h3></div><p class="chart-empty">No time series was saved for this run.</p></section>`}
 
     <section class="panel" aria-labelledby="sc-plot-h">
-      <div class="panel-head"><div class="panel-title"><h3 id="sc-plot-h">Every request, over time</h3><p class="hint">${HINT.scatter}</p></div>
-        <span class="legend"><span><i class="dot" style="color:var(--d-ok)"></i>2xx/3xx</span><span><i class="dot" style="color:var(--d-4xx)"></i>4xx</span><span><i class="dot" style="color:var(--d-5xx)"></i>5xx</span><span><i class="dot" style="color:var(--d-net)"></i>no response</span><span><i class="dash" style="color:var(--d-p99)"></i>p99</span></span></div>
+      <div class="panel-head"><div class="panel-title"><h3 id="sc-plot-h">Every ${w.one}, over time</h3><p class="hint">${w.gap ? 'Each dot is one message: when it arrived (x) and the gap since the one before (y). Up to 5,000 picked at random.' : say(HINT.scatter, w)}</p></div>
+        ${w.proto === 'http' ? html`<span class="legend"><span><i class="dot" style="color:var(--d-ok)"></i>2xx/3xx</span><span><i class="dot" style="color:var(--d-4xx)"></i>4xx</span><span><i class="dot" style="color:var(--d-5xx)"></i>5xx</span><span><i class="dot" style="color:var(--d-net)"></i>no response</span><span><i class="dash" style="color:var(--d-p99)"></i>p99</span></span>`
+          : html`<span class="legend"><span><i class="dot" style="color:var(--d-ok)"></i>${hasOutcomes(v) ? 'succeeded' : w.one}</span>${hasOutcomes(v) ? html`<span><i class="dot" style="color:var(--d-5xx)"></i>failed</span>` : ''}<span><i class="dash" style="color:var(--d-p99)"></i>p99</span></span>`}</div>
       ${v.samples.length ? html`<div class="chart-wrap"><canvas class="chart tall" id="rep-scatter"></canvas></div><p class="hint" style="margin-top:var(--s-2)">${samplesNote(v)}</p>`
         : html`<p class="chart-empty">${v.schema < 2 ? 'Per-request samples are not recorded in schema-1 runs.' : 'No samples in this run.'}</p>`}
     </section>
@@ -367,7 +536,7 @@ export function renderReport(root, raw, ctx = {}) {
     <div class="two-col">
       ${percentileTable(v)}
       <section class="panel dist-panel" aria-labelledby="hist-h">
-        <div class="panel-head"><div class="panel-title"><h3 id="hist-h">Distribution</h3><p class="hint">${HINT.histogram}</p></div></div>
+        <div class="panel-head"><div class="panel-title"><h3 id="hist-h">Distribution</h3><p class="hint">${w.gap ? 'How many gaps lasted each amount of time. A long tail to the right is where the feed pauses.' : say(HINT.histogram, w)}</p></div></div>
         ${v.histogram.length ? html`<div class="chart-wrap"><canvas class="chart" id="rep-hist"></canvas></div><p class="hint" style="margin-top:var(--s-2)">Latency axis is logarithmic, so each bar covers a wider range than the one before.</p>`
           : html`<p class="chart-empty">${v.schema < 2 ? 'No histogram in schema-1 runs.' : 'No histogram in this run.'}</p>`}
       </section>
@@ -381,7 +550,7 @@ export function renderReport(root, raw, ctx = {}) {
   render(root, markup);
 
   const xMax = Math.max(v.durationSec || 0, v.series.length ? v.series[v.series.length - 1].t : 0);
-  if (v.series.length) mountPerSecond('rep', { targetRps: v.targetRps, xMax, cumulative: v.cumulative }).update(v.series);
+  if (v.series.length) mountPerSecond('rep', { targetRps: v.targetRps, xMax, cumulative: v.cumulative, words: w }).update(v.series);
   if (v.samples.length) {
     track(new ScatterChart(document.getElementById('rep-scatter'), { xMax, label: `Scatter of ${v.samples.length} sampled requests by time and latency. p99 line at ${fmtMs(p99)}\u202Fms.`, lines: [{ value: p99, label: `p99 ${fmtMs(p99)}\u202Fms`, color: '--d-p99' }] })).update(v.samples);
   }
@@ -392,6 +561,11 @@ export function renderReport(root, raw, ctx = {}) {
     })).update(v.histogram);
   }
 
+  const rr = root.querySelector('[data-act="rerun"]');
+  if (rr) rr.addEventListener('click', () => ctx.onRerun(v.cfg));
+  const cli = root.querySelector('[data-act="cli"]');
+  if (cli) cli.addEventListener('click', () => (needsFile(v.cfg) ? downloadConfig(v.cfg) : copyCli(v.cfg)));
+  mountSummary(root, v, ctx);
   root.querySelector('[data-act="json"]').addEventListener('click', () => download(`brench-${safeFileName(v.name || v.id)}.json`, JSON.stringify(raw, null, 2), 'application/json'));
   const csvBtn = root.querySelector('[data-act="csv"]');
   if (csvBtn) csvBtn.addEventListener('click', () => { download(`brench-${safeFileName(v.name || v.id)}-per-second.csv`, intervalsCsv(v), 'text/csv'); toast('CSV saved'); });

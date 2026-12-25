@@ -1,0 +1,26 @@
+# gRPC unary calls at a fixed rate. brench finds the message types by server
+# reflection; without reflection, set protoFiles (.proto sources) or protoset.
+#
+#   go run ./scripts/grpctarget &          # 127.0.0.1:18550, plaintext, reflection
+#   brench run -f examples/grpc-unary.yaml --allow-private
+#
+# The same from flags:
+#   brench grpc 127.0.0.1:18550 --plaintext --method brench.target.Target/Echo \
+#     --data '{"message":"hi","delayMs":2}' --rate 300 -d 10s --allow-private
+name: grpc-echo-300rps
+protocol: grpc
+url: 127.0.0.1:18550            # host:port, no scheme
+grpc:
+  method: brench.target.Target/Echo
+  data: '{"message": "hi", "delayMs": 2}'   # the request as protobuf JSON
+  plaintext: true               # h2c, no TLS: local servers; remove for TLS
+  connections: 1                # HTTP/2 connections the workers share
+# headers:                      # sent as gRPC metadata
+#   authorization: ${env:TOKEN}
+requestsPerSecond: 300
+maxInFlight: 100
+durationSeconds: 10
+timeoutSeconds: 5
+assertions:
+  maxErrorRate: 0.1             # percent; errors are counted by gRPC status code
+  maxP99Ms: 50

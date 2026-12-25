@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
+	"github.com/samanx10/brench/internal/slo"
 )
 
 // ReportOptions controls the terminal report.
@@ -34,14 +36,18 @@ func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
 	p.verdict(r)
 	if r.Metrics.TotalRequests > 0 {
 		p.latency(r)
-		p.histogram(r.Histogram)
-		p.intervals(r.Intervals)
+		_, many := recordWords(wordsOf(r))
+		p.histogram(r.Histogram, many)
+		p.intervals(r.Intervals, wordsOf(r))
 		p.phases(r.Phases)
+		p.stream(r.Stream)
 		p.steps(r.Steps)
 	}
 	p.responses(r)
 	p.omission(r)
 	p.assertions(r.Assertions)
+	p.slo(r.SLO)
+	p.meaning(r)
 	p.footer(r)
 }
 
@@ -91,7 +97,7 @@ func (p *printer) header(r models.FinalResult, o ReportOptions) {
 	for _, l := range joinWrapped(loadParts(r), " · ", textWidth-len(pad)) {
 		p.line("%s%s", pad, p.s.dim(l))
 	}
-	if n := protocolNote(cfg); n != "" {
+	if n := protocolNote(r); n != "" {
 		for _, l := range joinWrapped(strings.Fields(n), " ", textWidth-len(pad)) {
 			p.line("%s%s", pad, p.s.dim(l))
 		}
@@ -122,6 +128,7 @@ func joinWrapped(parts []string, sep string, n int) []string {
 
 func loadParts(r models.FinalResult) []string {
 	cfg := r.Test.Config
+	rate := wordsOf(r).Rate
 	var parts []string
 	switch effectiveExecutor(cfg) {
 	case models.ExecutorConstantRate:
@@ -129,7 +136,7 @@ func loadParts(r models.FinalResult) []string {
 		if target == 0 {
 			target = float64(cfg.RequestsPerSecond)
 		}
-		parts = append(parts, fmt.Sprintf("fixed rate %s req/s (open model)", fmtInt(int64(target))))
+		parts = append(parts, fmt.Sprintf("fixed rate %s %s (open model)", fmtInt(int64(target)), rate))
 		if cfg.MaxInFlight > 0 {
 			parts = append(parts, fmt.Sprintf("max %s in flight", fmtInt(int64(cfg.MaxInFlight))))
 		} else if cfg.Workers > 0 {
@@ -138,7 +145,7 @@ func loadParts(r models.FinalResult) []string {
 	default:
 		parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
 		if cfg.RequestsPerSecond > 0 {
-			parts = append(parts, fmt.Sprintf("throttled to %s req/s", fmtInt(int64(cfg.RequestsPerSecond))))
+			parts = append(parts, fmt.Sprintf("throttled to %s %s", fmtInt(int64(cfg.RequestsPerSecond)), rate))
 		}
 	}
 	if r.DurationSec > 0 {
@@ -162,7 +169,7 @@ func round2(v float64) float64 {
 func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 	m := r.Metrics
 	p.blank()
-	label := func(l string) string { return padRight(l, 10) }
+	label := func(l string) string { return padRight(l, 9) + " " } // "Round trips" is wider than the column
 
 	status := r.Test.Status
 	switch {
@@ -181,8 +188,9 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 	}
 	p.line("%s%s", label("Result"), status)
 
-	p.line("%s%s in %s  %s  %s req/s", label("Requests"), p.s.bold(fmtInt(m.TotalRequests)),
-		fmtSeconds(round2(r.DurationSec)), p.s.dim("·"), p.s.bold(fmtRate(r.Throughput)))
+	w := wordsOf(r)
+	p.line("%s%s in %s  %s  %s %s", label(w.Title()), p.s.bold(fmtInt(m.TotalRequests)),
+		fmtSeconds(round2(r.DurationSec)), p.s.dim("·"), p.s.bold(fmtRate(r.Throughput)), w.Rate)
 
 	if m.TotalRequests > 0 {
 		failed := m.FailedRequests
@@ -203,15 +211,28 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 	}
 	if dropped > 0 {
 		p.line("%s%s  %s", label("Dropped"), p.s.yellow(fmtInt(dropped)),
-			p.s.dim("scheduled requests not sent: max in flight was full"))
+			p.s.dim("scheduled "+w.Many+" not sent: max in flight was full"))
 	}
 }
 
+// recordWords name one measured record in the latency rows: the protocol's
+// words, except that WebSocket subscribe records are gaps between messages.
+func recordWords(u protowords.Words) (one, many string) {
+	if u.Gap {
+		return "gap", "gaps"
+	}
+	return u.One, u.Many
+}
+
+func wordsOf(r models.FinalResult) protowords.Words {
+	return protowords.Of(r.Test.Config, r.Environment, r.Stream)
+}
+
 // percentileHint explains a percentile, and warns when there are too few
-// requests for it to mean more than "the max".
-func percentileHint(need int64, count int64, plain string) string {
+// records (requests, messages, calls) for it to mean more than "the max".
+func percentileHint(need int64, count int64, plain, many string) string {
 	if count > 0 && count < need {
-		return fmt.Sprintf("needs %s+ requests to differ from max", fmtInt(need))
+		return fmt.Sprintf("needs %s+ %s to differ from max", fmtInt(need), many)
 	}
 	return plain
 }
@@ -222,12 +243,23 @@ func (p *printer) latency(r models.FinalResult) {
 	if count == 0 {
 		count = r.Metrics.TotalRequests
 	}
-	hint := "service time: request sent to response"
+	w := wordsOf(r)
+	one, many := recordWords(w)
+	faster := "were faster"
+	if w.Gap {
+		faster = "were shorter"
+	}
+	hint := "service time: " + one + " sent to reply"
+	if w.IsHTTP() {
+		hint = "service time: request sent to response"
+	}
 	switch {
+	case w.Gap:
+		hint = "gap since the previous message"
 	case r.Omission != nil && r.Omission.Corrected:
-		hint = "from each request's scheduled send time"
+		hint = "from each " + one + "'s scheduled send time"
 	case effectiveExecutor(r.Test.Config) == models.ExecutorConstantRate:
-		hint = "per request" // the engine did not say whether it corrected for queueing
+		hint = "per " + one // the engine did not say whether it corrected for queueing
 	}
 	p.section("Latency", hint)
 
@@ -238,16 +270,20 @@ func (p *printer) latency(r models.FinalResult) {
 		}
 		p.line("  %s%s   %s", padRight(name, 8), v, p.s.dim(h))
 	}
-	row("p50", fmtMs(lat.P50), "half of requests were faster than this", false)
-	row("p90", fmtMs(lat.P90), "9 in 10 were faster", false)
-	row("p95", fmtMs(lat.P95), "19 in 20 were faster", false)
-	row("p99", fmtMs(lat.P99), percentileHint(100, count, "99 in 100 were faster: the slow end people notice"), true)
+	row("p50", fmtMs(lat.P50), "half of "+many+" "+faster+" than this", false)
+	row("p90", fmtMs(lat.P90), "9 in 10 "+faster, false)
+	row("p95", fmtMs(lat.P95), "19 in 20 "+faster, false)
+	row("p99", fmtMs(lat.P99), percentileHint(100, count, "99 in 100 "+faster+": the slow end people notice", many), true)
 	if lat.P999 > 0 {
-		row("p99.9", fmtMs(lat.P999), percentileHint(1000, count, "999 in 1,000 were faster"), false)
+		row("p99.9", fmtMs(lat.P999), percentileHint(1000, count, "999 in 1,000 "+faster, many), false)
 	} else {
 		row("p99.9", "-", "not measured in this report", false)
 	}
-	row("max", fmtMs(lat.Max), "the single slowest request", false)
+	slowest := "the single slowest " + one
+	if w.Gap {
+		slowest = "the longest gap"
+	}
+	row("max", fmtMs(lat.Max), slowest, false)
 	mean := "averages hide the slow tail: trust the percentiles"
 	if lat.StdDev > 0 {
 		mean = "± " + fmtMs(lat.StdDev) + " · averages hide the slow tail"
@@ -303,7 +339,7 @@ func compactHistogram(b []models.HistogramBucket, maxRows int) []histRow {
 	return rows
 }
 
-func (p *printer) histogram(b []models.HistogramBucket) {
+func (p *printer) histogram(b []models.HistogramBucket, many string) {
 	rows := compactHistogram(b, 10)
 	if len(rows) == 0 {
 		return
@@ -315,7 +351,7 @@ func (p *printer) histogram(b []models.HistogramBucket) {
 			peak = r.count
 		}
 	}
-	p.section("Distribution", "requests that took up to each time")
+	p.section("Distribution", many+" that took up to each time")
 	for _, r := range rows {
 		n := int(float64(r.count) / float64(peak) * barWidth)
 		if n == 0 && r.count > 0 {
@@ -328,7 +364,7 @@ func (p *printer) histogram(b []models.HistogramBucket) {
 	}
 }
 
-func (p *printer) intervals(iv []models.IntervalStat) {
+func (p *printer) intervals(iv []models.IntervalStat, w protowords.Words) {
 	if len(iv) < 2 {
 		return
 	}
@@ -352,7 +388,7 @@ func (p *printer) intervals(iv []models.IntervalStat) {
 	p.section("Per second", hint)
 	rpsS := shrink(rps, cols, meanOf)
 	p99S := shrink(p99, cols, maxOf)
-	p.line("  %s%s  %s", padRight("req/s", 8), p.s.cyan(sparkline(rpsS)),
+	p.line("  %s%s  %s", padRight(w.RateLabel(7), 8), p.s.cyan(sparkline(rpsS)),
 		p.s.dim("min "+fmtRate(minOf(rps))+" · max "+fmtRate(maxOf(rps))))
 	p.line("  %s%s  %s", padRight("p99", 8), p.s.cyan(sparkline(p99S)),
 		p.s.dim("min "+fmtMs(minOf(p99))+" · max "+fmtMs(maxOf(p99))))
@@ -386,6 +422,36 @@ func (p *printer) phases(ph *models.PhaseStats) {
 	p.line("  %s", p.s.dim(fmt.Sprintf("%s new connections; %.1f%% of requests reused one", fmtInt(ph.NewConns), ph.ConnReusePct)))
 }
 
+// stream prints the gRPC streaming rows.
+func (p *printer) stream(st *models.StreamStats) {
+	if st == nil {
+		return
+	}
+	p.section("Streams", "p50 / p99")
+	p.line("  %s", p.s.dim(fmt.Sprintf("%s streams, %s messages, %s messages/s (%s)", fmtInt(st.Streams), fmtInt(st.Messages), fmtRate(st.MessagesPerSecond), streamMessagesWord(st.Kind))))
+	row := func(name string, l *models.LatencyStats, hint string) {
+		if l == nil {
+			return
+		}
+		p.line("  %s%s / %s  %s  %s", padRight(name, 14), padLeft(fmtMs(l.P50), 9), padRight(fmtMs(l.P99), 9),
+			padLeft("×"+fmtInt(l.Count), 9), p.s.dim(hint))
+	}
+	row("First message", st.FirstMessage, "intended start to the first message")
+	row("Gap", st.Gap, "between messages of one stream")
+	row("After close", st.AfterClose, "half-close to the server's reply")
+}
+
+// streamMessagesWord says what a stream's messages are.
+func streamMessagesWord(kind string) string {
+	switch kind {
+	case models.GRPCServerStream:
+		return "received"
+	case models.GRPCClientStream:
+		return "sent"
+	}
+	return "round trips"
+}
+
 func (p *printer) steps(steps []models.StepStats) {
 	if len(steps) == 0 {
 		return
@@ -400,8 +466,16 @@ func (p *printer) steps(steps []models.StepStats) {
 	if nameW > 28 {
 		nameW = 28
 	}
-	p.line("  %s %s %s %s %s", p.s.dim(padRight("step", nameW)), p.s.dim(padLeft("requests", 10)), p.s.dim(padLeft("failed", 8)),
-		p.s.dim(padLeft("p50", 10)), p.s.dim(padLeft("p99", 10)))
+	var skipped int64
+	for _, st := range steps {
+		skipped += st.Skipped
+	}
+	skipHead := ""
+	if skipped > 0 {
+		skipHead = " " + p.s.dim(padLeft("skipped", 8))
+	}
+	p.line("  %s %s %s %s %s%s", p.s.dim(padRight("step", nameW)), p.s.dim(padLeft("requests", 10)), p.s.dim(padLeft("failed", 8)),
+		p.s.dim(padLeft("p50", 10)), p.s.dim(padLeft("p99", 10)), skipHead)
 	for _, st := range steps {
 		name := st.Name
 		if width(name) > nameW {
@@ -411,8 +485,15 @@ func (p *printer) steps(steps []models.StepStats) {
 		if st.Failed > 0 {
 			failed = p.s.red(failed)
 		}
-		p.line("  %s %s %s %s %s", padRight(name, nameW), padLeft(fmtInt(st.Requests), 10), failed,
-			padLeft(fmtMs(st.Latency.P50), 10), padLeft(fmtMs(st.Latency.P99), 10))
+		skip := ""
+		if skipped > 0 {
+			skip = " " + padLeft(fmtInt(st.Skipped), 8)
+		}
+		p.line("  %s %s %s %s %s%s", padRight(name, nameW), padLeft(fmtInt(st.Requests), 10), failed,
+			padLeft(fmtMs(st.Latency.P50), 10), padLeft(fmtMs(st.Latency.P99), 10), skip)
+	}
+	if skipped > 0 {
+		p.line("  %s", p.s.dim(fmt.Sprintf("skipped: %s picks of a step before a value it uses was set for that user; a ready step ran instead (not failures)", fmtInt(skipped))))
 	}
 }
 
@@ -498,6 +579,7 @@ func statusHint(code int) string {
 
 func (p *printer) omission(r models.FinalResult) {
 	om := r.Omission
+	w := wordsOf(r)
 	exec := effectiveExecutor(r.Test.Config)
 	if om != nil && om.Executor != "" {
 		exec = om.Executor
@@ -508,14 +590,14 @@ func (p *printer) omission(r models.FinalResult) {
 	switch {
 	case om != nil && om.Corrected:
 		p.section("Coordinated omission", "queueing the server caused")
-		p.prose(fmt.Sprintf("Service time p99 (send to response) = %s. Measured from when each request was due, people waited p99 = %s.",
-			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms)), nil)
+		p.prose(w.Say(fmt.Sprintf("Service time p99 (send to response) = %s. Measured from when each request was due, people waited p99 = %s.",
+			fmtMs(om.ServiceP99Ms), fmtMs(om.CorrectedP99Ms))), nil)
 		if om.HiddenP99Ms > 0 {
-			p.prose(fmt.Sprintf("%s of that p99 was waiting in line behind slow requests.", fmtMs(om.HiddenP99Ms)), p.s.yellow)
+			p.prose(w.Say(fmt.Sprintf("%s of that p99 was waiting in line behind slow requests.", fmtMs(om.HiddenP99Ms))), p.s.yellow)
 		}
 		var facts []string
 		if om.LateStartsPct > 0 {
-			facts = append(facts, fmt.Sprintf("%.1f%% of requests started late", om.LateStartsPct))
+			facts = append(facts, fmt.Sprintf("%.1f%% of %s started late", om.LateStartsPct, w.Many))
 		}
 		if om.MaxQueueDelayMs > 0 {
 			facts = append(facts, "longest wait to start "+fmtMs(om.MaxQueueDelayMs))
@@ -527,15 +609,18 @@ func (p *printer) omission(r models.FinalResult) {
 			p.prose(strings.Join(facts, " · "), p.s.dim)
 		}
 		if om.Verdict != "" {
-			p.prose(om.Verdict, p.s.bold)
+			p.prose(w.Say(om.Verdict), p.s.bold)
 		}
 	case exec == models.ExecutorClosed:
 		p.section("Coordinated omission", "why these numbers can look too good")
-		p.prose("This was a closed-loop run: each connection waited for its response before sending the next request. When the server slows down, brench slows down with it, so queueing never shows up in the latency above.", nil)
-		p.line("  %s", p.s.yellow("To see what users would wait, rerun at a fixed rate: --rate N"))
+		// one paragraph: the engine's verdict carries the p99 it is about;
+		// without one (older results) the general explanation stands in
 		if om != nil && om.Verdict != "" {
-			p.prose(om.Verdict, p.s.dim)
+			p.prose(w.Say(om.Verdict), nil)
+		} else {
+			p.prose(w.Say("This was a closed-loop run: each connection waited for its response before sending the next request. When the server slows down, brench slows down with it, so queueing never shows up in the latency above."), nil)
 		}
+		p.line("  %s", p.s.yellow("To see what users would wait, rerun at a fixed rate: --rate N"))
 	}
 }
 
@@ -551,6 +636,31 @@ func (p *printer) assertions(a *models.AssertionResult) {
 	p.line("%s  %s", p.s.head("Assertions"), p.s.red(fmt.Sprintf("✗ %d failed", len(a.Failures))))
 	for _, f := range a.Failures {
 		p.line("  %s %s", p.s.red("✗"), f)
+	}
+}
+
+func (p *printer) slo(r *models.SLOResult) {
+	if r == nil {
+		return
+	}
+	p.blank()
+	failed := 0
+	for _, c := range r.Checks {
+		if !c.Pass {
+			failed++
+		}
+	}
+	if r.Pass {
+		p.line("%s  %s", p.s.head("SLO"), p.s.green(fmt.Sprintf("✓ all %d checks met", len(r.Checks))))
+	} else {
+		p.line("%s  %s", p.s.head("SLO"), p.s.red(fmt.Sprintf("✗ %d of %d checks missed", failed, len(r.Checks))))
+	}
+	for _, c := range r.Checks {
+		mark := p.s.green("✓")
+		if !c.Pass {
+			mark = p.s.red("✗")
+		}
+		p.line("  %s %s", mark, slo.Describe(c))
 	}
 }
 
@@ -586,10 +696,11 @@ func quietLine(r models.FinalResult) string {
 	if status == "" {
 		status = "unknown"
 	}
+	w := wordsOf(r)
 	parts := []string{
 		fmt.Sprintf("%s %s", runLabel(r), status),
-		fmt.Sprintf("%s requests in %s", fmtInt(r.Metrics.TotalRequests), fmtSeconds(round2(r.DurationSec))),
-		fmt.Sprintf("%s req/s", fmtRate(r.Throughput)),
+		fmt.Sprintf("%s %s in %s", fmtInt(r.Metrics.TotalRequests), w.Many, fmtSeconds(round2(r.DurationSec))),
+		fmt.Sprintf("%s %s", fmtRate(r.Throughput), w.Rate),
 		fmt.Sprintf("p50 %s", fmtMs(r.Latency.P50)),
 		fmt.Sprintf("p99 %s", fmtMs(r.Latency.P99)),
 	}
@@ -604,5 +715,23 @@ func quietLine(r models.FinalResult) string {
 			parts = append(parts, fmt.Sprintf("assertions FAILED (%s)", strings.Join(r.Assertions.Failures, "; ")))
 		}
 	}
+	if r.SLO != nil {
+		if r.SLO.Pass {
+			parts = append(parts, "SLO met")
+		} else {
+			parts = append(parts, fmt.Sprintf("SLO MISSED (%s)", strings.Join(sloMisses(r.SLO), "; ")))
+		}
+	}
 	return "brench: " + strings.Join(parts, ", ")
+}
+
+// sloMisses describes the checks that failed.
+func sloMisses(r *models.SLOResult) []string {
+	var out []string
+	for _, c := range r.Checks {
+		if !c.Pass {
+			out = append(out, slo.Describe(c))
+		}
+	}
+	return out
 }

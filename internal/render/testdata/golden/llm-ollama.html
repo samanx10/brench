@@ -6,22 +6,22 @@
 :root{--bg:#f7f5f0;--ink:#23262f;--muted:#575b66;--line:#dedad2}
 @media (prefers-color-scheme:dark){:root{--bg:#16181d;--ink:#eceae5;--muted:#b4b8c2;--line:#30343c}}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:1080px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:24px}
+main{max-width:1080px;margin:0 auto;padding:24px 16px 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+.tbl{overflow-x:auto}
 .poster svg{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line)}
 .poster .light{display:none}
 @media (prefers-color-scheme:light){.poster .dark{display:none}.poster .light{display:block}}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 th:first-child,td:first-child{text-align:left}th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 footer{font-size:12px;color:var(--muted)}
+.short{margin:0 0 12px;font-size:15px}.noise{margin:0 0 12px;font-size:13px;color:var(--muted)}
 </style></head><body><main>
 <div class="poster"><div class="dark"><svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350" role="img" aria-labelledby="t d">
 <title id="t">llama3.1:8b-instruct-q4_K_M · brench llm</title>
 <desc id="d">Throughput stops scaling after concurrency 8: 16 streams add 6% tokens/s while TTFT p50 triples (420 ms to 1.21 s). concurrency 1: TTFT p50 182 ms, p99 240 ms, ITL p50 21.4 ms, 46.2 tok/s. concurrency 2: TTFT p50 205 ms, p99 300 ms, ITL p50 22.1 ms, 89.0 tok/s. concurrency 4: TTFT p50 260 ms, p99 410 ms, ITL p50 24.0 ms, 164 tok/s. concurrency 8: TTFT p50 420 ms, p99 780 ms, ITL p50 31.2 ms, 253 tok/s. concurrency 16: TTFT p50 1.21 s, p99 2.38 s, ITL p50 58.7 ms, 268 tok/s. concurrency 1, 2, 4, 8, 16 · 30 s per level · max_tokens 256 · medium prompts · tokens from server usage.</desc>
 <rect width="1080" height="1350" fill="#16181d"/>
-<rect x="72.0" y="89.5" width="4.8" height="10.5" rx="1.0" fill="#93a8f0"/>
-<rect x="79.5" y="82.5" width="4.8" height="17.6" rx="1.0" fill="#93a8f0"/>
-<rect x="87.0" y="76.6" width="4.8" height="23.4" rx="1.0" fill="#93a8f0"/>
-<text x="101.1" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
+<polyline points="72.0,97.6 77.3,97.6 81.3,81.6 86.7,97.6 90.7,89.6 96.0,89.6" fill="none" stroke="#93a8f0" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="102.6" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#eceae5">brench</text>
 <rect x="862.4" y="77.0" width="145.6" height="25.0" rx="4.0" fill="#1d2026" stroke="#454a54"/>
 <text x="935.2" y="96.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#b4b8c2">LLM STREAMING</text>
 <text x="72.0" y="196.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="50.0" font-weight="700" letter-spacing="-0.8" fill="#eceae5">llama3.1:8b-instruct-q4_K_M</text>
@@ -83,10 +83,8 @@ footer{font-size:12px;color:var(--muted)}
 <title id="tl">llama3.1:8b-instruct-q4_K_M · brench llm</title>
 <desc id="dl">Throughput stops scaling after concurrency 8: 16 streams add 6% tokens/s while TTFT p50 triples (420 ms to 1.21 s). concurrency 1: TTFT p50 182 ms, p99 240 ms, ITL p50 21.4 ms, 46.2 tok/s. concurrency 2: TTFT p50 205 ms, p99 300 ms, ITL p50 22.1 ms, 89.0 tok/s. concurrency 4: TTFT p50 260 ms, p99 410 ms, ITL p50 24.0 ms, 164 tok/s. concurrency 8: TTFT p50 420 ms, p99 780 ms, ITL p50 31.2 ms, 253 tok/s. concurrency 16: TTFT p50 1.21 s, p99 2.38 s, ITL p50 58.7 ms, 268 tok/s. concurrency 1, 2, 4, 8, 16 · 30 s per level · max_tokens 256 · medium prompts · tokens from server usage.</desc>
 <rect width="1080" height="1350" fill="#f7f5f0"/>
-<rect x="72.0" y="89.5" width="4.8" height="10.5" rx="1.0" fill="#3651c9"/>
-<rect x="79.5" y="82.5" width="4.8" height="17.6" rx="1.0" fill="#3651c9"/>
-<rect x="87.0" y="76.6" width="4.8" height="23.4" rx="1.0" fill="#3651c9"/>
-<text x="101.1" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#23262f">brench</text>
+<polyline points="72.0,97.6 77.3,97.6 81.3,81.6 86.7,97.6 90.7,89.6 96.0,89.6" fill="none" stroke="#3651c9" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="102.6" y="100.0" font-family="ui-monospace,'SF Mono','JetBrains Mono','Cascadia Mono',Menlo,Consolas,monospace" font-size="30.0" font-weight="700" letter-spacing="-0.5" font-variant-numeric="tabular-nums" fill="#23262f">brench</text>
 <rect x="862.4" y="77.0" width="145.6" height="25.0" rx="4.0" fill="#fdfcfa" stroke="#c5c0b6"/>
 <text x="935.2" y="96.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="13.0" font-weight="600" text-anchor="middle" letter-spacing="1.2" fill="#575b66">LLM STREAMING</text>
 <text x="72.0" y="196.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="50.0" font-weight="700" letter-spacing="-0.8" fill="#23262f">llama3.1:8b-instruct-q4_K_M</text>
@@ -145,12 +143,13 @@ footer{font-size:12px;color:var(--muted)}
 <text x="72.0" y="1290.0" font-family="system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif" font-size="14.0" fill="#7b7f89">brench v0.2.0 · darwin/arm64 · 10 CPU · go1.27.3 · 2026-12-22</text>
 </svg>
 </div></div>
-<table><thead><tr><th>Concurrency</th><th>Requests</th><th>Failed</th><th>TTFT p50</th><th>TTFT p99</th><th>ITL p50</th><th>ITL p99</th><th>Output tok/s</th></tr></thead><tbody>
+<div class="tbl"><table><thead><tr><th>Concurrency</th><th>Requests</th><th>Failed</th><th>TTFT p50</th><th>TTFT p99</th><th>ITL p50</th><th>ITL p99</th><th>Output tok/s</th></tr></thead><tbody>
 <tr><td>1</td><td>9</td><td>0</td><td>182 ms</td><td>240 ms</td><td>21.4 ms</td><td>55.6 ms</td><td>46.2</td></tr>
 <tr><td>2</td><td>17</td><td>0</td><td>205 ms</td><td>300 ms</td><td>22.1 ms</td><td>57.5 ms</td><td>89.0</td></tr>
 <tr><td>4</td><td>31</td><td>0</td><td>260 ms</td><td>410 ms</td><td>24.0 ms</td><td>62.4 ms</td><td>164</td></tr>
 <tr><td>8</td><td>48</td><td>0</td><td>420 ms</td><td>780 ms</td><td>31.2 ms</td><td>81.1 ms</td><td>253</td></tr>
 <tr><td>16</td><td>51</td><td>0</td><td>1.21 s</td><td>2.38 s</td><td>58.7 ms</td><td>153 ms</td><td>268</td></tr>
 </tbody></table>
+</div>
 <footer>Made with brench. The method line on the poster says how these numbers were measured.</footer>
 </main></body></html>

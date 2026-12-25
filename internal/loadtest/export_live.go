@@ -33,7 +33,11 @@ type LiveView struct {
 	Backlog int64
 	// TargetRPS is the configured arrival rate (constant-rate only).
 	TargetRPS float64
-	Done      bool // the run has finished; the view is the final result
+	// Stream is the gRPC streaming counters so far (streams, messages,
+	// messages/s over the measured time, first-message and gap latency);
+	// nil for unary gRPC, WebSocket and HTTP runs.
+	Stream *models.StreamStats
+	Done   bool // the run has finished; the view is the final result
 }
 
 // LiveHistogramBars is how many log-spaced bars LiveView.Histogram is cut into.
@@ -46,7 +50,7 @@ func (e *Engine) Live() LiveView {
 	final, cfg, started := e.final, e.config, e.startedAt != nil
 	e.mu.Unlock()
 	if final != nil {
-		v := LiveView{Snapshot: final.Metrics, Histogram: final.Histogram, Intervals: final.Intervals, TargetRPS: final.TargetRPS, Done: true}
+		v := LiveView{Snapshot: final.Metrics, Histogram: final.Histogram, Intervals: final.Intervals, TargetRPS: final.TargetRPS, Stream: final.Stream, Done: true}
 		if final.ServiceTime != nil {
 			v.Service = *final.ServiceTime
 		} else {
@@ -82,8 +86,11 @@ func (e *Engine) Live() LiveView {
 		Histogram: c.latency.Buckets(LiveHistogramBars),
 		Intervals: e.intervalsCopy(false),
 	}
+	if st := e.streamTotals(); st != nil {
+		v.Stream = st.stats(elapsed.Seconds())
+	}
 	if cfg.Executor == models.ExecutorConstantRate {
-		v.TargetRPS = float64(cfg.RequestsPerSecond)
+		v.TargetRPS = e.liveTargetRPS(cfg, now)
 		due := e.sched.countBefore(earliest(now, e.measureEnd).Sub(e.runStart))
 		if b := due - e.nextSlot.Load(); b > 0 {
 			v.Backlog = b

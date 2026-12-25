@@ -137,6 +137,9 @@ func (a *App) vs(args []string) int {
 	if err == nil && opts.junitOut != "" {
 		err = usagef("--junit is not available for vs (it has no pass/fail); use brench gate in CI")
 	}
+	if err == nil {
+		err = opts.rejectFlags(runOnlyFlags, "is a brench run flag; vs compares two targets (use --json/--md for its report, brench gate to fail CI)")
+	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help vs' for usage.\n", err)
 		return ExitUsage
@@ -168,6 +171,14 @@ func (a *App) vs(args []string) int {
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
+	}
+	setup, err := opts.engineSetup(base)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if setup != nil {
+		runner.SetEngineSetup(setup)
 	}
 	cfg = runner.Config()
 
@@ -300,7 +311,7 @@ loop:
 	if opts.quiet {
 		fmt.Fprintln(human, compare.QuietLine(res))
 	} else {
-		compare.RenderText(human, res, compare.TextOptions{Color: color, Interrupted: interrupted})
+		compare.RenderText(human, res, compare.TextOptions{Color: color, Interrupted: interrupted, Width: a.termCaps(human).Width})
 	}
 	switch {
 	case res.Status == models.StatusFailed:
@@ -359,8 +370,8 @@ Every run flag (-c, --rate, --executor, --max-in-flight, --warmup, --timeout,
 Output:
       --json PATH         write the comparison as JSON (- for stdout)
       --md PATH           write a Markdown summary for a PR comment (- for stdout)
-      --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png, badge.svg,
-                          summary.md and result.json into DIR (see brench help report)
+      --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png,
+                          badge.svg/.png, summary.md and result.json into DIR (see brench help report)
       --share URL         upload the redacted result to a brench share server and
                           print the link (see brench help share)
   -q, --quiet             print only the verdict line

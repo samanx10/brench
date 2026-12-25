@@ -56,6 +56,40 @@ type runOptions struct {
 	shareDir string
 	share    string // --share URL: upload to a share server
 
+	// Load shape.
+	requests int    // -n/--requests: stop after N measured requests (closed loop)
+	maxRate  int    // --max-rate: closed loop throttled to N requests/s
+	seed     string // --seed N: repeatable random picks per worker
+	stages   string // --stages 30s:100,1m:500,30s:0
+
+	// Request helpers.
+	headerFile  string // --header-file: "Name: value" lines
+	basicAuth   string // -u/--basic-auth user:password
+	bearer      string // --bearer TOKEN
+	contentType string // --content-type
+
+	// TLS and connections (see transport.go).
+	caCert           stringList // --cacert, repeatable
+	cert, key        string     // --cert/--key client certificate
+	insecure         bool       // -k/--insecure
+	sni              string     // --sni NAME
+	tlsMin           string     // --tls-min 1.0|1.1|1.2|1.3
+	http1, http2     bool       // --http1/--http2
+	proxy            string     // --proxy URL|env
+	resolve          stringList // --resolve host:port:addr, repeatable
+	connectTo        stringList // --connect-to host:port:host2:port2, repeatable
+	connectTimeout   duration   // --connect-timeout D
+	maxConns         int        // --max-conns N
+	disableKeepAlive bool       // --disable-keepalive
+
+	// Thresholds.
+	slo stringList // --slo, repeatable; joined with commas
+
+	// More outputs.
+	output  string // -o/--output FORMAT or PATH
+	htmlOut string // --html PATH
+	csvOut  string // --csv PATH
+
 	allowPrivate bool
 	quiet        bool
 	noColor      bool
@@ -136,6 +170,46 @@ var errHelp = flag.ErrHelp
 // so an unknown flag can be matched against them too.
 func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 	o := runOptions{set: map[string]bool{}}
+	fs, canon := newRunFlags(&o)
+
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return o, errHelp
+			}
+			return o, usageError{flagx.Explain(err, fs, append(extra, distFlagNames...)...)}
+		}
+		rest := fs.Args()
+		consumed := len(args) - len(rest)
+		if consumed > 0 && args[consumed-1] == "--" {
+			positional = append(positional, rest...)
+			break
+		}
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+	fs.Visit(func(f *flag.Flag) { o.set[canon[f.Name]] = true })
+
+	switch len(positional) {
+	case 0:
+	case 1:
+		if o.set["url"] {
+			return o, usagef("URL given twice (%q and --url %q)", positional[0], o.url)
+		}
+		o.url = positional[0]
+	default:
+		return o, usagef("expected one URL, got %d arguments: %s", len(positional), strings.Join(positional, " "))
+	}
+	return o, nil
+}
+
+// newRunFlags defines every run flag on a new flag set, writing into o, and
+// returns the canonical name of every flag name (aliases resolved).
+func newRunFlags(o *runOptions) (*flag.FlagSet, map[string]string) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
@@ -195,45 +269,47 @@ func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 	strVar(&o.mdOut, "md", "markdown")
 	strVar(&o.shareDir, "share-dir")
 	strVar(&o.share, "share")
+	intVar(&o.requests, "requests", "n")
+	intVar(&o.maxRate, "max-rate")
+	strVar(&o.seed, "seed")
+	strVar(&o.stages, "stages")
+	strVar(&o.headerFile, "header-file")
+	strVar(&o.basicAuth, "basic-auth", "u", "user")
+	strVar(&o.bearer, "bearer")
+	strVar(&o.contentType, "content-type")
+	valVar(&o.caCert, "cacert", "ca-cert")
+	strVar(&o.cert, "cert")
+	strVar(&o.key, "key")
+	boolVar(&o.insecure, "insecure", "k")
+	strVar(&o.sni, "sni")
+	strVar(&o.tlsMin, "tls-min")
+	boolVar(&o.http1, "http1", "http1.1")
+	boolVar(&o.http2, "http2")
+	strVar(&o.proxy, "proxy", "x")
+	valVar(&o.resolve, "resolve")
+	valVar(&o.connectTo, "connect-to")
+	valVar(&o.connectTimeout, "connect-timeout")
+	intVar(&o.maxConns, "max-conns")
+	boolVar(&o.disableKeepAlive, "disable-keepalive", "no-keepalive")
+	valVar(&o.slo, "slo")
+	strVar(&o.output, "output", "o")
+	strVar(&o.htmlOut, "html")
+	strVar(&o.csvOut, "csv")
 	boolVar(&o.allowPrivate, "allow-private")
 	boolVar(&o.quiet, "quiet", "q")
 	boolVar(&o.noColor, "no-color")
 	boolVar(&o.live, "live")
 	boolVar(&o.noLive, "no-live")
+	return fs, canon
+}
 
-	var positional []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return o, errHelp
-			}
-			return o, usageError{flagx.Explain(err, fs, append(extra, distFlagNames...)...)}
-		}
-		rest := fs.Args()
-		consumed := len(args) - len(rest)
-		if consumed > 0 && args[consumed-1] == "--" {
-			positional = append(positional, rest...)
-			break
-		}
-		if len(rest) == 0 {
-			break
-		}
-		positional = append(positional, rest[0])
-		args = rest[1:]
-	}
-	fs.Visit(func(f *flag.Flag) { o.set[canon[f.Name]] = true })
-
-	switch len(positional) {
-	case 0:
-	case 1:
-		if o.set["url"] {
-			return o, usagef("URL given twice (%q and --url %q)", positional[0], o.url)
-		}
-		o.url = positional[0]
-	default:
-		return o, usagef("expected one URL, got %d arguments: %s", len(positional), strings.Join(positional, " "))
-	}
-	return o, nil
+// runFlagNames lists every name run accepts (canonical and aliases).
+func runFlagNames() []string {
+	var o runOptions
+	fs, _ := newRunFlags(&o)
+	var out []string
+	fs.VisitAll(func(f *flag.Flag) { out = append(out, f.Name) })
+	return out
 }
 
 // dialRate is the engine's connection pacing for --max-dials-per-sec: not
@@ -275,6 +351,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 			return cfg, models.Limits{}, nil, usageError{err}
 		}
 	}
+	if err := o.checkExclusive(); err != nil {
+		return cfg, models.Limits{}, nil, err
+	}
 	if o.url != "" {
 		cfg.URL = o.url
 	}
@@ -299,6 +378,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	if o.set["method"] {
 		cfg.Method = strings.ToUpper(o.method)
 	}
+	if err := o.applyRequestHelpers(&cfg); err != nil {
+		return cfg, models.Limits{}, nil, err
+	}
 	if len(o.headers) > 0 {
 		if cfg.Headers == nil {
 			cfg.Headers = map[string]string{}
@@ -313,6 +395,14 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	}
 	if o.set["body"] {
 		cfg.Body = o.body
+		if p, ok := strings.CutPrefix(o.body, "@"); ok && p != "" {
+			// -b @file, as curl -d @file.
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return cfg, models.Limits{}, nil, usagef("read -b @%s: %v (to send a body that starts with @, use --body-file)", p, err)
+			}
+			cfg.Body = string(data)
+		}
 	}
 	if o.set["body-file"] {
 		data, err := os.ReadFile(o.bodyFile)
@@ -329,6 +419,13 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	}
 	if o.set["ramp"] {
 		cfg.RampUpSeconds = o.ramp.n
+	}
+	// -d shorter than a config file's ramp: the ramp covers the whole
+	// (shorter) run instead of refusing it. An explicit --ramp longer than
+	// -d is still an error, since both were typed for this run.
+	if o.set["duration"] && !o.set["ramp"] && cfg.RampUpSeconds > cfg.DurationSeconds && cfg.DurationSeconds > 0 {
+		notes = append(notes, fmt.Sprintf("ramp-up %ds from the config is longer than -d %ds: ramping over the whole %ds instead", cfg.RampUpSeconds, cfg.DurationSeconds, cfg.DurationSeconds))
+		cfg.RampUpSeconds = cfg.DurationSeconds
 	}
 	if o.set["max-in-flight"] {
 		if o.maxInFlight < 1 {
@@ -348,6 +445,14 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	}
 	if o.set["name"] {
 		cfg.Name = o.name
+	}
+	n, err := o.applyLoadShape(&cfg, getenv)
+	if err != nil {
+		return cfg, models.Limits{}, nil, err
+	}
+	notes = append(notes, n...)
+	if err := o.applySLO(&cfg); err != nil {
+		return cfg, models.Limits{}, nil, err
 	}
 
 	// Defaults.

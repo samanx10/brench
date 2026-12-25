@@ -92,8 +92,8 @@ func (s *Server) registerAll() {
 	s.register(&tool{
 		Name:  "explain_result",
 		Title: "Explain a benchmark result",
-		Description: "Plain-English reading of a brench report: headline numbers, whether coordinated omission hides latency, how far the numbers can be trusted " +
-			"(sample size, duration, errors, dropped requests), notable findings and suggested next steps. Give exactly one of: id (a run in history), " +
+		Description: "Plain-English reading of a brench report (the same findings as the terminal, HTML and web reports): a verdict, headline numbers, whether coordinated omission hides latency, " +
+			"trust (high/medium/low, with why), ranked findings with severity and suggested next steps, and the slo outcome when the run had one. Give exactly one of: id (a run in history), " +
 			"path (a report JSON written by `brench run --json`), or report (the report object itself).",
 		InputSchema: obj(map[string]any{
 			"id":     str("Run id from run_benchmark or list_runs."),
@@ -253,12 +253,13 @@ func (s *Server) explainResult(_ context.Context, _ *callContext, raw json.RawMe
 	}
 	ex := Explain(r)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\nTrust: %s\nOmission: %s\n", ex.Headline, ex.Trust, ex.Omission)
+	fmt.Fprintf(&b, "%s\n%s\nTrust: %s", ex.Headline, ex.Verdict, ex.Trust)
+	if ex.TrustWhy != "" {
+		fmt.Fprintf(&b, " (%s)", ex.TrustWhy)
+	}
+	fmt.Fprintf(&b, "\nOmission: %s\n", ex.Omission)
 	for _, f := range ex.Findings {
 		fmt.Fprintf(&b, "- %s\n", f)
-	}
-	for _, w := range ex.Warnings {
-		fmt.Fprintf(&b, "! %s\n", w)
 	}
 	for _, n := range ex.Next {
 		fmt.Fprintf(&b, "next: %s\n", n)

@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -170,6 +178,7 @@
 brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini \
   --api-key-env OPENAI_API_KEY -c 1,4 -d 20s</code></pre>
 <p>You pass the <strong>name</strong> of an environment variable, never the key itself, so the key does not end up in your shell history or process list. brench reads it at start, sends it to the endpoint, and never stores or prints it. Reports do not contain it.</p>
+<p><code>brench serve</code> (<code>POST /api/llm</code>) and <code>brench mcp</code> take the key from the variable named by <code>BRENCH_LLM_API_KEY_ENV</code>. Their callers choose the base URL, so the key is sent only to the hosts in <code>BRENCH_LLM_API_KEY_HOSTS</code> (comma-separated, <code>host</code> or <code>host:port</code>, for example <code>api.openai.com</code>); with a key and no list, a run is refused instead of sending the key wherever a request points.</p>
 <h2 id="ollama-and-other-local-servers">Ollama and other local servers</h2>
 <p>A model server on your own machine is a loopback address, which brench blocks by default. Add <code>--allow-private</code>:</p>
 <pre><code class="language-bash">ollama serve &amp;                       # listens on 127.0.0.1:11434

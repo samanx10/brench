@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,8 +50,11 @@ type AgentReport struct {
 	RTTMs    float64
 	Share    models.TestConfig
 	Requests int64
-	Status   string
-	Error    string
+	// RPS is the rate this agent measured (its requests over its measured
+	// duration, warmup excluded); 0 when it sent no result.
+	RPS    float64
+	Status string
+	Error  string
 }
 
 // Result is the merged run plus per-agent detail and warnings.
@@ -99,9 +103,30 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 		c.Workers = part(cfg.Workers, i)
 		c.MaxInFlight = part(cfg.MaxInFlight, i)
 		c.MaxDialsPerSec = part(dials, i)
+		if cfg.GRPC != nil {
+			// Every agent opens its own HTTP/2 connections: split the total.
+			g := *cfg.GRPC
+			g.Connections = part(cfg.GRPC.Connections, i)
+			c.GRPC = &g
+		}
 		out[i] = c
 	}
 	return out, nil
+}
+
+// resolveShare records the schedule an agent actually ran. A bidi gRPC run
+// with --stream-rate is sent as a closed-loop share (workers, no rate); the
+// agent turns it into a constant-rate schedule of streamRate x its workers,
+// and the report and agent table must show that schedule, not the 0 req/s
+// that was sent.
+func resolveShare(share *models.TestConfig, p *loadtest.Partial) {
+	if p == nil || p.Executor != models.ExecutorConstantRate || share.Executor == models.ExecutorConstantRate && share.RequestsPerSecond > 0 {
+		return
+	}
+	share.Executor, share.RequestsPerSecond = p.Executor, p.Rate
+	if p.MaxInFlight > 0 {
+		share.MaxInFlight = p.MaxInFlight
+	}
 }
 
 type agentState struct {
@@ -114,6 +139,16 @@ type agentState struct {
 	rtt    time.Duration
 	prog   Progress
 	live   liveState // guarded by the Run mutex
+	caps   []string
+}
+
+func (a *agentState) has(c string) bool {
+	return slices.Contains(a.caps, c)
+}
+
+// isProto says whether cfg is a WebSocket or gRPC run.
+func isProto(cfg models.TestConfig) bool {
+	return cfg.Protocol != "" && cfg.Protocol != models.ProtocolHTTP
 }
 
 // Run handshakes with every endpoint, splits cfg across the agents that
@@ -211,6 +246,13 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			err := withContext(hctx, a.ep.RW, func() error { return a.handshake(opts) })
+			if err == nil && isProto(cfg) && !a.has(CapProto) {
+				v := a.rep.Version
+				if v == "" {
+					v = "an older version"
+				}
+				err = fmt.Errorf("agent runs brench %s, which cannot run distributed %s benchmarks: install the same brench version as the controller on every agent", v, cfg.Protocol)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -291,6 +333,11 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 						if a.prog.Phase != "" {
 							sum.Phase = a.prog.Phase
 						}
+						// The sum names the gRPC call kind only (for the
+						// progress line's words); OnLive has the totals.
+						if st := a.live.stream; st != nil && sum.Stream == nil {
+							sum.Stream = &loadtest.PartialStream{Kind: st.Kind}
+						}
 					}
 					mu.Unlock()
 					opts.OnProgress(sum, len(live))
@@ -351,6 +398,10 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			}
 			a.rep.Status = a.part.Status
 			a.rep.Requests = a.part.OK + a.part.Failed
+			if a.part.DurationSec > 0 {
+				a.rep.RPS = float64(a.rep.Requests) / a.part.DurationSec
+			}
+			resolveShare(&a.rep.Share, a.part)
 		}()
 	}
 	wg.Wait()
@@ -446,6 +497,7 @@ func (a *agentState) handshake(opts Options) error {
 		return fmt.Errorf("expected hello, got %q", m.Type)
 	}
 	a.rep.Version = m.Agent
+	a.caps = m.Caps
 	if m.NeedAu {
 		if opts.Token == "" {
 			return errors.New("agent needs a token: pass --agent-token")

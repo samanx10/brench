@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Getting started · brench docs</title>
-<meta name="description" content="Install brench, run your first benchmark and read the report. It takes about five minutes.">
+<meta name="description" content="Install brench, run your first benchmark and read the report. It takes about five minutes, and you need no server of your own for the first run.">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="brench">
 <meta property="og:title" content="Getting started · brench docs">
-<meta property="og:description" content="Install brench, run your first benchmark and read the report. It takes about five minutes.">
+<meta property="og:description" content="Install brench, run your first benchmark and read the report. It takes about five minutes, and you need no server of your own for the first run.">
 <meta property="og:url" content="https://samanx10.github.io/brench/docs/index.html">
 <meta property="og:image" content="https://samanx10.github.io/brench/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html" aria-current="page">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="index.html" aria-current="page">Getting started</a></li>
 <li><a href="tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="recipes.html">Recipes</a></li>
+<li><a href="glossary.html">Glossary</a></li>
 <li><a href="concepts.html">Concepts</a></li>
+<li><a href="reading-results.html">Reading results</a></li>
 <li><a href="cli.html">CLI reference</a></li>
 <li><a href="config.html">Config files</a></li>
 <li><a href="import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="reference/install.html">Install</a></li>
@@ -108,11 +116,13 @@
 <header class="doc-head">
 <p class="eyebrow">Guides</p>
 <h1>Getting started</h1>
-<p class="lede">Install brench, run your first benchmark and read the report. It takes about five minutes.</p>
+<p class="lede">Install brench, run your first benchmark and read the report. It takes about five minutes, and you need no server of your own for the first run.</p>
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#install">Install</a></li>
-<li><a href="#your-first-run">Your first run</a></li>
+<li><a href="#your-first-run-in-10-seconds">Your first run in 10 seconds</a></li>
+<li><a href="#test-your-own-service">Test your own service</a></li>
+<li><a href="#benchmark-a-url-directly">Benchmark a URL directly</a></li>
 <li><a href="#try-it-on-your-own-machine">Try it on your own machine</a></li>
 <li><a href="#fixed-concurrency-or-fixed-rate">Fixed concurrency or fixed rate</a></li>
 <li><a href="#reading-the-report">Reading the report</a></li>
@@ -120,6 +130,7 @@
 <li><a href="#next-steps">Next steps</a></li>
 </ul></nav>
 <article class="doc">
+<p>The path: <a href="#install">install</a> → <a href="#your-first-run-in-10-seconds">first run in 10 seconds</a> → <a href="#reading-the-report">read the result</a> → <a href="#test-your-own-service">test your own service</a> → <a href="#next-steps">next steps</a>. Words you do not know are in the <a href="glossary.html">glossary</a>; copy-paste commands for common tasks are in the <a href="recipes.html">recipes</a>.</p>
 <h2 id="install">Install</h2>
 <p>brench is one Go binary. You need Go 1.27.5 or newer.</p>
 <pre><code class="language-bash">go install github.com/samanx10/brench@latest
@@ -127,8 +138,47 @@ brench version</code></pre>
 <p><code>go install</code> puts the binary in <code>$(go env GOPATH)/bin</code>. If your shell cannot find <code>brench</code>, add that folder to your <code>PATH</code>.</p>
 <p>Other ways to get it:</p>
 <ul><li><strong>From source.</strong> <code>git clone https://github.com/samanx10/brench &amp;&amp; cd brench &amp;&amp; make build</code> gives you <code>./brench</code> with the version stamped in (<code>go build -o brench .</code> without make).</li><li><strong>Docker, from source.</strong> The image runs the web UI. Build it with <code>docker build -t brench .</code>, then publish the port on loopback only: <code>docker run --rm -p 127.0.0.1:8080:8080 -v brench-data:/data brench</code>.</li><li><strong>Release builds.</strong> Install scripts that check the SHA-256 (<code>scripts/install.sh</code> for Linux and macOS, <code>scripts/install.ps1</code> for Windows), archives for Linux, macOS and Windows on amd64 and arm64, a Homebrew cask, a Scoop manifest and the image <code>ghcr.io/samanx10/brench</code> are all set up in the release pipeline, but <strong>no release has been published yet</strong>: they work from the first tagged release, v0.2.0. Until then use <code>go install</code> or build from source. <a href="reference/install.html">Install</a> has every option and its status.</li></ul>
-<p>Before a benchmark you care about, run <code>brench doctor</code>. It checks this machine for things that quietly distort numbers (open-file limit, outgoing ports, CPUs and <code>GOMAXPROCS</code>, the clock brench measures with, the power plan or CPU governor, how the binary was built) and, given a URL, whether the target shares the machine with the load. It changes nothing and sends nothing. See <a href="cli.html#brench-doctor">brench doctor</a>.</p>
-<h2 id="your-first-run">Your first run</h2>
+<p>Type <code>brench</code> with nothing after it for a short start screen, and <code>brench help</code> for every command.</p>
+<h2 id="your-first-run-in-10-seconds">Your first run in 10 seconds</h2>
+<pre><code class="language-bash">brench quickstart</code></pre>
+<p>brench starts a small demo server inside itself on <code>127.0.0.1</code> (only your machine can reach it), sends 200 requests per second at it for 5 seconds, prints the normal report and then explains it in plain English: what p50 and p99 mean, why they differ, what coordinated omission is, and a checklist of whether the result can be trusted. The demo server pauses for 200 ms every 2 seconds, like a garbage-collection pause, so the explanation has something to show.</p>
+<p>The end of the output looks like this (numbers from a Windows laptop):</p>
+<pre><code class="language-text">What these numbers mean
+
+  p50  1.49 ms   half of the 1,000 requests finished faster than this: the typical request.
+  p99  189 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
+                 slow end users notice: one page load makes dozens of requests.
+
+  Measured just now on the same server:
+    closed loop, 10 connections   p99 4.60 ms
+    fixed rate, 200   req/s       p99 189 ms
+
+Can you trust this result?
+
+  [ok] 1,000 requests: enough for p99 (p99.9 wants 10,000 or more).
+  [ok] no failed requests.
+  [ok] every scheduled request was sent; none were dropped.
+  [! ] the server ran on this machine, so it shared CPUs with brench. ...
+  [! ] 5 s is short. Real tests run 30 s to a few minutes, with --warmup 5s, and more than once.</code></pre>
+<p>The two p99 lines come from <code>brench quickstart --both</code>, which also runs the same server the way most quick load tools do (each connection waits for its answer before sending again). That run reports a far smaller p99 (41 times smaller in the run above), because it stops sending while the server is paused and so barely sees the pauses. Flags: <code>-d 10s</code>, <code>--rate 500</code>, <code>--stall-ms 0</code> (no pauses), <code>--json result.json</code> to keep the report; <code>brench help quickstart</code> lists them.</p>
+<h2 id="test-your-own-service">Test your own service</h2>
+<pre><code class="language-bash">brench init</code></pre>
+<p><code>brench init</code> asks what you want to test, then writes a commented <code>brench.yaml</code> and prints the command to run it:</p>
+<div class="table-wrap"><table>
+<thead><tr>
+<th>Choice</th>
+<th>What you get</th>
+</tr></thead><tbody>
+<tr><td>Quick check</td><td>10 connections for 10 s: is it up, how fast is a typical request?</td></tr>
+<tr><td>Find max throughput</td><td>50 connections, ramp-up and warmup: how many requests/s can it serve?</td></tr>
+<tr><td>Fixed rate</td><td>N requests/s on a schedule with a p99 limit: the SLO question</td></tr>
+<tr><td>Compare two URLs</td><td>the shared load for <code>brench vs A B</code>: is B faster?</td></tr>
+<tr><td>Replay a HAR</td><td>a browser recording turned into steps (<code>brench import har</code>)</td></tr>
+<tr><td>gRPC / WebSocket</td><td>a config with <code>protocol: grpc</code> or <code>protocol: websocket</code></td></tr>
+</tbody></table></div>
+<p>It asks only when stdin is a terminal; Git Bash (mintty) on Windows does not look like one, so add <code>--ask</code> there. In a script or CI, give the answers as flags and nothing is asked: <code>brench init https://api.example.com/items --mode rate --rate 200 -d 1m -y</code>. It checks the URL (a missing <code>https://</code> is pointed out), adds <code>--allow-private</code> to the printed command when the target is on your machine or network, refuses to overwrite a file without <code>--force</code>, and validates the file with the same rules <code>brench run -f</code> uses before writing it. <code>brench help init</code> has every flag.</p>
+<p>Before a benchmark you care about, run <code>brench doctor https://your.service/</code>. It checks this machine for things that quietly distort numbers (open-file limit, outgoing ports, CPUs and <code>GOMAXPROCS</code>, the clock brench measures with, the power plan or CPU governor, running on battery, containers and VMs, proxy variables, how the binary was built) and then connects to the target once: DNS, TCP, the TLS handshake and one GET, so a wrong port, a bad certificate or a <code>401</code> shows up now instead of as 100% errors. It exits 1 when something would make the benchmark fail. Private and loopback targets are only contacted with <code>--allow-private</code>; <code>--offline</code> skips the connection. It changes nothing on your machine.</p>
+<h2 id="benchmark-a-url-directly">Benchmark a URL directly</h2>
 <pre><code class="language-bash">brench https://example.com -c 50 -d 10s</code></pre>
 <p>This opens 50 connections and keeps them busy for 10 seconds. Each connection sends its next request as soon as the previous one returns. Replace <code>https://example.com</code> with a service you own or have permission to test.</p>
 <p>While the run is going, an interactive terminal shows a live dashboard on stderr: progress, the achieved rate, requests in flight, p50, p99 and p99.9 so far, per-second sparklines and errors. Pipes and CI logs get a plain line every 5 seconds instead, and <code>--no-live</code> asks for a single progress line. The <a href="cli.html#live-dashboard---live">CLI reference</a> explains each row. Press Ctrl-C once to stop early. brench finishes the requests already in flight and still prints the report. Press Ctrl-C twice to quit at once.</p>
@@ -199,7 +249,7 @@ brench "http://127.0.0.1:18090/stall?every=2&amp;for=500" --allow-private --rate
 <ul><li><code>--json</code> writes the full report, schema v2, field by field in <a href="reference/report-schema.html">report-schema.md</a>.</li><li><code>--md</code> writes a Markdown summary for a pull request comment or a CI job summary.</li><li><code>--junit</code> writes JUnit XML with one test case that fails when an assertion fails.</li></ul>
 <p>Use <code>-</code> as the path to write to stdout. The human report then moves to stderr, so the two never mix: <code>brench run -f bench.yaml --json - | jq .latency.p99</code>.</p>
 <h2 id="next-steps">Next steps</h2>
-<ul><li><a href="tutorial.html">Your first honest benchmark</a>: a 10-minute tutorial that walks through a run, an SLO check and a comparison.</li><li><a href="concepts.html">Concepts</a>: percentiles, coordinated omission and open versus closed load, explained from zero.</li><li><a href="cli.html">CLI reference</a>: every command and flag.</li><li><a href="config.html">Config files</a>: put a run in YAML, add assertions and multi-step scenarios.</li><li><a href="import.html">Import from curl, HAR and OpenAPI</a>: start from a curl command, a browser recording or an API spec.</li><li><a href="web-ui.html">Web UI</a>: <code>brench serve</code> for a local dashboard.</li><li><a href="compare.html">Compare two targets</a>: <code>brench vs A B</code> with a statistical verdict.</li><li><a href="ci.html">CI gate</a>: fail a pull request on a real regression, not on noise.</li><li><a href="case-studies/index.html">Case studies</a>: real measurements with commands, posters and caveats.</li><li><a href="../gallery/index.html">Gallery</a>: real reports produced by brench.</li><li><a href="faq.html">FAQ</a>: blocked targets, exit codes, noisy CI and more.</li></ul>
+<ul><li><a href="recipes.html">Recipes</a>: common tasks as copy-paste commands.</li><li><a href="glossary.html">Glossary</a>: p50, p99, coordinated omission, open and closed load, req/s and throughput.</li><li><a href="https://github.com/samanx10/brench/blob/main/examples/README.md">Example configs</a>: ready-to-run files for every protocol, with measured runs.</li><li><a href="tutorial.html">Your first honest benchmark</a>: a 10-minute tutorial that walks through a run, an SLO check and a comparison.</li><li><a href="concepts.html">Concepts</a>: percentiles, coordinated omission and open versus closed load, explained from zero.</li><li><a href="cli.html">CLI reference</a>: every command and flag.</li><li><a href="config.html">Config files</a>: put a run in YAML, add assertions and multi-step scenarios.</li><li><a href="import.html">Import from curl, HAR and OpenAPI</a>: start from a curl command, a browser recording or an API spec.</li><li><a href="web-ui.html">Web UI</a>: <code>brench serve</code> for a local dashboard.</li><li><a href="compare.html">Compare two targets</a>: <code>brench vs A B</code> with a statistical verdict.</li><li><a href="ci.html">CI gate</a>: fail a pull request on a real regression, not on noise.</li><li><a href="case-studies/index.html">Case studies</a>: real measurements with commands, posters and caveats.</li><li><a href="../gallery/index.html">Gallery</a>: real reports produced by brench.</li><li><a href="faq.html">FAQ</a>: blocked targets, exit codes, noisy CI and more.</li></ul>
 <p class="doc-source">Source: <a href="https://github.com/samanx10/brench/blob/main/docs/guide/getting-started.md">docs/guide/getting-started.md</a></p>
 </article>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-next" href="tutorial.html" rel="next"><span class="pager-dir">Next</span><span class="pager-title">Tutorial: first benchmark</span></a></nav>

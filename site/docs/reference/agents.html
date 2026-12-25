@@ -35,7 +35,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -55,6 +58,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -72,7 +76,10 @@
 <p class="label">Guides</p><ul>
 <li><a href="../index.html">Getting started</a></li>
 <li><a href="../tutorial.html">Tutorial: first benchmark</a></li>
+<li><a href="../recipes.html">Recipes</a></li>
+<li><a href="../glossary.html">Glossary</a></li>
 <li><a href="../concepts.html">Concepts</a></li>
+<li><a href="../reading-results.html">Reading results</a></li>
 <li><a href="../cli.html">CLI reference</a></li>
 <li><a href="../config.html">Config files</a></li>
 <li><a href="../import.html">Import curl, HAR, OpenAPI</a></li>
@@ -92,6 +99,7 @@
 <li><a href="../case-studies/p99-hiding.html">The hidden p99</a></li>
 <li><a href="../case-studies/is-it-faster.html">Is it actually faster?</a></li>
 <li><a href="../case-studies/llm-knee.html">The knee of an LLM server</a></li>
+<li><a href="../case-studies/reference-tools.html">Next to oha, k6, vegeta, wrk2, ghz</a></li>
 </ul>
 <p class="label">Reference</p><ul>
 <li><a href="install.html">Install</a></li>
@@ -183,7 +191,7 @@ args = ["mcp", "--allow-private"]</code></pre>
 <th>Returns</th>
 </tr></thead><tbody>
 <tr><td><code>run_benchmark</code></td><td>warmup + duration</td><td>Summary: requests, failures, success %, throughput, latency p50/p90/p95/p99/p99.9/max in ms, service time (constant-rate), omission verdict, status codes, top errors, assertion results, findings, <code>reportPath</code>, <code>id</code>. Histogram and per-second intervals only if <code>includeHistogram</code> / <code>includeIntervals</code>.</td></tr>
-<tr><td><code>explain_result</code></td><td>instant</td><td>Plain-English reading of one report given by <code>id</code>, <code>path</code> or inline <code>report</code>: headline, omission verdict, <code>trust</code> (<code>good</code>, <code>limited</code>, <code>poor</code>), findings, warnings, suggested next steps.</td></tr>
+<tr><td><code>explain_result</code></td><td>instant</td><td>Plain-English reading of one report given by <code>id</code>, <code>path</code> or inline <code>report</code>, from <code>internal/insights</code> (the same findings the terminal, HTML and web reports show): headline, <code>verdict</code>, omission verdict, <code>trust</code> (<code>high</code>, <code>medium</code>, <code>low</code>) with <code>trustWhy</code>, <code>findings</code> as sentences ("critical: ...") and structured <code>insights</code> (<code>id</code>, <code>severity</code>, <code>title</code>, <code>detail</code>, <code>next</code>), suggested next steps, and <code>slo</code> when the run had one. Before Sprint 10 <code>trust</code> was <code>good</code>/<code>limited</code>/<code>poor</code> and there was a separate <code>warnings</code> list.</td></tr>
 <tr><td><code>list_runs</code></td><td>instant</td><td>Newest runs in history, one compact line each; filter with <code>target</code>.</td></tr>
 <tr><td><code>get_run</code></td><td>instant</td><td>The summary of one run, or the full report with <code>full: true</code>.</td></tr>
 <tr><td><code>compare_targets</code></td><td>2 × rounds × roundSeconds</td><td><code>brench vs</code>: interleaved A/B rounds, per-metric statistics and a verdict such as "B is 2.9x faster at p99 (95% CI 2.7x–3.1x)".</td></tr>

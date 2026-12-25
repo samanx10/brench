@@ -3,8 +3,8 @@
 
   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░    0%  0s / 10s · 10s left
 
-  rate      - / 1,000 req/s                in flight  0 / 10                backlog  0
-  requests  0                              errors     0
+  completed  - req/s · target 1,000                in flight  0 / 10                backlog  0
+  requests   0                                     errors     0
 
   agents                    status                req/s   errors        p99        clock
   agent 1  127.0.0.1:18311  ready                     -        -          -      +0.4 ms

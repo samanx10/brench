@@ -11,7 +11,173 @@ files stay readable.
 Nothing has been tagged yet. Everything below is planned to ship as **v0.2.0**,
 the first release of brench under this name.
 
+### Breaking and behaviour changes (Sprint 10)
+
+- **`brench serve` CORS is same-origin by default** (was `*`). Writes
+  (POST/PUT/DELETE) and WebSocket upgrades from another origin get 403, and a
+  server on a loopback address refuses requests whose `Host` is not loopback
+  (DNS rebinding). The built-in web UI is same-origin and unaffected.
+  Migration: a UI or script on another origin needs `--cors https://that.origin`
+  (or `--cors '*'` to get the old behaviour for reads; cross-origin writes
+  still need the origin listed).
+- **The LLM API key goes only to listed hosts.** With
+  `BRENCH_LLM_API_KEY_ENV` set, `brench serve` and `brench mcp` now also need
+  `BRENCH_LLM_API_KEY_HOSTS` (comma-separated host names); a request naming
+  any other `baseUrl` is refused, and a key without the list is refused.
+  Migration: add `BRENCH_LLM_API_KEY_HOSTS=api.openai.com` (or your
+  provider's host) next to the key variable.
+- **History and API responses redact credentials**: Authorization, Cookie
+  and token-like headers read `[redacted]`, URL logins `redacted@` and
+  secret query values `redacted`, also for runs saved before. The web UI's
+  Run again / Rerun fill the form without them and ask you to re-enter
+  them instead of sending the placeholders.
+- **Rate limits use the real peer address**; `X-Forwarded-For` and
+  `X-Real-IP` are trusted only from a loopback proxy.
+- `[::]` and `100.64.0.0/10` count as private targets (need `--allow-private`).
+- MCP `explain_result`: `trust` is now `high`/`medium`/`low` (was
+  `good`/`limited`/`poor`), the separate `warnings` list is gone (findings
+  carry a severity), and the structured `insights` and `slo` are added.
+- `brench doctor` exits 1 when a check fails (new status `fail`: the target
+  does not resolve, refuses connections or fails TLS).
+- `--timeout 0` is refused (it silently meant 10 s); `--live` with
+  `--no-live` or `--quiet` is refused.
+
+### Added (Sprint 10)
+
+- **Reading a result, everywhere the same.** `internal/insights` ranks
+  findings (errors, timeouts, rate missed, queueing, stalls, saturation,
+  connection churn, warm-up, few samples, SLO missed, ...), a trust level and
+  the next step. The terminal ("What this means"), Markdown, HTML report,
+  MCP `explain_result` and the web UI's "In plain words" all show it; the
+  API serves it as `insights` on `/api/tests/{id}/results` and the
+  WebSocket final frame, and `POST /api/insights` reads any result.
+- **`--slo`** (`slo:` in a config, an SLO field in the web form): checks
+  like `p99<200ms,error-rate<1%,rps>1000`; the result gets an `slo` block,
+  the run exits 1 on a miss, and every report shows it. API and MCP runs are
+  evaluated by the engine too.
+- **`--stages 30s:100,1m:100,30s:0`** staged constant-rate schedules (also
+  `stages:` in a config and a Stages field in the web form; the web "Ramp up"
+  preset uses it).
+- **TLS and connection flags**: `--cacert`, `--cert`/`--key`, `-k/--insecure`,
+  `--sni`, `--tls-min`, `--http1`, `--http2`, `-x/--proxy`, `--resolve`,
+  `--connect-to`, `--connect-timeout`, `--max-conns`, `--disable-keepalive`;
+  request helpers `-u/--basic-auth`, `--bearer`, `--header-file`,
+  `--content-type`; `-n/--requests`, `--max-rate`, `--seed`. A run with `-k`
+  is marked `environment.insecureTls` and noted in the findings.
+- **Outputs**: `-o json|md|junit|html|csv|csv:steps|text|quiet` or
+  `-o FILE.ext`, `--html PATH`, `--csv PATH`; `brench completion
+  bash|zsh|fish|powershell`; grouped `brench run --help`.
+- **Beginner path**: `brench` alone prints a short start screen,
+  `brench quickstart` runs a 5-second explained demo on a built-in target,
+  `brench init` writes a commented config from a few questions,
+  `brench doctor URL` connects once and explains what would fail,
+  `brench help glossary`, new examples and recipes.
+- **Web UI**: a guided first run with a built-in `/demo` target and presets,
+  field help on every input, actionable run errors, Run again / Rerun,
+  body from a file, `/api/capabilities`.
+- `vs` prints the practical difference ("In short") and warns about noisy
+  rounds; the HTML report has a verdict card, a Findings panel and chart
+  tooltips; the live TUI shows a one-line hint when errors rise or the rate
+  is missed.
+
+### Fixed (Sprint 10 audit)
+
+- h1 client dropped Basic auth from URL credentials; h1 reused an idle
+  connection holding unsolicited bytes.
+- OpenAPI specs fetched by URL could read local files through a `$ref`
+  (Windows drive paths); fan-out schemas no longer hang the import.
+- The interleaved gate passed a build that completed no request; `vs` no
+  longer refuses a winner over a tiny error-rate difference.
+- Concurrent `POST /api/tests` could start several runs; the WebSocket ping
+  goroutine leaked; `brench serve` could erase runs `brench mcp` saved into
+  the same history file.
+- Distributed: closed-loop agent lines show the measured rate; a partial
+  constant-rate result targets the reporting agents' rate.
+- LLM: per-stream tokens/s counts tokens after the first; SSE lines may end
+  in a lone CR. curl import: `-H 'Name:'` removes a default header, `-u` no
+  longer leaves URL credentials.
+- `--json`, share and Markdown outputs redact URL credentials and secret
+  query values.
+
 ### Added
+
+- **HAR redirect folding.** `brench import har` folds a recorded 3xx and the
+  request the browser made to follow it into one step (`GET /welcome ->
+  /home`), at most two hops; `--keep-redirects` keeps them apart.
+- **Weighted steps wait for their values.** In weighted scenarios a step
+  that uses `{{.Vars.x}}` another step extracts is not sent before x is set
+  for that user; a ready step is picked by weight instead, and the deferred
+  pick is counted in the new additive `steps[].skipped`. The terminal,
+  Markdown, HTML report and web UI step tables show a Skipped column only
+  when a run has any; distributed runs sum it.
+- **Direct HTTP/1.1 path for https and every method.** HTTPS hosts that
+  negotiate HTTP/1.1 (one probe handshake per host before the run clock)
+  and POST/PUT/PATCH/DELETE with bodies up to 64 KiB take brench's own
+  client; a written non-replayable request is never resent. About 36-43%
+  less CPU per request on Windows. `BRENCH_HTTP_CLIENT=nethttp` still
+  switches it off. `scripts/target -tls-h1` serves HTTPS without HTTP/2.
+- **Distributed stream rows.** Agents send live stream counters, so
+  `run --agents` streaming gRPC/WebSocket runs show the same stream rows as
+  a single-process run.
+
+- **OpenAPI from a URL.** `brench import openapi https://...` fetches the
+  spec (SSRF guard, `--allow-private` for loopback, 4 MiB cap with an
+  error); `$ref`s on the spec's own host load without `--allow-remote-refs`,
+  relative `servers[0]` resolves against the spec URL. Generated values now
+  honour `pattern` (RE2) and `uniqueItems`, and XML request bodies are
+  built from the schema (`xml.name`, attributes, wrapped arrays).
+- **HAR correlation gaps.** Absolute `Location` values on the step's own
+  origin chain through the new `relpath` template function; `--weighted`
+  imports correlate too (`{{(or .Vars.x "recorded")}}`, cookie jar on).
+- **gRPC discovery with metadata.** `POST /api/grpc/methods` sends header
+  rows as reflection metadata (never stored or echoed; `${env:}` under
+  `--expand-env`), and the web Discover button uses it. Discover lists each
+  method's `kind`, and the run and compare forms take *Stream messages* and
+  *Stream rate* for streaming methods.
+- **`${env:NAME}` in `websocket.message` and `grpc.data`.**
+- **Live stream rows** in the terminal dashboard for gRPC streaming runs.
+- **Outcomes on WebSocket/gRPC samples** (`samples[].ok`, `samples[].error`,
+  additive in schema v2): the scatter colours failures.
+- **`BRENCH_HTTP_CLIENT=nethttp`** sends every HTTP request through net/http,
+  for an A/B against the direct HTTP/1.1 path.
+- **Streams panel.** gRPC streaming runs show streams, messages, msg/s, time
+  to first message, gaps between messages and half-close to reply in the web
+  report and the HTML report, next to the gRPC status table.
+- **Share server operations.** `brench share-server` now expires reports
+  (`--max-age`, default 90d, `0` = never; swept every minute) and uploaders
+  can ask for less with `brench share --expires 7d` (`?expires=` on the API).
+  `--max-reports` and `--max-total-bytes` cap storage by evicting the oldest
+  reports. `--admin-token` turns on `GET /api/admin/reports` (paged: id,
+  kind, created, size, expiry) and `DELETE /api/admin/reports/{id}`, used by
+  `brench share --list` and `--admin-delete`. `--trusted-proxies CIDR,...`
+  makes the rate limit and the access log honour `X-Forwarded-For` /
+  `X-Real-IP` from your reverse proxy only (rightmost untrusted hop). PNGs
+  are cached on disk per report, theme and renderer version with `ETag` /
+  `If-None-Match` (poster: 77 ms cold, 1 ms warm). Access log on stderr
+  without report ids (`--quiet` to turn off). The deployment guide covers
+  Docker, Compose (`packaging/share-server.compose.yaml`), systemd
+  (`packaging/brench-share.service`), Caddy, nginx and backups.
+- **PNG badge.** `brench report --badge-png`, `badge.png` in `--share-dir`,
+  and `/r/{id}/badge.png` on the share server.
+- **gRPC streaming.** `brench grpc` detects server, client and bidi
+  streaming from the descriptor. Server streaming reports the whole call plus
+  time to first message (from the intended start), gaps between messages and
+  messages/s; client streaming sends `--stream-messages` (default 10), paced
+  by `--stream-rate`, and reports half-close to reply; bidi measures one round
+  trip per iteration on a kept-open stream, with `--rate` or a per-stream
+  `--stream-rate` giving coordinated-omission-corrected latency. Reports gain
+  a `stream` block (additive). `scripts/grpctarget` adds `Stream`, `Collect`
+  and `Chat` with delay and stall controls.
+- **`.proto` sources for gRPC.** `--proto FILE --import-path DIR` parses
+  `.proto` files in-process with `github.com/bufbuild/protocompile` (pure Go,
+  no protoc). `--protoset` stays. CLI and config files only: the API, MCP and
+  agents still refuse file paths.
+- **Reflection v1alpha fallback** for servers without `grpc.reflection.v1`.
+- **Distributed WebSocket and gRPC runs.** `brench ws`/`brench grpc` take
+  `--agents`: connections and rate are split, `--proto`/`--protoset` travel
+  as inline descriptors, stream totals and subscribe gaps merge exactly.
+  Agents announce a `proto1` capability (protocol stays v2); older agents are
+  refused for ws/grpc with a clear message.
 
 - **Share links you host.** `brench share result.json --server URL` uploads a
   redacted run, comparison or LLM result to `brench share-server` and prints
@@ -66,6 +232,19 @@ the first release of brench under this name.
   servers: `/ws/echo` and `/ws/subscribe` in `scripts/target`, and
   `scripts/grpctarget`. New dependencies: `google.golang.org/grpc` and
   `google.golang.org/protobuf`.
+- **WebSocket and gRPC in the web UI.** The run and compare forms have a
+  protocol switch (HTTP / WebSocket / gRPC). WebSocket: URL, mode, message
+  (text or binary), expect, rate per connection. gRPC: target, method with a
+  **Discover** button, JSON data prefilled from the request type, metadata
+  rows, plaintext/insecure. The form checks the API's rules first and its
+  terminal line becomes `brench ws …` / `brench grpc …`. New endpoint
+  `GET /api/grpc/methods?target=` lists a server's methods by reflection with
+  a JSON template per request type (private-target rule, 5 s timeout, 30
+  lookups per minute).
+- Web and HTML reports speak the protocol: messages, handshakes or calls and
+  `msg/s` / `calls/s`, a gRPC status table (OK and each code) or a WebSocket
+  outcomes table instead of HTTP status codes, gap wording for subscribe
+  runs, and no empty HTTP-only sections (status codes, phases).
 - **OpenAPI import: external `$ref`s, Swagger 2.0, generated examples, form
   bodies.** `$ref`s to other files resolve relative to the file holding them
   (JSON pointers, recursive schemas guarded); `http(s)` refs are fetched only
@@ -226,6 +405,29 @@ the first release of brench under this name.
 
 ### Changed
 
+- Markdown and JUnit name round trips, calls and messages; distributed
+  progress and agent lines use the protocol's rate. Tiny latencies print
+  0.003 ms (not 0.00300 ms) in the web UI and HTML report; the gRPC CLI
+  line puts `--data` JSON on one line. Omission verdicts keep
+  sub-millisecond values in ms ("0.629 ms", not "629 µs") and say "slow
+  replies" on WebSocket and gRPC runs.
+- Reference-tool comparison re-measured natively on macOS with the
+  Sprint 8 engine (docs/case-studies/reference-tools.md).
+
+- **Faster plain-HTTP path.** `http://` requests net/http would replay (GET,
+  HEAD, OPTIONS, TRACE, or with an `Idempotency-Key`) go out on brench's own
+  HTTP/1.1 connections, pooled across senders: about 48% less CPU per
+  request and about 61 to 13 allocations per request on Windows (closed
+  loop). Timestamps, httptrace phases and wire bytes are the same as through
+  net/http (tests compare them); https, other POSTs, WebSocket and gRPC are
+  unchanged. Steps with nothing templated reuse a prepared request.
+- **One protocol vocabulary.** The terminal report (totals, load line,
+  percentile hints, per-second row, omission block, verdict, `--quiet`
+  line), the live dashboard, posters, cards, badges, vs reports, the HTML
+  report and the web UI share one table (`internal/protowords`, mirrored by
+  `protoOf` in the web UI): messages and msg/s for WebSocket, handshakes for
+  connect, calls and calls/s for gRPC, and **round trips** for bidi streams
+  (they were called calls).
 - Renamed from `api-benchmark` to `brench` (module `github.com/samanx10/brench`).
   `/health` reports service `brench`; Prometheus metrics are `brench_*`
   (previously `api_benchmark_*`, update old dashboards). Requests now carry
@@ -255,6 +457,44 @@ the first release of brench under this name.
   URL and explains busy, reserved and invalid ports.
 
 ### Fixed
+
+- Engines given the same TLS config (tests, embedders) no longer race on
+  net/http's ALPN setup: each run clones it.
+- A distributed agent whose start was delayed by the https probe numbers
+  its windows from its real start.
+
+- Scenario cookie jars now see `Set-Cookie` on redirects the client follows,
+  and the followed request carries the jar's cookies.
+- HAR multipart posts exported as `params` only are sent as multipart again.
+- Distributed bidi `--stream-rate`: the agent table and
+  `environment.agents[].rate` show the resolved schedule, not 0.
+- The web live view shows a hand-typed bidi stream rate as a fixed-rate run
+  (live snapshots carry the engine's `targetRps`); the fixed-rate tile shows
+  completions against the target with "catching up" / "below target".
+- Web and HTML reports, compare view, history, posters and cards no longer
+  use HTTP words on WebSocket/gRPC runs; the HTML report names the gRPC kind;
+  vs/llm pages no longer overflow a phone screen; the toast no longer
+  swallows taps on Start.
+- vs posters, OG cards and badges lead with the verdict's headline metric
+  (not always p99); p-values print with two significant digits and are never
+  rounded across 0.05 (`p = 0.053`, `p < 0.001`).
+- The live constant-rate readout is labelled `completed` and names the
+  target, so catching up after a stall no longer reads as overshoot.
+- The `brench vs` table aligns by characters and sizes label columns to the
+  terminal width.
+
+- WebSocket subscribe runs no longer count one "timeout" per connection at the
+  very end of a run (the read deadline sat exactly at the end on the wall
+  clock while the run's end is on the measurement clock).
+- The web UI's method discovery falls back to reflection v1alpha, as runs do.
+- Comparisons of WebSocket and gRPC runs say msg/s or calls/s in their metric
+  rows and hints, not req/s; the web UI's brand line is protocol-neutral.
+- Stored and shared configs keep `.proto` file names only and drop
+  `importPaths` and inline `descriptorSet` (serve history, `--json`,
+  `brench share` and the share server).
+- One service-time stall test (`p99 > 5x p50` and over 1 ms above it) is
+  shared by the engine's omission verdict, the CLI verdict line and MCP
+  `explain_result`.
 
 - `brench gate` corrects for testing several metrics: only gated metrics can
   fail (`--metrics`, default `p50,throughput,errorRate`) and their p-values are
@@ -310,6 +550,10 @@ the first release of brench under this name.
 
 ### Security
 
+- `brench serve` history (and every API response about a run) keeps
+  WebSocket messages, expect texts and gRPC request data as their size only,
+  as `--json` and share links already did; comparisons too. HTTP bodies are
+  stored as before.
 - Private, loopback and link-local targets are blocked unless
   `--allow-private` / `ALLOW_PRIVATE=true`. Sensitive headers are stripped from
   stored reports. See [SECURITY.md](SECURITY.md).

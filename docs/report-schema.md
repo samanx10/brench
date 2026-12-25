@@ -29,6 +29,7 @@ Every run produces one `FinalResult` (Go: `internal/models`). It is what `--json
 | `timeSeries` | MetricsSnapshot[] | schema 1 only (kept so old history loads) |
 | `environment` | Environment? | brench/Go version, OS, arch, CPUs, GOMAXPROCS. Never hostnames or IPs |
 | `assertions` | AssertionResult? | `passed` + human `failures[]` |
+| `slo` | SLOResult? | CLI runs with `--slo` or `test.config.slo` only (additive, schema 2): `{pass, spec, checks[]}`; each check `{metric, op, threshold, unit, actual, measured, pass}`. `metric` is one of `p50 p90 p95 p99 p999 avg min max` (unit `ms`, from `latency`), `error-rate success-rate` (`%` of `metrics.totalRequests`), `rps` (unit `rps`, = `throughput`), `requests failed dropped` (unit `""`, counts). `op` is `<`, `<=`, `>` or `>=`. `measured` is false when the run had no requests (`actual` is then 0 and the check fails). `spec` is the canonical form, e.g. `p99<200ms,error-rate<1%`. The API and web UI do not evaluate it yet |
 | `partial` | bool? | distributed runs only: true when one or more agents did not report; totals, throughput and percentiles cover only the agents that did |
 
 ## TestConfig (`test.config`)
@@ -52,6 +53,8 @@ The run's configuration. The same object is a brench JSON/YAML config file, the 
 | `warmupSeconds` | 0 | load applied first and excluded from every number |
 | `maxDialsPerSec` | 0 | new connections per second: 0 = the platform default (on Windows a burst of 50, then 500/s; elsewhere no limit), -1 = no limit, N = N/s. The wait counts in latency. A distributed run splits a set value across agents like the rate; unset, each agent uses its own platform default. CLI: `--max-dials-per-sec`, where 0 means no limit |
 | `assertions` | — | SLO checks, below |
+| `stages` | — | `[{durationSeconds, rate}]`: a staged constant-rate schedule, each stage moving linearly from the previous rate (0 first) to `rate` (additive, schema 2). `durationSeconds` must be their sum, `requestsPerSecond` the highest rate; no ramp-up or warmup. The result's `targetRps` is then the scheduled average over the measured window. CLI: `--stages 30s:100,1m:100` |
+| `slo` | "" | service-level checks the CLI evaluates after the run, e.g. `p99<200ms,error-rate<1%,rps>1000` (same syntax as `--slo`, stored in canonical form); the outcome is the result's `slo`. The engine ignores it |
 | `scenario` | — | several steps, below (HTTP only) |
 | `protocol` | "" | `""`/`http`, `websocket` (`url` is `ws://` or `wss://`) or `grpc` (`url` is `host:port`) |
 | `websocket` | — | WebSocket options, below |
@@ -61,7 +64,7 @@ Distributed runs split `requestsPerSecond`, `workers`, `maxInFlight` and `maxDia
 
 **Assertions** `{maxP95Ms, maxP99Ms, maxP999Ms, maxAvgMs, maxErrorRate, minSuccessRate, minRps, requireStatus}`, all optional (0 = no check). Rates are percentages 0–100; latency limits apply to `latency` (corrected for constant-rate runs); `minRps` checks achieved throughput; `requireStatus` `{code: true}` fails the run when any response has another code or a network error happened. The result is `assertions` `{passed, failures[]}` with one plain sentence per failure.
 
-**Scenario** `{name?, mode, cookies?, steps[]}`: `cookies: true` gives each virtual user a cookie jar (emptied every sequence iteration); `mode` is `weighted` (default: each iteration picks one step at random by `weight`) or `sequence` (each iteration runs every step in order). At most 20 steps. **Step** `{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?}`:
+**Scenario** `{name?, mode, cookies?, steps[]}`: `cookies: true` gives each virtual user a cookie jar (emptied every sequence iteration); `mode` is `weighted` (default: each iteration picks one step at random by `weight`; a step using `{{.Vars.x}}` that another step extracts waits until that step has run for the virtual user, see `skipped` in StepStats) or `sequence` (each iteration runs every step in order). At most 20 steps. **Step** `{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?, needsCookies?}`:
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -70,10 +73,13 @@ Distributed runs split `requestsPerSecond`, `workers`, `maxInFlight` and `maxDia
 | `extract` | {} | `{var: "data.token"}`: a JSON path (`items.0.id`), `header:NAME`, `cookie:NAME` or `regex:PATTERN`, available to later steps of the same iteration as `{{.Vars.var}}` |
 | `extractor` | "" | legacy single dot path, stored as `{{.Prev.<path>}}` |
 | `thinkTimeMs` | 0 | pause after the step (sequence mode) |
+| `needsCookies` | none | weighted mode with `cookies: true`: cookie names the jar must hold before the step runs (additive, Sprint 10) |
 
 **WebSocket** `{mode?, message?, binary?, expect?}`: `mode` is `echo` (default: one connection per sender, each iteration sends `message` and waits for the next message), `connect` (each iteration is a full handshake, then close; `statusCodes` counts `101`) or `subscribe` (each of `workers` connections receives; one record per received message, from the previous message on that connection to this one, so `throughput` is messages per second and `latency` is the gap between messages; the first message on a connection is not counted). `expect` is text every reply must contain. `binary` sends binary frames.
 
-**GRPC** `{method, data?, plaintext?, insecure?, protoset?, connections?}`: `method` is `package.Service/Method` (unary only), `data` the request as protobuf JSON, `plaintext` h2c, `insecure` skips certificate checks, `protoset` a FileDescriptorSet file used instead of server reflection, `connections` HTTP/2 connections shared by the senders (default 1, max 64). `headers` are sent as metadata.
+**GRPC** `{method, data?, plaintext?, insecure?, protoset?, protoFiles?, importPaths?, descriptorSet?, connections?, streamMessages?, streamRate?}`: `method` is `package.Service/Method` (unary or streaming; the kind comes from the descriptor), `data` the request as protobuf JSON, `plaintext` h2c, `insecure` skips certificate checks, `protoset` a FileDescriptorSet file used instead of server reflection, `protoFiles`/`importPaths` `.proto` sources compiled in-process, `descriptorSet` an inline binary FileDescriptorSet (base64 in JSON; what a controller sends agents; dropped from stored reports, which also reduce `protoFiles` to file names and drop `importPaths`), `connections` HTTP/2 connections shared by the senders (default 1, max 64), `streamMessages` (client streaming: messages per call, default 10; server streaming: stop after N; bidi: reopen the stream after N round trips) and `streamRate` (client streaming: messages/s inside a call; bidi: round trips/s per stream, which turns the run into a constant-rate schedule of `streamRate` x workers). `headers` are sent as metadata.
+
+**StreamStats** (`FinalResult.stream`, gRPC streaming runs only) `{kind, streams, messages, messagesPerSecond, firstMessage?, gap?, afterClose?}`: `kind` is `server-streaming`, `client-streaming` or `bidi-streaming`; `streams` measured calls (bidi: streams opened); `messages` received (server), sent (client) or round trips (bidi); `firstMessage` LatencyStats from the intended start to the first message and `gap` between consecutive messages of one stream (server streaming); `afterClose` half-close to the reply (client streaming). The main `latency` is the whole call for server and client streaming and one round trip for bidi. Added in Sprint 7, additive (schema stays v2).
 
 **Where protocol configs are accepted.** `brench run -f`, `brench ws` and `brench grpc` take every field above. Configs that arrive over the network never name a local file: `POST /api/tests`, `POST /api/compare` (`base`) and a distributed run's agents refuse a config with `grpc.protoset` (400 / "agent refused the config"), so a remote caller cannot make brench read a file on the machine that runs the load; they accept WebSocket and gRPC with inline data (`websocket.message`, `grpc.data`, types by server reflection). The web UI has no WebSocket or gRPC fields yet. The MCP tools take HTTP configs only: `protocol`, `websocket` and `grpc` are unknown arguments there.
 
@@ -113,17 +119,17 @@ A request that got a response is never in `errors`, whatever its status code: 4x
 
 **HistogramBucket** `{leMs, count}` — upper bound inclusive.
 
-**Sample** `{t, latencyMs, status, step}` — `t` = intended start, seconds into the measured window.
+**Sample** `{t, latencyMs, status, step, ok?, error?}` — `t` = intended start, seconds into the measured window. `status` is the HTTP status, `0` when no response arrived and `-1` when the protocol has none (a WebSocket message or a gRPC call; `connect` mode keeps `101`). WebSocket and gRPC samples carry their outcome: `ok` (`true` succeeded, `false` failed) and, on a failure, `error` (the error category, as in `errors`, e.g. `grpc Unavailable`). HTTP samples have neither (read the outcome from `status`), and nor do WebSocket/gRPC samples saved before Sprint 8 (then the outcome is unknown). Added in Sprint 8, additive (schema stays v2).
 
 **PhaseStats** `{dns, connect, tls, ttfb, transfer: LatencyStats, connReusePct, newConns}` — `ttfb` is request written → first response byte, `transfer` first byte → body read. DNS/connect/TLS are counted only for requests that opened a connection, so each phase's `count` says how many requests paid for it.
 
 **OmissionReport**: the coordinated-omission explanation; fields and verdict rules are [below](#omission-omission-in-a-run-result).
 
-**StepStats** `{name, requests, failed, latency, statusCodes, errors}`.
+**StepStats** `{name, requests, failed, latency, statusCodes, errors, skipped?}`. `skipped` (weighted scenarios, omitted when 0) counts the times the step was picked before a value it uses (`{{.Vars.x}}` that another step extracts) was set for that virtual user; a ready step was sent instead. Skipped picks are not requests and not failures, and are counted in the measured window only. Additive in schema v2.
 
 **MetricsSnapshot** (live over `WS /ws/tests/{id}` every ~500 ms, and `metrics` in a result) `{testId, status, phase?, elapsedSeconds, totalRequests, successfulRequests, failedRequests, requestsPerSecond, avgLatencyMs, p50LatencyMs, p90LatencyMs, p95LatencyMs, p99LatencyMs, p999LatencyMs, minLatencyMs, maxLatencyMs, activeWorkers, inFlight, droppedIterations, statusCodes, errors, interval?, timestamp}`. Totals and percentiles are cumulative since the measured window began; `requestsPerSecond` is the cumulative average (plot `interval.rps` instead); `phase` is `warmup` or `measure`; `interval` is the last closed 1 s window.
 
-**Environment** `{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, protocol?, agents?}` — the machine that generated the load. `brenchVersion` is the binary's version in results from `run`, `vs`, `llm`, `serve` and `mcp`. In a distributed run the top-level fields describe the controller and `agents` has one **AgentEnv** per agent: `{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}`. `label` is `"agent 1"`, `"agent 2"`, … (never a host name; an endpoint name inside `error` is replaced by the label). `clockOffsetMs` = agent clock minus controller clock and `rttMs` = controller to agent round trip, both from the shortest of 5 probes. `rate` and `workers` are that agent's share of the load, `requests` what it measured. `status` is the agent's run status, or `failed` when it did not connect or report (`error` says why, e.g. `did not connect`). `os`, `arch`, `cpus` are empty for an agent that sent no result.
+**Environment** `{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, protocol?, agents?, insecureTls?}` — the machine that generated the load. `brenchVersion` is the binary's version in results from `run`, `vs`, `llm`, `serve` and `mcp`. In a distributed run the top-level fields describe the controller and `agents` has one **AgentEnv** per agent: `{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}`. `label` is `"agent 1"`, `"agent 2"`, … (never a host name; an endpoint name inside `error` is replaced by the label). `clockOffsetMs` = agent clock minus controller clock and `rttMs` = controller to agent round trip, both from the shortest of 5 probes. `rate` and `workers` are that agent's share of the load, `requests` what it measured. `status` is the agent's run status, or `failed` when it did not connect or report (`error` says why, e.g. `did not connect`). `os`, `arch`, `cpus` are empty for an agent that sent no result. `insecureTls` (additive, Sprint 10) is `true` when `brench run -k/--insecure` turned certificate checks off for an `https://` or `wss://` target.
 
 ## Comparison (`brench vs`)
 
@@ -183,7 +189,7 @@ Written by `brench llm --json` and the MCP tool `benchmark_llm`, served at `GET 
 **LLMLevel** `{concurrency, requests, failed, ttft, itl, e2e, outputTokensPerSec, perStreamTokensPerSec, promptTokens, outputTokens, tokensEstimated, chunks, wallSeconds, statusCodes, errors?}`:
 
 - `ttft`: request sent to the first chunk with content (role-only chunks do not count). `itl`: gap between consecutive content chunks. `e2e`: request sent to the end of the stream. LatencyStats in ms over successful requests.
-- `perStreamTokensPerSec`: LatencyStats of tokens / (e2e − ttft) per request (tok/s, not ms).
+- `perStreamTokensPerSec`: LatencyStats of (tokens − 1) / (e2e − ttft) per request: the tokens after the first one over the time they took (tok/s, not ms).
 - `outputTokensPerSec` = `outputTokens` / `wallSeconds`; `wallSeconds` is the level's wall time from its start to the last stream finished, in seconds with microsecond precision.
 - `outputTokens`, `promptTokens`: from the server's usage field; without it content chunks are counted (prompt ≈ characters / 4) and `tokensEstimated` is true.
 - `chunks`: content chunks of successful requests. When `chunks` < `outputTokens` the server sends several tokens per chunk and `itl` is a per-chunk gap.

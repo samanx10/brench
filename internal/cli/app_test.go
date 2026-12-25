@@ -53,8 +53,9 @@ func TestMainNoArgsPrintsHelp(t *testing.T) {
 	if code := a.Main(nil); code != ExitOK {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(out.String(), "brench run [URL] [flags]") {
-		t.Fatalf("help missing usage:\n%s", out)
+	// Plain brench is a short start (TestFirstRunIsShort); brench help has the usage.
+	if !strings.Contains(out.String(), "brench quickstart") || !strings.Contains(out.String(), "brench help") {
+		t.Fatalf("first-run text missing:\n%s", out)
 	}
 }
 
@@ -431,7 +432,10 @@ func TestRedactProtocolConfigs(t *testing.T) {
 	g := models.FinalResult{Test: models.Test{Config: models.TestConfig{Protocol: models.ProtocolGRPC, URL: "example.com:443",
 		Headers: map[string]string{"authorization": "Bearer grpctoken", "x-api-key": "grpckey"},
 		GRPC:    &models.GRPCConfig{Method: "a.B/C", Data: `{"password":"s3cret-data"}`, Protoset: `C:\Users\someone\api.protoset`}}}}
-	for _, r := range []models.FinalResult{ws, g} {
+	pf := models.FinalResult{Test: models.Test{Config: models.TestConfig{Protocol: models.ProtocolGRPC, URL: "example.com:443",
+		GRPC: &models.GRPCConfig{Method: "a.B/C", ProtoFiles: []string{`C:\Users\someone\api\svc.proto`, "/home/someone/x.proto"},
+			ImportPaths: []string{"/home/someone/protos"}, DescriptorSet: []byte("someone-descriptor")}}}}
+	for _, r := range []models.FinalResult{ws, g, pf} {
 		out := redactResult(r)
 		b, _ := json.Marshal(out)
 		d, _ := shareBody(share.Doc{Kind: share.KindRun, Run: &r})
@@ -443,6 +447,13 @@ func TestRedactProtocolConfigs(t *testing.T) {
 	}
 	if p := redactResult(g).Test.Config.GRPC.Protoset; p != "api.protoset" {
 		t.Errorf("protoset = %q", p)
+	}
+	pg := redactResult(pf).Test.Config.GRPC
+	if strings.Join(pg.ProtoFiles, ",") != "svc.proto,x.proto" || pg.ImportPaths != nil || pg.DescriptorSet != nil {
+		t.Errorf("proto sources not reduced to names: %+v", pg)
+	}
+	if len(pf.Test.Config.GRPC.ImportPaths) != 1 || len(pf.Test.Config.GRPC.DescriptorSet) == 0 {
+		t.Fatal("redactResult must not modify its input (proto sources)")
 	}
 	if ws.Test.Config.WebSocket.Message == "" || g.Test.Config.GRPC.Data == "" || !strings.Contains(g.Test.Config.GRPC.Protoset, "someone") {
 		t.Fatal("redactResult must not modify its input")
