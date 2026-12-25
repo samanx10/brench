@@ -65,6 +65,12 @@ func buildRunView(r models.FinalResult) runView {
 	if method == "" {
 		method = "GET"
 	}
+	switch cfg.Protocol {
+	case models.ProtocolWebSocket:
+		method = "WebSocket"
+	case models.ProtocolGRPC:
+		method = "gRPC"
+	}
 	v.target = displayTarget(cfg.URL)
 	if cfg.Scenario != nil && len(cfg.Scenario.Steps) > 0 {
 		mode := cfg.Scenario.Mode

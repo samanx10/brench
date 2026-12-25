@@ -1,0 +1,291 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/samanx10/brench/internal/models"
+)
+
+// brench ws and brench grpc: they take their own flags, build the protocol
+// part of the config and hand the rest (load, output, safety flags and the
+// target) to brench run, so every run flag and report works the same.
+
+// protoFlag is one flag a protocol command owns.
+type protoFlag struct {
+	name  string
+	value bool // takes a value
+}
+
+var wsFlags = []protoFlag{{"mode", true}, {"message", true}, {"message-file", true}, {"expect", true}, {"binary", false}, {"rate-per-conn", true}}
+var grpcFlags = []protoFlag{{"method", true}, {"data", true}, {"data-file", true}, {"plaintext", false}, {"insecure", false}, {"protoset", true}, {"connections", true}}
+
+func protoFlagNames(fl []protoFlag) []string {
+	out := make([]string, len(fl))
+	for i, f := range fl {
+		out[i] = f.name
+	}
+	return out
+}
+
+func protoCommand(protocol string) string {
+	if protocol == models.ProtocolWebSocket {
+		return "ws"
+	}
+	return protocol
+}
+
+// takeProtoFlags removes the command's own flags from args.
+func takeProtoFlags(args []string, fl []protoFlag) (map[string]string, []string, error) {
+	own := map[string]string{}
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			rest = append(rest, arg)
+			continue
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		var f *protoFlag
+		for j := range fl {
+			if fl[j].name == name {
+				f = &fl[j]
+			}
+		}
+		if f == nil {
+			rest = append(rest, arg)
+			continue
+		}
+		switch {
+		case !f.value:
+			if hasVal {
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, nil, usagef("--%s takes no value (or =true/=false), got %q", name, val)
+				}
+				val = strconv.FormatBool(b)
+			} else {
+				val = "true"
+			}
+		case !hasVal:
+			if i+1 >= len(args) {
+				return nil, nil, usagef("--%s needs a value", name)
+			}
+			i++
+			val = args[i]
+		}
+		if _, dup := own[name]; dup {
+			return nil, nil, usagef("--%s given twice", name)
+		}
+		own[name] = val
+	}
+	return own, rest, nil
+}
+
+// readValueOrFile returns own[name], or the contents of own[fileName].
+func readValueOrFile(own map[string]string, name, fileName string, limit int) (string, error) {
+	v, hasV := own[name]
+	p, hasF := own[fileName]
+	switch {
+	case hasV && hasF:
+		return "", usagef("use either --%s or --%s, not both", name, fileName)
+	case hasF:
+		st, err := os.Stat(p)
+		if err != nil {
+			return "", usagef("read --%s: %v", fileName, err)
+		}
+		if st.Size() > int64(limit) {
+			return "", usagef("--%s is %d bytes, over the %d-byte limit (MAX_BODY_BYTES raises it)", fileName, st.Size(), limit)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", usagef("read --%s: %v", fileName, err)
+		}
+		return string(b), nil
+	}
+	return v, nil
+}
+
+func (a *App) ws(args []string) int {
+	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
+		fmt.Fprint(a.stdout, wsHelp)
+		return ExitOK
+	}
+	own, rest, err := takeProtoFlags(args, wsFlags)
+	if err == nil {
+		var cfg models.TestConfig
+		if cfg, rest, err = a.wsConfig(own, rest); err == nil {
+			return a.runProto(cfg, rest, wsFlags, wsHelp)
+		}
+	}
+	fmt.Fprintf(a.stderr, "brench ws: %v\nRun 'brench help ws' for usage.\n", err)
+	return ExitUsage
+}
+
+func (a *App) wsConfig(own map[string]string, rest []string) (models.TestConfig, []string, error) {
+	limits := limitsFromEnv(a.getenv)
+	msg, err := readValueOrFile(own, "message", "message-file", limits.MaxBodyBytes)
+	if err != nil {
+		return models.TestConfig{}, nil, err
+	}
+	o := &models.WebSocketConfig{Mode: own["mode"], Message: msg, Expect: own["expect"], Binary: own["binary"] == "true"}
+	cfg := models.TestConfig{Protocol: models.ProtocolWebSocket, WebSocket: o}
+	if v, ok := own["rate-per-conn"]; ok {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return cfg, nil, usagef("--rate-per-conn must be a positive number of messages per second per connection, got %q", v)
+		}
+		ro, err := parseRunArgs(rest, append(protoFlagNames(wsFlags), distFlagNames...)...)
+		if err != nil {
+			return cfg, nil, err
+		}
+		if ro.set["rate"] {
+			return cfg, nil, usagef("use either --rate (total) or --rate-per-conn, not both")
+		}
+		conns := defaultConcurrency
+		switch {
+		case ro.set["max-in-flight"]:
+			conns = ro.maxInFlight
+		case ro.set["concurrency"]:
+			conns = ro.concurrency
+		}
+		// Each connection carries one message at a time, so the connection
+		// count is the in-flight cap and the total rate is per-conn x conns.
+		rest = append(rest, "--rate", strconv.Itoa(n*conns), "--max-in-flight", strconv.Itoa(conns))
+	}
+	return cfg, rest, nil
+}
+
+func (a *App) grpc(args []string) int {
+	if len(args) == 0 || (len(args) == 1 && isHelpArg(args[0])) {
+		fmt.Fprint(a.stdout, grpcHelp)
+		return ExitOK
+	}
+	own, rest, err := takeProtoFlags(args, grpcFlags)
+	if err == nil {
+		limits := limitsFromEnv(a.getenv)
+		var data string
+		if data, err = readValueOrFile(own, "data", "data-file", limits.MaxBodyBytes); err == nil {
+			g := &models.GRPCConfig{Method: own["method"], Data: data, Plaintext: own["plaintext"] == "true",
+				Insecure: own["insecure"] == "true", Protoset: own["protoset"]}
+			if v, ok := own["connections"]; ok {
+				if g.Connections, err = strconv.Atoi(v); err != nil || g.Connections < 1 {
+					err = usagef("--connections must be a positive number, got %q", v)
+				}
+			}
+			if err == nil {
+				return a.runProto(models.TestConfig{Protocol: models.ProtocolGRPC, GRPC: g}, rest, grpcFlags, grpcHelp)
+			}
+		}
+	}
+	fmt.Fprintf(a.stderr, "brench grpc: %v\nRun 'brench help grpc' for usage.\n", err)
+	return ExitUsage
+}
+
+// runProto checks the run flags (so a typo of a protocol flag gets a "did
+// you mean" too) and runs cfg through brench run.
+func (a *App) runProto(cfg models.TestConfig, rest []string, fl []protoFlag, help string) int {
+	cmd := protoCommand(cfg.Protocol)
+	for _, x := range rest {
+		if isHelpArg(x) && x != "help" {
+			fmt.Fprint(a.stdout, help)
+			return ExitOK
+		}
+	}
+	_, runArgs, err := splitDistFlags(rest)
+	if err == nil {
+		var o runOptions
+		if o, err = parseRunArgs(runArgs, protoFlagNames(fl)...); err == nil {
+			switch {
+			case o.configPath != "":
+				err = usagef("brench %s builds the config from its flags: drop -f/--config (or use brench run -f with protocol: %s in the file)", cmd, cfg.Protocol)
+			case o.set["method"] || o.set["body"] || o.set["body-file"]:
+				err = usagef("-m/--method, -b/--body and --body-file are HTTP flags; see brench help %s", cmd)
+			}
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench %s: %v\nRun 'brench help %s' for usage.\n", cmd, err, cmd)
+		return ExitUsage
+	}
+	a.baseConfig = &cfg
+	defer func() { a.baseConfig = nil }()
+	return a.runOrDist(rest)
+}
+
+const wsHelp = `Usage:
+  brench ws URL [flags]          URL is ws:// or wss://
+
+Benchmarks a WebSocket server. Every run flag works (-c, -d, --rate, --warmup,
+--json, --md, --allow-private, ...); -H headers go on the upgrade request.
+
+Modes (--mode):
+  echo (default)   each of -c connections sends --message and waits for the
+                   next message back. With --rate the sends follow a fixed
+                   schedule and latency counts from the scheduled send time
+                   (coordinated-omission corrected); service time is the round
+                   trip from the real send. Without --rate each connection
+                   sends its next message as soon as the reply arrives.
+  connect          each iteration opens a connection (TCP, TLS, upgrade) and
+                   closes it: latency is the handshake. Use --rate for a
+                   fixed number of new connections per second.
+  subscribe        -c connections open once (sending --message once, if set)
+                   and count what the server pushes: throughput is messages
+                   per second and the latency rows are the gaps between
+                   messages on a connection. No --rate.
+
+Flags:
+      --mode M             echo | connect | subscribe (default echo)
+      --message S          text to send (echo: every iteration; subscribe: once)
+      --message-file PATH  read the message from a file
+      --binary             send binary frames instead of text
+      --expect S           every reply must contain S, else it counts as the
+                           error "unexpected response"
+      --rate-per-conn N    echo: N messages/s on each connection (sets --rate to
+                           N x connections and --max-in-flight to connections)
+
+Messages and replies are limited to MAX_BODY_BYTES and 1 MB (replies over the
+limit count as "message over the size limit").
+
+Examples:
+  brench ws wss://echo.example.com/ --message ping -c 20 -d 30s
+  brench ws wss://echo.example.com/ --message ping --rate 500 -c 50 --json out.json
+  brench ws ws://127.0.0.1:18090/ws/echo --message hi --allow-private --rate-per-conn 10 -c 20
+  brench ws wss://feed.example.com/prices --mode subscribe -c 5 -d 1m
+  brench ws wss://example.com/socket --mode connect --rate 50 -d 20s
+`
+
+const grpcHelp = `Usage:
+  brench grpc HOST:PORT --method package.Service/Method [flags]
+
+Benchmarks unary gRPC calls. The request is --data as protobuf JSON; brench
+finds the message types by server reflection (grpc.reflection.v1), or from
+--protoset. Every run flag works (-c, -d, --rate, --warmup, --json, --md,
+--allow-private, ...); -H "key: value" sends gRPC metadata.
+
+Errors are counted by gRPC status code ("grpc Unavailable", "grpc
+DeadlineExceeded", ...). statusCodes in the report stay empty: gRPC calls have
+no HTTP status.
+
+Flags:
+      --method M          package.Service/Method (required)
+      --data JSON         request message as JSON (default: empty message)
+      --data-file PATH    read the request JSON from a file
+      --plaintext         HTTP/2 without TLS (h2c), for local and test servers
+      --insecure          TLS without certificate checks (self-signed servers)
+      --protoset FILE     FileDescriptorSet instead of reflection:
+                          protoc --descriptor_set_out=FILE --include_imports x.proto
+                          (or buf build -o FILE)
+      --connections N     HTTP/2 connections the workers share (default 1, max 64)
+
+Examples:
+  brench grpc api.example.com:443 --method helloworld.Greeter/SayHello --data '{"name":"x"}' -c 20 -d 30s
+  brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' --rate 300 -H "authorization: Bearer $TOKEN"
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200
+`

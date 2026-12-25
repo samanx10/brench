@@ -144,7 +144,7 @@ func TestCurlUsageErrors(t *testing.T) {
 	}{
 		{[]string{"curl", "https://a.example.com", "--", "curl", "https://b.example.com"}, "the URL comes from the curl command"},
 		{[]string{"curl", "-f", "x.yaml", "--", "curl", "https://b.example.com"}, "drop -f"},
-		{[]string{"curl", "--", "curl", "-F", "a=@b", "https://b.example.com"}, "multipart"},
+		{[]string{"curl", "--", "curl", "-F", "a=@b", "https://b.example.com"}, "-F a=@b"},
 		{[]string{"curl", "--", "curl", "--reqest", "POST", "https://b.example.com"}, "did you mean --request?"},
 		{[]string{"curl", "--", "curl"}, "no URL"},
 	}
@@ -188,7 +188,7 @@ func TestImportCommands(t *testing.T) {
 	}
 
 	a, out, errb, _ = testApp(t)
-	if code := a.Main([]string{"import", "openapi", filepath.Join("..", "importer", "testdata", "petstore.yaml"), "--methods", "GET,POST", "--param", "q=x"}); code != ExitOK {
+	if code := a.Main([]string{"import", "openapi", filepath.Join("..", "importer", "testdata", "petstore.yaml"), "--methods", "GET,POST", "--param", "q=x", "--no-generate"}); code != ExitOK {
 		t.Fatalf("import openapi: exit %d\n%s", code, errb)
 	}
 	if !strings.Contains(out.String(), "name: createPet") || !strings.Contains(out.String(), "name: search") ||
@@ -210,5 +210,45 @@ func TestImportCommands(t *testing.T) {
 		if code := a.Main(tc.args); code != ExitUsage || !strings.Contains(errb.String(), tc.want) {
 			t.Errorf("%v: exit %d, stderr %q, want %q", tc.args, code, errb, tc.want)
 		}
+	}
+}
+
+func TestCurlPrintConfigGlobAndForm(t *testing.T) {
+	a, out, errb, _ := testApp(t)
+	if code := a.Main([]string{"curl", "--print-config", "--", "curl", "https://api.example.com/items/[1-3]"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	path := filepath.Join(t.TempDir(), "glob.yaml")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfigFile(path)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if cfg.Scenario == nil || len(cfg.Scenario.Steps) != 3 || cfg.Scenario.Steps[2].URL != "https://api.example.com/items/3" {
+		t.Fatalf("glob config %+v\n%s", cfg, out)
+	}
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "up.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, out, errb, _ = testApp(t)
+	if code := a.Main([]string{"curl", "--print-config", "--", "curl", "-F", "f=@" + file, "-F", "n=1", "https://api.example.com/up"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	path = filepath.Join(dir, "form.yaml")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Method != "POST" || !strings.HasPrefix(cfg.Headers["Content-Type"], "multipart/form-data; boundary=") ||
+		!strings.Contains(cfg.Body, "filename=\"up.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n") {
+		t.Fatalf("form config %+v", cfg)
 	}
 }

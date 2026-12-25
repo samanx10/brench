@@ -24,6 +24,7 @@ Already have a curl? `brench curl -c 50 -d 30s -- curl https://your-service.exam
 - **Every request in an HDR histogram.** p50 to p99.9 and the exact max, never from samples or averaged windows. Per-second windows are independent. Warmup is excluded.
 - **"Is B faster?" with statistics.** `brench vs` interleaves rounds and gives a Mann–Whitney p-value and a bootstrap 95% CI, or says there is no significant difference. `brench gate` fails a pull request only on a significant regression above a threshold, and ships as a GitHub Action.
 - **Results you can share.** `brench report` turns any result into an HTML report, SVG posters, a README badge and a PR-ready Markdown summary, rendered locally.
+- **WebSocket and gRPC.** `brench ws` (echo round trips, handshakes, subscribe feeds) and `brench grpc` (unary calls by server reflection or a protoset) with the same latency model, percentiles and reports: [WebSocket](docs/guide/websocket.md), [gRPC](docs/guide/grpc.md).
 - **Beyond one URL.** `brench llm` (time to first token, inter-token latency, tokens/s, where throughput stops scaling), `brench mcp` for coding agents, `brench agent` for load from several machines over ssh.
 - **Local and safe by default.** No account, nothing leaves your machine, private targets blocked unless you say they are yours, reports never hold auth headers or bodies.
 
@@ -488,7 +489,7 @@ The feature table is [at the top](#why-it-is-different).
 
 When to pick something else:
 
-- **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, or run large managed distributed tests. It is far more mature than brench.
+- **k6** when you want to script tests in JavaScript, need protocols beyond HTTP, WebSocket and unary gRPC, or run large managed distributed tests. It is far more mature than brench.
 - **oha** for a quick, pretty look at an endpoint from the terminal.
 - **vegeta** when you want a Go library or to compose attacks and reports with Unix pipes.
 - **wrk2** for very high request rates from a small C binary with Lua hooks.

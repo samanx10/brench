@@ -29,6 +29,9 @@ type Server struct {
 	webFS      fs.FS
 	store      store.Store
 	cmp        compareState // brench vs comparisons (api_compare.go)
+	// shownConfigs holds, per test id, the submitted config with its
+	// ${env:NAME} placeholders (--expand-env), shown instead of the values.
+	shownConfigs sync.Map
 	// inbound rate limiter for POST /api/tests
 	rlMu   sync.Mutex
 	rlHits map[string][]time.Time
@@ -83,7 +86,7 @@ func (s *Server) Store() store.Store { return s.store }
 func (s *Server) persistEngine(e *loadtest.Engine) {
 	go func() {
 		e.Wait()
-		result := e.FinalResult()
+		result := s.shownResult(e)
 		// A run deleted while it was still running must not be saved when it
 		// finishes. Holding s.mu across the check and the save orders this
 		// with the delete handler, which removes the engine under s.mu before

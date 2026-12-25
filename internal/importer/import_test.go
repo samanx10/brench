@@ -188,15 +188,22 @@ func TestImportOpenAPIGolden(t *testing.T) {
 		golden, spec string
 		opt          OpenAPIOptions
 	}{
-		{"petstore.get.golden.yaml", "petstore.yaml", OpenAPIOptions{}},
+		{"petstore.get.golden.yaml", "petstore.yaml", OpenAPIOptions{NoGenerate: true}},
 		{"petstore.all.golden.yaml", "petstore.yaml", OpenAPIOptions{
 			Methods: []string{"GET", "POST", "PUT", "DELETE"}, BaseURL: "https://api.example.com/",
-			Params: map[string]string{"q": "cat food", "limit": "5"},
+			Params: map[string]string{"q": "cat food", "limit": "5"}, NoGenerate: true,
 		}},
-		{"inventory.golden.yaml", "inventory.json", OpenAPIOptions{Methods: []string{"GET", "PATCH"}, BaseURL: "https://inv.example.com"}},
+		{"petstore.generated.golden.yaml", "petstore.yaml", OpenAPIOptions{
+			Methods: []string{"GET", "POST", "PUT", "DELETE"}, BaseURL: "https://api.example.com/", Seed: 7,
+		}},
+		{"inventory.golden.yaml", "inventory.json", OpenAPIOptions{Methods: []string{"GET", "PATCH"}, BaseURL: "https://inv.example.com", NoGenerate: true}},
+		{"multi.golden.yaml", "multi/openapi.yaml", OpenAPIOptions{Methods: []string{"GET", "POST"}, Seed: 1}},
+		{"gen31.golden.yaml", "gen31.yaml", OpenAPIOptions{Methods: []string{"GET", "POST"}, Seed: 1}},
+		{"swagger2.golden.yaml", "swagger2.yaml", OpenAPIOptions{Methods: []string{"GET", "POST"}, Seed: 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.golden, func(t *testing.T) {
+			tc.opt.Path = filepath.Join("testdata", filepath.FromSlash(tc.spec))
 			cfg, env, skipped, err := ImportOpenAPI(readFixture(t, tc.spec), tc.opt)
 			if err != nil {
 				t.Fatal(err)
@@ -212,7 +219,10 @@ func TestImportOpenAPIErrors(t *testing.T) {
 		opt  OpenAPIOptions
 		want string
 	}{
-		{`swagger: "2.0"`, OpenAPIOptions{}, "OpenAPI 3.0 and 3.1"},
+		{`swagger: "1.2"`, OpenAPIOptions{}, "Swagger 2.0 and OpenAPI 3.0/3.1"},
+		{"swagger: \"2.0\"\npaths: {/a: {get: {}}}", OpenAPIOptions{}, "--base-url"},
+		{"openapi: 3.0.0\nservers: [{url: https://x.example.com}]\npaths: {/a: {get: {parameters: [{$ref: 'other.yaml#/p'}]}}}", OpenAPIOptions{}, "not read from a file"},
+		{"openapi: 3.0.0\nservers: [{url: https://x.example.com}]\npaths: {/a: {get: {parameters: [{$ref: 'https://specs.example.com/p.yaml#/p'}]}}}", OpenAPIOptions{}, "--allow-remote-refs"},
 		{`openapi: 3.0.0`, OpenAPIOptions{BaseURL: "https://x.example.com"}, "no paths"},
 		{"openapi: 3.0.0\npaths: {/a: {get: {}}}", OpenAPIOptions{}, "--base-url"},
 		{"openapi: 3.0.0\nservers: [{url: /v1}]\npaths: {/a: {get: {}}}", OpenAPIOptions{}, "--base-url https://your-host/v1"},

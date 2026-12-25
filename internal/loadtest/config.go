@@ -89,7 +89,12 @@ const maxScenarioSteps = 20
 // names the setting both as a CLI flag and as a config-file field and says
 // what to change.
 func ValidateConfig(c models.TestConfig, limits models.Limits) error {
-	if c.Scenario != nil && len(c.Scenario.Steps) > 0 {
+	if err := validateProtocol(c, limits); err != nil {
+		return err
+	}
+	if c.Protocol != "" && c.Protocol != models.ProtocolHTTP {
+		// target checked by validateProtocol
+	} else if c.Scenario != nil && len(c.Scenario.Steps) > 0 {
 		if n := len(c.Scenario.Steps); n > maxScenarioSteps {
 			return fmt.Errorf("a scenario can have at most %d steps (got %d): split it into separate runs", maxScenarioSteps, n)
 		}
@@ -202,8 +207,8 @@ func validateScenarioShape(sc *models.Scenario) error {
 			if !varName.MatchString(name) {
 				return fmt.Errorf("scenario.steps[%d]: extract variable %q must be a plain identifier (letters, digits, _)", i, name)
 			}
-			if strings.TrimPrefix(strings.TrimSpace(path), ".") == "" {
-				return fmt.Errorf("scenario.steps[%d]: extract %q needs a JSON path such as data.token", i, name)
+			if _, err := parseExtract(name, path); err != nil {
+				return fmt.Errorf("scenario.steps[%d]: %w", i, err)
 			}
 		}
 	}

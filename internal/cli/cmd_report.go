@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
@@ -28,27 +27,39 @@ Outputs (use - as PATH for stdout, at most one):
       --html PATH        self-contained HTML report (no external requests)
       --svg PATH         tall poster, 1080x1350 SVG
       --og PATH          Open Graph card, 1200x630 SVG (link previews)
+      --png PATH         tall poster as a 1080x1350 PNG
+      --og-png PATH      Open Graph card as a 1200x630 PNG (what X, LinkedIn
+                         and Slack accept for link previews)
       --badge PATH       shields-style badge SVG for a README
       --md PATH          Markdown summary for a PR comment or job summary
       --share-dir DIR    all of the above plus result.json into DIR
+      --site DIR         a static site to deploy anywhere (GitHub Pages, S3,
+                         Netlify): index.html with link-preview tags, og.png,
+                         poster.png/.svg, badge.svg, result.json
+      --base-url URL     where --site will be served, e.g.
+                         https://you.github.io/bench; makes og:image absolute,
+                         which link previews need
       --theme T          poster theme: dark (default) or light
       --no-color         no ANSI colours in the terminal summary
 
 Posters show the verdict, the raw numbers next to every ratio, how the load was
 generated and the environment. Targets are shown without credentials or query
-strings. Social sites want PNG previews: convert with a browser or
-rsvg-convert -w 1200 og.svg > og.png.
+strings. PNGs are drawn in pure Go with the embedded Go fonts, so no browser or
+rsvg-convert is needed.
 
 Examples:
   brench run https://api.example.com --rate 200 -d 30s --json run.json
   brench report run.json --og og.svg --badge badge.svg
   brench report vs.json --share-dir share/
+  brench report run.json --og-png og.png --png poster.png
+  brench report run.json --site public --base-url https://you.github.io/bench
   brench report run.json --md - >> "$GITHUB_STEP_SUMMARY"
 `
 
 type reportOptions struct {
 	input                              string
 	html, svg, og, badge, md, shareDir string
+	png, ogPNG, site, baseURL          string
 	theme                              string
 	noColor                            bool
 }
@@ -66,6 +77,10 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	fs.StringVar(&o.md, "md", "", "")
 	fs.StringVar(&o.md, "markdown", "", "")
 	fs.StringVar(&o.shareDir, "share-dir", "", "")
+	fs.StringVar(&o.png, "png", "", "")
+	fs.StringVar(&o.ogPNG, "og-png", "", "")
+	fs.StringVar(&o.site, "site", "", "")
+	fs.StringVar(&o.baseURL, "base-url", "", "")
 	fs.StringVar(&o.theme, "theme", "", "")
 	fs.BoolVar(&o.noColor, "no-color", false, "")
 
@@ -96,7 +111,7 @@ func parseReportArgs(args []string) (reportOptions, error) {
 		return o, usagef("--theme must be dark or light, got %q", o.theme)
 	}
 	n := 0
-	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md} {
+	for _, p := range []string{o.html, o.svg, o.og, o.badge, o.md, o.png, o.ogPNG} {
 		if p == "-" {
 			n++
 		}
@@ -106,6 +121,19 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	}
 	if o.shareDir == "-" {
 		return o, usagef("--share-dir needs a directory")
+	}
+	if o.site == "-" {
+		return o, usagef("--site needs a directory")
+	}
+	if o.baseURL != "" {
+		if o.site == "" {
+			return o, usagef("--base-url only applies to --site DIR")
+		}
+		u, err := checkBaseURL("--base-url", o.baseURL)
+		if err != nil {
+			return o, err
+		}
+		o.baseURL = u
 	}
 	return o, nil
 }
@@ -148,6 +176,8 @@ func (a *App) report(args []string) int {
 		{"--og", o.og, func(w io.Writer) error { return writeString(w, ogCard(doc, ropts)) }},
 		{"--badge", o.badge, func(w io.Writer) error { return writeString(w, badge(doc)) }},
 		{"--md", o.md, func(w io.Writer) error { return writeMarkdownDoc(w, doc) }},
+		{"--png", o.png, func(w io.Writer) error { return share.PNG(w, poster(doc, ropts)) }},
+		{"--og-png", o.ogPNG, func(w io.Writer) error { return share.PNG(w, ogCard(doc, ropts)) }},
 	}
 	code := ExitOK
 	wrote := false
@@ -169,6 +199,19 @@ func (a *App) report(args []string) int {
 			code = ExitRunFailed
 		} else {
 			fmt.Fprintf(a.stderr, "wrote %s\n", strings.Join(files, ", "))
+		}
+	}
+	if o.site != "" {
+		wrote = true
+		files, err := writeSite(o.site, o.baseURL, doc, ropts)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "brench: --site %s: %v\n", o.site, err)
+			code = ExitRunFailed
+		} else {
+			fmt.Fprintf(a.stderr, "wrote %d files to %s\n", len(files), o.site)
+			if o.baseURL == "" {
+				fmt.Fprintln(a.stderr, "note: without --base-url the og:image URL is relative; most link previews need an absolute one")
+			}
 		}
 	}
 	if !wrote {
@@ -263,6 +306,7 @@ func redactDoc(d share.Doc) share.Doc {
 	case share.KindComparison:
 		c := *d.Comparison
 		c.Config.Base.Headers = redactHeaders(c.Config.Base.Headers)
+		c.Config.Base = redactProtocol(c.Config.Base)
 		c.A.Result = redactResult(c.A.Result)
 		c.B.Result = redactResult(c.B.Result)
 		d.Comparison = &c
@@ -271,7 +315,7 @@ func redactDoc(d share.Doc) share.Doc {
 }
 
 // shareFiles are the files --share-dir writes, in order.
-var shareFiles = []string{"report.html", "poster.svg", "og.svg", "badge.svg", "summary.md", "result.json"}
+var shareFiles = []string{"report.html", "poster.svg", "og.svg", "poster.png", "og.png", "badge.svg", "summary.md", "result.json"}
 
 // writeShareDir writes every shareable artifact of d into dir (created if
 // needed) and returns the paths written.
@@ -284,27 +328,13 @@ func writeShareDir(dir string, d share.Doc, o share.Options) ([]string, error) {
 		"report.html": func(w io.Writer) error { return writeHTML(w, d) },
 		"poster.svg":  func(w io.Writer) error { return writeString(w, poster(d, o)) },
 		"og.svg":      func(w io.Writer) error { return writeString(w, ogCard(d, o)) },
+		"poster.png":  func(w io.Writer) error { return share.PNG(w, poster(d, o)) },
+		"og.png":      func(w io.Writer) error { return share.PNG(w, ogCard(d, o)) },
 		"badge.svg":   func(w io.Writer) error { return writeString(w, badge(d)) },
 		"summary.md":  func(w io.Writer) error { return writeMarkdownDoc(w, d) },
 		"result.json": func(w io.Writer) error { return writeJSONDoc(w, d) },
 	}
-	var written []string
-	for _, name := range shareFiles {
-		p := filepath.Join(dir, name)
-		f, err := os.Create(p)
-		if err != nil {
-			return written, err
-		}
-		if err := renderers[name](f); err != nil {
-			f.Close()
-			return written, fmt.Errorf("%s: %w", name, err)
-		}
-		if err := f.Close(); err != nil {
-			return written, err
-		}
-		written = append(written, p)
-	}
-	return written, nil
+	return writeFiles(dir, shareFiles, renderers)
 }
 
 // WriteShareDirRun writes the share files for a finished run. `brench run

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
 )
 
 // testApp returns an App with captured output, an empty environment and a
@@ -417,5 +418,33 @@ func TestMaxDialsPerSecReachesTheConfig(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("negative --max-dials-per-sec accepted")
+	}
+}
+
+// WebSocket messages, gRPC request data and metadata are hidden like bodies
+// and headers in --json, --share-dir and share uploads; a protoset keeps
+// only its file name.
+func TestRedactProtocolConfigs(t *testing.T) {
+	ws := models.FinalResult{Test: models.Test{Config: models.TestConfig{Protocol: models.ProtocolWebSocket, URL: "wss://example.com/s",
+		Headers:   map[string]string{"Authorization": "Bearer wstoken"},
+		WebSocket: &models.WebSocketConfig{Message: `{"token":"s3cret-msg"}`, Expect: "s3cret-expect"}}}}
+	g := models.FinalResult{Test: models.Test{Config: models.TestConfig{Protocol: models.ProtocolGRPC, URL: "example.com:443",
+		Headers: map[string]string{"authorization": "Bearer grpctoken", "x-api-key": "grpckey"},
+		GRPC:    &models.GRPCConfig{Method: "a.B/C", Data: `{"password":"s3cret-data"}`, Protoset: `C:\Users\someone\api.protoset`}}}}
+	for _, r := range []models.FinalResult{ws, g} {
+		out := redactResult(r)
+		b, _ := json.Marshal(out)
+		d, _ := shareBody(share.Doc{Kind: share.KindRun, Run: &r})
+		for _, secret := range []string{"wstoken", "s3cret", "grpctoken", "grpckey", "someone"} {
+			if strings.Contains(string(b), secret) || strings.Contains(string(d), secret) {
+				t.Errorf("%q leaked:\njson %s\nshare %s", secret, b, d)
+			}
+		}
+	}
+	if p := redactResult(g).Test.Config.GRPC.Protoset; p != "api.protoset" {
+		t.Errorf("protoset = %q", p)
+	}
+	if ws.Test.Config.WebSocket.Message == "" || g.Test.Config.GRPC.Data == "" || !strings.Contains(g.Test.Config.GRPC.Protoset, "someone") {
+		t.Fatal("redactResult must not modify its input")
 	}
 }

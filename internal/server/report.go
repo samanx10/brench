@@ -362,6 +362,12 @@ func buildReportView(fr models.FinalResult) reportView {
 		dur = m.ElapsedSeconds
 	}
 	target := cfg.Method + " " + cfg.URL
+	switch cfg.Protocol {
+	case models.ProtocolWebSocket:
+		target = "WebSocket " + cfg.URL
+	case models.ProtocolGRPC:
+		target = "gRPC " + cfg.URL
+	}
 	if cfg.Scenario != nil && len(cfg.Scenario.Steps) > 0 {
 		mode := cfg.Scenario.Mode
 		if mode == "" {

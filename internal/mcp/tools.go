@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
 )
@@ -405,6 +406,9 @@ func (s *Server) compareTargets(ctx context.Context, _ *callContext, raw json.Ra
 	}
 	base := models.TestConfig{Method: a.Method, Headers: a.Headers, Body: a.Body, Workers: a.Workers,
 		RequestsPerSecond: a.RequestsPerSecond, WarmupSeconds: a.WarmupSeconds, DurationSeconds: a.RoundSeconds}
+	if s.opts.EnvLookup != nil && (envexpand.Uses(base) || envexpand.Has(a.TargetA) || envexpand.Has(a.TargetB)) {
+		return toolResult{}, argErrorf("${env:NAME} is filled for run_benchmark only; compare_targets sends its arguments as written, so pass the values themselves")
+	}
 	applyDefaults(&base, limits)
 	if s.opts.Prepare != nil {
 		s.opts.Prepare(&base)

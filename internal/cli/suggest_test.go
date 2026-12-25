@@ -38,6 +38,9 @@ func TestUnknownFlagSuggestions(t *testing.T) {
 		{[]string{"http://127.0.0.1:1/", "--max-dial-per-sec", "10"}, "did you mean --max-dials-per-sec?", "brench help run"},
 		{[]string{"serve", "--prot", "1"}, "did you mean --port?", "brench help serve"},
 		{[]string{"mcp", "--alow-private"}, "did you mean --allow-private?", "brench help mcp"},
+		{[]string{"ws", "ws://127.0.0.1:1/", "--mesage", "x"}, "did you mean --message?", "brench help ws"},
+		{[]string{"grpc", "127.0.0.1:1", "--method", "a.B/C", "--protset", "x"}, "did you mean --protoset?", "brench help grpc"},
+		{[]string{"grpc", "127.0.0.1:1", "--method", "a.B/C", "--plaintxt"}, "did you mean --plaintext?", "brench help grpc"},
 		{[]string{"http://127.0.0.1:1/", "--bogus"}, "unknown flag --bogus\n", "brench help run"},
 	}
 	for _, c := range cases {

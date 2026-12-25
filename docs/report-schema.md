@@ -52,21 +52,34 @@ The run's configuration. The same object is a brench JSON/YAML config file, the 
 | `warmupSeconds` | 0 | load applied first and excluded from every number |
 | `maxDialsPerSec` | 0 | new connections per second: 0 = the platform default (on Windows a burst of 50, then 500/s; elsewhere no limit), -1 = no limit, N = N/s. The wait counts in latency. A distributed run splits a set value across agents like the rate; unset, each agent uses its own platform default. CLI: `--max-dials-per-sec`, where 0 means no limit |
 | `assertions` | — | SLO checks, below |
-| `scenario` | — | several steps, below |
+| `scenario` | — | several steps, below (HTTP only) |
+| `protocol` | "" | `""`/`http`, `websocket` (`url` is `ws://` or `wss://`) or `grpc` (`url` is `host:port`) |
+| `websocket` | — | WebSocket options, below |
+| `grpc` | — | gRPC options, below |
 
 Distributed runs split `requestsPerSecond`, `workers`, `maxInFlight` and `maxDialsPerSec` across agents (the first agents get the remainder).
 
 **Assertions** `{maxP95Ms, maxP99Ms, maxP999Ms, maxAvgMs, maxErrorRate, minSuccessRate, minRps, requireStatus}`, all optional (0 = no check). Rates are percentages 0–100; latency limits apply to `latency` (corrected for constant-rate runs); `minRps` checks achieved throughput; `requireStatus` `{code: true}` fails the run when any response has another code or a network error happened. The result is `assertions` `{passed, failures[]}` with one plain sentence per failure.
 
-**Scenario** `{name?, mode, steps[]}`: `mode` is `weighted` (default: each iteration picks one step at random by `weight`) or `sequence` (each iteration runs every step in order). At most 20 steps. **Step** `{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?}`:
+**Scenario** `{name?, mode, cookies?, steps[]}`: `cookies: true` gives each virtual user a cookie jar (emptied every sequence iteration); `mode` is `weighted` (default: each iteration picks one step at random by `weight`) or `sequence` (each iteration runs every step in order). At most 20 steps. **Step** `{name?, method, url, headers?, body?, weight?, extract?, extractor?, thinkTimeMs?}`:
 
 | Field | Default | Meaning |
 |---|---|---|
 | `name` | "METHOD path" | per-step label in `steps[]` |
 | `weight` | 1 | weighted mode: relative weight |
-| `extract` | {} | `{var: "data.token"}`: a dot path in the JSON response body, available to later steps of the same iteration as `{{.Vars.var}}` |
+| `extract` | {} | `{var: "data.token"}`: a JSON path (`items.0.id`), `header:NAME`, `cookie:NAME` or `regex:PATTERN`, available to later steps of the same iteration as `{{.Vars.var}}` |
 | `extractor` | "" | legacy single dot path, stored as `{{.Prev.<path>}}` |
 | `thinkTimeMs` | 0 | pause after the step (sequence mode) |
+
+**WebSocket** `{mode?, message?, binary?, expect?}`: `mode` is `echo` (default: one connection per sender, each iteration sends `message` and waits for the next message), `connect` (each iteration is a full handshake, then close; `statusCodes` counts `101`) or `subscribe` (each of `workers` connections receives; one record per received message, from the previous message on that connection to this one, so `throughput` is messages per second and `latency` is the gap between messages; the first message on a connection is not counted). `expect` is text every reply must contain. `binary` sends binary frames.
+
+**GRPC** `{method, data?, plaintext?, insecure?, protoset?, connections?}`: `method` is `package.Service/Method` (unary only), `data` the request as protobuf JSON, `plaintext` h2c, `insecure` skips certificate checks, `protoset` a FileDescriptorSet file used instead of server reflection, `connections` HTTP/2 connections shared by the senders (default 1, max 64). `headers` are sent as metadata.
+
+**Where protocol configs are accepted.** `brench run -f`, `brench ws` and `brench grpc` take every field above. Configs that arrive over the network never name a local file: `POST /api/tests`, `POST /api/compare` (`base`) and a distributed run's agents refuse a config with `grpc.protoset` (400 / "agent refused the config"), so a remote caller cannot make brench read a file on the machine that runs the load; they accept WebSocket and gRPC with inline data (`websocket.message`, `grpc.data`, types by server reflection). The web UI has no WebSocket or gRPC fields yet. The MCP tools take HTTP configs only: `protocol`, `websocket` and `grpc` are unknown arguments there.
+
+**Contract changes in Sprint 6** (all additive, schema stays v2; old reports and configs read the same): `Scenario.cookies`, the `header:`/`cookie:`/`regex:` extract sources and array indexes in JSON paths; `TestConfig.protocol`, `websocket`, `grpc`; `Environment.protocol`; new error categories for WebSocket and gRPC below.
+
+For WebSocket and gRPC runs `statusCodes` is empty (except `connect` mode's `101` and the HTTP status of a refused upgrade), `phases` is absent, success means "no error", and `environment.protocol` names the protocol and mode (`websocket echo`, `websocket connect`, `websocket subscribe`, `grpc unary`).
 
 ## Error categories
 
@@ -83,6 +96,11 @@ Distributed runs split `requestsPerSecond`, `workers`, `maxInFlight` and `maxDia
 | `network error: connection closed by server` | the server closed the connection before a full response (EOF) |
 | `network error: <cause>` | any other transport error, the root cause only (at most 120 characters) |
 | `cut off at end of run` | the request was still in flight when the drain grace after the measured window ran out; it was sent (late, its slot was backlogged) and is counted as a failure instead of vanishing |
+| `grpc <Code>` | a gRPC call ended with that status code name, e.g. `grpc Unavailable`, `grpc DeadlineExceeded`, `grpc ResourceExhausted` |
+| `websocket upgrade refused` | the server answered the upgrade with a non-101 status (counted in `statusCodes`) |
+| `connection closed by server (close code N)` | the WebSocket peer sent a close frame |
+| `message over the size limit` | a WebSocket reply was larger than the response size limit (1 MB by default) |
+| `unexpected response` | a WebSocket reply did not contain `websocket.expect` |
 | `invalid request` | the request could not be built (for example a template in a scenario step that did not render to a valid URL) |
 
 A request that got a response is never in `errors`, whatever its status code: 4xx and 5xx are failures counted under `statusCodes` (code `0` there counts the requests listed here).
@@ -105,7 +123,7 @@ A request that got a response is never in `errors`, whatever its status code: 4x
 
 **MetricsSnapshot** (live over `WS /ws/tests/{id}` every ~500 ms, and `metrics` in a result) `{testId, status, phase?, elapsedSeconds, totalRequests, successfulRequests, failedRequests, requestsPerSecond, avgLatencyMs, p50LatencyMs, p90LatencyMs, p95LatencyMs, p99LatencyMs, p999LatencyMs, minLatencyMs, maxLatencyMs, activeWorkers, inFlight, droppedIterations, statusCodes, errors, interval?, timestamp}`. Totals and percentiles are cumulative since the measured window began; `requestsPerSecond` is the cumulative average (plot `interval.rps` instead); `phase` is `warmup` or `measure`; `interval` is the last closed 1 s window.
 
-**Environment** `{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, agents?}` — the machine that generated the load. `brenchVersion` is the binary's version in results from `run`, `vs`, `llm`, `serve` and `mcp`. In a distributed run the top-level fields describe the controller and `agents` has one **AgentEnv** per agent: `{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}`. `label` is `"agent 1"`, `"agent 2"`, … (never a host name; an endpoint name inside `error` is replaced by the label). `clockOffsetMs` = agent clock minus controller clock and `rttMs` = controller to agent round trip, both from the shortest of 5 probes. `rate` and `workers` are that agent's share of the load, `requests` what it measured. `status` is the agent's run status, or `failed` when it did not connect or report (`error` says why, e.g. `did not connect`). `os`, `arch`, `cpus` are empty for an agent that sent no result.
+**Environment** `{brenchVersion, goVersion, os, arch, cpus, gomaxprocs, protocol?, agents?}` — the machine that generated the load. `brenchVersion` is the binary's version in results from `run`, `vs`, `llm`, `serve` and `mcp`. In a distributed run the top-level fields describe the controller and `agents` has one **AgentEnv** per agent: `{label, brenchVersion?, os?, arch?, cpus?, clockOffsetMs, rttMs, rate?, workers?, requests, status, error?}`. `label` is `"agent 1"`, `"agent 2"`, … (never a host name; an endpoint name inside `error` is replaced by the label). `clockOffsetMs` = agent clock minus controller clock and `rttMs` = controller to agent round trip, both from the shortest of 5 probes. `rate` and `workers` are that agent's share of the load, `requests` what it measured. `status` is the agent's run status, or `failed` when it did not connect or report (`error` says why, e.g. `did not connect`). `os`, `arch`, `cpus` are empty for an agent that sent no result.
 
 ## Comparison (`brench vs`)
 

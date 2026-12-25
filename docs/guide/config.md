@@ -174,11 +174,30 @@ scenario:
 | `url` | | Required for every step. |
 | `headers`, `body` | | As at the top level. |
 | `weight` | 1 | Weighted mode: relative weight. |
-| `extract` | | Map of variable name to a JSON dot path in the response, such as `data.token`. Names are plain identifiers (letters, digits, `_`). |
+| `extract` | | Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, `_`). |
 | `thinkTimeMs` | 0 | Sequence mode: pause after this step, 0 to 60000 ms. |
 | `extractor` | | Older single dot path, read back as `{{.Prev.<field>}}`. Still works; prefer `extract`. |
 
 Extracted values are visible to **later steps of the same iteration** as `{{.Vars.<name>}}`.
+
+| Extract value | Reads | Example |
+|---|---|---|
+| `data.token` (or `json:data.token`) | a JSON path into the body; numeric segments index arrays | `items.0.id`, also written `items[0].id` |
+| `header:NAME` | a response header | `header:Location` |
+| `cookie:NAME` | a cookie the response sets with `Set-Cookie` | `cookie:XSRF-TOKEN` |
+| `regex:PATTERN` | a Go regular expression over the body: the capture group if it has one, else the whole match | `regex:name="csrf" value="([^"]+)"` |
+
+A rule that finds nothing leaves the variable unset, and a template that uses it renders `<no value>`, so the dependent request fails visibly instead of reusing an old value. A pattern may have at most one capture group; use `(?:...)` for grouping. Only steps with a JSON or regex rule keep the response body; header and cookie rules do not read it.
+
+### Cookies
+
+```yaml
+scenario:
+  mode: sequence
+  cookies: true
+```
+
+`cookies: true` gives every virtual user (worker) its own cookie jar: cookies a response sets with `Set-Cookie` are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A `Cookie` header you set yourself is sent as well. Cookies set by a redirect response that brench follows are not stored. Off by default; `brench import har` turns it on when the recording has `Set-Cookie` responses.
 
 ## Templates
 
@@ -191,6 +210,10 @@ URLs, headers and bodies are Go templates. They are filled in for every request.
 | `{{.Prev.field}}` | The value from the older `extractor` field. |
 | `{{randInt 1 100}}` | A random integer from the first number up to, but not including, the second. |
 | `{{upper .Vars.name}}`, `{{lower .Vars.name}}` | Upper- or lower-case a value. |
+| `{{urlquery .Vars.name}}` | The value URL-encoded, for query strings and form bodies. |
+| `{{slice .Vars.name 1}}` | The value without its first character, for example a Location of `/items/42` after a URL's own `/`. |
+
+The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in `https://api.example.com/{{slice .Vars.location 1}}`.
 
 ## The same config in JSON
 
@@ -222,4 +245,4 @@ headers:
   Authorization: Bearer ${env:TOKEN}
 ```
 
-When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, with the environment variable `NAME`. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Only the CLI fills placeholders in; configs sent to `brench serve` or `brench mcp` are used as they are. [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.
+When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, with the environment variable `NAME`. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Configs sent to `brench serve` or `brench mcp` are used as they are, unless the operator starts them with `--expand-env --env-allow NAME,...`; then only the listed variables are filled and results keep the placeholders ([details](import.md#brench-serve-and-brench-mcp)). [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.

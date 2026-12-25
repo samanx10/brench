@@ -75,6 +75,10 @@ func (a *App) Main(args []string) int {
 		return a.llm(args[1:])
 	case "report":
 		return a.report(args[1:])
+	case "share":
+		return a.shareCmd(args[1:])
+	case "share-server":
+		return a.shareServer(args[1:])
 	case "vs":
 		return a.vs(args[1:])
 	case "doctor":
@@ -83,6 +87,10 @@ func (a *App) Main(args []string) int {
 		return a.curl(args[1:])
 	case "import":
 		return a.importCmd(args[1:])
+	case "ws", "websocket":
+		return a.ws(args[1:])
+	case "grpc":
+		return a.grpc(args[1:])
 	case "version", "--version", "-version", "-v":
 		fmt.Fprintln(a.stdout, a.build.Line())
 		return ExitOK
@@ -109,7 +117,7 @@ func (a *App) Main(args []string) int {
 }
 
 // commandNames are the subcommands, for "did you mean".
-var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "report", "vs", "doctor", "curl", "import", "version", "help"}
+var commandNames = []string{"run", "agent", "serve", "mcp", "gate", "llm", "report", "share", "share-server", "vs", "doctor", "curl", "import", "ws", "grpc", "version", "help"}
 
 func (a *App) helpTopic(topic string) int {
 	switch topic {
@@ -127,6 +135,10 @@ func (a *App) helpTopic(topic string) int {
 		fmt.Fprint(a.stdout, llmHelp)
 	case "report":
 		fmt.Fprint(a.stdout, reportHelp)
+	case "share":
+		fmt.Fprint(a.stdout, shareHelp)
+	case "share-server":
+		fmt.Fprint(a.stdout, shareServerHelp)
 	case "vs":
 		fmt.Fprint(a.stdout, vsHelp)
 	case "doctor":
@@ -135,10 +147,14 @@ func (a *App) helpTopic(topic string) int {
 		fmt.Fprint(a.stdout, curlHelp)
 	case "import":
 		fmt.Fprint(a.stdout, importHelp)
+	case "ws", "websocket":
+		fmt.Fprint(a.stdout, wsHelp)
+	case "grpc":
+		fmt.Fprint(a.stdout, grpcHelp)
 	case "version":
 		fmt.Fprintln(a.stdout, "Usage: brench version\n\nPrints the brench version, commit, build date, Go version and platform.")
 	default:
-		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, curl, import, vs, report, gate, llm, mcp, agent, serve, doctor, version)\n", topic)
+		fmt.Fprintf(a.stderr, "brench: no help for %q (try: run, curl, import, ws, grpc, vs, report, share, share-server, gate, llm, mcp, agent, serve, doctor, version)\n", topic)
 		return ExitUsage
 	}
 	return ExitOK
@@ -155,6 +171,8 @@ Usage:
   brench run [URL] [flags]      benchmark a URL or a config file
   brench curl -- curl ...        benchmark the request a curl command makes
   brench import har|openapi F   make a config from a browser HAR or an OpenAPI spec
+  brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
+  brench grpc HOST:PORT [flags] benchmark unary gRPC calls (reflection or --protoset)
   brench gate [flags]           fail CI on a significant performance regression
   brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
   brench serve [flags]          start the local web UI on http://127.0.0.1:8080
@@ -162,6 +180,8 @@ Usage:
   brench agent [flags]          load agent for distributed runs (run --agents)
   brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
   brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
+  brench share <file> --server URL  upload a result to a share server, get a link
+  brench share-server --data DIR    self-hosted share links with link previews
   brench doctor [URL] [--json]  check this machine (and target) for a trustworthy benchmark
   brench version                print version information
   brench help [command]         show help for a command
@@ -209,8 +229,10 @@ Output:
       --junit PATH        write a JUnit XML file (assertions become a test case)
       --md PATH           write a Markdown summary for a PR comment or job summary
                           use - as PATH to write to stdout; the terminal report moves to stderr
-      --share-dir DIR     write report.html, poster.svg, og.svg, badge.svg, summary.md
-                          and result.json into DIR (see brench help report)
+      --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png, badge.svg,
+                          summary.md and result.json into DIR (see brench help report)
+      --share URL         upload the redacted result to a brench share server and
+                          print the link (see brench help share)
   -q, --quiet             print one summary line instead of the full report
       --no-color          no ANSI colours (also: NO_COLOR=1, or when stdout is not a terminal)
       --live              live dashboard on stderr (default on an interactive terminal)
@@ -248,6 +270,10 @@ Flags:
       --cors ORIGINS        CORS allow list (default *, env CORS_ALLOW_ORIGINS)
       --pprof               expose /debug/pprof (env ENABLE_PPROF)
       --shutdown-timeout D  graceful shutdown timeout (default 10s, env SHUTDOWN_TIMEOUT)
+      --expand-env          fill ${env:NAME} placeholders in configs sent to the API
+                            (off by default: placeholders are sent as written)
+      --env-allow LIST      the only variables --expand-env may read, e.g. TOKEN,API_KEY;
+                            a config naming any other variable is refused
 
 Do not combine --host 0.0.0.0 with --allow-private: anyone on your network could
 then use brench to send load to your private network.

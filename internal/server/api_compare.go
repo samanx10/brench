@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/samanx10/brench/internal/compare"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -83,6 +84,10 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := &cfg.Base
+	if err := s.refuseEnv(cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	b.Headers = sanitizeHeaders(b.Headers)
 	if b.Method == "" {
 		b.Method = "GET"
@@ -93,6 +98,10 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Workers == 0 {
 		b.Workers = 10
+	}
+	if err := loadtest.CheckRemoteConfig(cfg.Base); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
 	id := "cmp-" + generateID()
 	runner, err := compare.New(id, cfg, s.limits)

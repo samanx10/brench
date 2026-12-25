@@ -17,6 +17,7 @@ import (
 type Request struct {
 	Method         string
 	URL            string
+	URLs           []string // every URL when the URL was a glob ([1-3], {a,b}); URL is the first
 	Headers        []Header // in the order given
 	Body           string
 	TimeoutSeconds int // from --max-time, 0 when not given
@@ -29,6 +30,8 @@ type Header struct{ Name, Value string }
 type CurlOptions struct {
 	// ReadFile reads @file arguments (-d @body.json). Defaults to os.ReadFile.
 	ReadFile func(string) ([]byte, error)
+	// LookupEnv backs --variable %NAME. Defaults to os.LookupEnv.
+	LookupEnv func(string) (string, bool)
 }
 
 // curl options that take a value and that brench understands.
@@ -57,6 +60,7 @@ var curlLongValue = map[string]bool{
 	"request": true, "header": true, "data": true, "data-ascii": true, "data-binary": true,
 	"data-raw": true, "data-urlencode": true, "json": true, "user": true, "user-agent": true,
 	"cookie": true, "referer": true, "url": true, "max-time": true, "oauth2-bearer": true, "range": true,
+	"form": true, "form-string": true, "variable": true, "config": true,
 }
 
 // long options with a value that brench ignores, with a note.
@@ -76,11 +80,7 @@ var curlLongIgnoredValue = map[string]bool{
 
 // long options with a value that brench cannot turn into a benchmark.
 var curlLongRefused = map[string]string{
-	"form":        "multipart forms (-F/--form) are not supported: send the body with --data-binary @file and set Content-Type yourself",
-	"form-string": "multipart forms (--form-string) are not supported: send the body with --data-binary @file and set Content-Type yourself",
 	"upload-file": "uploads (-T/--upload-file) are not supported: use -X PUT --data-binary @file",
-	"config":      "curl config files (-K/--config) are not supported: paste the command instead",
-	"variable":    "curl variables (--variable) are not supported: expand them first",
 	"next":        "several requests in one command (--next) are not supported: run one brench curl per request, or use a config file with a scenario",
 }
 
@@ -128,6 +128,9 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 	if opt.ReadFile == nil {
 		opt.ReadFile = os.ReadFile
 	}
+	if opt.LookupEnv == nil {
+		opt.LookupEnv = os.LookupEnv
+	}
 	var (
 		urls        []string
 		method      string
@@ -138,6 +141,10 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		user        string
 		noteSet     = map[string]bool{}
 		headerOrder []Header
+		forms       []formPart
+		vars        = map[string]string{}
+		globoff     bool
+		configDepth int
 	)
 	note := func(n string) {
 		if !noteSet[n] {
@@ -240,6 +247,14 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 			headerOrder = append(headerOrder, Header{"Authorization", "Bearer " + v})
 		case "range":
 			headerOrder = append(headerOrder, Header{"Range", "bytes=" + v})
+		case "form", "form-string":
+			p, err := parseForm(v, name == "form-string", opt.ReadFile, note)
+			if err != nil {
+				return err
+			}
+			forms = append(forms, p)
+		case "variable":
+			return setVariable(vars, v, opt.ReadFile, opt.LookupEnv)
 		default:
 			if msg, ok := curlLongRefused[name]; ok {
 				return fmt.Errorf("%s", msg)
@@ -254,6 +269,8 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 			get = true
 		case "head":
 			head = true
+		case "globoff":
+			globoff = true
 		default:
 			if n, ok := curlBoolNotes[name]; ok {
 				note(n)
@@ -275,6 +292,10 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 			if strings.HasPrefix(name, "no-") && curlLongBool[name[3:]] && !curlLongBool[name] {
 				continue
 			}
+			expand := false
+			if base, ok := strings.CutPrefix(name, "expand-"); ok && curlLongValue[base] && base != "variable" && base != "config" {
+				name, expand = base, true
+			}
 			switch {
 			case curlLongBool[name]:
 				setBool(name, "--"+name)
@@ -287,6 +308,20 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 					}
 					i++
 					val = args[i]
+				}
+				if expand {
+					var err error
+					if val, err = expandVars(val, vars, note); err != nil {
+						return req, notes, fmt.Errorf("--expand-%s: %v", name, err)
+					}
+				}
+				if name == "config" {
+					more, err := readCurlConfig(val, opt.ReadFile, &configDepth)
+					if err != nil {
+						return req, notes, err
+					}
+					args = append(args[:i+1:i+1], append(more, args[i+1:]...)...)
+					continue
 				}
 				if err := apply(name, "--"+name, val); err != nil {
 					return req, notes, err
@@ -306,6 +341,14 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 						}
 						i++
 						val = args[i]
+					}
+					if long == "config" {
+						more, err := readCurlConfig(val, opt.ReadFile, &configDepth)
+						if err != nil {
+							return req, notes, err
+						}
+						args = append(args[:i+1:i+1], append(more, args[i+1:]...)...)
+						break
 					}
 					if err := apply(long, "-"+c, val); err != nil {
 						return req, notes, err
@@ -329,6 +372,17 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		return req, notes, fmt.Errorf("the curl command has %d URLs (%s): brench curl benchmarks one request; run it once per URL", len(urls), strings.Join(urls, ", "))
 	}
 	u := urls[0]
+	var globbed []string
+	if !globoff && strings.ContainsAny(u, "[{") {
+		var err error
+		if globbed, err = expandGlob(u, MaxGlobURLs); err != nil {
+			return req, notes, err
+		}
+		u = globbed[0]
+		if len(globbed) == 1 {
+			globbed = nil
+		}
+	}
 	if !strings.Contains(u, "://") {
 		u = "http://" + u
 		note(fmt.Sprintf("no scheme in the URL: using %s, as curl does", u))
@@ -352,7 +406,16 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		u = parsed.String()
 	}
 
+	if len(forms) > 0 {
+		if hasData {
+			return req, notes, fmt.Errorf("-F/--form and -d/--data/--json cannot be combined: curl sends one or the other")
+		}
+		if get {
+			return req, notes, fmt.Errorf("-F/--form and -G/--get cannot be combined")
+		}
+	}
 	body := strings.Join(data, "&")
+	getQuery := ""
 	if len(jsonParts) > 0 {
 		body = strings.Join(jsonParts, "") + body
 	}
@@ -363,14 +426,14 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 			sep = "&"
 		}
 		u += sep + body
-		body = ""
+		getQuery, body = body, ""
 	}
 
 	switch {
 	case method != "":
 	case head:
 		method = "HEAD"
-	case hasData && !get:
+	case (hasData && !get) || len(forms) > 0:
 		method = "POST"
 	default:
 		method = "GET"
@@ -394,6 +457,26 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		if !has("Accept") {
 			headerOrder = append(headerOrder, Header{"Accept", "application/json"})
 		}
+	} else if len(forms) > 0 {
+		var boundary string
+		body, boundary = multipartBody(forms)
+		ct := "multipart/form-data; boundary=" + boundary
+		replaced := false
+		for i, h := range headerOrder {
+			if strings.EqualFold(h.Name, "Content-Type") {
+				// curl keeps a user's multipart subtype and adds the boundary.
+				if strings.HasPrefix(strings.ToLower(h.Value), "multipart/") && !strings.Contains(h.Value, "boundary=") {
+					headerOrder[i].Value = h.Value + "; boundary=" + boundary
+				} else if strings.HasPrefix(strings.ToLower(h.Value), "multipart/") {
+					note("-H Content-Type with its own boundary: the generated body uses " + boundary + ", so the header is replaced")
+					headerOrder[i].Value = ct
+				}
+				replaced = true
+			}
+		}
+		if !replaced {
+			headerOrder = append(headerOrder, Header{"Content-Type", ct})
+		}
 	} else if body != "" && !has("Content-Type") {
 		headerOrder = append(headerOrder, Header{"Content-Type", "application/x-www-form-urlencoded"})
 	}
@@ -406,6 +489,29 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		}
 	}
 
+	if len(globbed) > 1 {
+		out := make([]string, len(globbed))
+		out[0] = u
+		for i, g := range globbed[1:] {
+			if !strings.Contains(g, "://") {
+				g = "http://" + g
+			}
+			if pu, err := url.Parse(g); err == nil && pu.User != nil {
+				pu.User = nil
+				g = pu.String()
+			}
+			if getQuery != "" {
+				sep := "?"
+				if strings.Contains(g, "?") {
+					sep = "&"
+				}
+				g += sep + getQuery
+			}
+			out[i+1] = g
+		}
+		req.URLs = out
+		note(fmt.Sprintf("the URL glob expands to %d URLs: one weighted scenario step each", len(out)))
+	}
 	req.Method, req.URL, req.Body, req.Headers = method, u, body, headerOrder
 	return req, notes, nil
 }
@@ -441,6 +547,11 @@ func unknownCurlOption(name string) error {
 	for k := range curlLongRefused {
 		known = append(known, k)
 	}
+	for k := range curlLongValue { // --expand-header, --expand-data, ...
+		if k != "variable" && k != "config" {
+			known = append(known, "expand-"+k)
+		}
+	}
 	sort.Strings(known)
 	msg := fmt.Sprintf("unknown curl option %s", flagx.Dash(name))
 	if len([]rune(name)) > 1 {
@@ -448,7 +559,7 @@ func unknownCurlOption(name string) error {
 			msg += fmt.Sprintf(" (did you mean --%s?)", s[0])
 		}
 	}
-	return fmt.Errorf("%s: brench reads the request options of curl (-X, -H, -d, --json, -u, -A, -b, -e, -G, -I, --url) and ignores output and transport ones; remove it and try again", msg)
+	return fmt.Errorf("%s: brench reads the request options of curl (-X, -H, -d, --json, -F, -u, -A, -b, -e, -G, -I, --url, --variable, --expand-*, -K) and ignores output and transport ones; remove it and try again", msg)
 }
 
 // IsCurlWord reports whether s is the curl program itself ("curl",
@@ -456,4 +567,25 @@ func unknownCurlOption(name string) error {
 func IsCurlWord(s string) bool {
 	b := strings.ToLower(path.Base(strings.ReplaceAll(s, `\`, "/")))
 	return b == "curl" || b == "curl.exe"
+}
+
+// readCurlConfig reads a -K/--config file into arguments. Nested -K lines
+// are followed up to 4 deep.
+func readCurlConfig(file string, readFile func(string) ([]byte, error), depth *int) ([]string, error) {
+	if file == "-" {
+		return nil, fmt.Errorf("-K - (config from stdin) is not supported: save it to a file")
+	}
+	*depth++
+	if *depth > 4 {
+		return nil, fmt.Errorf("-K %s: config files nest more than 4 deep", file)
+	}
+	b, err := readFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("-K %s: %v", file, err)
+	}
+	args, err := parseCurlConfig(string(b))
+	if err != nil {
+		return nil, fmt.Errorf("-K %s: %v", file, err)
+	}
+	return args, nil
 }

@@ -1,0 +1,52 @@
+name: Swagger Petstore (fixture)
+scenario:
+  mode: weighted
+  steps:
+    - name: addPet
+      method: POST
+      url: https://petstore.example.com/v2/pet
+      headers:
+        Accept: application/json
+        Content-Type: application/json
+        api_key: ${env:API_KEY}
+      body: '{"category":{"id":54,"name":"hotel"},"name":"doggie","photoUrls":["https://example.com/item/954"],"status":"available"}'
+      weight: 1
+    - name: findPetsByStatus
+      method: GET
+      url: https://petstore.example.com/v2/pet/findByStatus?status=available%2Csold
+      headers:
+        Accept: application/json
+        api_key: ${env:API_KEY}
+      weight: 1
+    - name: getPetById
+      method: GET
+      url: https://petstore.example.com/v2/pet/17
+      headers:
+        Accept: application/json
+        api_key: ${env:API_KEY}
+      weight: 1
+    - name: updatePetWithForm
+      method: POST
+      url: https://petstore.example.com/v2/pet/24
+      headers:
+        Accept: application/json
+        Content-Type: application/x-www-form-urlencoded
+        api_key: ${env:API_KEY}
+      body: name=Rex&status=available
+      weight: 1
+    - name: uploadFile
+      method: POST
+      url: https://petstore.example.com/v2/pet/11/uploadImage
+      headers:
+        Accept: application/json
+        Authorization: Basic ${env:BASIC_AUTH}
+        Content-Type: multipart/form-data; boundary=------------------------brenche8093a33817d3b27a4e1c70d
+      body: "--------------------------brenche8093a33817d3b27a4e1c70d\r\nContent-Disposition: form-data; name=\"additionalMetadata\"\r\n\r\nhotel\r\n--------------------------brenche8093a33817d3b27a4e1c70d\r\nContent-Disposition: form-data; name=\"file\"; filename=\"file.bin\"\r\nContent-Type: application/octet-stream\r\n\r\nbrench test file\n\r\n--------------------------brenche8093a33817d3b27a4e1c70d--\r\n"
+      weight: 1
+    - name: getInventory
+      method: GET
+      url: https://petstore.example.com/v2/store/inventory
+      headers:
+        api_key: ${env:API_KEY}
+      weight: 1
+# env: API_KEY, BASIC_AUTH

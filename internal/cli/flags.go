@@ -54,6 +54,7 @@ type runOptions struct {
 	junitOut string
 	mdOut    string
 	shareDir string
+	share    string // --share URL: upload to a share server
 
 	allowPrivate bool
 	quiet        bool
@@ -193,6 +194,7 @@ func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 	strVar(&o.junitOut, "junit")
 	strVar(&o.mdOut, "md", "markdown")
 	strVar(&o.shareDir, "share-dir")
+	strVar(&o.share, "share")
 	boolVar(&o.allowPrivate, "allow-private")
 	boolVar(&o.quiet, "quiet", "q")
 	boolVar(&o.noColor, "no-color")
@@ -255,6 +257,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	var cfg models.TestConfig
 	switch {
 	case o.configPath != "" && o.base != nil:
+		if o.base.Protocol != "" && o.base.Protocol != models.ProtocolHTTP {
+			return cfg, models.Limits{}, nil, usagef("brench %s builds the config from its flags: drop -f/--config (or use brench run -f with protocol: %s in the file)", protoCommand(o.base.Protocol), o.base.Protocol)
+		}
 		return cfg, models.Limits{}, nil, usagef("brench curl builds the config from the curl command: drop -f/--config")
 	case o.base != nil:
 		cfg = *o.base
@@ -386,9 +391,15 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 
 	hasScenario := cfg.Scenario != nil && len(cfg.Scenario.Steps) > 0
 	if cfg.URL == "" && !hasScenario {
+		switch cfg.Protocol {
+		case models.ProtocolWebSocket:
+			return cfg, limits, nil, usagef("missing URL: brench ws wss://example.com/socket --message TEXT")
+		case models.ProtocolGRPC:
+			return cfg, limits, nil, usagef("missing target: brench grpc HOST:PORT --method package.Service/Method")
+		}
 		return cfg, limits, nil, usagef("missing URL: brench run https://example.com (or -f config.yaml)")
 	}
-	if cfg.URL != "" && !strings.Contains(cfg.URL, "://") {
+	if cfg.URL != "" && !strings.Contains(cfg.URL, "://") && cfg.Protocol != models.ProtocolGRPC {
 		return cfg, limits, nil, usagef("URL %q has no scheme; try https://%s", cfg.URL, cfg.URL)
 	}
 	return cfg, limits, notes, nil

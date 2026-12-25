@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/models"
 
 	"gopkg.in/yaml.v3"
@@ -45,75 +46,15 @@ func LoadConfigFileEnv(path string, getenv func(string) string) (models.TestConf
 }
 
 // expandConfigEnv fills ${env:NAME} placeholders in every url, header value
-// and body of cfg.
+// and body of cfg from getenv.
 func expandConfigEnv(cfg *models.TestConfig, getenv func(string) string) error {
-	do := func(at string, u, body *string, h map[string]string) error {
-		var err error
-		if *u, err = expandEnv(*u, getenv); err != nil {
-			return fmt.Errorf("%surl: %w", at, err)
-		}
-		if *body, err = expandEnv(*body, getenv); err != nil {
-			return fmt.Errorf("%sbody: %w", at, err)
-		}
-		for k, v := range h {
-			if h[k], err = expandEnv(v, getenv); err != nil {
-				return fmt.Errorf("%sheaders.%s: %w", at, k, err)
-			}
-		}
-		return nil
-	}
-	if err := do("", &cfg.URL, &cfg.Body, cfg.Headers); err != nil {
-		return err
-	}
-	if cfg.Scenario != nil {
-		for i := range cfg.Scenario.Steps {
-			st := &cfg.Scenario.Steps[i]
-			if err := do(fmt.Sprintf("scenario.steps[%d].", i), &st.URL, &st.Body, st.Headers); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return envexpand.Config(cfg, envexpand.FromEnv(getenv))
 }
-
-var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // expandEnv replaces ${env:NAME} in s with getenv(NAME); $${env: stays as
 // the literal ${env:.
 func expandEnv(s string, getenv func(string) string) (string, error) {
-	const open = "${env:"
-	if !strings.Contains(s, open) {
-		return s, nil
-	}
-	var b strings.Builder
-	for {
-		i := strings.Index(s, open)
-		if i < 0 {
-			b.WriteString(s)
-			return b.String(), nil
-		}
-		if i > 0 && s[i-1] == '$' {
-			b.WriteString(s[:i-1] + open)
-			s = s[i+len(open):]
-			continue
-		}
-		b.WriteString(s[:i])
-		rest := s[i+len(open):]
-		end := strings.IndexByte(rest, '}')
-		if end < 0 {
-			return "", fmt.Errorf("unterminated ${env: placeholder: write ${env:NAME}")
-		}
-		name := rest[:end]
-		if !envVarName.MatchString(name) {
-			return "", fmt.Errorf("${env:%s}: %q is not a valid environment variable name", name, name)
-		}
-		v := getenv(name)
-		if v == "" {
-			return "", fmt.Errorf("${env:%s} is used but the environment variable %s is not set (or is empty): set it before running", name, name)
-		}
-		b.WriteString(v)
-		s = rest[end+1:]
-	}
+	return envexpand.String(s, envexpand.FromEnv(getenv))
 }
 
 func decodeConfigFile(path string) (models.TestConfig, error) {

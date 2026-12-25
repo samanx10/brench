@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"text/template"
 	"time"
@@ -21,6 +22,7 @@ type plan struct {
 	sequence    bool // run every step in order per iteration (else pick one by weight)
 	totalWeight int
 	scenario    bool // steps came from a scenario (per-step stats are reported)
+	cookies     bool // each sender keeps a cookie jar (reset per iteration in sequence mode)
 }
 
 // preparedStep is one request shape.
@@ -39,11 +41,12 @@ type preparedStep struct {
 	weight      int
 	thinkTime   time.Duration // pause after the step in sequence mode
 
-	extract   map[string]string // variable -> JSON dot path, exposed as {{.Vars.<name>}}
-	extractor string            // legacy single dot path, exposed as {{.Prev.<path>}}
+	extract   []extractor // compiled extract rules, exposed as {{.Vars.<name>}}
+	extractor string      // legacy single dot path, exposed as {{.Prev.<path>}}
+	bodyNeed  bool        // some rule reads the response body
 }
 
-func (st *preparedStep) needsBody() bool { return st.extractor != "" || len(st.extract) > 0 }
+func (st *preparedStep) needsBody() bool { return st.bodyNeed }
 
 func (st *preparedStep) templated() bool {
 	return st.urlTmpl != nil || st.bodyTmpl != nil || len(st.headerTmpls) > 0
@@ -89,6 +92,7 @@ func newPlan(cfg models.TestConfig) (*plan, error) {
 	}
 	p.scenario = true
 	p.sequence = cfg.Scenario.Mode == models.ScenarioSequence
+	p.cookies = cfg.Scenario.Cookies
 	for i, s := range cfg.Scenario.Steps {
 		method := s.Method
 		if method == "" {
@@ -108,7 +112,20 @@ func newPlan(cfg models.TestConfig) (*plan, error) {
 		}
 		st.weight = max(1, s.Weight)
 		st.extractor = s.Extractor
-		st.extract = s.Extract
+		names := make([]string, 0, len(s.Extract))
+		for name := range s.Extract {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			x, err := parseExtract(name, s.Extract[name])
+			if err != nil {
+				return nil, fmt.Errorf("scenario step %d: %w", i, err)
+			}
+			st.extract = append(st.extract, x)
+			st.bodyNeed = st.bodyNeed || x.needsBody()
+		}
+		st.bodyNeed = st.bodyNeed || st.extractor != ""
 		st.thinkTime = time.Duration(s.ThinkTimeMs) * time.Millisecond
 		p.totalWeight += st.weight
 		p.steps = append(p.steps, st)

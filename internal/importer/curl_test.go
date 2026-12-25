@@ -2,6 +2,7 @@ package importer
 
 import (
 	"errors"
+	"mime/multipart"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,14 @@ var fakeFiles = map[string]string{
 	"body.json": "{\"a\": 1,\n \"b\": 2}\n",
 	"form.txt":  "x=1\r\ny=2\n",
 	"note.txt":  "hello world & more",
+	"a.txt":     "file body\n",
+	"api.cfg": "# curl config\n" +
+		"url = \"https://api.example.com/items\"\n" +
+		"-X POST\n" +
+		"header: \"Authorization: Bearer abc\\tdef\"\n" +
+		"silent\n" +
+		"data-raw = {\"a\":1}\n",
+	"loop.cfg": "config = loop.cfg\n",
 }
 
 func readFake(name string) ([]byte, error) {
@@ -251,8 +260,18 @@ func TestParseCurlRealWorld(t *testing.T) {
 
 func TestParseCurlErrors(t *testing.T) {
 	cases := []struct{ cmd, want string }{
-		{`curl -F file=@a.png https://example.com/up`, "multipart"},
+		{`curl -F file=@a.png https://example.com/up`, "a.png"},
+		{`curl -F a=1 -d b=2 https://example.com/up`, "cannot be combined"},
+		{`curl 'https://example.com/[1-100]'`, "more than 20 URLs"},
+		{`curl 'https://example.com/{a,b'`, "unmatched {"},
+		{`curl 'https://example.com/[9-1]'`, "backwards"},
+		{`curl --variable %NOPE_UNSET_X --expand-url 'https://example.com/{{NOPE_UNSET_X}}'`, "not set"},
+		{`curl --variable v=x --expand-url 'https://example.com/{{v:shout}}'`, "unknown function"},
+		{`curl -K missing.cfg`, "missing.cfg"},
+		{`curl -K loop.cfg`, "4 deep"},
 		{`curl --hedaer 'a: b' https://example.com/`, "did you mean --header?"},
+		{`curl --expand-heder 'a: {{x}}' https://example.com/`, "did you mean --expand-header?"},
+		{`curl --variablx x=1 https://example.com/`, "did you mean --variable?"},
 		{`curl https://a.example.com https://b.example.com`, "2 URLs"},
 		{`curl -u ann https://example.com/`, "no password"},
 		{`curl -X POST`, "no URL"},
@@ -318,5 +337,137 @@ func TestIsCurlWord(t *testing.T) {
 		if IsCurlWord(s) {
 			t.Errorf("%s should not be curl", s)
 		}
+	}
+}
+
+func TestParseCurlForm(t *testing.T) {
+	req, _, err := parseCmd(t, `curl -F name=ann -F 'upload=@a.txt;type=text/x-test' -F 'note=<note.txt' --form-string 'raw=@literal;x' https://example.com/up`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != "POST" {
+		t.Fatalf("method %s", req.Method)
+	}
+	var ct string
+	for _, h := range req.Headers {
+		if h.Name == "Content-Type" {
+			ct = h.Value
+		}
+	}
+	_, boundary, ok := strings.Cut(ct, "multipart/form-data; boundary=")
+	if !ok || boundary == "" {
+		t.Fatalf("Content-Type %q", ct)
+	}
+	want := "--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"name\"\r\n\r\nann\r\n" +
+		"--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"upload\"; filename=\"a.txt\"\r\nContent-Type: text/x-test\r\n\r\nfile body\n\r\n" +
+		"--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"note\"\r\n\r\nhello world & more\r\n" +
+		"--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"raw\"\r\n\r\n@literal;x\r\n" +
+		"--" + boundary + "--\r\n"
+	if req.Body != want {
+		t.Fatalf("body\n%q\nwant\n%q", req.Body, want)
+	}
+	again, _, _ := parseCmd(t, `curl -F name=ann -F 'upload=@a.txt;type=text/x-test' -F 'note=<note.txt' --form-string 'raw=@literal;x' https://example.com/up`)
+	if again.Body != req.Body {
+		t.Fatal("the boundary is not deterministic")
+	}
+	// The body parses back with the standard library.
+	mr := multipart.NewReader(strings.NewReader(req.Body), boundary)
+	n := 0
+	for {
+		p, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		n++
+		if p.FormName() == "upload" && p.FileName() != "a.txt" {
+			t.Fatalf("filename %q", p.FileName())
+		}
+	}
+	if n != 4 {
+		t.Fatalf("%d parts, want 4", n)
+	}
+}
+
+func TestParseCurlGlob(t *testing.T) {
+	req, notes, err := parseCmd(t, `curl 'https://example.com/items/[01-03]?f={a,b}'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://example.com/items/01?f=a", "https://example.com/items/01?f=b",
+		"https://example.com/items/02?f=a", "https://example.com/items/02?f=b",
+		"https://example.com/items/03?f=a", "https://example.com/items/03?f=b",
+	}
+	if !reflect.DeepEqual(req.URLs, want) || req.URL != want[0] {
+		t.Fatalf("urls %q", req.URLs)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "6 URLs") {
+		t.Fatalf("notes %q", notes)
+	}
+	cfg := FromRequest(req)
+	if cfg.Scenario == nil || len(cfg.Scenario.Steps) != 6 || cfg.Scenario.Steps[5].Name != "GET /items/03?f=b" || cfg.URL != "" {
+		t.Fatalf("config %+v", cfg)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{`curl 'https://example.com/[a-c]'`, "https://example.com/a https://example.com/b https://example.com/c"},
+		{`curl 'https://example.com/[0-10:5]'`, "https://example.com/0 https://example.com/5 https://example.com/10"},
+		{`curl -g 'https://example.com/[1-3]'`, "https://example.com/[1-3]"},
+		{`curl 'http://[::1]:8080/x'`, "http://[::1]:8080/x"},
+		{`curl 'https://example.com/\{x\}'`, "https://example.com/{x}"},
+	} {
+		req, _, err := parseCmd(t, tc.in)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.in, err)
+		}
+		got := req.URL
+		if len(req.URLs) > 0 {
+			got = strings.Join(req.URLs, " ")
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestParseCurlVariables(t *testing.T) {
+	env := map[string]string{"API_HOST": "api.example.com", "TOKEN": "  t0k\n"}
+	args, _ := SplitCommand(`--variable %API_HOST --variable %TOKEN --variable %MISSING=dflt --variable 'q=a b&c' --variable body@body.json ` +
+		`--expand-url 'https://{{API_HOST}}/s?q={{q:url}}&m={{MISSING}}' --expand-header 'Authorization: Bearer {{TOKEN:trim}}' ` +
+		`--expand-data '{"b":"{{q:json}}","raw":"{{q:b64}}","lit":"\{{x}}"}' -H 'X-Plain: {{q}}'`)
+	req, _, err := ParseCurl(args, CurlOptions{ReadFile: readFake, LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.URL != "https://api.example.com/s?q=a%20b%26c&m=dflt" {
+		t.Fatalf("url %q", req.URL)
+	}
+	h := joinHeaders(req.Headers)
+	if h["Authorization"] != "Bearer t0k" || h["X-Plain"] != "{{q}}" {
+		t.Fatalf("headers %v", h)
+	}
+	if req.Body != `{"b":"a b\u0026c","raw":"YSBiJmM=","lit":"{{x}}"}` {
+		t.Fatalf("body %q", req.Body)
+	}
+}
+
+func TestParseCurlConfigFile(t *testing.T) {
+	req, notes, err := parseCmd(t, `curl -K api.cfg -H 'X-Extra: 1'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := joinHeaders(req.Headers)
+	if req.Method != "POST" || req.URL != "https://api.example.com/items" || req.Body != `{"a":1}` || h["Authorization"] != "Bearer abc\tdef" || h["X-Extra"] != "1" {
+		t.Fatalf("%+v %v", req, notes)
+	}
+	args, err := parseCurlConfig("--max-time 5\nuser-agent: \"my agent\"   # comment\n-sS\nurl http://x/ trailing\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(args, []string{"--max-time", "5", "--user-agent", "my agent", "-sS", "--url", "http://x/"}) {
+		t.Fatalf("%q", args)
 	}
 }

@@ -102,6 +102,12 @@ func (e *Engine) buildResult() models.FinalResult {
 	fr.StatusCodes = t.status
 	fr.Errors = t.errors
 	fr.Phases = t.phases.stats()
+	if p := protocolName(test.Config); p != "" {
+		fr.Phases = nil // httptrace phases are HTTP only
+		env := *fr.Environment
+		env.Protocol = p
+		fr.Environment = &env
+	}
 	fr.Steps = t.stepStats(e.rec.stepNames)
 	fr.Intervals = e.intervalsCopy(finished)
 	if n := len(fr.Intervals); n > 0 {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/samanx10/brench/internal/config"
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/mcp"
 	"github.com/samanx10/brench/internal/models"
@@ -46,6 +47,10 @@ Flags:
                           (default: <dir of store>/reports; "" disables)
       --max-duration N    longest single benchmark in seconds (default 300)
       --log-level L       debug | info | warn | error (default warn)
+      --expand-env        fill ${env:NAME} placeholders in run_benchmark arguments
+                          (off by default: sent as written); results keep the placeholders
+      --env-allow LIST    the only variables --expand-env may read, e.g. TOKEN,API_KEY;
+                          a call naming any other variable is refused
 
 Setup for Claude Code:  claude mcp add brench -- brench mcp
 More: docs/agents.md
@@ -62,6 +67,8 @@ func (a *App) mcp(args []string) int {
 	reportDir := fs.String("report-dir", "\x00default", "")
 	maxDuration := fs.Int("max-duration", 300, "")
 	logLevel := fs.String("log-level", "warn", "")
+	expandEnv := fs.Bool("expand-env", false, "")
+	envAllow := fs.String("env-allow", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(a.stderr, mcpHelp) // stdout is the MCP channel
@@ -72,6 +79,18 @@ func (a *App) mcp(args []string) int {
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(a.stderr, "brench mcp: unexpected argument %q\n", fs.Arg(0))
+		return ExitUsage
+	}
+	allow, err := envexpand.ParseAllow(*envAllow)
+	switch {
+	case err != nil:
+		fmt.Fprintf(a.stderr, "brench mcp: --env-allow: %v\n", err)
+		return ExitUsage
+	case *expandEnv && len(allow) == 0:
+		fmt.Fprintln(a.stderr, "brench mcp: --expand-env needs --env-allow NAME[,NAME2]: list the variables a tool call may use, so a caller cannot read the rest of the environment")
+		return ExitUsage
+	case !*expandEnv && len(allow) > 0:
+		fmt.Fprintln(a.stderr, "brench mcp: --env-allow has no effect without --expand-env")
 		return ExitUsage
 	}
 	if *storePath == "" {
@@ -111,6 +130,7 @@ func (a *App) mcp(args []string) int {
 		ReportDir:          *reportDir,
 		Prepare:            func(c *models.TestConfig) { normalize(c) },
 		Redact:             redactResult,
+		EnvLookup:          mcpEnvLookup(*expandEnv, allow, a.getenv),
 		Log:                logger,
 	}
 	for _, f := range mcpBackends {
@@ -125,4 +145,13 @@ func (a *App) mcp(args []string) int {
 		return ExitRunFailed
 	}
 	return ExitOK
+}
+
+// mcpEnvLookup is the ${env:NAME} lookup for tool calls: nil (placeholders
+// stay literal) unless --expand-env, and then only the --env-allow names.
+func mcpEnvLookup(on bool, allow []string, getenv func(string) string) envexpand.Lookup {
+	if !on {
+		return nil
+	}
+	return envexpand.Allowlist(allow, getenv, "brench mcp --env-allow")
 }

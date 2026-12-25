@@ -47,8 +47,10 @@ Flags:
       --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
       --json FILE          write the LLMRun JSON (- for stdout)
       --md FILE            write a Markdown summary (- for stdout)
-      --share-dir DIR      write report.html, poster.svg, og.svg, badge.svg, summary.md
-                           and result.json into DIR (see brench help report)
+      --share-dir DIR      write report.html, poster.svg/.png, og.svg/.png, badge.svg,
+                           summary.md and result.json into DIR (see brench help report)
+      --share URL          upload the redacted result to a brench share server and
+                           print the link (see brench help share)
       --name NAME          a label stored with the result
       --no-color           no ANSI escapes in the terminal (also: NO_COLOR=1)
       --live / --no-live   live per-level dashboard on stderr (default on a terminal)
@@ -83,7 +85,7 @@ func (a *App) llm(args []string) int {
 	var (
 		cfg                                      models.LLMConfig
 		conc, promptFile, keyEnv, jsonOut, mdOut string
-		shareDir                                 string
+		shareDir, shareURL                       string
 		dur, timeout                             time.Duration
 		allowPrivate, noUsage, help              bool
 		noColor                                  bool
@@ -112,6 +114,7 @@ func (a *App) llm(args []string) int {
 	fs.StringVar(&jsonOut, "json", "", "")
 	fs.StringVar(&mdOut, "md", "", "")
 	fs.StringVar(&shareDir, "share-dir", "", "")
+	fs.StringVar(&shareURL, "share", "", "")
 	fs.StringVar(&cfg.Model, "m", "", "")
 	name := fs.String("name", "", "")
 	fs.BoolVar(&help, "help", false, "")
@@ -232,6 +235,9 @@ func (a *App) llm(args []string) int {
 			fmt.Fprintf(a.stderr, "brench llm: --share-dir %s: %v\n", shareDir, err)
 			return ExitRunFailed
 		}
+	}
+	if c := a.shareAfterRun(shareURL, share.Doc{Kind: share.KindLLM, LLM: &run}); c != ExitOK {
+		return c
 	}
 	return code
 }

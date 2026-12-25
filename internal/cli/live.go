@@ -175,7 +175,7 @@ func runFrame(cfg models.TestConfig, v loadtest.LiveView, elapsed float64) tui.R
 	label := models.FinalResult{Test: models.Test{Config: cfg}, TargetRPS: v.TargetRPS}
 	title := runLabel(label)
 	if cfg.Name != "" && cfg.URL != "" {
-		title = cfg.Name + " · " + cfg.Method + " " + cfg.URL
+		title = cfg.Name + " · " + methodURL(cfg)
 	}
 	label.DurationSec = float64(cfg.DurationSeconds)
 	open := effectiveExecutor(cfg) == models.ExecutorConstantRate

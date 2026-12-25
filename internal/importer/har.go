@@ -23,6 +23,16 @@ type HAROptions struct {
 	MaxBodyBytes  int      // skip requests with larger bodies (0 = 1 MiB)
 	MaxSteps      int      // 0 = MaxSteps
 	KeepBrowserHd bool     // keep sec-ch-*, sec-fetch-* and similar browser-only headers
+	NoCorrelate   bool     // replay recorded values as they are: no extract chaining, no cookie jar
+}
+
+// HARResult is a HAR import: the config, what was left out and the values
+// chained between steps.
+type HARResult struct {
+	Config       models.TestConfig
+	Skipped      []Skipped
+	Correlations []Correlation
+	Notes        []string
 }
 
 // Skipped is a request or operation an import left out, with the reason.
@@ -46,12 +56,7 @@ type harEntry struct {
 		Headers  []harNV  `json:"headers"`
 		PostData *harPost `json:"postData"`
 	} `json:"request"`
-	Response struct {
-		Status  int `json:"status"`
-		Content struct {
-			MimeType string `json:"mimeType"`
-		} `json:"content"`
-	} `json:"response"`
+	Response harResponse `json:"response"`
 }
 
 type harNV struct {
@@ -129,16 +134,51 @@ type harStep struct {
 	end           time.Time
 	count         int
 	haveTimestamp bool
+	resp          *harResponse
 }
 
 // ImportHAR turns a browser HAR export into a scenario config: sequence mode
 // (every request in order, with the pauses the browser made as think time)
 // unless o.Weighted. Secrets are not touched here; call Secrets on the result.
 func ImportHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, error) {
+	r, err := ImportHARWith(data, o)
+	return r.Config, r.Skipped, err
+}
+
+// ImportHARWith is ImportHAR with correlation: in sequence mode (unless
+// o.NoCorrelate) values a response produced and a later request sent back
+// become extract rules and {{.Vars.<name>}} references, and cookies the
+// responses set are left to a cookie jar (scenario cookies: true).
+func ImportHARWith(data []byte, o HAROptions) (HARResult, error) {
+	var res HARResult
+	cfg, skipped, steps, err := importHAR(data, o)
+	res.Skipped = skipped
+	if err != nil {
+		return res, err
+	}
+	if !o.Weighted && !o.NoCorrelate {
+		resps := make([]*harResponse, len(steps))
+		jar := false
+		for i, s := range steps {
+			resps[i] = s.resp
+			if s.resp != nil && len(s.resp.setCookies()) > 0 {
+				jar = true
+			}
+		}
+		res.Correlations = correlate(cfg.Scenario.Steps, resps, jar)
+		cfg.Scenario.Cookies = jar
+	} else if o.Weighted && !o.NoCorrelate {
+		res.Notes = append(res.Notes, "weighted mode sends unrelated single requests, so no values are chained between them (use sequence mode for a session)")
+	}
+	res.Config = cfg
+	return res, nil
+}
+
+func importHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, []*harStep, error) {
 	var cfg models.TestConfig
 	var hf harFile
 	if err := json.Unmarshal(data, &hf); err != nil {
-		return cfg, nil, fmt.Errorf("not a HAR file (want the JSON your browser's Network tab saves with \"Save all as HAR\"): %v", err)
+		return cfg, nil, nil, fmt.Errorf("not a HAR file (want the JSON your browser's Network tab saves with \"Save all as HAR\"): %v", err)
 	}
 	if o.MaxBodyBytes <= 0 {
 		o.MaxBodyBytes = 1 << 20
@@ -217,12 +257,13 @@ func ImportHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, error) 
 				Body:    body,
 			},
 			key: key, start: start, end: start.Add(dur), count: 1, haveTimestamp: terr == nil,
+			resp: &e.Response,
 		}
 		seen[key] = hs2
 		steps = append(steps, hs2)
 	}
 	if len(steps) == 0 {
-		return cfg, skipped, fmt.Errorf("no requests left to benchmark after filtering (%d entries in the file); try --keep-static or another --include-host", len(hf.Log.Entries))
+		return cfg, skipped, nil, fmt.Errorf("no requests left to benchmark after filtering (%d entries in the file); try --keep-static or another --include-host", len(hf.Log.Entries))
 	}
 	if !o.Weighted {
 		// Sequence: order by start time (HAR files are usually ordered already).
@@ -260,7 +301,7 @@ func ImportHAR(data []byte, o HAROptions) (models.TestConfig, []Skipped, error) 
 		mode = models.ScenarioWeighted
 	}
 	cfg.Scenario = &models.Scenario{Mode: mode, Steps: out}
-	return cfg, skipped, nil
+	return cfg, skipped, steps, nil
 }
 
 // browserOnlyAlways are headers no client sets by hand, kept out even with

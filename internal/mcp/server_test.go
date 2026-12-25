@@ -220,6 +220,12 @@ func TestProtocolBasics(t *testing.T) {
 	if !r.IsError || !strings.Contains(r.Content[0].Text, "duraton") {
 		t.Errorf("typo not reported: %+v", r)
 	}
+	// MCP runs are HTTP only: protocol and grpc (with its protoset file path)
+	// are unknown arguments, so a tool call cannot make brench read a file.
+	r = c.tool("run_benchmark", map[string]any{"url": "example.com:443", "protocol": "grpc", "grpc": map[string]any{"method": "a.B/C", "protoset": "/etc/passwd"}})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "unknown field") {
+		t.Errorf("grpc config not refused: %+v", r)
+	}
 	// Wired features reach their backends; check_regression first resolves its reports.
 	r = c.tool("compare_targets", map[string]any{"targetA": "http://a.example", "targetB": "http://b.example", "rounds": 2, "roundSeconds": 1})
 	if r.IsError || st.vs == nil || st.vs.TargetA != "http://a.example" {

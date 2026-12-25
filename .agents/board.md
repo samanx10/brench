@@ -1,3 +1,51 @@
+# Sprint board — Sprint 6: share links, HAR replay, WebSocket/gRPC, import gaps
+
+Status 2026-12-25: **integrated on local branch `sprint6`** (Windows, Go 1.27.5; Linux parts in a `golang:1.27.5` container). Not pushed, not tagged. Merged in this order: `s6/share`, `s6/har`, `s6/proto`, `s6/gaps`. Handoffs: `.agents/handoff/s6-*.md`.
+
+| Workstream | State | What landed |
+|---|---|---|
+| share | done | `brench share` + self-hostable `brench share-server` (redacts again, CSP, hashed delete tokens, rate limit), `--share` on run/vs/llm, `report --site/--png/--og-png`, pure-Go PNG rasterizer |
+| har | done | `extract` from `header:`/`cookie:`/`regex:` and JSON array paths, `scenario.cookies` jar per virtual user, automatic correlation in `import har` (`--no-correlate`), `scripts/sessionapp` + end-to-end replay test |
+| proto | done | `brench ws` (echo/connect/subscribe) and `brench grpc` (unary, reflection v1 or `--protoset`) on the closed and constant-rate executors with the same CO correction; `protocol:` in config files; `scripts/grpctarget` |
+| gaps | done | OpenAPI external `$ref`s, Swagger 2.0, schema-based examples, form/multipart bodies; curl `-F`, URL globbing, `--variable`/`--expand-*`, `-K`; opt-in `${env:}` for serve and mcp (`--expand-env --env-allow`) |
+
+Integration (sprint6 commits after the merges):
+- Conflicts: CHANGELOG (all four, both sides kept), `internal/cli/app.go` (command list and help topics: share, share-server, ws, grpc), `internal/loadtest/sender.go` (proto session + har cookie jar in `newSender`), go.mod/go.sum (x/image + grpc/protobuf; `go mod tidy` clean), `internal/server/handlers.go` and `internal/mcp/run.go` (remote-config check before gaps' env expansion). `site/docs` regenerated (35 pages).
+- Contract (`internal/models`, all additive, schema v2): `Scenario.cookies`, extract sources; `TestConfig.protocol/websocket/grpc`; `Environment.protocol`. Checked against `docs/report-schema.md`, which now also says where protocol configs are accepted and lists the Sprint 6 contract changes.
+- Security: `loadtest.CheckRemoteConfig` refuses `grpc.protoset` (the only file path in a TestConfig) for `POST /api/tests`, `POST /api/compare` (`base`), MCP `run_benchmark` and agents (`agent refused the config`). Decision: WebSocket/gRPC stay allowed through the API with inline data and server reflection (UI has no fields yet); MCP tools are HTTP-only by construction (strict decoder: `protocol`/`grpc` are unknown fields). Tests: `TestCheckRemoteConfigRefusesLocalFiles`, `TestAPIRefusesProtosetPath`, `TestAgentRefusesProtosetPath`, MCP case in the tools test. Real serve: protoset config → 400, inline gRPC config → completed, 12,626 calls, 0 failed.
+- Redaction gap found: `--json`/share outputs kept WebSocket `message`/`expect` and gRPC `data` (bodies were redacted, these were not) and a full protoset path. `redactProtocol` now keeps sizes only and the protoset file name; it runs in `redactResult` and for a comparison's base, so `--json`, `--share-dir`, `brench share` and the share server (scrubDoc) all apply it. gRPC metadata is `headers` and was already redacted. Test `TestRedactProtocolConfigs`; real share-server: no secret in stored files, also for a raw unredacted upload.
+- `--share`: works for `brench ws` and `brench grpc` (they go through `runOrDist` with the run flags); verified with a real ws run uploading to share-server. `--agents` stays refused for ws/grpc with a clear message.
+- Coexistence: gaps moved `${env:}` into `internal/envexpand`; har's importer placeholders and correlation tests pass unchanged; `${env:}` covers url/headers/body (so gRPC metadata) but not `websocket.message`/`grpc.data` (documented limitation, below).
+- Did-you-mean checked with the real binary: `--share`, `--message`, `--protoset`, `--method`, `--expand-env`, `--env-allow`, `--no-correlate`, `--server`, `--site` all suggested; curl's own options now also suggest `--expand-*` and the unknown-option message lists `-F`, `--variable`, `--expand-*`, `-K`.
+- Load-proof: `TestWSEchoRecoversServerDelay` (p50 35.3 > 35 under the parallel suite) and `TestWSSubscribeCountsMessages` (bursty gaps, p50 0.08 ms on a starved box) now assert invariants (service p50 ≥ the 20 ms delay, corrected ≥ service, mean gap 4–6.5 ms).
+- govulncheck found GO-2026-7051 in `golang.org/x/net` v0.60.0 (pulled by grpc, called through net/http IDNA): bumped to v0.64.0. golangci-lint QF1001 in har's correlate.go fixed.
+
+Evidence: see "Sprint 6 verification" below.
+
+## Sprint 6 verification
+
+2026-12-25, Windows 11 (8 CPUs, Go 1.27.5) plus a `golang:1.27.5` container (host module cache read-only, no network):
+- `gofmt -l` clean; `go vet ./...` clean for windows, linux, darwin; golangci-lint v2.16.0: 0 issues for GOOS=windows/linux/darwin (after fixing QF1001 in correlate.go and a misspell in a new test); actionlint clean; `govulncheck ./...`: no vulnerabilities (after x/net v0.64.0); `go run ./scripts/sitegen -check`: 35 pages up to date, links ok; `go mod tidy -diff` clean.
+- Windows `go test ./... -count=1`: the first run after the merges failed `TestWSCommand` (it asserted the unredacted `expect`, now redacted by design) and two load-sensitive ws tests; after the fixes two consecutive full runs, 22 packages ok each (run 1 alongside golangci-lint on all CPUs).
+- Linux container: `gofmt`, `go vet` ok; `go test -count=1 ./...` all 22 ok; `go test -short -race -count=1 ./...` first failed only `TestGRPCRecoversServerDelay` (timing bound under -race, no data race reported), after the invariant fix all 22 ok, no `DATA RACE`.
+- Cross-builds (CGO_ENABLED=0) linux/darwin/windows x amd64/arm64 OK.
+- Smoke with real binaries on 127.0.0.1:18580-18586 (target, grpctarget, sessionapp, share-server, two agents, serve; all stopped by PID): `run` -c 10 3 s 11,778 requests 0 failed; `vs` / vs /sleep?ms=2 3 rounds exit 0; `ws` echo delay 10 ms `--rate 200 -c 20 -d 3s` 600 messages, 200.0/s, p50 10.8 ms, p99 12.8 ms; `grpc` Echo delay 5 ms `--rate 300` 900 calls, 0 failed, p50 5.91 ms, `environment.protocol` "grpc unary", `-H authorization` and `data` redacted in `--json`; `import har` of a fresh sessionapp recording (6 correlations incl. 2 cookies) + replay `-c 4 -d 3s`: 168 requests, 0 failed, codes 200/201/204 only; `curl -F f=@up.txt -F n=1` 53,867 POSTs 0 failed, body size only in JSON; `--print-config` with `[1-2]` glob → 2 weighted steps; Swagger 2.0 spec for the target (`--methods get,post`) → 3 steps incl. a generated query value and a urlencoded form, 7,090 requests 0 failed; share-server with `--token`: `brench share grpc.json` and `brench ws ... --share` both returned links, `/r/{id}/og.png` 200 image/png 115 KB, og:image absolute, CSP/nosniff headers, no ws/grpc/auth secret in stored files (also for a raw unredacted POST to /api/share); `report --site --base-url` 9 files with absolute og:image; distributed run with two TLS agents pinned by fingerprint `--rate 400 -d 3s --share-dir`: 1,200 requests (600 per agent) 0 failed, no agent port or fingerprint in the JSON or share files; `ws --agents` refused with a clear message; serve: `/health` ok, protoset config → 400, inline gRPC config → completed 12,626 calls 0 failed.
+- Not run: Mac, oha/ghz reference comparison, ttycheck (no dashboard code changed in Sprint 6).
+
+## Sprint 6 remaining
+
+- [ ] Owner actions and v0.2.0 release (Sprint 5 remaining, still open): Pages, tap/bucket repos and tokens, ruleset, push, tag.
+- [ ] Web UI fields for WebSocket and gRPC runs (the API accepts them with inline data today; no UI).
+- [ ] gRPC: streaming RPCs, `.proto` parsing (protocompile), reflection v1alpha fallback; distributed ws/grpc runs.
+- [ ] `${env:NAME}` in `websocket.message` and `grpc.data` (today url, headers, body only).
+- [ ] HAR: absolute-URL `Location` values, correlation in weighted mode, cookies set on followed redirects.
+- [ ] Share server: retention/expiry, admin listing, optional X-Forwarded-For trust, PNG cache; badge PNG.
+- [ ] OpenAPI: spec as a URL, `uniqueItems`/`pattern`, XML bodies.
+- [ ] serve history stores ws/grpc configs as sent (headers sanitized like HTTP); messages/data are redacted only in CLI/share outputs, as HTTP bodies are.
+- [ ] Mac checks (dashboards, pacing), quiet-machine benchmark rerun, oha/ghz reference comparison for ws/grpc numbers.
+
+---
+
 # Sprint board — Sprint 5: CI after the first push, polish, import
 
 Status 2026-12-24: **integrated on local branch `sprint5`** (Windows, Go 1.27.5; Linux parts in a `golang:1.27.5` container). Not pushed, not tagged. Merged in this order: `s5/ci`, `s5/polish`, `s5/import`. Handoffs: `.agents/handoff/s5-*.md`.

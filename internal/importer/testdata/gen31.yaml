@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info: {title: Generated 3.1 (fixture), version: "1"}
+servers: [{url: "https://{region}.gen.example.com", variables: {region: {default: eu}}}]
+paths:
+  /events:
+    get:
+      operationId: listEvents
+      parameters:
+        - {name: since, in: query, required: true, schema: {type: string, format: date-time}}
+        - {name: kind, in: query, required: true, explode: false, schema: {type: array, minItems: 2, items: {type: string, enum: [a, b, c]}}}
+        - {name: X-Trace, in: header, required: true, schema: {type: [string, "null"], format: uuid}}
+    post:
+      operationId: createEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [score, at, source]
+              properties:
+                score: {type: integer, exclusiveMinimum: 0, maximum: 10}
+                ratio: {type: number, minimum: 0.5, maximum: 0.75}
+                at: {type: string, format: date-time}
+                source: {const: sensor}
+                host: {type: string, format: ipv4}
+                meta:
+                  allOf:
+                    - {type: object, properties: {a: {type: boolean}}}
+                    - {type: object, properties: {b: {type: string, format: email}}}
+                maybe: {oneOf: [{type: "null"}, {type: integer, multipleOf: 5, minimum: 10, maximum: 30}]}
+  /upload:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                title: {type: string, examples: [Quarterly report]}
+                file: {type: string, contentMediaType: application/pdf}
+                meta: {type: object, properties: {pages: {type: integer, minimum: 3, maximum: 3}}}
+            encoding:
+              file: {contentType: application/pdf}
+  /login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [user, scopes]
+              properties:
+                user: {type: string, format: email}
+                scopes: {type: array, minItems: 2, items: {type: string, enum: [read, write]}}

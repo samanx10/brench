@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/buildinfo"
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -132,12 +133,29 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
+	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	shown := cfg
+	expanded := false
+	if s.config.ExpandEnv && envexpand.Uses(cfg) {
+		t := envexpand.Save(cfg)
+		if err := s.expandEnv(&cfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		shown, expanded = t.Restore(cfg), true
+	}
 	if err := loadtest.ValidateConfig(cfg, s.limits); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 
 	id := generateID()
+	if expanded {
+		s.shownConfigs.Store(id, shown)
+	}
 	engine := loadtest.NewEngine(id, cfg, s.limits)
 	s.mu.Lock()
 	s.current = engine
@@ -155,7 +173,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":     id,
 		"status": engine.Status(),
-		"config": cfg,
+		"config": shown,
 	})
 }
 
@@ -192,7 +210,7 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 				for id, eng := range s.engines {
 					if !seen[id] {
 						// prepend active test
-						fr := eng.FinalResult()
+						fr := s.shownResult(eng)
 						list = append([]models.FinalResult{fr}, list...)
 						total++
 						if len(list) > limit {
@@ -215,7 +233,7 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	var tests []models.FinalResult
 	for _, eng := range s.engines {
-		tests = append(tests, eng.FinalResult())
+		tests = append(tests, s.shownResult(eng))
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -272,12 +290,12 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
-			result := engine.FinalResult()
+			result := s.shownResult(engine)
 			writeJSON(w, http.StatusOK, result)
 			return
 		}
 		if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {
-			result := engine.FinalResult()
+			result := s.shownResult(engine)
 			s.serveReportHTML(w, r, result)
 			return
 		}
@@ -286,7 +304,7 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
 				"id":      id,
 				"status":  engine.Status(),
-				"config":  engine.Config(),
+				"config":  s.shownConfig(id, engine.Config()),
 				"metrics": snap,
 				"error":   engine.Error(),
 			})

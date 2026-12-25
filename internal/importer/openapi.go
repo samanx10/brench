@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,6 +23,23 @@ type OpenAPIOptions struct {
 	BaseURL  string            // overrides servers[0]
 	Params   map[string]string // name -> value, beats any example in the spec
 	MaxSteps int               // 0 = MaxSteps
+
+	// Path is the spec's file (or URL); relative external $refs resolve
+	// against it. ReadFile reads them (default os.ReadFile).
+	Path     string
+	ReadFile func(string) ([]byte, error)
+	// AllowRemoteRefs lets $refs to http(s) URLs be fetched with Fetch
+	// (which must apply the private-address rules). Off by default.
+	AllowRemoteRefs bool
+	Fetch           func(url string) ([]byte, error)
+
+	// NoGenerate turns off example generation from schemas: parameters and
+	// bodies without an example are then skipped, as before.
+	NoGenerate bool
+	// Seed makes generated values reproducible (same seed, same config).
+	Seed uint64
+	// OnNote receives notes (how many values were generated). Optional.
+	OnNote func(string)
 }
 
 // omap is a YAML/JSON object that remembers its key order, so steps come
@@ -102,6 +120,7 @@ func toValue(n *yaml.Node) (any, error) {
 
 type spec struct {
 	root *omap
+	gen  *gen // nil: never invent values
 }
 
 // deref follows local $ref pointers (#/components/...), at most 32 deep.
@@ -146,11 +165,7 @@ var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "p
 // weighted scenario with one step per operation it can fill in. env lists the
 // ${env:NAME} variables used for the spec's security schemes.
 func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []string, skipped []Skipped, err error) {
-	var n yaml.Node
-	if err := yaml.Unmarshal(data, &n); err != nil {
-		return cfg, nil, nil, fmt.Errorf("not valid YAML or JSON: %v", strings.TrimPrefix(err.Error(), "yaml: "))
-	}
-	v, err := toValue(&n)
+	v, err := parseDoc(data)
 	if err != nil {
 		return cfg, nil, nil, err
 	}
@@ -159,12 +174,26 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 		return cfg, nil, nil, fmt.Errorf("not an OpenAPI document: the top level is not an object")
 	}
 	s := &spec{root: root}
+	swagger := false
 	if sw, ok := root.get("swagger").(string); ok {
-		return cfg, nil, nil, fmt.Errorf("this is a Swagger/OpenAPI %s document: brench reads OpenAPI 3.0 and 3.1; convert it first (for example with swagger2openapi)", sw)
+		if !strings.HasPrefix(sw, "2.") {
+			return cfg, nil, nil, fmt.Errorf("this is a Swagger %s document: brench reads Swagger 2.0 and OpenAPI 3.0/3.1", sw)
+		}
+		swagger = true
+	} else if ver := fmt.Sprint(root.get("openapi")); !strings.HasPrefix(ver, "3.") {
+		return cfg, nil, nil, fmt.Errorf("not an OpenAPI document (no \"openapi: 3.x\" or \"swagger: \"2.0\"\" field)")
 	}
-	ver := fmt.Sprint(root.get("openapi"))
-	if !strings.HasPrefix(ver, "3.") {
-		return cfg, nil, nil, fmt.Errorf("not an OpenAPI 3 document (no \"openapi: 3.x\" field)")
+	if o.ReadFile == nil {
+		o.ReadFile = os.ReadFile
+	}
+	if err := inlineRefs(root, o); err != nil {
+		return cfg, nil, nil, err
+	}
+	if swagger {
+		s.convertSwagger()
+	}
+	if !o.NoGenerate {
+		s.gen = newGen(s, o.Seed)
 	}
 	if o.MaxSteps <= 0 {
 		o.MaxSteps = MaxSteps
@@ -236,6 +265,13 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 		}
 	}
 	cfg.Scenario = &models.Scenario{Mode: models.ScenarioWeighted, Steps: steps}
+	if s.gen != nil && s.gen.count > 0 && o.OnNote != nil {
+		what := "values had no example and were"
+		if s.gen.count == 1 {
+			what = "value had no example and was"
+		}
+		o.OnNote(fmt.Sprintf("%d %s generated from the schema (seed %d; --seed N for others, --no-generate to skip such operations instead)", s.gen.count, what, o.Seed))
+	}
 	return cfg, auth.names(), skipped, nil
 }
 
@@ -315,6 +351,9 @@ func (s *spec) step(base, p, method string, item, op *omap, overrides map[string
 		case "path":
 			u = strings.ReplaceAll(u, "{"+k.name+"}", url.PathEscape(strings.Join(vals, ",")))
 		case "query":
+			if explode, set := pm.get("explode").(bool); set && !explode {
+				vals = []string{strings.Join(vals, ",")}
+			}
 			for _, v := range vals {
 				query = append(query, url.QueryEscape(k.name)+"="+url.QueryEscape(EscapeEnv(v)))
 			}
@@ -331,6 +370,11 @@ func (s *spec) step(base, p, method string, item, op *omap, overrides map[string
 	if m := serverVar.FindString(u); m != "" {
 		return st, fmt.Sprintf("path parameter %s is not declared in the spec: pass --param %s=VALUE", m, m[1:len(m)-1])
 	}
+	if accept, ok := op.get("x-brench-accept").(string); ok {
+		if _, set := st.Headers["Accept"]; !set {
+			st.Headers["Accept"] = accept
+		}
+	}
 	auth.apply(op, &st, &query)
 	st.URL = base + u
 	if len(query) > 0 {
@@ -345,7 +389,10 @@ func (s *spec) step(base, p, method string, item, op *omap, overrides map[string
 			st.Body = EscapeEnv(body)
 			st.Headers["Content-Type"] = ct
 		case required:
-			return st, "the request body has no example: add one to the spec (requestBody content example)"
+			if s.gen == nil {
+				return st, "the request body has no example: add one to the spec (requestBody content example)"
+			}
+			return st, "the request body has no example and none could be generated from its schema: add one to the spec (requestBody content example)"
 		}
 	}
 	if len(st.Headers) == 0 {
@@ -383,6 +430,15 @@ func (s *spec) paramValues(pm *omap, overrides map[string]string) ([]string, boo
 		}
 		if enum, ok := schema.get("enum").([]any); ok && len(enum) > 0 {
 			return scalarValues(enum[0])
+		}
+		if s.gen != nil {
+			if v, ok := s.gen.value(schema, 0); ok {
+				if o, isObj := v.(*omap); isObj {
+					b, err := json.Marshal(o)
+					return []string{string(b)}, err == nil
+				}
+				return scalarValues(v)
+			}
 		}
 	}
 	return nil, false
@@ -452,49 +508,76 @@ func scalarString(v any) (string, bool) {
 	return "", false
 }
 
-// bodyExample picks a media type (JSON first) and returns its example.
+// bodyExample picks a media type (JSON first, then form encodings, then
+// the rest) and returns its example, or one generated from its schema.
 func (s *spec) bodyExample(rb *omap) (body, contentType string, ok bool) {
 	content := s.obj(rb.get("content"))
 	if content == nil {
 		return "", "", false
 	}
-	order := make([]string, 0, len(content.keys))
-	for _, k := range content.keys {
-		if k == "application/json" {
-			order = append([]string{k}, order...)
-		} else if strings.HasSuffix(k, "+json") || strings.HasSuffix(k, "/json") {
-			order = append(order, k)
+	rank := func(ct string) int {
+		switch base := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0])); {
+		case base == "application/json":
+			return 0
+		case strings.HasSuffix(base, "+json") || strings.HasSuffix(base, "/json"):
+			return 1
+		case base == "application/x-www-form-urlencoded":
+			return 2
+		case base == "multipart/form-data":
+			return 3
+		case strings.HasPrefix(base, "text/"):
+			return 4
 		}
+		return 5
 	}
-	for _, k := range content.keys {
-		if !strings.Contains(k, "json") {
-			order = append(order, k)
-		}
-	}
+	order := append([]string(nil), content.keys...)
+	sort.SliceStable(order, func(i, j int) bool { return rank(order[i]) < rank(order[j]) })
 	for _, ct := range order {
 		mt := s.obj(content.get(ct))
+		schema := s.obj(mt.get("schema"))
 		v, found := s.example(mt)
-		if !found {
-			if schema := s.obj(mt.get("schema")); schema != nil {
-				v, found = schema.m["example"]
-				if !found {
-					if ex, ok := schema.get("examples").([]any); ok && len(ex) > 0 {
-						v, found = ex[0], true
-					}
+		if !found && schema != nil {
+			v, found = schema.m["example"]
+			if !found {
+				if ex, ok := schema.get("examples").([]any); ok && len(ex) > 0 {
+					v, found = ex[0], true
 				}
 			}
 		}
+		if !found && s.gen != nil && schema != nil {
+			v, found = s.gen.value(schema, 0)
+		}
 		if !found {
 			continue
 		}
-		if str, isStr := v.(string); isStr && !strings.Contains(ct, "json") {
-			return str, ct, true
+		switch rank(ct) {
+		case 0, 1:
+			b, err := json.Marshal(v)
+			if err != nil {
+				continue
+			}
+			return string(b), ct, true
+		case 2:
+			if str, isStr := v.(string); isStr {
+				return str, ct, true
+			}
+			if b, ok := formEncode(v); ok {
+				return b, ct, true
+			}
+		case 3:
+			if b, mct, ok := s.multipartEncode(v, schema, s.obj(mt.get("encoding"))); ok {
+				return b, mct, true
+			}
+		default:
+			if str, isStr := v.(string); isStr {
+				return str, ct, true
+			}
+			if rank(ct) == 4 {
+				if str, ok := scalarString(v); ok {
+					return str, ct, true
+				}
+			}
 		}
-		b, err := json.Marshal(v)
-		if err != nil {
-			continue
-		}
-		return string(b), ct, true
 	}
 	return "", "", false
 }
