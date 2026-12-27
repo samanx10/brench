@@ -11,6 +11,8 @@ scenario:
       extract:
         csrf_token: regex:name="csrf_token"[^>]*?value="([^"]*)"
       thinkTimeMs: 95
+      check:
+        - status: "200"
     - name: POST /login
       method: POST
       url: http://127.0.0.1:18520/login
@@ -23,6 +25,8 @@ scenario:
         access_token: access_token
         user_id: user.id
       thinkTimeMs: 95
+      check:
+        - status: "200"
     - name: POST /api/items
       method: POST
       url: http://127.0.0.1:18520/api/items
@@ -37,6 +41,8 @@ scenario:
       extract:
         location: header:Location
       thinkTimeMs: 95
+      check:
+        - status: "201"
     - name: GET /{location}
       method: GET
       url: http://127.0.0.1:18520/{{slice .Vars.location 1}}
@@ -46,6 +52,8 @@ scenario:
         Authorization: Bearer {{.Vars.access_token}}
         User-Agent: Mozilla/5.0 (sessionapp recorder)
       thinkTimeMs: 95
+      check:
+        - status: "200"
     - name: GET /api/items
       method: GET
       url: http://127.0.0.1:18520/api/items?owner={{.Vars.user_id}}
@@ -55,6 +63,8 @@ scenario:
         Authorization: Bearer {{.Vars.access_token}}
         User-Agent: Mozilla/5.0 (sessionapp recorder)
       thinkTimeMs: 95
+      check:
+        - status: "200"
     - name: DELETE /{location}
       method: DELETE
       url: http://127.0.0.1:18520/{{slice .Vars.location 1}}
@@ -64,6 +74,8 @@ scenario:
         Authorization: Bearer {{.Vars.access_token}}
         User-Agent: Mozilla/5.0 (sessionapp recorder)
         X-Csrf-Token: '{{.Vars.csrf_token}}'
+      check:
+        - status: "204"
 # env: PASSWORD
 # correlated csrf_token = regex:name="csrf_token"[^>]*?value="([^"]*)" of step 1 -> step 2 body, step 3 header X-Csrf-Token, step 6 header X-Csrf-Token
 # correlated access_token = access_token of step 2 -> step 3 header Authorization, step 4 header Authorization, step 5 header Authorization, step 6 header Authorization

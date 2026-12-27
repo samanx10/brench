@@ -133,12 +133,19 @@ func parseExample(args []string) error {
 		if hasFlag(rest, "--agents") {
 			return flagsDocumented("run", rest)
 		}
-		_, err := parseRunArgs(rest)
+		_, rest, err := takeLoopFlags(rest, false, nil) // --watch, --exec, --no-save
+		if err != nil {
+			return err
+		}
+		_, err = parseRunArgs(rest)
 		return err
 	case "gate":
 		_, err := parseGateArgs(rest)
 		return err
 	case "init":
+		if _, _, tmpl := takeTemplateFlag(rest); tmpl || (len(rest) > 0 && rest[0] == "ci") {
+			return flagsDocumented("init", rest)
+		}
 		_, err := parseInitArgs(rest)
 		return err
 	case "report":

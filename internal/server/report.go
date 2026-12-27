@@ -23,7 +23,7 @@ import (
 // CSS is inline, charts are inline SVG, and a CSP header enforces it.
 func (s *Server) serveReportHTML(w http.ResponseWriter, r *http.Request, fr models.FinalResult) {
 	var buf bytes.Buffer
-	if err := RenderReport(&buf, fr); err != nil {
+	if err := RenderReportWith(&buf, fr, s.historyRuns()); err != nil {
 		http.Error(w, "report render failed", http.StatusInternalServerError)
 		return
 	}
@@ -38,7 +38,13 @@ func (s *Server) serveReportHTML(w http.ResponseWriter, r *http.Request, fr mode
 // RenderReport writes the HTML report for a schema-2 result. Schema-1 results
 // (older history) render too, with the sections they lack marked as not recorded.
 func RenderReport(w io.Writer, fr models.FinalResult) error {
-	return reportTmpl.Execute(w, buildReportView(fr))
+	return RenderReportWith(w, fr, nil)
+}
+
+// RenderReportWith is RenderReport with earlier runs, so the findings can
+// include the trend finding (insights.Extra.History).
+func RenderReportWith(w io.Writer, fr models.FinalResult, history []models.FinalResult) error {
+	return reportTmpl.Execute(w, buildReportView(fr, history))
 }
 
 func rptSafeName(s string) string {
@@ -85,6 +91,26 @@ type rvOmission struct {
 	Suggest                string
 	One, Reply             string // "request"/"response", or the protocol's words
 }
+
+// rvTail compares the slowest 1% with typical requests, part by part
+// (phases.tail, the tail-cause finding).
+type rvTail struct {
+	Line string
+	Rows []rvTailRow
+	Keys []rvTailSeg // legend
+}
+
+type rvTailRow struct {
+	Name, Total string
+	Segs        []rvTailSeg
+	Rest        float64 // flex of the empty remainder (typical row is shorter)
+}
+
+type rvTailSeg struct {
+	Name, Color string
+	Flex        float64
+}
+
 type rvPhase struct {
 	Name, Color, P50, P99, Hint string
 	Flex                        float64
@@ -118,6 +144,12 @@ type rvStep struct {
 	Skipped                                    string // weighted picks that waited for a value; shown only when the run has any
 }
 type rvCode struct{ Code, Meaning, Count, Share, Color string }
+
+// rvSegment is one load of a run whose load was changed while it ran.
+type rvSegment struct {
+	Span, Label, Requests, RPS, Errors, P50, P95, P99 string
+	HasFailed, Empty                                  bool
+}
 type rvKV struct{ K, V string }
 type rvErr struct{ Name, Hint, Count, Share string }
 
@@ -132,6 +164,8 @@ type reportView struct {
 	Om                                         rvOmission
 	Cumulative                                 bool
 	RateSVG, LatSVG, ScatterSVG, HistSVG       template.HTML
+	NinesSVG, HeatSVG                          template.HTML // latency by percentile; heatmap from the samples
+	HeatNote                                   string
 	ErrSVG, InfSVG                             template.HTML
 	HasWorkers                                 bool // worker stages: the in-flight chart also draws scheduled workers
 	HasSeries, HasSamples, HasHist, HasDropped bool
@@ -140,8 +174,11 @@ type reportView struct {
 	HasService                                 bool
 	Phases                                     []rvPhase
 	PhaseNote                                  string
+	Tail                                       *rvTail
 	Steps                                      []rvStep
 	StepSkipped                                bool
+	Segments                                   []rvSegment
+	SegmentNote                                string
 	Baseline                                   *rvBaseline
 	Checks                                     []rvCheck
 	DataNotes                                  []string
@@ -165,6 +202,9 @@ type reportView struct {
 	Stream *rvStream
 	// Insight: verdict card and Findings panel (internal/insights)
 	Insight *rvInsight
+	// Server-Timing and trace exemplars (report_trace.go)
+	ServerTiming *rvServerTiming
+	Trace        *rvTrace
 }
 
 // rvAgent is one load agent of a distributed run (environment.agents).
@@ -419,7 +459,7 @@ func rptStatusColor(code int) string {
 	return "var(--ok)"
 }
 
-func buildReportView(fr models.FinalResult) reportView {
+func buildReportView(fr models.FinalResult, history []models.FinalResult) reportView {
 	cfg := fr.Test.Config
 	m := fr.Metrics
 	legacy := fr.SchemaVersion < 2
@@ -516,7 +556,11 @@ func buildReportView(fr models.FinalResult) reportView {
 		if planned > 0 {
 			body += " of the planned " + rptFmtSec(planned)
 		}
-		v.Banners = append(v.Banners, rvBanner{Head: "Stopped early.", Body: body + ". Every number below covers only that part."})
+		if a := fr.Aborted; a != nil {
+			v.Banners = append(v.Banners, rvBanner{Fail: true, Head: "Stopped early by --abort-on-fail.", Body: a.Reason})
+		} else {
+			v.Banners = append(v.Banners, rvBanner{Head: "Stopped early.", Body: body + ". Every number below covers only that part."})
+		}
 	}
 	if total > 0 && failed == total {
 		v.Banners = append(v.Banners, rvBanner{Fail: true, Head: "Every request failed.", Body: "The latencies below describe error responses, not your service working."})
@@ -691,6 +735,11 @@ func buildReportView(fr models.FinalResult) reportView {
 	if len(fr.Histogram) > 0 {
 		v.HasHist = true
 		v.HistSVG = rptHistSVG(fr.Histogram, lat)
+		v.NinesSVG = rptNinesSVG(fr.Histogram, lat)
+	}
+	if heat, n := rptHeatSVG(fr.Samples, xMax); heat != "" {
+		v.HeatSVG = heat
+		v.HeatNote = fmt.Sprintf("Each column is a second, each row a latency band; darker means more requests. Bands that come and go show stalls or a second mode the percentiles blur. Drawn from the %s sampled requests, so it shows shape, not totals.", rptFmtInt(int64(n)))
 	}
 
 	// percentiles
@@ -803,6 +852,7 @@ func buildReportView(fr models.FinalResult) reportView {
 		} else {
 			v.PhaseNote = "An average request, split by phase. Every request reused a connection opened before the measured window (during warmup), so no request paid for DNS, connect or TLS."
 		}
+		v.Tail = reportTail(p.Tail)
 	}
 
 	// steps
@@ -822,6 +872,32 @@ func buildReportView(fr models.FinalResult) reportView {
 		}
 		if v.StepSkipped {
 			v.StepNote += "Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures). "
+		}
+	}
+
+	if len(fr.Segments) > 0 {
+		changes := 0
+		for _, c := range fr.Controls {
+			if c.Action != "stop" {
+				changes++
+			}
+		}
+		times := "times"
+		if changes == 1 {
+			times = "time"
+		}
+		v.SegmentNote = fmt.Sprintf("The load was changed %d %s while the run was measured, so the totals above mix loads. Here each load on its own; the second a change happened in belongs to neither row.", changes, times)
+		for _, g := range fr.Segments {
+			row := rvSegment{Span: fmt.Sprintf("%d–%d s", g.FromSec, g.ToSec), Label: g.Label, Empty: g.Windows == 0}
+			if !row.Empty {
+				row.Requests, row.RPS, row.Errors = rptFmtInt(g.Requests), rptFmtRate(g.Throughput), rptFmtPct(g.ErrorRate)
+				row.HasFailed = g.Failed > 0
+				row.P50, row.P95, row.P99 = "n/a", "n/a", "n/a"
+				if g.Latency != nil {
+					row.P50, row.P95, row.P99 = rptLat(g.Latency.P50), rptLat(g.Latency.P95), rptLat(g.Latency.P99)
+				}
+			}
+			v.Segments = append(v.Segments, row)
 		}
 	}
 
@@ -1010,7 +1086,15 @@ func buildReportView(fr models.FinalResult) reportView {
 	if w := rptWordsOf(cfg, fr.Environment); w.proto != "http" {
 		rptProtoView(&v, fr, w, total, failed)
 	}
-	v.Insight = rptInsight(fr)
+	v.Insight = rptInsight(fr, history)
+	v.ServerTiming = rptServerTiming(fr)
+	v.Trace = rptTrace(fr)
+	if a := rptArrival(cfg); a != "" {
+		v.Setup = append(v.Setup, rvKV{"Arrivals", a})
+	}
+	if cfg.Trace {
+		v.Setup = append(v.Setup, rvKV{"Trace context", "traceparent on every request"})
+	}
 	return v
 }
 
@@ -1524,6 +1608,7 @@ h1{font-size:22px;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere}h2{font-
 .hint{font-size:12px;color:var(--muted)}.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .meta{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--muted)}
 .pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+a.tid{color:var(--accent);text-underline-offset:2px}.stbar{display:inline-block;width:88px;height:6px;border-radius:3px;background:var(--sunk);vertical-align:1px;overflow:hidden}.stbar span{display:block;height:100%;background:var(--accent)}
 .pill{font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:4px 7px;border-radius:3px;border:1px solid var(--strong);color:var(--muted)}
 .pill.warn{color:var(--warn);background:var(--warnbg);border-color:var(--warn)}.pill.fail{color:var(--fail);background:var(--failbg);border-color:var(--fail)}.pill.pass{color:var(--pass);background:var(--passbg);border-color:var(--pass)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px;break-inside:avoid}
@@ -1547,6 +1632,7 @@ td{padding:8px 12px 8px 0;border-bottom:1px solid var(--line);vertical-align:top
 .mb{height:6px;background:var(--grid);border-radius:3px;overflow:hidden;margin-top:6px}.mb i{display:block;height:100%;background:var(--pmax)}tr.hl .mb i{background:var(--p99)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
 .phasebar{display:flex;height:24px;border-radius:5px;overflow:hidden;border:1px solid var(--line)}.phasebar div{min-width:3px}
+.tailrow{display:grid;grid-template-columns:5.5rem minmax(0,1fr) 5rem;gap:8px;align-items:center;margin-top:6px}.tailrow .phasebar{height:16px}.tailrow .num{text-align:right;font:500 13px/1.3 var(--mono)}
 .fline{font-size:12px;line-height:1.45;margin:2px 0 0}.fline.warn{color:var(--warn);font-weight:600}
 .phases{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:14px}.phases .v{font:500 13px/1.3 var(--mono)}
 dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px 20px;margin:0}dt{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}dd{margin:2px 0 0;font:13px var(--mono);overflow-wrap:anywhere}
@@ -1624,15 +1710,29 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{if .HasHist}}<div style="margin-top:12px">{{.HistSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">No histogram was recorded for this run.</p>{{end}}</section>
 </div>
 
+<section class="panel"><h2>Latency by percentile</h2><p class="hint">Read it left to right: how slow the typical request was, then the slowest 1 in 10, 1 in 100, 1 in 1,000. A line that bends up sharply on the right is a tail problem the average hides.</p>
+{{if .NinesSVG}}<div style="margin-top:12px">{{.NinesSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">No histogram was recorded for this run.</p>{{end}}</section>
+
+<section class="panel"><h2>Latency heatmap</h2>{{if .HeatSVG}}<p class="hint">{{.HeatNote}}</p><div style="margin-top:12px">{{.HeatSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">Too few sampled requests for a heatmap.</p>{{end}}</section>
+
 {{if not .Proto}}<section class="panel"><h2>Where the time went</h2>{{if .Phases}}<p class="hint">{{.PhaseNote}}</p>
 <span class="label" style="display:block;margin-top:12px">share of an average request</span>
 <div class="phasebar" style="margin-top:4px" role="img" aria-label="Share of an average request, by phase">{{range .Phases}}{{if gt .Flex 0.0}}<div style="{{flex .Flex}};{{bg .Color}}" title="{{.Name}}"></div>{{end}}{{end}}</div>
+{{with .Tail}}<span class="label" style="display:block;margin-top:16px">where the p99 went: the slowest 1% against typical requests (mean ms)</span>
+{{range .Rows}}<div class="tailrow"><span class="hint">{{.Name}}</span><div class="phasebar" role="img" aria-label="{{.Name}}: {{.Total}}">{{range .Segs}}{{if gt .Flex 0.0}}<div style="{{flex .Flex}};{{bg .Color}}" title="{{.Name}}"></div>{{end}}{{end}}{{if gt .Rest 0.0}}<div style="{{flex .Rest}};background:transparent;border:0"></div>{{end}}</div><span class="num">{{.Total}}</span></div>{{end}}
+<p class="hint" style="margin-top:6px">{{range .Keys}}<span class="dot" style="{{bg .Color}}"></span>{{.Name}} &nbsp;{{end}}</p><p class="hint" style="margin-top:4px">{{.Line}}</p>{{end}}
 <div class="phases">{{range .Phases}}<div><span class="label"><span class="dot" style="{{bg .Color}}"></span>{{.Name}}</span>{{if .Skipped}}<div class="v hint">not needed</div>{{else}}<div class="v">{{ms .P50}} <small class="hint">p50</small> · {{ms .P99}} <small class="hint">p99</small></div>{{end}}<p class="hint">{{.Hint}}</p></div>{{end}}</div>
 {{else}}<p class="empty" style="margin-top:12px">Phase timings were not recorded for this run.</p>{{end}}</section>{{end}}
+{{template "trace" .}}
 
 {{if .Steps}}<section class="panel"><h2>Per step</h2><p class="hint">{{.StepNote}}</p>
 <div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Step</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th><th class="r">Max ms</th>{{if $.StepSkipped}}<th class="r">Skipped</th>{{end}}<th>Statuses</th></tr></thead><tbody>
 {{range .Steps}}<tr><td class="c-head"><span class="hint num">{{.Idx}}</span> <b>{{.Name}}</b></td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td><td class="num r" data-label="Max">{{na .Max}}</td>{{if $.StepSkipped}}<td class="num r" data-label="Skipped">{{.Skipped}}</td>{{end}}<td class="mono hint c-wide" data-label="Statuses">{{.Codes}}</td></tr>{{end}}
+</tbody></table></div></section>{{end}}
+
+{{if .Segments}}<section class="panel"><h2>Load changes</h2><p class="hint">{{.SegmentNote}}</p>
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Seconds</th><th>Load</th><th class="r">Requests</th><th class="r">req/s</th><th class="r">Errors</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th></tr></thead><tbody>
+{{range .Segments}}<tr><td class="c-head"><b>{{.Span}}</b></td><td data-label="Load">{{.Label}}</td>{{if .Empty}}<td class="hint" colspan="6" data-label="">changed again within a second: not measured</td>{{else}}<td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="req/s">{{.RPS}}</td><td class="num r" data-label="Errors"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Errors}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td>{{end}}</tr>{{end}}
 </tbody></table></div></section>{{end}}
 
 {{if .Checks}}<section class="panel"><h2>Checks</h2><p class="hint">Response checks counted over the measured window. A failed check is not a failed request; gate on them with --slo checks&gt;99%.</p>
@@ -1669,3 +1769,36 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 
 <footer><span>Generated by brench · {{.Generated}}</span><span>Self-contained: this file makes no network requests.</span></footer>
 </main></body></html>`
+
+// reportTail builds the slowest-1%-against-typical bars; nil when the run
+// has no tail reading worth showing (insights.TailBreakdown).
+func reportTail(tc *models.TailCause) *rvTail {
+	_, parts, ok := insights.TailBreakdown(tc)
+	if !ok {
+		return nil
+	}
+	colors := map[string]string{"ttfb": "var(--accent)", "queue": "var(--warn)", "connect": "var(--p50)", "transfer": "var(--p99)", "other": "var(--muted)"}
+	scale := tc.Tail.LatencyMs
+	t := &rvTail{Line: "Slowest 1%: " + insights.TailLine(tc) + "."}
+	row := func(name string, total float64, val func(insights.TailDelta) float64) rvTailRow {
+		r := rvTailRow{Name: name, Total: rptLatU(total)}
+		used := 0.0
+		for _, p := range parts {
+			f := val(p) / scale
+			used += f
+			r.Segs = append(r.Segs, rvTailSeg{Name: p.Short, Color: colors[p.Key], Flex: f})
+		}
+		r.Rest = math.Max(0, 1-used)
+		return r
+	}
+	t.Rows = []rvTailRow{
+		row("Typical", tc.Typical.LatencyMs, func(p insights.TailDelta) float64 { return p.Typical }),
+		row("Slowest 1%", tc.Tail.LatencyMs, func(p insights.TailDelta) float64 { return p.Tail }),
+	}
+	for _, p := range parts {
+		if p.Tail > 0 || p.Typical > 0 {
+			t.Keys = append(t.Keys, rvTailSeg{Name: p.Short, Color: colors[p.Key]})
+		}
+	}
+	return t
+}

@@ -25,21 +25,30 @@ import (
 // used in NAME and in brench(1)'s SEE ALSO.
 var pages = []struct{ cmd, summary string }{
 	{"run", "benchmark a URL or a config file"},
+	{"probe", "send one request and show the request, response and timings"},
 	{"curl", "benchmark the request a curl command makes"},
-	{"import", "make a config from a browser HAR or an OpenAPI spec"},
+	{"import", "make a config from a browser HAR, an OpenAPI spec or an MCP server"},
 	{"ws", "benchmark a WebSocket server"},
 	{"grpc", "benchmark gRPC calls, unary or streaming"},
 	{"gate", "fail CI on a significant performance regression"},
+	{"find", "find the highest rate a target sustains within an SLO"},
 	{"vs", "compare two targets in interleaved rounds"},
 	{"serve", "start the local web UI"},
 	{"mcp", "MCP server on stdio for coding agents"},
 	{"agent", "load agent for distributed runs"},
 	{"llm", "benchmark a streaming LLM endpoint"},
 	{"report", "posters, badges, HTML and Markdown from a saved result"},
+	{"history", "the run history: list, show, remove, and trends over time"},
+	{"last", "show the newest run again"},
+	{"again", "repeat a saved run and compare with it"},
+	{"diff", "compare two saved runs"},
+	{"ls", "list the named benchmarks of a project file"},
 	{"share", "upload a result to a share server"},
 	{"share-server", "self-hosted share links with link previews"},
 	{"doctor", "check this machine and a target for a trustworthy benchmark"},
 	{"init", "write a commented brench.yaml"},
+	{"validate", "check config files without sending load"},
+	{"schema", "print the JSON Schema of brench config files"},
 	{"quickstart", "a 5-second demo on a built-in server"},
 	{"completion", "shell completion scripts"},
 	{"version", "print version information, optionally check for a newer release"},
@@ -99,7 +108,7 @@ func build() (map[string][]byte, error) {
 	}
 	// brench help TOPIC pages (stages, slo, ...), one section each
 	var topics string
-	for _, t := range []string{"stages", "slo", "checks", "data", "metrics", "baseline"} {
+	for _, t := range []string{"stages", "slo", "checks", "data", "metrics", "baseline", "trends"} {
 		text, err := run("help", t)
 		if err != nil {
 			return nil, err

@@ -28,9 +28,24 @@ func (a *App) run(args []string) int {
 		return ExitUsage
 	}
 	opts.base = a.baseConfig
+	opts.stdin = a.stdin
+	if err := a.resolveBenchmark(&opts); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if found := opts.discoverConfig(); found != "" {
+		a.printWrapped(a.stderr, "note: "+found)
+	}
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if opts.printCurl {
+		return a.printCurl(cfg, opts.showSecrets)
+	}
+	if opts.showSecrets {
+		fmt.Fprintln(a.stderr, "brench: --show-secrets goes with --print-curl (reports never hold secrets)")
 		return ExitUsage
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
@@ -56,11 +71,30 @@ func (a *App) run(args []string) int {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	if opts.dryRun && opts.once {
+		fmt.Fprintln(a.stderr, "brench: --dry-run sends nothing and --once sends one request: pick one")
+		return ExitUsage
+	}
+	if opts.dryRun {
+		return a.dryRun(opts, cfg, limits, targets, notes)
+	}
+	if opts.once {
+		return a.once(opts, cfg, limits, setup, notes)
+	}
 	bl, err := loadRunBaseline(opts)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	if bl == nil {
+		bl = a.previousBaseline()
+	}
+	hist, err := loadRunHistory(opts)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	a.runHist = hist.earlier()
 	ci := a.ciTargets(opts.githubSummary, opts.noCIOutput, mdPaths(targets)...)
 	human := a.stdout
 	if toStdout(targets) {
@@ -98,6 +132,13 @@ func (a *App) run(args []string) int {
 		return ExitRunFailed
 	}
 	defer mx.close()
+	keysOn := a.keysWanted(opts)
+	if keysOn {
+		eng.EnableControls()
+	}
+	if !a.preflightCheck(opts, limits.AllowPrivate, cfg) {
+		return ExitRunFailed
+	}
 	started := time.Now()
 	if err := eng.Start(context.Background()); err != nil {
 		fmt.Fprintf(a.stderr, "brench: run failed to start: %v\n", err)
@@ -108,6 +149,13 @@ func (a *App) run(args []string) int {
 	}
 
 	prog := a.newRunDisplay(opts, eng, started)
+	var keys *keyInput
+	if dash, ok := prog.(*runDashboard); ok && keysOn {
+		if keys = a.startKeys(); keys != nil {
+			defer keys.close() // every way out, panics included
+			dash.keys = true
+		}
+	}
 	prog.start()
 
 	done := make(chan struct{})
@@ -116,9 +164,16 @@ func (a *App) run(args []string) int {
 		close(done)
 	}()
 
-	interrupted := false
+	interrupted, stoppedByKey := false, false
+	stoppedEarly, earlyCause := "", ""
 	tick := time.NewTicker(prog.every())
 	defer tick.Stop()
+	var watch <-chan time.Time
+	if !opts.noPreflight {
+		w := time.NewTicker(250 * time.Millisecond)
+		defer w.Stop()
+		watch = w.C
+	}
 loop:
 	for {
 		select {
@@ -136,10 +191,34 @@ loop:
 				fmt.Fprintln(a.stderr, "Stopping… finishing in-flight requests (Ctrl-C again to quit now)")
 			}
 			go eng.Stop()
+		case act := <-keys.ch():
+			dash := prog.(*runDashboard)
+			switch act {
+			case keyStop:
+				if !interrupted {
+					interrupted, stoppedByKey = true, true
+					dash.interrupt()
+					go eng.Control(loadtest.ControlStop, 0, "keys")
+				}
+			case keyHelp:
+				dash.keyNote(keyHelpText)
+			default:
+				if n := applyKey(eng, act); n != "" {
+					dash.keyNote(n)
+				}
+			}
 		case <-tick.C:
 			prog.tick()
+		case <-watch:
+			if top, dead := deadTarget(eng.MetricsSnapshot()); dead && stoppedEarly == "" && !interrupted {
+				stoppedEarly = fmt.Sprintf("the first %.0f s were all connection errors", earlyStopAfter.Seconds())
+				earlyCause = shortFailure(top)
+				watch = nil
+				go eng.Stop()
+			}
 		}
 	}
+	keys.close()
 	prog.clear()
 
 	res := eng.FinalResult()
@@ -159,10 +238,17 @@ loop:
 	bl.apply(&res)
 	safe := redactResult(res)
 
-	code := a.writeRunOutputs(targets, safe)
+	code, wrote := a.writeRunOutputFiles(targets, safe)
+	if stoppedEarly != "" {
+		code = ExitRunFailed
+	}
 	if c := a.writeSave(bl, safe); c != ExitOK {
 		code = c
 	}
+	if c := a.saveHistory(hist, safe); c != ExitOK {
+		code = c
+	}
+	a.saveRunLog(safe, opts.historyPath)
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -173,7 +259,9 @@ loop:
 		code = c
 	}
 
-	if opts.quiet {
+	if a.compact {
+		a.printCompact(human, res, color)
+	} else if opts.quiet {
 		fmt.Fprintln(human, quietLine(res))
 		for _, d := range res.Data {
 			if d.Note != "" {
@@ -181,9 +269,15 @@ loop:
 			}
 		}
 	} else {
-		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted, Width: a.lineWidth(human)})
+		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted && !stoppedByKey, Width: a.lineWidth(human), History: a.runHist, StoppedEarly: stoppedEarly})
 	}
-	a.printBaseline(human, res, opts.quiet)
+	a.printBaseline(human, res, opts.quiet && !a.compact)
+	if len(wrote) > 0 {
+		a.printWrapped(a.stderr, "wrote "+strings.Join(wrote, ", "))
+	}
+	if stoppedEarly != "" {
+		a.printWrapped(a.stderr, "brench: stopped early: "+stoppedEarly+" ("+earlyCause+"); the report covers the part that ran (--no-preflight keeps going)")
+	}
 	for _, h := range runHints(res, opts) {
 		fmt.Fprintf(a.stderr, "hint: %s\n", h)
 	}

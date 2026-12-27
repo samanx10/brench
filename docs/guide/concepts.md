@@ -53,6 +53,8 @@ There are two ways to generate load, and they answer different questions.
 
 brench chooses open load when you set a rate, and closed load otherwise. The report always says which model ran.
 
+By default open load spaces requests evenly, like a metronome. Real users arrive at random moments, sometimes several at once, and those clumps are what makes a busy server queue. `--arrival poisson` sends at random moments with the same average rate (and `--arrival burst:N` in batches of N), so the p99 shows that queueing; latency still counts from each request's scheduled time. See [arrival patterns](tracing.md#arrival-patterns---arrival).
+
 ## Coordinated omission
 
 Closed load has a blind spot. When the server slows down, the clients slow down with it, because each one is stuck waiting. So the load tool **stops sending exactly when it hurts**. The requests that real users would have sent during the slow period are never sent, so they are never measured. The tool and the server have "coordinated" to omit the bad numbers. Gil Tene named this **coordinated omission**.
@@ -64,7 +66,7 @@ A worked example. A server answers in 1 ms, but once during a 10-second test it 
 
 Same server, same freeze. The first number is off by nearly 1,000 times.
 
-Try it in the [interactive demo](../../site/index.html#demo), which simulates both load models against a server that stalls.
+See both load models against the same stalling server in the [histogram on the home page](../../site/index.html#tail), drawn from every request of the [hidden p99 case study](../case-studies/p99-your-load-tester-is-hiding.md).
 
 brench deals with this in two ways:
 

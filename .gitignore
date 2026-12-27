@@ -3,6 +3,7 @@
 /dist/
 data/
 !examples/data/
+!site/assets/data/
 *.tmp
 out.json
 out.xml
@@ -12,3 +13,4 @@ out.md
 vs-out/
 gate-out/
 llm-out/
+ci-stress-out/

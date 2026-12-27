@@ -71,6 +71,10 @@ func recoverOnce(c *checker) {
 	if run.Status != "completed" {
 		t.Fatalf("status %s: %s", run.Status, run.Error)
 	}
+	// The server records a stream after its last write, which can be after
+	// the client has read it and the run has ended: Close waits for every
+	// handler to return, so all streams are counted.
+	srv.Close()
 	// Levels run one after another, so arrival order splits the streams by level.
 	mu.Lock()
 	sort.Slice(seen, func(i, j int) bool { return seen[i].Arrived.Before(seen[j].Arrived) })

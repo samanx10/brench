@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/samanx10/brench/internal/models"
@@ -53,6 +54,44 @@ func TestVsCompletionsMatchRefusedFlags(t *testing.T) {
 		args := []string{"vs", "http://a.example/", "http://b.example/", f, "x=y"}
 		if code := a.Main(args); code != ExitUsage {
 			t.Errorf("vs %s: exit %d %s", f, code, errb)
+		}
+	}
+}
+
+// gate completions leave out every run flag gate refuses but keep gate's
+// own flags, including --baseline and --save-baseline (run has flags of the
+// same names, which gate never passes to a run); gate really refuses the
+// dropped ones.
+func TestGateCompletionsMatchRefusedFlags(t *testing.T) {
+	var gate []string
+	for _, c := range completionCommands() {
+		if c.name == "gate" {
+			gate = c.flags
+		}
+	}
+	has := map[string]bool{}
+	for _, f := range gate {
+		has[f] = true
+	}
+	own := map[string]bool{}
+	for _, f := range gateFlagNames() {
+		own[f] = true
+	}
+	for _, f := range gateRefusedFlags {
+		if has["--"+f] && !own[f] {
+			t.Errorf("gate completion offers refused --%s", f)
+		}
+	}
+	for _, f := range []string{"--baseline", "--save-baseline", "--baseline-target", "--runs", "--json", "--md", "--max-regression", "--rate", "--data"} {
+		if !has[f] {
+			t.Errorf("gate completion lacks %s", f)
+		}
+	}
+	for _, args := range [][]string{{"--share-dir", "out"}, {"--junit", "j.xml"}, {"--live"}, {"--metrics-interval", "1s"}, {"--share", "http://s.example/"}, {"--slo", "p99<1s"}} {
+		a, _, errb, _ := testApp(t)
+		argv := append([]string{"gate", "--save-baseline", t.TempDir() + "/b.json", "http://a.example/"}, args...)
+		if code := a.Main(argv); code != ExitUsage || !strings.Contains(errb.String(), args[0]+" is a brench run flag gate does not use") {
+			t.Errorf("gate %v: exit %d %s", args, code, errb)
 		}
 	}
 }

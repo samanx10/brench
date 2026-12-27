@@ -4,8 +4,13 @@
 //	go run ./scripts/sitegen -check   # fail if site/docs/ is stale or any link in site/ is broken
 //
 // It owns site/docs/: every file there is generated, and files that no page
-// produces any more are removed. The landing page, gallery and assets are
-// hand-written and only link-checked. Run it from the repository root.
+// produces any more are removed. It also writes the site pages (changelog,
+// roadmap, security, licence, privacy, accessibility, badges, 404), the
+// changelog feed, the search index, sitemap.xml, llms.txt, llms-full.txt,
+// social cards and icons, and the footer of hand-written pages that mark it
+// with <!-- sitegen:footer -->. The landing page, gallery and assets are
+// otherwise hand-written and only link-checked. Run it from the repository
+// root.
 package main
 
 import (
@@ -43,23 +48,34 @@ var pages = []page{
 	{"docs/guide/getting-started.md", "docs/index.html", "Getting started", "Guides"},
 	{"docs/launch/tutorial-first-benchmark.md", "docs/tutorial.html", "Tutorial: first benchmark", "Guides"},
 	{"docs/guide/recipes.md", "docs/recipes.html", "Recipes", "Guides"},
+	{"docs/guide/in-your-project.md", "docs/in-your-project.html", "brench in your project", "Guides"},
 	{"docs/guide/glossary.md", "docs/glossary.html", "Glossary", "Guides"},
 	{"docs/guide/concepts.md", "docs/concepts.html", "Concepts", "Guides"},
 	{"docs/guide/reading-results.md", "docs/reading-results.html", "Reading results", "Guides"},
 	{"docs/guide/cli.md", "docs/cli.html", "CLI reference", "Guides"},
 	{"docs/guide/config.md", "docs/config.html", "Config files", "Guides"},
-	{"docs/guide/import.md", "docs/import.html", "Import curl, HAR, OpenAPI", "Guides"},
+	{"docs/guide/import.md", "docs/import.html", "Import: curl, HAR, OpenAPI, .http, Postman, Bruno, MCP", "Guides"},
 	{"docs/guide/web-ui.md", "docs/web-ui.html", "Web UI and API", "Guides"},
 	{"docs/guide/compare.md", "docs/compare.html", "Compare two targets", "Guides"},
+	{"docs/guide/dev-loop.md", "docs/dev-loop.html", "Dev loop: last, again, watch", "Guides"},
+	{"docs/guide/trends.md", "docs/trends.html", "Trends over time", "Guides"},
+	{"docs/guide/find.md", "docs/find.html", "Find the highest rate under an SLO", "Guides"},
 	{"docs/guide/ci.md", "docs/ci.html", "CI and load gates", "Guides"},
+	{"docs/guide/go-library.md", "docs/go-library.html", "Go library and go test", "Guides"},
 	{"docs/guide/llm.md", "docs/llm.html", "LLM endpoints", "Guides"},
 	{"docs/guide/websocket.md", "docs/websocket.html", "WebSocket", "Guides"},
 	{"docs/guide/grpc.md", "docs/grpc.html", "gRPC", "Guides"},
 	{"docs/guide/mcp.md", "docs/mcp.html", "MCP and agents", "Guides"},
 	{"docs/guide/metrics.md", "docs/metrics.html", "Metrics export", "Guides"},
+	{"docs/guide/tracing.md", "docs/tracing.html", "Traces and Server-Timing", "Guides"},
 	{"docs/guide/distributed.md", "docs/distributed.html", "Distributed load", "Guides"},
 	{"docs/guide/share.md", "docs/share.html", "Share and badges", "Guides"},
-	{"docs/guide/faq.md", "docs/faq.html", "FAQ and troubleshooting", "Guides"},
+	{"docs/guide/faq.md", "docs/faq.html", "FAQ", "Guides"},
+	{"docs/guide/troubleshooting.md", "docs/troubleshooting.html", "Troubleshooting", "Guides"},
+	{"docs/guide/from-k6.md", "docs/from-k6.html", "Coming from k6", "Guides"},
+	{"docs/guide/from-vegeta.md", "docs/from-vegeta.html", "Coming from vegeta", "Guides"},
+	{"docs/guide/from-oha-hey-wrk.md", "docs/from-oha-hey-wrk.html", "Coming from oha, hey, wrk", "Guides"},
+	{"docs/guide/from-locust-artillery.md", "docs/from-locust-artillery.html", "Coming from Locust, Artillery", "Guides"},
 	{"docs/case-studies/README.md", "docs/case-studies/index.html", "All case studies", "Case studies"},
 	{"docs/case-studies/p99-your-load-tester-is-hiding.md", "docs/case-studies/p99-hiding.html", "The hidden p99", "Case studies"},
 	{"docs/case-studies/is-it-actually-faster.md", "docs/case-studies/is-it-faster.html", "Is it actually faster?", "Case studies"},
@@ -107,7 +123,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, p)
 		}
 		if len(problems) > 0 {
-			fmt.Fprintf(os.Stderr, "sitegen: %d problem(s); run `go run ./scripts/sitegen` and commit site/docs\n", len(problems))
+			fmt.Fprintf(os.Stderr, "sitegen: %d problem(s); run `go run ./scripts/sitegen` and commit site/\n", len(problems))
 			os.Exit(1)
 		}
 		fmt.Printf("sitegen: %d pages and files up to date, links ok\n", len(files))
@@ -116,7 +132,7 @@ func main() {
 	if err := write(files); err != nil {
 		fatal(err)
 	}
-	fmt.Printf("sitegen: wrote %d files to %s\n", len(files), outDir)
+	fmt.Printf("sitegen: wrote %d files under site/\n", len(files))
 }
 
 func fatal(err error) {
@@ -124,45 +140,67 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-// build renders every page and returns the files of site/docs keyed by
-// their path under site/.
+// build renders every page and returns the generated files keyed by their
+// path under site/.
 func build() (map[string][]byte, error) {
 	files := map[string][]byte{}
-	bySrc := map[string]page{}
+	g := &gen{files: files, bySrc: map[string]page{}}
 	for _, p := range pages {
-		bySrc[p.src] = p
+		g.bySrc[p.src] = p
 	}
-	var errs []string
+	for _, p := range sitePages {
+		g.bySrc[p.src] = p
+	}
 	for i, p := range pages {
 		raw, err := os.ReadFile(filepath.FromSlash(p.src))
 		if err != nil {
 			return nil, err
 		}
-		srcDir := path.Dir(p.src)
-		outPageDir := path.Dir(p.out)
-		urlFn := func(dest string, image bool) string {
-			u, err := rewrite(dest, srcDir, outPageDir, bySrc, files)
-			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", p.src, err))
-			}
-			return u
-		}
-		imgFn := func(src string) (int, int) {
-			if strings.Contains(src, "://") {
-				return 0, 0
-			}
-			return imageSize(files[path.Join(outPageDir, src)])
-		}
-		d := Render(string(raw), Options{URL: urlFn, Image: imgFn, SplitLede: true})
-		if d.Title == "" {
-			errs = append(errs, p.src+": no level-1 heading")
-		}
+		d := g.render(p.src, p.out, string(raw))
+		g.docs = append(g.docs, d)
 		files[p.out] = []byte(layout(i, d))
+		files[mdOut(p.out)] = g.markdownCopy(p.src, string(raw))
 	}
-	if len(errs) > 0 {
-		return nil, errors.New(strings.Join(errs, "\n"))
+	if err := g.site(); err != nil {
+		return nil, err
+	}
+	if len(g.errs) > 0 {
+		return nil, errors.New(strings.Join(g.errs, "\n"))
 	}
 	return files, nil
+}
+
+// gen holds the state of one build.
+type gen struct {
+	files map[string][]byte
+	bySrc map[string]page
+	errs  []string
+	docs  []*Doc // rendered docs pages, in the order of pages
+	sites []*Doc // rendered site pages, in the order of sitePages
+}
+
+// render renders the Markdown of src for the page at out.
+func (g *gen) render(src, out, raw string) *Doc {
+	srcDir := path.Dir(src)
+	outPageDir := path.Dir(out)
+	urlFn := func(dest string, image bool) string {
+		u, err := rewrite(dest, srcDir, outPageDir, g.bySrc, g.files)
+		if err != nil {
+			g.errs = append(g.errs, fmt.Sprintf("%s: %v", src, err))
+		}
+		return u
+	}
+	imgFn := func(s string) (int, int) {
+		if strings.Contains(s, "://") {
+			return 0, 0
+		}
+		return imageSize(g.files[path.Join(outPageDir, s)])
+	}
+	d := Render(raw, Options{URL: urlFn, Image: imgFn, SplitLede: true})
+	if d.Title == "" {
+		g.errs = append(g.errs, src+": no level-1 heading")
+	}
+	return d
 }
 
 // rewrite maps a Markdown link destination to a site URL, copying linked
@@ -247,125 +285,6 @@ func imageSize(b []byte) (int, int) {
 	return 0, 0
 }
 
-// ---------- layout ----------
-
-func layout(i int, d *Doc) string {
-	p := pages[i]
-	dir := path.Dir(p.out)
-	root := strings.Repeat("../", strings.Count(p.out, "/")) // to site/
-	rel := func(to string) string {
-		r, _ := filepath.Rel(filepath.FromSlash(dir), filepath.FromSlash(to))
-		return filepath.ToSlash(r)
-	}
-	title := d.Title + " · brench docs"
-	desc := d.LedeText
-	if desc == "" {
-		desc = d.Title
-	}
-	desc = strings.Join(strings.Fields(desc), " ")
-	if len(desc) > 300 {
-		cut := strings.LastIndex(desc[:297], " ")
-		desc = desc[:cut] + "…"
-	}
-
-	var b strings.Builder
-	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
-	w("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
-	w("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
-	w("<title>%s</title>\n", esc(title))
-	w("<meta name=\"description\" content=\"%s\">\n", esc(desc))
-	w("<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:site_name\" content=\"brench\">\n")
-	w("<meta property=\"og:title\" content=\"%s\">\n", esc(title))
-	w("<meta property=\"og:description\" content=\"%s\">\n", esc(desc))
-	w("<meta property=\"og:url\" content=\"%s%s\">\n", siteURL, p.out)
-	w("<meta property=\"og:image\" content=\"%sog.png\">\n", siteURL)
-	w("<meta name=\"twitter:card\" content=\"summary_large_image\">\n")
-	w("<link rel=\"icon\" href=\"%sfavicon.svg\">\n", root)
-	w("<script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>\n")
-	w("<link rel=\"stylesheet\" href=\"%[1]sassets/base.css\"><link rel=\"stylesheet\" href=\"%[1]sassets/docs.css\">\n", root)
-	w("<script src=\"%sassets/site.js\" defer></script>\n", root)
-	w("<script src=\"%sassets/docs.js\" defer></script>\n", root)
-	w("<!-- Generated by scripts/sitegen from %s. Edit the Markdown, then run go run ./scripts/sitegen. -->\n", p.src)
-	w("</head>\n<body>\n<a class=\"skip-link\" href=\"#main\">Skip to content</a>\n")
-	w("<header class=\"site-header\"><div class=\"wrap\">\n")
-	w("  <a class=\"brand\" href=\"%[1]sindex.html\"><img src=\"%[1]sfavicon.svg\" alt=\"\" width=\"20\" height=\"20\"> brench</a>\n", root)
-	w("  <nav class=\"site-nav\" aria-label=\"Main\">\n    ")
-	navItem := func(href, label string, current bool) {
-		cur := ""
-		if current {
-			cur = ` aria-current="page"`
-		}
-		w("<a href=\"%s\"%s>%s</a>", href, cur, label)
-	}
-	navItem(root+"docs/index.html", "Docs", p.group != "Case studies")
-	navItem(root+"docs/case-studies/index.html", "Case studies", p.group == "Case studies")
-	navItem(root+"gallery/index.html", "Gallery", false)
-	navItem(repoURL, "GitHub", false)
-	w("\n  </nav>\n  <button class=\"theme-toggle\" type=\"button\" data-theme-toggle aria-label=\"Switch colour theme\"></button>\n</div></header>\n")
-	w("<div class=\"wrap docs\">\n")
-
-	list := func() {
-		for _, g := range groups {
-			w("<p class=\"label\">%s</p><ul>\n", g)
-			for _, q := range pages {
-				if q.group != g {
-					continue
-				}
-				cur := ""
-				if q.out == p.out {
-					cur = ` aria-current="page"`
-				}
-				w("<li><a href=\"%s\"%s>%s</a></li>\n", rel(q.out), cur, esc(q.nav))
-			}
-			w("</ul>\n")
-		}
-	}
-	w("<details class=\"docs-menu\">\n<summary>Docs menu <span class=\"docs-menu-current\">%s</span></summary>\n", esc(p.nav))
-	w("<nav aria-label=\"Docs pages (menu)\">\n")
-	list()
-	w("</nav>\n</details>\n")
-	w("<aside class=\"docs-side\">\n<nav aria-label=\"Docs pages\">\n")
-	list()
-	w("</nav>\n</aside>\n")
-
-	w("<main id=\"main\" class=\"docs-main\">\n<header class=\"doc-head\">\n")
-	w("<p class=\"eyebrow\">%s</p>\n", p.group)
-	w("<h1>%s</h1>\n", d.TitleHTML)
-	if d.Lede != "" {
-		w("<p class=\"lede\">%s</p>\n", unbold(d.Lede))
-	}
-	w("</header>\n")
-	var h2 []Heading
-	for _, h := range d.Headings {
-		if h.Level == 2 {
-			h2 = append(h2, h)
-		}
-	}
-	if len(h2) >= 2 {
-		w("<nav class=\"toc\" aria-label=\"On this page\"><p class=\"label\">On this page</p><ul>\n")
-		for _, h := range h2 {
-			w("<li><a href=\"#%s\">%s</a></li>\n", h.ID, esc(h.Text))
-		}
-		w("</ul></nav>\n")
-	}
-	w("<article class=\"doc\">\n%s", d.Body)
-	w("<p class=\"doc-source\">Source: <a href=\"%s/blob/main/%s\">%s</a></p>\n", repoURL, p.src, p.src)
-	w("</article>\n")
-	w("<nav class=\"pager\" aria-label=\"Previous and next page\">")
-	if i > 0 {
-		q := pages[i-1]
-		w("<a class=\"pager-prev\" href=\"%s\" rel=\"prev\"><span class=\"pager-dir\">Previous</span><span class=\"pager-title\">%s</span></a>", rel(q.out), esc(q.nav))
-	}
-	if i+1 < len(pages) {
-		q := pages[i+1]
-		w("<a class=\"pager-next\" href=\"%s\" rel=\"next\"><span class=\"pager-dir\">Next</span><span class=\"pager-title\">%s</span></a>", rel(q.out), esc(q.nav))
-	}
-	w("</nav>\n</main>\n</div>\n")
-	w("<footer class=\"site-footer\"><div class=\"wrap\">MIT licence · <a href=\"%s\">GitHub</a> · <a href=\"%sdocs/index.html\">Docs</a> · <a href=\"%sdocs/case-studies/index.html\">Case studies</a> · <a href=\"%sgallery/index.html\">Gallery</a></div></footer>\n", repoURL, root, root, root)
-	w("</body>\n</html>\n")
-	return b.String()
-}
-
 func esc(s string) string { return html.EscapeString(s) }
 
 // unbold drops a <strong> that wraps a whole lede: the lede is already set
@@ -397,7 +316,7 @@ func write(files map[string][]byte) error {
 	}
 	for name, b := range files {
 		dst := filepath.FromSlash("site/" + name)
-		if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, b) {
+		if old, err := os.ReadFile(dst); err == nil && same(name, old, b) {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -429,6 +348,20 @@ func removeEmptyDirs(dir string) error {
 	return nil
 }
 
+// same reports whether a generated file on disk matches its new content.
+// PNGs compare by the hash of their source SVG and the feed ignores its
+// dates (see og.go and feed.go).
+func same(name string, old, cur []byte) bool {
+	switch {
+	case strings.HasSuffix(name, ".png"):
+		h := pngSourceHash(cur)
+		return h != "" && h == pngSourceHash(old)
+	case name == feedOut:
+		return sameIgnoringDates(old, cur)
+	}
+	return bytes.Equal(old, cur)
+}
+
 // stale lists differences between files and site/docs on disk.
 func stale(files map[string][]byte) []string {
 	var out []string
@@ -442,7 +375,7 @@ func stale(files map[string][]byte) []string {
 		switch {
 		case err != nil:
 			out = append(out, "stale: site/"+n+" is missing")
-		case !bytes.Equal(old, files[n]):
+		case !same(n, old, files[n]):
 			out = append(out, "stale: site/"+n+" differs from its source")
 		}
 	}
@@ -463,6 +396,58 @@ var (
 	reID  = regexp.MustCompile(`\sid="([^"]+)"`)
 )
 
+var reAbs = regexp.MustCompile(regexp.QuoteMeta(siteURL) + "[^\"'<>()\\s&`]*")
+
+// checkAbsolute checks the links to this site written as full URLs
+// (canonical and og:image tags, the sitemap, the feed, llms.txt): each must
+// name a file under dir.
+func checkAbsolute(dir string, idsOf func(string) map[string]bool) []string {
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		switch filepath.Ext(p) {
+		case ".html", ".xml", ".txt", ".webmanifest", ".md":
+		default:
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, m := range reAbs.FindAll(b, -1) {
+			ref := html.UnescapeString(string(m))
+			ref = strings.TrimRight(ref, ".,;:")
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			rest, frag := strings.TrimPrefix(ref, siteURL), ""
+			if i := strings.IndexByte(rest, '#'); i >= 0 {
+				rest, frag = rest[:i], rest[i+1:]
+			}
+			if i := strings.IndexByte(rest, '?'); i >= 0 {
+				rest = rest[:i]
+			}
+			file := filepath.Join(dir, filepath.FromSlash(rest))
+			if rest == "" || strings.HasSuffix(rest, "/") {
+				file = filepath.Join(file, "index.html")
+			}
+			if _, err := os.Stat(file); err != nil {
+				out = append(out, fmt.Sprintf("%s: broken link %s", filepath.ToSlash(p), ref))
+				continue
+			}
+			if frag != "" && filepath.Ext(file) == ".html" && !idsOf(file)[frag] {
+				out = append(out, fmt.Sprintf("%s: broken anchor %s", filepath.ToSlash(p), ref))
+			}
+		}
+		return nil
+	})
+	return out
+}
+
 // checkLinks checks every relative href and src in the HTML files under
 // dir: the file must exist and a #fragment must name an id in it.
 func checkLinks(dir string) []string {
@@ -481,6 +466,7 @@ func checkLinks(dir string) []string {
 		return m
 	}
 	var out []string
+	out = append(out, checkAbsolute(dir, idsOf)...)
 	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() || filepath.Ext(p) != ".html" {
 			return err

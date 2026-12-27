@@ -443,11 +443,24 @@ func (t *h1Transport) getConn(req *http.Request, key, addr string, check bool) (
 	if err != nil {
 		return nil, err
 	}
+	// The dial record (recordDials) is handed to GotConn below and released
+	// there or on failure; requests read and write the connection under it,
+	// so a reused connection costs no extra call per read and write.
+	var dc *dialedConn
+	if d, ok := raw.(*dialedConn); ok {
+		dc, raw = d, d.Conn
+	}
+	fail := func(err error) (*h1Conn, error) {
+		if dc != nil {
+			dc.rec.release()
+		}
+		return nil, err
+	}
 	pc := &h1Conn{key: key, conn: raw, raw: raw}
 	if req.URL.Scheme == "https" {
 		tc, err := tlsHandshake(dctx, raw, p.tlsCfg, p.tlsTimeout, req.URL.Hostname(), trace)
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		cs := tc.ConnectionState()
 		if cs.NegotiatedProtocol == "h2" {
@@ -458,7 +471,7 @@ func (t *h1Transport) getConn(req *http.Request, key, addr string, check bool) (
 			p.mu.Lock()
 			p.https[addr] = h1HTTP2
 			p.mu.Unlock()
-			return nil, errH2
+			return fail(errH2)
 		}
 		pc.conn, pc.tls = tc, &cs
 	}
@@ -471,14 +484,21 @@ func (t *h1Transport) getConn(req *http.Request, key, addr string, check bool) (
 		p.mu.Unlock()
 		pc.conn.Close()
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return fail(err)
 		}
-		return nil, context.Canceled
+		return fail(context.Canceled)
 	}
 	p.open[pc] = struct{}{}
 	p.mu.Unlock()
 	if trace != nil && trace.GotConn != nil {
-		trace.GotConn(httptrace.GotConnInfo{Conn: pc.conn})
+		c := pc.conn
+		if dc != nil {
+			c = dc // carries the dial record
+		}
+		trace.GotConn(httptrace.GotConnInfo{Conn: c})
+	}
+	if dc != nil {
+		dc.rec.release() // no-op once GotConn took it; a request without a trace
 	}
 	return pc, nil
 }

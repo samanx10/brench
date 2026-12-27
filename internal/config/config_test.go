@@ -45,3 +45,17 @@ func TestExpandEnvFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestBrenchAllowPrivate(t *testing.T) {
+	for v, want := range map[string]bool{"1": true, "true": true, "0": false, "": false, "nope": false} {
+		c := LoadFromEnvFunc(func(k string) string {
+			if k == "BRENCH_ALLOW_PRIVATE" {
+				return v
+			}
+			return ""
+		})
+		if c.Limits.AllowPrivate != want {
+			t.Errorf("BRENCH_ALLOW_PRIVATE=%q: AllowPrivate %v, want %v", v, c.Limits.AllowPrivate, want)
+		}
+	}
+}

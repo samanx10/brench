@@ -11,6 +11,7 @@ import (
 
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
+	"github.com/samanx10/brench/internal/server"
 )
 
 // outputTarget is one machine-readable output of a run: a format and a path
@@ -79,7 +80,7 @@ func (o *runOptions) outputTargets() ([]outputTarget, error) {
 		return nil, usagef("only one output can go to stdout (-o FORMAT or a flag with -): send the others to files")
 	}
 	for _, t := range out {
-		if t.path != "-" && o.configPath != "" && samePath(t.path, o.configPath) {
+		if t.path != "-" && o.configPath != "" && o.configPath != "-" && samePath(t.path, o.configPath) {
 			return nil, usagef("%s %s would overwrite the config file the run reads (-f %s): write the result to another file", t.flag, t.path, o.configPath)
 		}
 	}
@@ -121,7 +122,15 @@ func toStdout(targets []outputTarget) bool {
 // writeRunOutputs writes every target for a finished run; it returns
 // ExitRunFailed when one could not be written.
 func (a *App) writeRunOutputs(targets []outputTarget, safe models.FinalResult) int {
+	code, _ := a.writeRunOutputFiles(targets, safe)
+	return code
+}
+
+// writeRunOutputFiles is writeRunOutputs that also returns the files it
+// wrote (not stdout), for the "wrote r.json, r.html" line.
+func (a *App) writeRunOutputFiles(targets []outputTarget, safe models.FinalResult) (int, []string) {
 	code := ExitOK
+	var wrote []string
 	for _, t := range targets {
 		render := func(w io.Writer) error {
 			switch t.format {
@@ -130,9 +139,9 @@ func (a *App) writeRunOutputs(targets []outputTarget, safe models.FinalResult) i
 			case "junit":
 				return WriteJUnit(w, safe)
 			case "md":
-				return WriteMarkdown(w, safe)
+				return writeMarkdown(w, safe, a.runHist)
 			case "html":
-				return writeHTML(w, share.Doc{Kind: share.KindRun, Run: &safe})
+				return server.RenderReportWith(w, safe, a.runHist)
 			case "csv":
 				return WriteCSV(w, safe)
 			case "csv:steps":
@@ -148,9 +157,11 @@ func (a *App) writeRunOutputs(targets []outputTarget, safe models.FinalResult) i
 		if err := a.writeOutput(t.path, render); err != nil {
 			fmt.Fprintf(a.stderr, "brench: write %s %s: %v\n", t.flag, t.path, err)
 			code = ExitRunFailed
+		} else if t.path != "-" {
+			wrote = append(wrote, t.path)
 		}
 	}
-	return code
+	return code, wrote
 }
 
 // WriteCSV writes the per-second windows of a run (render.WindowsCSV, the
@@ -174,6 +185,8 @@ func exitFor(res models.FinalResult, outputs int, interrupted bool) int {
 		return ExitRunFailed
 	case outputs != ExitOK:
 		return outputs
+	case res.Aborted != nil: // --abort-on-fail: an SLO check failed
+		return ExitAssertions
 	case interrupted:
 		return ExitInterrupted
 	case res.Assertions != nil && !res.Assertions.Passed:
@@ -181,6 +194,9 @@ func exitFor(res models.FinalResult, outputs int, interrupted bool) int {
 	case res.SLO != nil && !res.SLO.Pass:
 		return ExitAssertions
 	case res.Baseline != nil && res.Baseline.Regressed:
+		return ExitAssertions
+	case resultFailed(res):
+		// every request failed, or a check failed on every response
 		return ExitAssertions
 	}
 	return ExitOK

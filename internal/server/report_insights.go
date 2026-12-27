@@ -28,8 +28,8 @@ type rvFinding struct {
 	Detail, Next  template.HTML
 }
 
-func rptInsight(fr models.FinalResult) *rvInsight {
-	rep := insights.Analyze(fr)
+func rptInsight(fr models.FinalResult, history []models.FinalResult) *rvInsight {
+	rep := insights.AnalyzeWith(fr, insights.Extra{History: history})
 	if len(rep.Findings) == 0 {
 		return nil
 	}

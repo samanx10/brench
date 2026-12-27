@@ -89,6 +89,7 @@ All of these are good tools; this is how they differ as of December 2026, as far
 - [Share: brench report and --share-dir](#share-brench-report-and---share-dir)
 - [Using brench in CI](#using-brench-in-ci)
 - [CI guide: GitHub Action, job summary and annotations, baseline regressions, GitLab, Jenkins](docs/guide/ci.md)
+- [Go library and go test](#go-library-and-go-test)
 - [LLM endpoints: brench llm](#llm-endpoints-brench-llm)
 - [Coding agents: brench mcp](#coding-agents-brench-mcp)
 - [Distributed load: brench agent](#distributed-load-brench-agent)
@@ -440,6 +441,20 @@ Exit codes: 0 no regression, 1 regression, 2 usage error, 3 a run failed. The re
 
 Inputs: `command` (the gate's run flags), `baseline-target`, `rounds`, `runs`, `max-regression`, `max-noise`, `fail-on-noise`, `max-error-increase`, `alpha`, `mode` (`auto`, `interleaved`, `save`, `gate`), `cache-key`, `comment`, `fail-on-regression`, `github-token`, `version`, `go-version`, `setup-go`. Outputs: `regressed`, `noisy`, `status`, `exit-code`, `report-md`, `report-json`, `mode`. Details and a copy-paste workflow that builds both: [docs/ci.md](docs/ci.md). The same action also runs any brench command with `args:` (plus `slo`, `config`, an artifact and step outputs such as `p99_ms`): [docs/guide/ci.md](docs/guide/ci.md).
 
+## Go library and go test
+
+Assert a handler's latency inside `go test` with the same engine (`go get github.com/samanx10/brench`):
+
+```go
+func TestLoadListItems(t *testing.T) {
+	res := brenchtest.Run(t, api.Handler(), brenchtest.Path("/items"), brenchtest.Rate(300))
+	brenchtest.AssertP99Below(t, res, 25*time.Millisecond)
+	brenchtest.AssertNoErrors(t, res)
+}
+```
+
+`brenchtest` serves the handler on an `httptest` server, honours `-short`, and fails with the numbers and a hint. `bench.Run(ctx, bench.Options{...})` is the same from any Go program, and `brenchtest.Compare` is `brench vs` for two handlers. Both packages follow semver. See the [Go library guide](docs/guide/go-library.md).
+
 ## LLM endpoints: brench llm
 
 Benchmarks an OpenAI-compatible streaming chat endpoint (`POST {base}/chat/completions` with `stream: true`: vLLM, Ollama, llama.cpp server, LM Studio, hosted APIs) across a concurrency sweep. Per level it reports time to first token, inter-token latency and end-to-end latency from HDR histograms, plus aggregate and per-stream tokens per second, and names the level where throughput stops scaling.
@@ -479,9 +494,9 @@ brench serve                  # http://127.0.0.1:8080
 brench serve --port 9000 --allow-private
 ```
 
-The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in history (`data/runs.json`) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print. Comparisons from `brench vs` and LLM runs are kept too (`compares.json` and `llm-runs.json` next to the history file). Guide: [docs/guide/web-ui.md](docs/guide/web-ui.md).
+The UI is embedded in the binary (vanilla JavaScript, no build step, no external requests). You configure a run (fixed concurrency or fixed rate, warmup, scenarios), watch it live with per-second charts, and get the full honest report: percentiles to p99.9, histogram, a scatter of sampled requests over time, phase breakdown, per-step stats and the coordinated-omission callout. Runs are kept in the run history every command shares (`<user config dir>/brench/runs.json`; CLI runs show up there too) where you can reopen, compare and delete them, and every run has a self-contained HTML report you can save or print. Comparisons from `brench vs` and LLM runs are kept too (`compares.json` and `llm-runs.json` next to the history file). Guide: [docs/guide/web-ui.md](docs/guide/web-ui.md).
 
-`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to `data/runs.json`), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, same origin only), `--allowed-hosts` (`ALLOWED_HOSTS`, the `Host` names the UI answers to; the container image sets `loopback`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
+`brench serve` flags (each also has an environment variable): `--host` (`HOST`, default `127.0.0.1`), `--port` (`PORT`, 8080), `--allow-private` (`ALLOW_PRIVATE`), `--store-path` (`STORE_PATH`; `--store-path ""` keeps history in memory, an empty `STORE_PATH` falls back to the default run history, `<user config dir>/brench/runs.json`, or `data/runs.json` when that file exists in the current folder), `--max-history` (`MAX_HISTORY`, 1000), `--max-workers`, `--max-duration`, `--max-rps`, `--cors` (`CORS_ALLOW_ORIGINS`, same origin only), `--allowed-hosts` (`ALLOWED_HOSTS`, the `Host` names the UI answers to; the container image sets `loopback`), `--pprof` (`ENABLE_PPROF`), `--shutdown-timeout` (`SHUTDOWN_TIMEOUT`, 10s). A flag beats its environment variable.
 
 The UI talks to a small JSON API you can script against:
 

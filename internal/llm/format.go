@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
@@ -47,6 +48,18 @@ func WriteText(w io.Writer, run models.LLMRun) {
 			fmt.Fprintf(w, "  errors at concurrency %d: %s\n", l.Concurrency, errList(l.Errors))
 		}
 	}
+	if g := run.Goodput; g != nil {
+		fmt.Fprintf(w, "\nGoodput  SLO %s, met by a level when %s%% of its requests are good\n", g.Spec, strconv.FormatFloat(g.Attainment, 'f', -1, 64))
+		fmt.Fprintf(w, "%5s %8s %7s %9s %11s  %s\n", "conc", "good", "good %", "good/s", "good tok/s", "meets SLO")
+		for _, l := range run.Levels {
+			meets := "no"
+			if l.MeetsSLO {
+				meets = "yes"
+			}
+			fmt.Fprintf(w, "%5d %8d %6s%% %9.2f %11.1f  %s\n", l.Concurrency, l.Good, strconv.FormatFloat(l.GoodPct, 'f', -1, 64), l.GoodPerSec, l.GoodTokensPerSec, meets)
+		}
+		fmt.Fprintln(w, "  good: a request that finished and met every check (ttft: its first token; itl: its mean gap between tokens; e2e: the whole stream).")
+	}
 	fmt.Fprintf(w, "\n%s\n", run.Verdict)
 }
 
@@ -63,6 +76,18 @@ func WriteMarkdown(w io.Writer, run models.LLMRun) {
 		}
 		fmt.Fprintf(w, "| %d | %d | %d | %s | %s | %s | %s | %s | %.1f%s | %.1f |\n", l.Concurrency, l.Requests, l.Failed,
 			ms(l.TTFT.P50), ms(l.TTFT.P99), ms(l.ITL.P50), ms(l.ITL.P99), ms(l.E2E.P50), l.OutputTokensPerSec, est, l.PerStreamTokensPerSec.P50)
+	}
+	if g := run.Goodput; g != nil {
+		fmt.Fprintf(w, "\nGoodput, SLO `%s` (a level meets it when %s%% of its requests are good):\n\n", mdEscape(g.Spec), strconv.FormatFloat(g.Attainment, 'f', -1, 64))
+		fmt.Fprintln(w, "| Concurrency | Good | Good % | Good req/s | Good tok/s | Meets SLO |")
+		fmt.Fprintln(w, "|---:|---:|---:|---:|---:|---|")
+		for _, l := range run.Levels {
+			meets := "no"
+			if l.MeetsSLO {
+				meets = "yes"
+			}
+			fmt.Fprintf(w, "| %d | %d | %s%% | %.2f | %.1f | %s |\n", l.Concurrency, l.Good, strconv.FormatFloat(l.GoodPct, 'f', -1, 64), l.GoodPerSec, l.GoodTokensPerSec, meets)
+		}
 	}
 	fmt.Fprintf(w, "\n%s\n", mdEscape(run.Verdict))
 	if e := run.Environment; e != nil {

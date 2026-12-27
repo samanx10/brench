@@ -1,0 +1,57 @@
+# Sample API requests (VS Code REST Client / JetBrains HTTP Client).
+@contentType = application/json
+@itemName = widget
+
+### Health
+GET {{baseUrl}}/health
+
+### Log in
+# @name login
+POST {{baseUrl}}/login HTTP/1.1
+Content-Type: {{contentType}}
+
+{
+  "username": "{{user}}",
+  "password": "{{password}}"
+}
+
+> {%
+  client.test("logged in", function() {
+    client.assert(response.status === 200, "status");
+  });
+  client.global.set("auth_token", response.body.token);
+  client.log("done");
+%}
+
+### Create an item
+POST {{baseUrl}}/items
+Authorization: Bearer {{auth_token}}
+Content-Type: application/json
+X-Request-Id: {{$guid}}
+
+{"name": "{{itemName}}", "qty": {{$randomInt 1 10}}}
+
+### Read it back (REST Client request variable)
+# @name created
+GET {{baseUrl}}/items/{{login.response.body.$.user.id}}
+    ?expand=owner
+    &trace={{traceId}}
+Accept: application/json
+
+### Upload a body file
+PUT {{baseUrl}}/items/1
+Content-Type: application/json
+
+< ./item.json
+
+### Search with a form
+POST {{baseUrl}}/search
+Content-Type: application/x-www-form-urlencoded
+
+q=blue shoes&limit=10
+
+### Stream (not HTTP load)
+WEBSOCKET ws://localhost:8080/ws
+
+### Timestamped
+GET {{baseUrl}}/since/{{$timestamp}}

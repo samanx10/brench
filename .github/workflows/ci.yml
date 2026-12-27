@@ -48,13 +48,16 @@ jobs:
       # for seconds each (they judge timing on a shared runner); the timing job
       # below runs them without blocking. Everything else asserts invariants
       # that hold on a loaded machine.
+      # scripts/citest runs go test -json, prints the usual go test output
+      # and turns each failing test into an annotation (name and first lines),
+      # which anyone can read through the check-runs API without the log.
       - name: go test
         if: runner.os != 'Linux'
-        run: go test -short -count=1 ./...
+        run: go run ./scripts/citest -short -count=1 ./...
       # The race detector needs cgo; it runs on Linux only.
       - name: go test -race
         if: runner.os == 'Linux'
-        run: go test -short -race -count=1 ./...
+        run: go run ./scripts/citest -short -race -count=1 ./...
 
   # The full suite, including the real-network timing tests skipped by -short.
   # Shared runners are noisy neighbours, so a failure here is reported (red
@@ -79,7 +82,7 @@ jobs:
           go-version: stable
           check-latest: true
       - name: go test (full, real network)
-        run: go test -count=1 ./...
+        run: go run ./scripts/citest -level warning -count=1 ./...
 
   # go.mod declares the oldest Go that builds brench; keep that promise true.
   min-go:
@@ -90,7 +93,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go build ./... && go test -short -count=1 ./...
+      - run: go build ./... && go run ./scripts/citest -short -count=1 ./...
 
   smoke:
     name: build and smoke run
@@ -141,6 +144,8 @@ jobs:
           fi
       - name: links and anchors
         run: go run ./scripts/sitegen -check
+      - name: config schema is current
+        run: go run ./scripts/schemagen -check
 
   lint:
     name: golangci-lint

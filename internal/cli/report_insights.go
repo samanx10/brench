@@ -11,7 +11,7 @@ import (
 
 // findings writes the "What this means" list into the Markdown summary.
 func (m *mdWriter) findings(r models.FinalResult) {
-	_ = share.RunFindingsMarkdown(m.b, r)
+	_ = share.FindingsMarkdown(m.b, insights.AnalyzeWith(r, insights.Extra{History: m.history}))
 }
 
 // insightsShown is how many findings the terminal report lists.
@@ -19,8 +19,8 @@ const insightsShown = 3
 
 // meaning prints the "What this means" block: the top findings from
 // internal/insights, one line each, and the most important next step.
-func (p *printer) meaning(r models.FinalResult) {
-	rep := insights.Analyze(r)
+func (p *printer) meaning(r models.FinalResult, history []models.FinalResult) {
+	rep := insights.AnalyzeWith(r, insights.Extra{History: history})
 	if len(rep.Findings) == 0 {
 		return
 	}

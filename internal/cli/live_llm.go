@@ -115,7 +115,7 @@ func (d *llmDashboard) draw() {
 func (d *llmDashboard) frame(now time.Time) tui.LLMFrame {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	f := tui.LLMFrame{Model: d.cfg.Model, BaseURL: d.cfg.BaseURL, Stopping: d.stopping}
+	f := tui.LLMFrame{Model: d.cfg.Model, BaseURL: loadtest.RedactURL(d.cfg.BaseURL), Stopping: d.stopping}
 	for i, l := range d.levels {
 		lv := tui.LLMLevel{
 			Concurrency: d.cfg.Concurrency[i], State: l.state, Done: l.done, Failed: l.failed,

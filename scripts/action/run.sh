@@ -9,7 +9,9 @@
 # Env: BRENCH (path to the binary), ARGS (the brench command line, split on
 #      whitespace: no quotes; a URL or a flag first means `run`), CONFIG
 #      (config file: adds -f, and alone means `run -f CONFIG`), SLO (adds
-#      --slo; run, ws and grpc only), OUT_DIR (reports go here),
+#      --slo; run, ws and grpc only), HISTORY (adds --history FILE to run,
+#      ws, grpc and curl and appends the trend to the summary), OUT_DIR
+#      (reports go here),
 #      GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 # Outputs: exit-code, command, out-dir, report-md, report-json, report-html.
 # Exit: 0 whatever brench returned (the action fails in a later step, so the
@@ -59,6 +61,16 @@ if [ -n "${SLO:-}" ]; then
     ;;
   esac
 fi
+if [ -n "${HISTORY:-}" ]; then
+  case "$sub" in
+  run | ws | websocket | grpc | curl) extra+=(--history "$HISTORY") ;;
+  *)
+    echo "::error title=brench::the history input works with run, ws, grpc and curl, not $sub"
+    echo "exit-code=2" >>"$GITHUB_OUTPUT"
+    exit 2
+    ;;
+  esac
+fi
 md="$OUT_DIR/summary.md" json="$OUT_DIR/result.json" html=""
 case "$sub" in
 run | ws | websocket | grpc | curl)
@@ -81,6 +93,12 @@ after=$(wc -c <"$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 0)
 # A brench release older than the CI output does not write the summary itself.
 if [ "$before" = "$after" ] && [ -s "$md" ] && [ "$GITHUB_STEP_SUMMARY" != /dev/null ]; then
   cat "$md" >>"$GITHUB_STEP_SUMMARY"
+fi
+# With a history, the trend of the target this step just ran goes under the
+# summary: --latest picks the newest completed run's target (the run above,
+# unless it failed; then nothing is added).
+if [ -n "${HISTORY:-}" ] && [ -s "$HISTORY" ] && [ "$GITHUB_STEP_SUMMARY" != /dev/null ] && [ "$code" -le 1 ]; then
+  "$BRENCH" history trend --history "$HISTORY" --latest -o md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 fi
 {
   echo "exit-code=$code"

@@ -8,12 +8,14 @@
 
 Tools return short, structured JSON: the headline numbers and a path to the full report, not whole histograms, unless the agent asks for them.
 
+To load test **your own** MCP server instead (one that speaks Streamable HTTP), use `brench import mcp https://host/mcp`: it writes a config that opens a session per virtual user and calls the server's tools. See [MCP servers](import.md#brench-import-mcp). `brench mcp` is brench's own server; `brench import mcp` measures yours.
+
 ## Tools
 
 | Tool | Does |
 |---|---|
 | `run_benchmark` | Run a benchmark from a config. Returns a summary and the report path. |
-| `compare_targets` | Run `brench vs` on two targets. Returns the verdict and per-metric ratios. |
+| `compare_targets` | Run `brench vs` on two targets. Returns the verdict and per-metric ratios. `untilConfident: true` (with `maxRounds`) stops as soon as p99 is clear, like `brench vs --until-confident`. |
 | `benchmark_llm` | Run `brench llm` against an OpenAI-compatible endpoint. |
 | `explain_result` | Read a report JSON and explain it in plain English: the same findings as the terminal, HTML and web reports (`internal/insights`: verdict, trust high/medium/low with why, ranked findings, next steps), the coordinated-omission verdict and the `slo` outcome. |
 | `list_runs` | List runs in the history store. |

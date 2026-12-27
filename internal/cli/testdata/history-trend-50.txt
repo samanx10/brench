@@ -1,0 +1,27 @@
+p99 trend GET http://redacted@127.0.0.1:1/api
+closed loop, 10 workers, 10s · 6 runs, 5
+  comparable
+RUNS.json
+
+  when              p99   change  test
+  2026-12-10    20.0 ms
+  2026-12-11    20.0 ms    +0.0%  noise p=1.0
+  2026-12-12    80.0 ms           other load
+  2026-12-13    21.0 ms    +5.0%  sig p<0.001
+  2026-12-14    22.0 ms    +4.8%  sig p<0.001
+  2026-12-15    26.4 ms     +20%  sig p<0.001
+
+  ▁▁▂▃█  20.0 ms -> 26.4 ms
+
+p99 has risen 3 runs in a row, +32% since 11
+  Dec: the last change was a real slowdown (p <
+  0.001, medium confidence).
+Note: 1 of 6 runs used a different load (closed
+  loop, 50 workers, 10s) from the latest (closed
+  loop, 10 workers, 10s): they are listed, not
+  compared.
+Note: Each step is tested over the per-second
+  windows of two runs measured at different times
+  (Mann-Whitney, Holm-adjusted): medium confidence
+  at best. brench gate --baseline-target measures
+  two builds in alternating rounds.

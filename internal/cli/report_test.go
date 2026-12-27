@@ -62,7 +62,7 @@ func TestReportClosedScenario(t *testing.T) {
 	out := render(fixtureClosedScenario(), ReportOptions{})
 	assertPlain(t, out)
 	assertContains(t, out, "login-create-fetch (2 steps)", "20 connections (closed loop)", "service time: request sent to response",
-		"Steps", "login", "fetch", "closed-loop run", "--rate N", "✓ all passed")
+		"Steps", "login", "fetch", "closed-loop run", "--rate 46 shows it", "✓ all passed")
 	for _, absent := range []string{"Distribution", "Per second", "Where the time went", "Dropped"} {
 		if strings.Contains(out, absent) {
 			t.Errorf("section %q should be skipped when its data is missing", absent)
@@ -149,7 +149,7 @@ func TestFormatters(t *testing.T) {
 	if fmtInt(1234567) != "1,234,567" || fmtInt(12) != "12" || fmtInt(-1000) != "-1,000" {
 		t.Error("fmtInt")
 	}
-	if fmtRate(12345.67) != "12,345.7" || fmtRate(0.96) != "1.0" {
+	if fmtRate(12345.67) != "12,346" || fmtRate(999.94) != "999.9" || fmtRate(0.96) != "1.0" {
 		t.Errorf("fmtRate %s %s", fmtRate(12345.67), fmtRate(0.96))
 	}
 	if s := sparkline([]float64{0, 1, 2, 4, 8}); s != "▁▂▃▄█" && width(s) != 5 {

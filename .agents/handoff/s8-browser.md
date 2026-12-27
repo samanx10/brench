@@ -79,4 +79,4 @@ This was the first real browser pass of the Sprint 7 UI. It used the Playwright 
 - The served HTML report's `+0.00300 ms` style (fmtMs keeps 3 significant figures for tiny deltas) is cosmetic and was left as is.
 - The live view only treats a bidi stream rate as fixed rate when Discover found the method kind. A hand-typed bidi method with a stream rate shows "Throughput" live, but its report is correct.
 - The gRPC CLI line shows `--data` with the template's newlines (multi-line quoted JSON). This was already there before this branch.
-- The Playwright MCP wrote snapshot/console logs to `C:\Users\Admin\.playwright-mcp\` (shared folder, not cleaned).
+- The Playwright MCP wrote snapshot/console logs to `~\.playwright-mcp\` (shared folder, not cleaned).

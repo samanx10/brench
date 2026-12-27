@@ -280,6 +280,10 @@ func TestSaturation(t *testing.T) {
 		o.Intervals[i].P50Ms = 1 + float64(i)
 	}
 	mustFind(t, Analyze(o), "saturation", Warning, "stayed near 1,000 req/s", "Find the knee: rerun at --rate 500 and --rate 750")
+
+	// a load changed during the run (live controls): thirds are different loads
+	o.Segments = []models.LoadSegment{{Label: "rate 1000/s", Windows: 3}, {Label: "rate 500/s", Windows: 3}}
+	mustNot(t, Analyze(o), "saturation")
 }
 
 func TestConnectionChurn(t *testing.T) {

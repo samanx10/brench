@@ -1,6 +1,6 @@
 # Handoff: s4-site
 
-Branch `s4/site`, worktree `C:\Users\Admin\dev\brench-wt\s4-site`, cut from `e2d2e09`. Local commits only, nothing pushed, no AI trailers.
+Branch `s4/site`, worktree `~\dev\brench-wt\s4-site`, cut from `e2d2e09`. Local commits only, nothing pushed, no AI trailers.
 
 Status: done
 

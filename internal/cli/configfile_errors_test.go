@@ -12,7 +12,7 @@ import (
 func TestConfigFileErrorsSayWhatToDo(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct{ name, body, want string }{
-		{"a.yaml", "url: https://example.com\nduration: 5\n", `line 2: unknown field "duration" (did you mean "durationSeconds"?)`},
+		{"a.yaml", "url: https://example.com\nconcurrency: 5\n", `line 2: unknown field "concurrency" (did you mean "workers"?)`},
 		{"b.yaml", "url: https://example.com\nworkerz: 5\n", `did you mean "workers"?`},
 		{"c.yaml", "url: https://example.com\nworkers: ten\n", `line 2: "ten" should be a whole number`},
 		{"d.yaml", "url: https://example.com\nscenario:\n  steps:\n    - url: https://example.com\n      thinkTime: 5\n", `did you mean "thinkTimeMs"?`},

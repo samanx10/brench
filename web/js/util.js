@@ -155,10 +155,49 @@ export function fmtWhenUTC(iso) {
   const u = parts(d, true);
   return `${dateStr(u)}, ${timeStr(u)} UTC`;
 }
-/** <time> with the full local + UTC text; { short: true } shows local only, UTC in the tooltip */
+/**
+ * relTime(iso, now): "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago";
+ * '' when the time is a week or more away (or in the future by more than a minute),
+ * so callers fall back to the date.
+ */
+export function relTime(iso, now = Date.now()) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const s = Math.round((now - t) / 1000);
+  if (s < -60) return '';
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(s / 3600);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(s / 86400);
+  if (d === 1) return 'yesterday';
+  if (d < 7) return `${d} days ago`;
+  return '';
+}
+/**
+ * <time> for a moment. Default: the full local + UTC text, then how long ago.
+ * { short: true } (tables): how long ago when within a week, else the local date;
+ * the exact local and UTC time is in the tooltip either way. Relative text is kept
+ * fresh by a minute timer (refreshTimes).
+ */
 export function whenTag(iso, { short = false } = {}) {
   if (!iso) return '\u2014';
-  return html`<time datetime="${iso}" title="${fmtWhenUTC(iso)}">${short ? fmtWhenShort(iso) : fmtWhen(iso)}</time>`;
+  const rel = relTime(iso);
+  if (short) return html`<time datetime="${iso}" title="${fmtWhen(iso)}" data-rel="short">${rel || fmtWhenShort(iso)}</time>`;
+  return html`<time datetime="${iso}" title="${fmtWhen(iso)}" data-rel="long">${fmtWhen(iso)}${rel ? ` \u00b7 ${rel}` : ''}</time>`;
+}
+/** Re-renders the relative part of every <time data-rel> under root. */
+export function refreshTimes(root = document) {
+  root.querySelectorAll('time[data-rel]').forEach((t) => {
+    const iso = t.getAttribute('datetime');
+    const rel = relTime(iso);
+    t.textContent = t.dataset.rel === 'short' ? (rel || fmtWhenShort(iso)) : `${fmtWhen(iso)}${rel ? ` \u00b7 ${rel}` : ''}`;
+  });
+}
+if (typeof setInterval === 'function' && typeof document !== 'undefined' && document.querySelectorAll) {
+  const tm = setInterval(() => refreshTimes(), 60000);
+  if (tm && tm.unref) tm.unref(); // node (tests): never keep the process alive
 }
 // ---------- urls ----------
 /** host + path, no scheme or query: "api.example.com/v1/orders". Keeps a leading method. */
@@ -181,6 +220,33 @@ export const statusClass = (code) => {
 export const statusLabel = (code) => (Number(code) === 0 ? 'no response' : String(code));
 
 // ---------- misc ----------
+/**
+ * Copies text and confirms in place: the button reads "Copied ✓" for 1.6 s, then its
+ * own label again (a polite live region repeats it for screen readers). On failure it
+ * says so in a toast instead.
+ */
+export async function copyWithFeedback(btn, text) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch { /* old browser */ }
+    ta.remove();
+  }
+  if (!ok) { toast('Could not copy: your browser blocked clipboard access. Select the text and copy it yourself.', true); return false; }
+  if (btn) {
+    if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+    clearTimeout(btn._copied);
+    btn.classList.add('is-copied');
+    btn.innerHTML = 'Copied \u2713';
+    btn._copied = setTimeout(() => { btn.innerHTML = btn.dataset.label; btn.classList.remove('is-copied'); }, 1600);
+  }
+  const sr = document.getElementById('srCopy');
+  if (sr) { sr.textContent = ''; setTimeout(() => { sr.textContent = 'Copied to the clipboard.'; }, 30); }
+  return true;
+}
+
 let toastTimer;
 export function toast(msg, isError = false) {
   const t = $('toast');

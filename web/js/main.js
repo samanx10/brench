@@ -1,15 +1,18 @@
 // brench web UI entry point.
 import { $, html, render, icon, toast } from './util.js';
 import { redrawAll } from './charts.js';
-import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty, redactedParts } from './config.js';
+import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty, redactedParts, refreshLocal, isPrivateHost } from './config.js';
+import { capabilities } from './share.js';
 import { renderReport, destroyCharts } from './report.js';
 import { LiveRun, errorView } from './live.js';
-import { initHistory, loadHistory } from './history.js';
+import { initHistory, loadHistory, openTrends } from './history.js';
+import { parseTrendsHash } from './trendmodel.js';
 import './keys.js'; // shortcuts, help dialog and command palette (self-contained)
 import './help.js';
 import { initCompare, enterCompare, openComparison, showComparison } from './compare.js';
 import { initLlm, enterLlm, openLlm, showLlm } from './llm.js';
 import { mountShare } from './share.js';
+import { initFooter } from './support.js';
 
 const main = $('main');
 let live = null;
@@ -53,6 +56,9 @@ function selectTab(tab, focus = false) {
     $(t.getAttribute('aria-controls')).hidden = !on;
   });
   if (focus) tab.focus();
+  syncViewParam(tab);
+  // the Trends address belongs to the History tab
+  if (tab.id !== 'tab-history' && parseTrendsHash(location.hash)) history.replaceState(null, '', `${location.pathname}${location.search}`);
   if (tab.id === 'tab-history') loadHistory();
   else if (tab.id === 'tab-compare') enterCompare();
   else if (tab.id === 'tab-llm') enterLlm();
@@ -64,6 +70,22 @@ tabs.forEach((t, i) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length], true); }
   });
 });
+
+// The open tab is part of the address (?view=), so a reload or a shared link opens it.
+let viewReady = false; // the first selectTab comes from the address itself
+function syncViewParam(tab) {
+  if (!viewReady) return;
+  const p = new URLSearchParams(location.search);
+  if (p.has('fixture')) return;
+  const name = tab.id.replace(/^tab-/, '');
+  const was = p.get('view') || 'run';
+  if (name === 'run') p.delete('view'); else p.set('view', name);
+  if (was !== name) p.delete('id');
+  const q = p.toString();
+  const next = `${location.pathname}${q ? `?${q}` : ''}${location.hash}`;
+  if (next !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(history.state, '', next);
+}
+document.addEventListener('brench:local-targets', () => { refreshLocal(); });
 
 // ---------- empty state ----------
 function emptyState() {
@@ -116,10 +138,23 @@ async function start() {
   const problem = validate(cfg);
   if (problem) { toast(problem, true); return; }
   if (live && !live.done) { toast('A run is already going. Stop it first.', true); return; }
+  // A local target on a server that blocks them: say so here, with the way to allow
+  // them, instead of sending a request the server will refuse.
+  const caps = await capabilities();
+  const lt = caps && caps.localTargets;
+  const local = [cfg.url, ...((cfg.scenario && cfg.scenario.steps) || []).map((st) => st.url)].find((u) => u && isPrivateHost(u));
+  if (lt && !lt.allowed && local) {
+    let host = local; try { host = new URL(/^[a-z]+:\/\//i.test(local) ? local : `grpc://${local}`).host; } catch { /* keep the text */ }
+    live = null;
+    errorView(main, 'The run did not start.', `${host} is on this machine or a private network, and this brench server blocks those until you allow them.`, { onRetry: start });
+    announce('Run did not start: local targets are blocked.');
+    reveal(main.querySelector('#err-alert'));
+    return;
+  }
   setRunning(true);
   live = new LiveRun(main, cfg, { onFinal: finished, announce });
   announce('Run starting.');
-  if (matchMedia('(max-width: 1080px)').matches) main.scrollIntoView({ behavior: smooth(), block: 'start' });
+  reveal(main.querySelector('.rhead h2'));
   try {
     const r = await fetch('/api/tests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
     const d = await r.json().catch(() => ({}));
@@ -128,9 +163,19 @@ async function start() {
     live.connect(d.id);
   } catch (e) {
     setRunning(false); live = null;
-    errorView(main, 'The run did not start.', e.message);
+    errorView(main, 'The run did not start.', e.message, { onRetry: start });
     announce(`Run did not start: ${e.message}`);
+    reveal(main.querySelector('#err-alert'));
   }
+}
+// After Start the live view or the error appears at the top of the results column,
+// which may be far above the viewport when the form was scrolled (S16 W2): bring it
+// into view and move focus to it, so nothing happens off-screen.
+function reveal(el) {
+  const r = main.getBoundingClientRect();
+  const offscreen = r.top < 0 || r.top > window.innerHeight * 0.5;
+  if (offscreen) main.scrollIntoView({ behavior: smooth(), block: 'start' });
+  if (el) { if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1'); el.focus({ preventScroll: true }); }
 }
 function finished(result) {
   setRunning(false);
@@ -168,6 +213,7 @@ initHistory($('history'), (result) => {
   },
 });
 initCompare($('compare'), { announce });
+initFooter();
 initLlm($('llm'));
 
 // ---------- dev fixtures: ?fixture=report-v2 (add &live=1 to replay it live) ----------
@@ -189,7 +235,10 @@ if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
   emptyState();
   // deep links: ?view=compare|llm|history, with &id= for one comparison or llm run
   const view = params.get('view'), vid = params.get('id');
-  if (view === 'compare') { selectTab($('tab-compare')); if (vid) openComparison(vid); }
+  const trendLink = parseTrendsHash(location.hash);
+  if (trendLink) { openTrends(trendLink); selectTab($('tab-history')); }
+  else if (view === 'compare') { selectTab($('tab-compare')); if (vid) openComparison(vid); }
   else if (view === 'llm') { selectTab($('tab-llm')); if (vid) openLlm(vid); }
   else if (view === 'history') selectTab($('tab-history'));
 }
+viewReady = true;

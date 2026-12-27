@@ -252,7 +252,7 @@ func BenchmarkNewRequest(b *testing.B) {
 // BenchmarkRenderURL renders a URL template with two test-data values per
 // request, one in the path and one in the query (escaped since Sprint 14).
 func BenchmarkRenderURL(b *testing.B) {
-	p, err := newPlan(models.TestConfig{URL: "http://127.0.0.1:18800/items/{{.Data.id}}?q={{.Data.q}}"})
+	p, err := newPlanSteps(models.TestConfig{URL: "http://127.0.0.1:18800/items/{{.Data.id}}?q={{.Data.q}}"})
 	if err != nil {
 		b.Fatal(err)
 	}

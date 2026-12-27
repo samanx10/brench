@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
@@ -169,7 +170,13 @@ func buildCompareReportView(c models.Comparison) cmpReportView {
 	if b.Method != "" {
 		add("Method", b.Method)
 	}
-	add("Rounds", fmt.Sprintf("%d per side, interleaved", cfg.Rounds))
+	if q := c.Sequential; q != nil {
+		add("Rounds", fmt.Sprintf("%d per side, interleaved (until confident: a look every %d, up to %d)", q.RoundsUsed, q.Batch, q.MaxRounds))
+		add("Looks", compare.LooksLine(q, cfg.Alpha))
+		add("Stopped", q.Reason)
+	} else {
+		add("Rounds", fmt.Sprintf("%d per side, interleaved", cfg.Rounds))
+	}
 	add("Round", rptFmtSec(float64(cfg.RoundSeconds))+" per side")
 	if b.WarmupSeconds > 0 {
 		add("Warmup", rptFmtSec(float64(b.WarmupSeconds))+" per side (excluded)")

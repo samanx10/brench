@@ -85,8 +85,11 @@ func TestEngineRecordsClientCPU(t *testing.T) {
 	cfg := models.TestConfig{URL: spin.URL, DurationSeconds: 30, Workers: 1, TimeoutSeconds: 5, MaxInFlight: 1}
 	cfg.Executor, cfg.RequestsPerSecond = models.ExecutorConstantRate, 100
 	fr, _ = runWithOptions(t, cfg, func(e *Engine) { e.SetMaxRequests(80) })
-	if fr.DurationSec < 0.7 || fr.DurationSec > 1 {
-		t.Fatalf("window %vs, want 0.8", fr.DurationSec)
+	// The 80th slot is due at 0.79 s; the upper bound only has to show the
+	// window ended with the count, not at the 30 s duration (a throttled CI
+	// runner can hold the last request for a few hundred ms).
+	if fr.DurationSec < 0.7 || fr.DurationSec > 5 {
+		t.Fatalf("window %vs, want about 0.8 (and far below the 30 s duration)", fr.DurationSec)
 	}
 	if p := fr.Environment.ClientCPUPct; p <= 0 || p > 100 {
 		t.Fatalf("-n run: clientCpuPct %v", p)

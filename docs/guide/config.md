@@ -31,9 +31,35 @@ brench run -f bench.yaml --json result.json
 brench run -f bench.yaml -d 10s     # a flag overrides the file
 ```
 
+`brench run` with no URL and no `-f` runs `brench.yaml` (or `brench.yml`, `brench.json`) from the current folder and prints which file it used. `-f -` reads the config from stdin (`cat bench.yaml | brench run -f -`, `envsubst < tpl.yaml | brench run -f -`).
+
 A file ending in `.json` is read as JSON; any other extension as YAML. **Unknown fields are an error**, so a typo such as `worker: 10` fails with exit code 2 instead of being ignored. Flags beat values from the file.
 
 Runnable examples live in [examples/](../../examples/). A test parses and validates every one of them.
+
+## Editor support
+
+brench publishes a JSON Schema of the config file, made from the config types themselves: [`schema/brench.schema.json`](../../schema/brench.schema.json) (`brench schema` prints the same file). With it an editor completes field names, shows each field's meaning on hover and underlines a typo or a wrong value while you type, before `brench validate` or a run would.
+
+`brench init`, `brench import` and `brench curl --print-config` start the files they write with this line, which the YAML language server reads:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/samanx10/brench/main/schema/brench.schema.json
+```
+
+**VS Code.** Install the YAML extension (`redhat.vscode-yaml`). Files with the line above work at once. For every `brench.yaml` and `*.brench.yaml` without the line, add to `.vscode/settings.json`:
+
+```json
+{
+  "yaml.schemas": {
+    "https://raw.githubusercontent.com/samanx10/brench/main/schema/brench.schema.json": ["brench.yaml", "brench.yml", "*.brench.yaml"]
+  }
+}
+```
+
+Offline, save a copy with `brench schema > brench.schema.json` and point `yaml.schemas` (or the `$schema=` line) at that path. **JSON configs** take a top-level `"$schema": "https://raw.githubusercontent.com/samanx10/brench/main/schema/brench.schema.json"`, which VS Code reads with no extension; brench ignores the key. **Neovim** (`yamlls` through nvim-lspconfig), **Helix**, **Zed** and **JetBrains IDEs** read the same `yaml-language-server` line; JetBrains can also map the schema under Settings, Languages & Frameworks, Schemas and DTDs, JSON Schema Mappings.
+
+The schema follows the code: CI fails when it is stale (`go run ./scripts/schemagen -check`), and a test checks that every file in `examples/` is valid under it.
 
 ## Top-level fields
 
@@ -43,7 +69,7 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `url` | | The target. Not needed when `scenario` is set. Must be `http` or `https`. |
 | `method` | `GET` | GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. |
 | `headers` | | Map of header name to value. |
-| `body` | | Request body, at most `MAX_BODY_BYTES` (1 MiB by default). |
+| `body` | | Request body, at most `MAX_BODY_BYTES` (1 MiB by default). Without a `Content-Type` header the engine sends `application/json` when the body parses as JSON (template actions count as values), `application/x-www-form-urlencoded` for `a=b&c=d`, and `text/plain` otherwise. |
 | `workers` | 10 | Closed: connections. Constant rate: the default `maxInFlight`. |
 | `requestsPerSecond` | 0 | Target rate. Above 0 selects constant-rate unless `executor` says otherwise. |
 | `executor` | auto | `closed` or `constant-rate`. Auto: constant-rate when `requestsPerSecond` is above 0. |
@@ -53,9 +79,17 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `warmupSeconds` | 0 | Runs first and is excluded from every number. |
 | `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate up from 0. At most `durationSeconds`. |
 | `timeoutSeconds` | 10 | Per request, 1 to 60. |
+| `duration`, `warmup`, `rampUp`, `timeout` | | The same four as a duration, the way the flags take them: `30s`, `2m`, `1m30s` or plain seconds. Give one form of each, not both. |
+| `baseUrl` | | Joined in front of every `url` without a scheme: `url: /health` with `baseUrl: https://api.example.com`. See [Base URL and vars](#base-url-and-vars). |
+| `vars` | | Fixed values for `{{.Vars.NAME}}`, filled in when the file is loaded. See [Base URL and vars](#base-url-and-vars). |
+| `environments` | | Named overlays picked with `-e NAME`. See [Environments](#environments). |
+| `allowPrivate` | false | `true` lets this config reach loopback and private addresses, like `--allow-private`. brench prints a note when it applies and `--dry-run` shows it. Only in a file you run with `brench run`; the web UI, MCP and agents never read it. |
+| `$schema` | | The JSON Schema your editor checks the file against; brench ignores it. See [Editor support](#editor-support). |
 | `assertions` | | Pass or fail gates. See below. |
 | `stages` | | A rate that changes over time: a list of `{durationSeconds, rate}`, the same as `--stages`. Each stage moves linearly from the previous rate (0 before the first). `durationSeconds` and `requestsPerSecond` can be left out: they become the sum and the peak. Or a worker count that changes over time (closed loop): `{durationSeconds, workers}` with `executor: closed`, the same as `--stages 30s:10w`; `workers` becomes the peak and there is no `requestsPerSecond`. Every stage uses the same unit. |
 | `slo` | | Service-level checks as one string, the same as `--slo`: `"p99<200ms,error-rate<1%,rps>1000"`. A missed check exits 1. See [Thresholds](cli.md#thresholds---slo). |
+| `abortOnFail` | false | Stop the run once an `slo` check has clearly failed, like `--abort-on-fail`. See [Thresholds](cli.md#thresholds---slo). |
+| `abortAfterSeconds` | 10 | How far into the measured window `abortOnFail` may first stop the run (`--abort-after`). |
 | `scenario` | | Several steps instead of one `url`. See below. |
 | `data` | | Rows from a CSV, JSON or text file (or inline) for `{{.Data.<column>}}`. See [Test data](#test-data). |
 | `check` | | Response checks on every request, counted per check. See [Checks](#checks). |
@@ -64,6 +98,66 @@ Runnable examples live in [examples/](../../examples/). A test parses and valida
 | `connection` | | `proxy`, `resolve`, `connectTo`, `connectTimeoutMs`, `maxConns`, `disableKeepAlive`. |
 
 Limits that apply to every config, from the [environment variables](cli.md#environment-variables): `workers` at most `MAX_WORKERS` (1000), `requestsPerSecond` at most `MAX_REQUESTS_PER_SECOND` (10000), `maxInFlight` at most 10 times `MAX_WORKERS` (10000 by default).
+
+## Base URL and vars
+
+`baseUrl` saves repeating the host in every step, and `vars` holds fixed values the templates use:
+
+```yaml
+baseUrl: https://api.example.com/v1
+vars:
+  tenant: acme
+  pageSize: "50"
+scenario:
+  mode: sequence
+  steps:
+    - url: /health                                  # https://api.example.com/v1/health
+    - url: /t/{{.Vars.tenant}}/items?limit={{.Vars.pageSize}}
+```
+
+A `url` without a scheme is joined to `baseUrl` (`/health`, `health` and `?q=1` all work); a full URL is used as it is. `baseUrl` must be an absolute `http`, `https`, `ws` or `wss` URL with no query, and it may use `${env:NAME}` (`baseUrl: ${env:API_URL:-http://127.0.0.1:8080}`) because it is filled in when the file is loaded. It cannot use `{{ }}`: the scheme, host and port are checked before the run, so they never come from a template, and a var cannot change them either.
+
+`vars` are text, filled into `url`, `headers`, `body` and the checks' `contains` and `equals` when the file is loaded (a var's value may use `${env:NAME}`). `{{.Vars.tenant}}` becomes the value, escaped like any template value in a URL; inside a function call (`{{queryescape .Vars.q}}`) the value is passed to the function. A var may not share its name with a value a step extracts. Without `baseUrl`, a `url` that is only a path is an error that says to add one.
+
+## Environments
+
+One file can describe several places to run: each entry under `environments` overrides top-level keys, and `-e NAME` picks one.
+
+```yaml
+baseUrl: https://staging.example.com
+duration: 30s
+requestsPerSecond: 200
+headers:
+  Authorization: Bearer ${env:TOKEN}
+environments:
+  local:
+    baseUrl: http://127.0.0.1:8080
+    allowPrivate: true
+  smoke:              # the same file as a quick functional check
+    requestsPerSecond: 2
+    duration: 5s
+    check:
+      - status: 2xx
+  prod:
+    baseUrl: https://api.example.com
+    headers:
+      X-Load-Test: "1"
+```
+
+```bash
+brench run -e local            # brench.yaml from this folder, local overrides
+brench run -f bench.yaml -e smoke --dry-run
+```
+
+Mappings (`headers`, `vars`, `tls`, `assertions`, ...) merge key by key; anything else, lists included, is replaced. A `duration` in an environment replaces the top level's `durationSeconds` and the other way round. Without `-e` the top level is used as written. An unknown name lists the ones the file has. Flags still beat everything.
+
+### --env-file
+
+`--env-file FILE` reads `NAME=value` lines (dotenv syntax: `#` comments, `export`, single or double quotes) for the `${env:NAME}` placeholders of the config. A variable set in your environment wins over the file. brench never reads a `.env` file unless you name it, and it never prints the values: `--dry-run` and `--once` show `${env:NAME}` where one was used.
+
+```bash
+brench run -e staging --env-file staging.env
+```
 
 ## TLS and connections
 
@@ -96,7 +190,7 @@ connection:
 | `tls.caFile` / `tls.caPem` | Extra trusted CA certificates, as a PEM file path or inline PEM text (at most 64 KiB). Reports and history keep only the file's base name, and only the size and a SHA-256 fingerprint of inline PEM (`[redacted: N bytes, sha256 ...]`); a config holding that placeholder is refused with a message asking for the CA. |
 | `tls.certFile` / `tls.keyFile` | Client certificate and key for mutual TLS. |
 | `http.version` | Force HTTP/1.1 or HTTP/2. |
-| `connection.proxy` | Send HTTP requests through this proxy (`http://`, `https://`, `socks5://`); `env` uses `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (CLI only). Without it brench never uses a proxy. Reports hide the proxy's user and password. Unless private targets are allowed, brench resolves each target itself (after `resolve`/`connectTo`), refuses private and loopback addresses, and gives the proxy only the checked IP (`CONNECT 203.0.113.7:443` for https, with TLS still checked against the URL's host; `GET http://203.0.113.7/path` with the original `Host` header for http; an IP address over SOCKS5), so a proxy cannot reach an internal name for you. Each target name keeps one checked address (IPv4 first) for 30 s, then is resolved and checked again, so a name that changes to a private address mid-run (DNS rebinding) is refused from then on; if the proxy cannot open a tunnel to that address, the next connection uses the name's next checked address. A name that does not resolve on this machine then fails as a DNS error. The proxy itself must be a public address unless private targets are allowed. |
+| `connection.proxy` | Send HTTP requests through this proxy (`http://`, `https://`, `socks5://`); `env` uses `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (CLI only). Without it brench never uses a proxy. Reports hide the proxy's user and password. Unless private targets are allowed, brench resolves each target itself (after `resolve`/`connectTo`), refuses private and loopback addresses, and gives the proxy only the checked IP (`CONNECT 203.0.113.7:443` for https, with TLS still checked against the URL's host; `GET http://203.0.113.7/path` with the original `Host` header for http; an IP address over SOCKS5), so a proxy cannot reach an internal name for you. Each target name keeps one checked address (IPv4 first) for 30 s, then is resolved and checked again, so a name that changes to a private address mid-run (DNS rebinding) is refused from then on; if the proxy cannot open a tunnel to that address, the next connection uses the name's next checked address. That failover is for tunnels (https:// targets, SOCKS5), where the proxy's refusal is its own answer. An `http://` request that the proxy answers with 502 or 504 is not retried on another address: it counts as that status, because brench cannot tell a proxy that could not reach the address from a target (or a gateway in front of it) that answered 502 itself, and a retry would hide a real 502 and send a POST twice. The pinned address is still resolved again every 30 s. A name that does not resolve on this machine then fails as a DNS error. The proxy itself must be a public address unless private targets are allowed. |
 | `connection.resolve` | Connect to ADDRESS for HOST:PORT. The URL, `Host` header and TLS name keep HOST. |
 | `connection.connectTo` | Connect to HOST2:PORT2 for HOST:PORT (an empty HOST2 keeps the host). |
 | `connection.connectTimeoutMs` | Per TCP connect. |
@@ -135,7 +229,15 @@ workers: 20
 requestsPerSecond: 200
 ```
 
-[Concepts](concepts.md#open-and-closed-load) explains when to pick which.
+```yaml
+# Open model with random (Poisson) arrivals at 1,000 per second on average.
+url: https://staging.example.com/
+requestsPerSecond: 1000
+arrival: poisson        # or burst:20; uniform is the default
+durationSeconds: 60
+```
+
+[Concepts](concepts.md#open-and-closed-load) explains when to pick which, and [Traces, Server-Timing and arrivals](tracing.md#arrival-patterns---arrival) when to use each arrival pattern. `trace: true` and `traceUrl:` (see [tracing](tracing.md)) work in any HTTP or gRPC config.
 
 ## Assertions
 
@@ -234,6 +336,7 @@ scenario:
 | `extract` | | Map of variable name to where the value comes from in the response (table below). Names are plain identifiers (letters, digits, `_`). |
 | `thinkTimeMs` | 0 | Sequence mode: pause after this step, 0 to 60000 ms. |
 | `needsCookies` | none | Weighted mode with `cookies: true`: cookie names this step waits for (see below). |
+| `once` | false | Run this step once per virtual user, before its other steps: a login, an MCP `initialize` (see below). |
 | `data` | | The step's own [test data](#test-data): a row is taken every time the step runs. |
 | `check` | | [Response checks](#checks) for this step. |
 | `extractor` | | Older single dot path, read back as `{{.Prev.<field>}}`. Still works; prefer `extract`. |
@@ -241,6 +344,24 @@ scenario:
 Extracted values are visible to **later steps of the same iteration** as `{{.Vars.<name>}}`. In weighted mode a worker keeps its values for the whole run, so a step sees what another step last extracted for that virtual user.
 
 **Weighted steps wait for their values.** In weighted mode a step whose URL, headers or body use `{{.Vars.x}}`, where `x` is extracted by another step, is not sent until that step has run on the same virtual user. When it is picked too early, a step that is ready runs in its place (picked by weight among the ready steps), and the early pick is counted in that step's `skipped` in the report: it is neither a request nor a failure. So a mix of one login and fifty reads logs each user in first, then keeps to the weights. A use inside `or`, `and`, `not`, or the condition of `if`/`with` (``{{(or .Vars.x `default`)}}``) says the step can run without the value, so it does not wait; neither does a step for a value only it extracts. If no step is ready (two steps waiting on each other), the picked step is sent as it is. A step that needs only a cookie names it in `needsCookies: [sid]` (the scenario needs `cookies: true`): it waits the same way until the virtual user's jar holds every named cookie, whichever step set it; a cookie the server deletes stops counting. `import har --weighted` fills `needsCookies` from the recording. Sequence mode always runs the steps in order and never skips.
+
+**Once steps set a virtual user up.** A step with `once: true` runs once per virtual user (worker), before any other step, and is never picked by weight. Several once steps run in config order. What they extract stays with the virtual user for the whole run, in both modes, so a login with `once: true` followed by weighted reads logs each user in exactly once and then spends every iteration on the reads. If a once step gets no 2xx/3xx response (or no response), the rest of the set-up is skipped and the whole set-up runs again on that user's next iteration. Once requests are measured like any other and reported under their own step name, and they count in the run's totals.
+
+In a fixed-rate run (`rate`, the open model) virtual users start only as the rate needs them, the way k6's arrival-rate executors grow their pool: brench starts one, and starts another only when an arrival is due while every started user is busy (up to `max_in_flight`). A new user runs its once steps first, outside the schedule: they take no arrival slot, their latency counts from the moment they are actually sent (there is no slot to measure from), and the user then takes its first slot. So the per-step table shows the set-ups under their own step names, `requests` and the throughput include them, and every scheduled slot still goes to the other steps (sent or counted as dropped). Against a target that keeps up, a handful of users carry the whole rate and the login runs a handful of times; when the target slows down more users start, each with its own set-up, as a real system would see. A set-up that failed runs again on that user's next arrival, on that slot. With once steps, sequence mode keeps the cookie jar across iterations (the set-up's session cookies stay). At least one step must not be `once`.
+
+```yaml
+scenario:
+  steps:
+    - name: login
+      method: POST
+      url: https://api.example.com/login
+      body: '{"user":"bench"}'
+      once: true
+      extract: {token: data.token}
+    - name: feed
+      url: https://api.example.com/feed
+      headers: {Authorization: "Bearer {{.Vars.token}}"}
+```
 
 | Extract value | Reads | Example |
 |---|---|---|
@@ -262,7 +383,7 @@ scenario:
   cookies: true
 ```
 
-`cookies: true` gives every virtual user (worker) its own cookie jar: cookies a response sets with `Set-Cookie` are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration, so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A `Cookie` header you set yourself is sent as well. Cookies set by a redirect response that brench follows (a login that answers `303` with `Set-Cookie`) are stored too, and the followed request carries the jar's cookies for its own URL. Off by default; `brench import har` turns it on when the recording has `Set-Cookie` responses.
+`cookies: true` gives every virtual user (worker) its own cookie jar: cookies a response sets with `Set-Cookie` are stored and sent back on later requests that match their domain and path, as a browser does. In sequence mode the jar is emptied at the start of every iteration (unless the scenario has [once steps](#step-fields)), so each iteration is a fresh session and no cookie passes between users or iterations. In weighted mode a worker keeps its jar for the whole run. A `Cookie` header you set yourself is sent as well. Cookies set by a redirect response that brench follows (a login that answers `303` with `Set-Cookie`) are stored too, and the followed request carries the jar's cookies for its own URL. Off by default; `brench import har` turns it on when the recording has `Set-Cookie` responses.
 
 ## Templates
 
@@ -286,11 +407,13 @@ URLs, headers and bodies are Go templates. They are filled in for every request.
 | `{{relpath .Vars.name}}` | The path and query of a URL, absolute or not, without the leading `/`: `https://api.example.com/items/42?x=1` and `/items/42?x=1` both give `items/42?x=1`. |
 | ``{{(or .Vars.name `fallback`)}}`` | The value, or the fallback text while it is not set. In weighted mode a step that uses a value only through `or` does not wait for it. |
 
+**Templates are checked before the run.** brench refuses to start (exit code 2) when a template would send `<no value>` or its own text: a `{{.Data.x}}` when the data has no column `x` (the error lists the columns and the closest name, `did you mean {{.Data.name}}?`) or the run has no data at all, a `{{.Vars.x}}` that no step extracts (a guarded use such as `{{or .Vars.x "0"}}` or `{{if .Vars.x}}` may stay unset), and a `{{` that starts like an action but does not parse, such as a missing `}}`. Text with literal braces that is not meant as a template, such as a JSON body `{{"a": 1}}`, is still sent as written.
+
 Every random value (`{{.RandInt}}`, `randInt`, `randString`, `uuid`, `randItem`, and the weighted step pick) comes from the worker's own random source: `brench run --seed N` makes each worker repeat its draws (see the [CLI reference](cli.md)).
 
 **URL values are escaped.** A value that a template puts into a URL is text, not URL syntax, so brench escapes it for where it stands: in the path as one segment (`/users/{{.Data.name}}` with `Ann Lee` sends `/users/Ann%20Lee`, and `a/b` sends `a%2Fb`), in the query as a key or value (`?q={{.Data.q}}` with `shoes & socks` sends `?q=shoes+%26+socks`, so the `&` does not start a new parameter). Headers and bodies get the value as it is. An action that already picks an encoding is left alone: `urlquery`, `queryescape`, `pathescape`, `relpath`, `slice` (both give a ready path, as for a `Location`) and `raw`, which inserts the value unescaped (`?{{raw .Data.query}}` for a whole query string, `/{{raw .Data.path}}` for several path segments). Before Sprint 14 values went into URLs unescaped; a config that relied on that (a column holding `a=1&b=2` or `items/42`) needs `raw`. `brench import` writes `raw` where the recording sent a value unescaped.
 
-The scheme and host of a URL cannot come from a template: brench checks the target before the run. Put templates after the host, as in `https://api.example.com/{{slice .Vars.location 1}}`, or `https://api.example.com/{{relpath .Vars.location}}` for a `Location` the server writes as a full URL.
+The scheme, host and port of a URL cannot come from a template: brench checks the target (and, unless private targets are allowed, that it is a public address) before the run, so a URL with a template before its path (`http://{{.Data.host}}/`, `{{.Vars.base}}/x`, `https://h.example:{{.Data.port}}/`) is refused up front. Put templates after the host, as in `https://api.example.com/{{slice .Vars.location 1}}`, or `https://api.example.com/{{relpath .Vars.location}}` for a `Location` the server writes as a full URL. Nothing a value holds can move a request to another host: the host is written out before any template, and every connection is checked against the private-address rule again when it is made (redirects and proxied requests too). To send a host name to other addresses use `connection.connectTo` or `connection.resolve` (`--connect-to`, `--resolve`); to test several hosts, run one benchmark per host. `{{define}}`, `{{template}}` and `{{block}}` are refused in URLs (their output would not be escaped); bodies and headers may use them. A `Host` header in `headers` is dropped (from config files, flags and the API alike): the `Host` sent is the URL's host, also with `connectTo` or `resolve`.
 
 ## Test data
 
@@ -395,6 +518,41 @@ The terminal, Markdown and HTML reports have a Checks table; the JUnit file has 
 
 The JSON form is also the body of `POST /api/tests` in the [web API](web-ui.md#http-api), and the `config` object stored in every report.
 
+## Several named runs in one file
+
+A project file can name several runs under `benchmarks:`. The other top-level fields are defaults each benchmark starts from; a benchmark's own fields beat them, and mappings such as `headers` merge name by name.
+
+```yaml
+url: http://127.0.0.1:8080/
+durationSeconds: 10
+headers: {Accept: application/json}
+benchmarks:
+  home: {}
+  api:
+    url: http://127.0.0.1:8080/api/items
+    requestsPerSecond: 200
+```
+
+`brench run api` (or `brench api`) runs one from `./brench.yaml`, `brench.yml` or `brench.json`, or from `-f FILE`; `brench ls` lists them. A benchmark's name is its run name unless it sets `name:`. Running the file without a name lists the names. More in [Dev loop](dev-loop.md#named-benchmarks-brench-run-name).
+
+Every config-file key works in a benchmark too: `baseUrl`, `vars`, `duration` and the other duration strings, `allowPrivate`, and `environments`. A benchmark may have environments of its own; with `-e NAME` the file's environment and the benchmark's (merged, the benchmark's keys winning) are laid over the benchmark. `brench validate` checks every benchmark in every environment.
+
+```yaml
+baseUrl: http://127.0.0.1:8080
+duration: 10s
+environments:
+  staging: {baseUrl: https://staging.example.com}
+benchmarks:
+  home: {url: /}
+  api:
+    url: /api/items
+    requestsPerSecond: 200
+    environments:
+      staging: {requestsPerSecond: 50}
+```
+
+`brench run api -e staging` sends 50 requests/s to `https://staging.example.com/api/items`.
+
 ## Secrets in configs
 
 Written reports never hold secret-looking header values or request bodies; they are replaced with `[redacted]`. That also means a config copied out of a report cannot be replayed exactly. Keep tokens out of the file: pass them as flags, or put an `${env:NAME}` placeholder in the file.
@@ -409,4 +567,4 @@ headers:
   Authorization: Bearer ${env:TOKEN}
 ```
 
-When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, and in `websocket.message` and `grpc.data`, with the environment variable `NAME`. Reports keep only the size of a WebSocket message or gRPC request, so a filled payload does not leave the machine. An unset or empty variable is an error (exit code 2) before any request is sent. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Configs sent to `brench serve` or `brench mcp` are used as they are, unless the operator starts them with `--expand-env --env-allow NAME,...`; then only the listed variables are filled and results keep the placeholders ([details](import.md#brench-serve-and-brench-mcp)). [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.
+When brench loads a file it replaces `${env:NAME}` in `url`, `headers` and `body`, at the top level and in every scenario step, and in `websocket.message` and `grpc.data`, with the environment variable `NAME`. Reports keep only the size of a WebSocket message or gRPC request, so a filled payload does not leave the machine. An unset or empty variable is an error (exit code 2) before any request is sent, unless the placeholder gives a default: `${env:PORT:-8080}` uses `8080` when `PORT` is unset or empty, and `${env:TOKEN:?run make login first}` fails with that message (both as in a POSIX shell; the default or message ends at the first `}`). A default never overrides a refusal: `brench serve --env-allow` still decides which variables can be read. Write `$${env:NAME}` for the literal text `${env:NAME}`. Shell-style `$NAME` and `${NAME}` are left alone. Configs sent to `brench serve` or `brench mcp` are used as they are, unless the operator starts them with `--expand-env --env-allow NAME,...`; then only the listed variables are filled and results keep the placeholders ([details](import.md#brench-serve-and-brench-mcp)). [`brench curl --print-config` and `brench import`](import.md) write these placeholders for you.

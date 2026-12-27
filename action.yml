@@ -28,6 +28,14 @@ inputs:
   slo:
     description: SLO checks for run, ws, grpc and curl, for example "p99<250ms,error-rate<1%". A miss exits 1 and fails the job.
     default: ""
+  history:
+    description: >-
+      A run history file for run, ws, grpc and curl (brench run --history):
+      each run is added to it, a run that continues a worsening streak gets a
+      trend finding, and the trend of the target the step just ran
+      (brench history trend --latest -o md) is added to the job summary. Keep it between workflow runs with actions/cache
+      (docs/guide/ci.md, Trends across CI runs).
+    default: ""
   working-directory:
     description: Directory to run brench in (relative paths in args and config resolve from it).
     default: "."
@@ -178,6 +186,9 @@ outputs:
   slo_pass:
     description: Command mode - "true" or "false" when an SLO was checked, empty otherwise.
     value: ${{ steps.cmd.outputs.slo_pass }}
+  slo_aborted:
+    description: Command mode - "true" when --abort-on-fail stopped the run early on a failed SLO check, empty otherwise.
+    value: ${{ steps.cmd.outputs.slo_aborted }}
   checks_pass_rate:
     description: Command mode - percent of response checks (--check) that passed, empty without checks.
     value: ${{ steps.cmd.outputs.checks_pass_rate }}
@@ -271,6 +282,7 @@ runs:
         ARGS: ${{ inputs.args }}
         CONFIG: ${{ inputs.config }}
         SLO: ${{ inputs.slo }}
+        HISTORY: ${{ inputs.history }}
         ALLOW_PRIVATE: ${{ inputs.allow-private == 'true' && 'true' || '' }}
         OUT_DIR: ${{ runner.temp }}/brench-out
       run: bash "$GITHUB_ACTION_PATH/scripts/action/run.sh"

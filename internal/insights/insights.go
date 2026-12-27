@@ -79,8 +79,9 @@ func (t Trust) rank() int {
 // Finding is one thing a result shows.
 type Finding struct {
 	// ID is a stable rule name: errors, timeouts, rate-missed, queueing,
-	// stall, tail, client-bottleneck, saturation, workers, connection-churn, warm-up,
-	// short-run, few-samples, closed-loop, assertions, slo, baseline, run-failed,
+	// stall, tail, tail-cause, client-bottleneck, timer-jitter, littles-law, saturation, workers, capacity, connection-churn, warm-up,
+	// server-timing, traces,
+	// short-run, few-samples, closed-loop, assertions, slo, baseline, trend, run-failed,
 	// cancelled, partial, no-requests, healthy.
 	ID       string   `json:"id"`
 	Severity Severity `json:"severity"`
@@ -151,6 +152,10 @@ type Extra struct {
 	// the CPUs it may use. 0: read environment.clientCpuPct (and the
 	// agents') from the result.
 	ClientCPUPct float64
+	// History holds earlier runs (any targets; brench serve passes its
+	// history). The trend rule reads the ones of this run's target and load
+	// shape; none: no trend finding.
+	History []models.FinalResult
 }
 
 // Analyze reads a run.
@@ -214,9 +219,9 @@ func AnalyzeWith(r models.FinalResult, x Extra) Report {
 
 // ruleOrder breaks ties between findings of the same severity and score.
 var ruleOrder = []string{
-	"no-requests", "run-failed", "errors", "timeouts", "assertions", "slo", "baseline", "partial", "rate-missed",
-	"client-bottleneck", "queueing", "stall", "saturation", "workers", "tail", "connection-churn",
-	"few-samples", "warm-up", "short-run", "cancelled", "closed-loop", "insecure-tls", "healthy",
+	"no-requests", "run-failed", "errors", "timeouts", "assertions", "slo", "baseline", "trend", "partial", "rate-missed",
+	"client-bottleneck", "littles-law", "queueing", "stall", "saturation", "workers", "tail", "tail-cause", "capacity", "connection-churn",
+	"few-samples", "timer-jitter", "warm-up", "short-run", "cancelled", "closed-loop", "insecure-tls", "healthy",
 }
 
 func hasAtLeast(fs []Finding, s Severity) bool {
@@ -243,7 +248,7 @@ func trustReason(f Finding) string {
 		return "slow first seconds counted"
 	case "rate-missed":
 		return "target rate not reached"
-	case "client-bottleneck":
+	case "client-bottleneck", "littles-law":
 		return "the load generator was the bottleneck"
 	case "run-failed":
 		return "the run failed"
@@ -257,6 +262,8 @@ func trustReason(f Finding) string {
 		return "the SLO was missed"
 	case "baseline":
 		return "regressed against the baseline"
+	case "trend":
+		return "worse than the runs before it"
 	}
 	return f.ID
 }

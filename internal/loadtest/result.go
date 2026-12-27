@@ -2,7 +2,6 @@ package loadtest
 
 import (
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -61,6 +60,7 @@ func (e *Engine) buildResult() models.FinalResult {
 	}
 	finished := !e.windowEnd.IsZero()
 	clientCPU := e.clientCPU
+	aborted := e.aborted
 	e.mu.Unlock()
 
 	fr := models.FinalResult{
@@ -69,6 +69,7 @@ func (e *Engine) buildResult() models.FinalResult {
 		Test:          test,
 		StatusCodes:   map[int]int64{},
 		Errors:        map[string]int64{},
+		Aborted:       aborted,
 	}
 	fr.Metrics = models.MetricsSnapshot{
 		TestID: e.id, Status: test.Status, StatusCodes: fr.StatusCodes, Errors: fr.Errors, Timestamp: time.Now(),
@@ -136,15 +137,18 @@ func (e *Engine) buildResult() models.FinalResult {
 		fr.Stream = st.stats(measured.Seconds())
 	}
 	fr.Steps = t.stepStats(e.rec.stepNames)
+	fr.Exemplars = t.exemplars.exemplars(e.rec.stepNames)
+	fr.ServerTiming = t.serverTiming.report()
 	fr.Checks = t.checkStats(e.plan.checks)
 	fr.Data = e.dataReports(measured)
 	fr.Intervals = e.intervalsCopy(finished)
+	fr.Controls, fr.Segments = e.controlReport(test.Config, fr.Intervals)
 	if n := len(fr.Intervals); n > 0 {
 		last := fr.Intervals[n-1]
 		fr.Metrics.Interval = &last
 	}
 	if t.lateWindow > 0 {
-		slog.Warn("requests recorded after their window was published", "id", e.id, "count", t.lateWindow)
+		e.log().Warn("requests recorded after their window was published", "id", e.id, "count", t.lateWindow)
 	}
 	fr.Assertions = EvaluateAssertions(test.Config.Assertions, fr.Metrics, fr.Latency, fr.SuccessRate)
 	if finished {

@@ -1,0 +1,55 @@
+scenario:
+  mode: sequence
+  steps:
+    - name: Health
+      method: GET
+      url: http://localhost:8080/health
+    - name: login
+      method: POST
+      url: http://localhost:8080/login
+      headers:
+        Content-Type: application/json
+      body: |-
+        {
+          "username": "demo",
+          "password": "${env:PASSWORD}"
+        }
+      extract:
+        auth_token: token
+        login_id: user.id
+      check:
+        - status: "200"
+    - name: Create an item
+      method: POST
+      url: http://localhost:8080/items
+      headers:
+        Authorization: Bearer {{.Vars.auth_token}}
+        Content-Type: application/json
+        X-Request-Id: '{{uuid}}'
+      body: '{"name": "widget", "qty": {{randInt 1 10}}}'
+    - name: created
+      method: GET
+      url: http://localhost:8080/items/{{.Vars.login_id}}?expand=owner&trace=${env:TRACEID}
+      headers:
+        Accept: application/json
+    - name: Upload a body file
+      method: PUT
+      url: http://localhost:8080/items/1
+      headers:
+        Content-Type: application/json
+      body: |
+        {"name": "from a file", "note": "{{"{{"}}not a variable}}"}
+    - name: Search with a form
+      method: POST
+      url: http://localhost:8080/search
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: q=blue shoes&limit=10
+# env: PASSWORD, TRACEID
+# skipped request 7 (Stream (not HTTP load)): WEBSOCKET requests are not HTTP load: use brench ws or brench grpc
+# skipped request 8 (Timestamped): {{$timestamp}} has no brench equivalent: replace it with a value, a template such as {{uuid}} or {{randInt 1 100}}, or a --data column
+# chained auth_token = token of step 2 -> step 3 header Authorization
+# chained login_id = user.id of step 2 -> step 4 URL
+# note: values from the private environment file are never written out: they became ${env:NAME} placeholders
+# note: {{traceId}} has no value in the file or the environment (environments: dev, staging): it became an ${env:NAME} placeholder
+# not imported: request 2 (login): the response handler is JavaScript; brench reads only client.global.set(NAME, response.body.PATH) and status checks, the rest was not imported: client.log("done");

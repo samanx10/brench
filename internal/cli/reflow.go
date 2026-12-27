@@ -232,6 +232,11 @@ func cellsOf(l string) []rcell {
 	var cells []rcell
 	var pre strings.Builder
 	for i := 0; i < len(l); {
+		if j := tui.OSCEnd(l, i); j > i { // a hyperlink takes no columns
+			pre.WriteString(l[i:j])
+			i = j
+			continue
+		}
 		if l[i] == 0x1b && i+1 < len(l) && l[i+1] == '[' {
 			j := i + 2
 			for j < len(l) && (l[j] < 0x40 || l[j] > 0x7e) {

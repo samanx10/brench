@@ -61,7 +61,13 @@ func (s *sender) execProto(intended time.Time, measured bool) {
 	if intended.IsZero() {
 		intended = start
 	}
-	status, errCat := s.ps.do(s.ctx, intended, measured)
+	ctx := s.ctx
+	if s.trace {
+		s.tp.fresh()
+		s.tp.write(s.tpBuf[:])
+		ctx = withTraceparent(ctx, string(s.tpBuf[:]))
+	}
+	status, errCat := s.ps.do(ctx, intended, measured)
 	end := clock.Now()
 	s.state.busy.Store(false)
 	if errCat != "" && s.ctx.Err() != nil {

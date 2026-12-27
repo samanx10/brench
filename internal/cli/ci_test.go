@@ -280,7 +280,7 @@ func TestRunWritesChecksPassRate(t *testing.T) {
 	_, output := ciEnv(t, a, nil)
 	// Every response passes status=2xx and fails status=404: 50%.
 	code := a.Main([]string{srv.URL, "-c", "1", "-d", "1s", "--allow-private", "--check", "status=2xx", "--check", "status=404", "--no-live"})
-	if code != ExitOK {
+	if code != ExitAssertions { // status=404 fails on every response
 		t.Fatalf("exit %d\n%s\n%s", code, out, errb)
 	}
 	if o := outputs(t, output); o["checks_pass_rate"] != "50" {

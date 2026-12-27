@@ -32,7 +32,9 @@ Loopback is blocked by default, so local runs need `--allow-private`. The script
 | [LLM sweep (fakellm or Ollama)](#llm-sweep-fakellm-or-ollama) | `llm/sweep.sh` | about 1 min |
 | [Load from several machines over ssh](#load-from-several-machines-over-ssh) | (commands below) | |
 | [brench in Claude Code (MCP)](#brench-in-claude-code-mcp) | `mcp/mcp.json`, `mcp/smoke.sh` | 10 s |
+| [Load test an MCP server](#load-test-an-mcp-server) | `mcp-load.yaml`, `mcp-load/args.yaml` | 10 s |
 | [Watch a run in Grafana](#watch-a-run-in-grafana) | `grafana/compose.yaml`, `grafana/brench-dashboard.json` | 1 min |
+| [Load tests in go test](#load-tests-in-go-test) | `go-test/items.go`, `go-test/items_test.go` | 3 s |
 
 The simplest configs, `simple.yaml` and `simple.json`, are the same 20-connection closed-loop run in two formats.
 
@@ -240,6 +242,18 @@ bash examples/mcp/smoke.sh
 
 It sends `initialize`, `tools/list` and one `run_benchmark` call (100 req/s for 5 s against the test server) over stdin, with a throwaway history file. Checked: it lists the seven tools (`run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs`, `get_run`) and returns a summary with p50/p99, the omission verdict and assertion results. Then ask your agent something like *"benchmark http://localhost:3000/health at 200 req/s for 30 s and tell me if p99 is under 50 ms"*. Setup for Claude Desktop, Cursor and Codex: [docs/agents.md](../docs/agents.md).
 
+## Load test an MCP server
+
+`brench import mcp` connects to an MCP server on the Streamable HTTP transport, lists its tools and writes a scenario: each virtual user opens its own session (`initialize` and `notifications/initialized` as once steps), then calls the tools by weight. `mcp-load.yaml` was imported from the fake server in this repository with the arguments in `mcp-load/args.yaml`:
+
+```bash
+go run ./scripts/fakemcp &          # http://127.0.0.1:20475/mcp, loopback only
+brench import mcp http://127.0.0.1:20475/mcp --allow-private --args examples/mcp-load/args.yaml --weight echo=3 -o mcp.yaml
+brench run -f examples/mcp-load.yaml --allow-private
+```
+
+The report has one row per tool plus `initialize` (5 requests: one per virtual user). The fake's `fail` tool reports `isError: true` on every call, so its `no isError: true` check fails while its requests succeed; `delete_all` is marked destructive and was left out at import. Guide: [docs/guide/import.md](../docs/guide/import.md#brench-import-mcp).
+
 ## Watch a run in Grafana
 
 `grafana/` holds Prometheus and Grafana in one compose file, a scrape config and a ready dashboard. Docker is not needed by brench; this is only for watching.
@@ -253,3 +267,14 @@ brench http://127.0.0.1:18090/ --allow-private --rate 300 -d 1m --name demo \
 ```
 
 The containers reach brench on the host through `host.docker.internal`, hence `0.0.0.0` and `--prometheus-public`; keep the port firewalled. Without Docker, `--prometheus 127.0.0.1:9464` and `curl -s http://127.0.0.1:9464/metrics` show the same numbers. Every metric and the OTLP and InfluxDB pushes: [docs/guide/metrics.md](../docs/guide/metrics.md).
+
+## Load tests in go test
+
+`go-test/` is a small in-memory items service with two load tests written with `brenchtest`: an open-loop GET at 200 req/s with a deliberately generous p99 bound (1 s: it runs inside `go test ./...` on shared CI runners) and response checks, and a closed-loop POST of 500 requests gated with `RequireSLO`. No server to start and no `--allow-private`: each test serves the handler on an `httptest` server.
+
+```bash
+go test ./examples/go-test -v          # about 3 s
+go test ./examples/go-test -short -v   # each run cut to 1 s
+```
+
+The library, every option and assertion, `-short`/`-race` behaviour and `BRENCH_REPORT_DIR`: [docs/guide/go-library.md](../docs/guide/go-library.md).

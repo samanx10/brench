@@ -8,6 +8,8 @@ scenario:
         accept: text/html
         user-agent: Mozilla/5.0 (fixture)
       weight: 1
+      check:
+        - status: "200"
     - name: GET /v1/session
       method: GET
       url: https://api.example.com/v1/session
@@ -16,6 +18,8 @@ scenario:
         authorization: Bearer ${env:TOKEN}
         cookie: ${env:COOKIE}
       weight: 2
+      check:
+        - status: "200"
     - name: POST /v1/cart
       method: POST
       url: https://api.example.com/v1/cart
@@ -25,12 +29,16 @@ scenario:
         origin: https://shop.example.com
       body: '{"sku":"A-1","qty":2}'
       weight: 1
+      check:
+        - status: "201"
     - name: GET /v1/cart
       method: GET
       url: https://api.example.com/v1/cart?token=${env:TOKEN_2}&view=full
       headers:
         accept: application/json
       weight: 1
+      check:
+        - status: "200"
     - name: POST /v1/login
       method: POST
       url: https://api.example.com/v1/login
@@ -38,6 +46,8 @@ scenario:
         Content-Type: application/x-www-form-urlencoded
       body: username=demo&password=${env:PASSWORD}
       weight: 1
+      check:
+        - status: "200"
     - name: GET /v1/items
       method: GET
       url: https://api.example.com/v1/items?page=1
@@ -45,6 +55,8 @@ scenario:
         accept: application/json
         x-api-key: ${env:X_API_KEY}
       weight: 1
+      check:
+        - status: "200"
 # env: COOKIE, PASSWORD, TOKEN, TOKEN_2, X_API_KEY
 # skipped GET data:image/png;base64,iVBORw0KGgo=: not an http(s) URL
 # skipped OPTIONS https://api.example.com/v1/cart: CORS preflight (the browser sends it, a load generator does not need to)

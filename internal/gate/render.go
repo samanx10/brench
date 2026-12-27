@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -36,13 +38,61 @@ func statusWord(s string) string {
 func value(m Metric, v float64) string {
 	switch m.Unit {
 	case "ms":
-		return fmt.Sprintf("%.3g ms", v)
+		return fmtMs(v)
 	case "req/s":
-		return fmt.Sprintf("%.1f req/s", v)
+		return thousands(v, 0) + " req/s"
 	case "%":
 		return fmt.Sprintf("%.2f%%", v)
 	}
 	return fmt.Sprintf("%g", v)
+}
+
+// fmtMs prints a latency with three significant digits, the way brench's
+// run and vs reports do: 0.258 ms, 5.70 ms, 42.1 ms, 1,234 ms.
+func fmtMs(v float64) string {
+	switch {
+	case v >= 1000:
+		return thousands(v, 0) + " ms"
+	case v >= 100:
+		return fmt.Sprintf("%.0f ms", v)
+	case v >= 10:
+		return fmt.Sprintf("%.1f ms", v)
+	case v >= 1:
+		return fmt.Sprintf("%.2f ms", v)
+	}
+	return fmt.Sprintf("%.3f ms", v)
+}
+
+// thousands prints v with comma thousands separators and prec decimals.
+func thousands(v float64, prec int) string {
+	s := strconv.FormatFloat(math.Abs(v), 'f', prec, 64)
+	intPart, frac, _ := strings.Cut(s, ".")
+	var b strings.Builder
+	if v < 0 {
+		b.WriteByte('-')
+	}
+	for i, c := range intPart {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if frac != "" {
+		b.WriteString("." + frac)
+	}
+	return b.String()
+}
+
+// RatioText is a ratio as people say it: "22x" for a big change, "1.15x"
+// near 1.
+func RatioText(r float64) string {
+	switch {
+	case r >= 10:
+		return fmt.Sprintf("%.0fx", r)
+	case r >= 2:
+		return fmt.Sprintf("%.1fx", r)
+	}
+	return fmt.Sprintf("%.2fx", r)
 }
 
 func ratioCell(m Metric) string {
@@ -52,20 +102,103 @@ func ratioCell(m Metric) string {
 	if m.Ratio == 0 {
 		return "-"
 	}
-	return fmt.Sprintf("%.2fx", m.Ratio)
+	return RatioText(m.Ratio)
+}
+
+// Headline is the gate's result in one plain sentence, the way brench vs
+// says it: "current is 22x slower than baseline at p50".
+func Headline(r Report) string {
+	pick := func(status string) (Metric, bool) {
+		for _, m := range r.Metrics {
+			if m.Status == status && m.Gated {
+				return m, true
+			}
+		}
+		for _, m := range r.Metrics {
+			if m.Status == status {
+				return m, true
+			}
+		}
+		return Metric{}, false
+	}
+	switch {
+	case r.Regressed:
+		if m, ok := pick(StatusRegression); ok {
+			return "current is " + changeWords(m) + " than baseline" + atMetric(m)
+		}
+		return "current regressed against baseline"
+	case r.Noisy:
+		return fmt.Sprintf("p50 varies %s between %s (limit %s)", pct(r.Noise), samplesWord(r), pct(r.Options.MaxNoise))
+	}
+	if m, ok := pick(StatusImprovement); ok {
+		return "no regression; current is " + changeWords(m) + " than baseline" + atMetric(m)
+	}
+	return fmt.Sprintf("no regression: no gated metric changed by more than %s", pct(r.Options.MaxRegression))
+}
+
+func samplesWord(r Report) string {
+	if r.Mode == ModeInterleaved {
+		return "rounds"
+	}
+	return "runs"
+}
+
+// changeWords says how m changed: "22x slower", "15% slower", "2.1x faster",
+// "40% less throughput", "1.2 pp more errors".
+func changeWords(m Metric) string {
+	if m.Name == "errorRate" {
+		if m.Delta >= 0 {
+			return fmt.Sprintf("failing %.2f pp more often", m.Delta)
+		}
+		return fmt.Sprintf("failing %.2f pp less often", -m.Delta)
+	}
+	r := m.Ratio
+	if r <= 0 {
+		return "different"
+	}
+	worse := (r > 1) == m.LowerIsBetter
+	if m.Unit == "req/s" {
+		if r >= 1 {
+			return byHowMuch(r) + " more throughput"
+		}
+		return byHowMuch(1/r) + " less throughput"
+	}
+	word := "faster"
+	if worse {
+		word = "slower"
+	}
+	if r < 1 {
+		r = 1 / r
+	}
+	return byHowMuch(r) + " " + word
+}
+
+// byHowMuch is a ratio over 1 as "22x" (2 or more) or "15%".
+func byHowMuch(r float64) string {
+	if r >= 2 {
+		return RatioText(r)
+	}
+	return fmt.Sprintf("%.0f%%", (r-1)*100)
+}
+
+func atMetric(m Metric) string {
+	if m.Unit == "req/s" || m.Name == "errorRate" {
+		return ""
+	}
+	return " at " + m.Name
 }
 
 func ciCell(m Metric) string {
 	if m.CILow == 0 && m.CIHigh == 0 {
 		return "-"
 	}
-	return fmt.Sprintf("%.2fx-%.2fx", m.CILow, m.CIHigh)
+	return RatioText(m.CILow) + "-" + RatioText(m.CIHigh)
 }
 
 // WriteText writes a plain terminal report (no colour, <= 80 columns).
 func WriteText(w io.Writer, r Report) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "brench gate  %s\n", resultWord(r))
+	fmt.Fprintf(&b, "brench gate  %s: %s\n", resultWord(r), Headline(r))
 	if r.Mode == ModeInterleaved {
 		if r.BaselineTarget != "" {
 			fmt.Fprintf(&b, "  baseline %s\n", r.BaselineTarget)
@@ -82,10 +215,32 @@ func WriteText(w io.Writer, r Report) error {
 		fmt.Fprintf(&b, "  sequential · %d baseline vs %d current runs · max regression %s\n  alpha %.2g\n\n",
 			r.BaselineRuns, r.CurrentRuns, pct(r.Options.MaxRegression), r.Options.Alpha)
 	}
-	fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n", "metric", "baseline", "current", "ratio", "95% CI", "p*", "result")
+	rows := [][]string{{"metric", "baseline", "current", "ratio", "95% CI", "p*", "result"}}
 	for _, m := range r.Metrics {
-		fmt.Fprintf(&b, "  %-10s %12s %12s %8s %12s %6s  %s\n",
-			m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(decisionP(m)), statusWord(m.Status))
+		rows = append(rows, []string{m.Name, value(m, m.Baseline), value(m, m.Current), ratioCell(m), ciCell(m), FormatP(decisionP(m)), statusWord(m.Status)})
+	}
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for i, c := range row {
+			widths[i] = max(widths[i], len([]rune(c)))
+		}
+	}
+	for _, row := range rows {
+		var line strings.Builder
+		line.WriteString(" ")
+		for i, c := range row {
+			pad := strings.Repeat(" ", widths[i]-len([]rune(c)))
+			switch {
+			case i == 0 || i == len(row)-1:
+				line.WriteString(" " + c + pad) // names and words: left
+			default:
+				line.WriteString("  " + pad + c) // numbers: right
+			}
+			if i == len(row)-2 {
+				line.WriteString(" ")
+			}
+		}
+		b.WriteString(strings.TrimRight(line.String(), " ") + "\n")
 	}
 	fmt.Fprintf(&b, "  * p is Holm-adjusted across the %d gated metrics\n    (%s); not-gated rows show their own p\n    and cannot fail the gate (gate on them with --metrics).\n",
 		len(r.Options.GatedMetrics), strings.Join(r.Options.GatedMetrics, ", "))

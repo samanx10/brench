@@ -90,6 +90,12 @@ type Step struct {
 	// Check lists response checks for this step (see Check); they are
 	// counted per check in FinalResult.Checks.
 	Check []Check `json:"check,omitempty" yaml:"check,omitempty"`
+	// Once runs the step once per virtual user, before its other steps:
+	// set-up such as a login or an MCP initialize whose extracted values
+	// the other steps use. Weighted mode leaves once steps out of the pick;
+	// sequence mode runs them on the first iteration only. Their requests
+	// are measured and reported under their own step name.
+	Once bool `json:"once,omitempty" yaml:"once,omitempty"`
 }
 
 // Scenario groups multiple steps (login → create → fetch)
@@ -140,6 +146,14 @@ type TestConfig struct {
 	// --slo). The engine ignores it; the CLI writes the outcome to
 	// FinalResult.SLO. See docs/report-schema.md.
 	SLO string `json:"slo,omitempty" yaml:"slo,omitempty"`
+	// AbortOnFail stops the run early once an SLO check has clearly failed
+	// (enough requests measured, after AbortAfterSeconds of the measured
+	// window); the result then carries FinalResult.Aborted. brench run
+	// --abort-on-fail.
+	AbortOnFail bool `json:"abortOnFail,omitempty" yaml:"abortOnFail,omitempty"`
+	// AbortAfterSeconds is how much of the measured window runs before
+	// AbortOnFail may stop the run (0: the default, 10 s). --abort-after.
+	AbortAfterSeconds int `json:"abortAfterSeconds,omitempty" yaml:"abortAfterSeconds,omitempty"`
 	// Stages shape a constant-rate run's arrival rate: each stage moves the
 	// rate linearly from the previous stage's rate (0 before the first) to
 	// its own over its duration, like k6 stages. durationSeconds is then the
@@ -168,7 +182,32 @@ type TestConfig struct {
 	// Check lists response checks applied to every request (every step of a
 	// scenario, before the step's own). See Check.
 	Check []Check `json:"check,omitempty" yaml:"check,omitempty"`
+	// Trace adds a W3C traceparent header (a random trace id, sampled) to
+	// every HTTP request and gRPC call, and keeps the trace ids of the
+	// slowest and the failed requests in FinalResult.Exemplars (brench run
+	// --trace).
+	Trace bool `json:"trace,omitempty" yaml:"trace,omitempty"`
+	// TraceURL turns exemplar trace ids into links: {trace_id} is replaced
+	// by the id, for example https://tempo.example/trace/{trace_id}
+	// (brench run --trace-url; implies Trace).
+	TraceURL string `json:"traceUrl,omitempty" yaml:"traceUrl,omitempty"`
+	// Arrival is how a constant-rate run spaces its arrivals: "" or
+	// ArrivalUniform (evenly), ArrivalPoisson (random, exponential gaps) or
+	// "burst:N" (N at once, every N/rate seconds). Latency still counts
+	// from each arrival's intended time (brench run --arrival).
+	Arrival string `json:"arrival,omitempty" yaml:"arrival,omitempty"`
+	// ArrivalSeed seeds a poisson arrival process, so a run can repeat its
+	// exact arrivals. 0: from --seed, or random. The CLI and a distributed
+	// run's controller fill it in; the result records the seed used.
+	ArrivalSeed uint64 `json:"arrivalSeed,omitempty" yaml:"arrivalSeed,omitempty"`
 }
+
+// Arrival processes (TestConfig.Arrival).
+const (
+	ArrivalUniform = "uniform"
+	ArrivalPoisson = "poisson"
+	ArrivalBurst   = "burst"
+)
 
 // TLSOptions is the client TLS part of a TestConfig.
 type TLSOptions struct {
@@ -450,6 +489,42 @@ type PhaseStats struct {
 	Transfer     LatencyStats `json:"transfer"` // first byte -> body fully read
 	ConnReusePct float64      `json:"connReusePct"`
 	NewConns     int64        `json:"newConns"`
+	// Tail compares the slowest requests with typical ones, phase by phase
+	// ("where did the p99 go"). Optional: older results and runs with too
+	// few requests leave it out.
+	Tail *TailCause `json:"tail,omitempty"`
+}
+
+// TailCause splits the mean time of two groups of requests into where it
+// went: the slowest ~1% (every request at or above FromMs) and typical
+// requests (those around the median, p40-p60). Groups are formed from
+// latency buckets about 9% wide, so the tail group holds at least 1% of
+// requests and its Requests says how many exactly.
+type TailCause struct {
+	FromMs  float64    `json:"fromMs"`  // the tail group's lowest latency
+	Tail    PhaseShare `json:"tail"`    // the slowest ~1%
+	Typical PhaseShare `json:"typical"` // around the median (p40-p60)
+}
+
+// PhaseShare is one group's mean time per part, in ms. The parts add up to
+// LatencyMs: Queue (intended send to actual send, constant-rate only), DNS,
+// Connect and TLS (requests that opened a connection pay them, the mean
+// is over every request of the group), TTFB (request written to first
+// byte: server wait plus network), Transfer (first byte to body read) and
+// Other (the rest: waiting for a pooled connection, writing the request,
+// a failure before any response).
+type PhaseShare struct {
+	Requests   int64   `json:"requests"`
+	Failed     int64   `json:"failed,omitempty"`
+	NewConns   int64   `json:"newConns"` // requests of the group that opened a connection
+	LatencyMs  float64 `json:"latencyMs"`
+	QueueMs    float64 `json:"queueMs"`
+	DNSMs      float64 `json:"dnsMs"`
+	ConnectMs  float64 `json:"connectMs"`
+	TLSMs      float64 `json:"tlsMs"`
+	TTFBMs     float64 `json:"ttfbMs"`
+	TransferMs float64 `json:"transferMs"`
+	OtherMs    float64 `json:"otherMs"`
 }
 
 // OmissionReport explains coordinated omission for this run in plain numbers.
@@ -577,6 +652,9 @@ type FinalResult struct {
 	// SLO is the outcome of TestConfig.SLO (brench run --slo); absent when
 	// no SLO was given.
 	SLO *SLOResult `json:"slo,omitempty"`
+	// Aborted is set when TestConfig.AbortOnFail stopped the run because an
+	// SLO check had clearly failed; every number covers the time that ran.
+	Aborted *AbortInfo `json:"aborted,omitempty"`
 	// Checks counts every response check (TestConfig.Check, Step.Check)
 	// over the measured window, in config order; absent without checks.
 	Checks []CheckStat `json:"checks,omitempty"`
@@ -586,6 +664,108 @@ type FinalResult struct {
 	// Baseline compares this run with a saved result (brench run
 	// --baseline FILE); absent when no baseline was given.
 	Baseline *BaselineComparison `json:"baseline,omitempty"`
+	// Controls lists every live change of the load during the run (keys
+	// in the terminal, POST /api/tests/{id}/control), in order; absent
+	// when the load was never changed.
+	Controls []ControlEvent `json:"controls,omitempty"`
+	// Segments splits the measured window at those changes: each segment
+	// is a stretch of whole 1 s windows that ran one load. The window a
+	// change happened in belongs to no segment (it mixes two loads); it
+	// still counts in the whole-run totals. Absent without Controls.
+	Segments []LoadSegment `json:"segments,omitempty"`
+	// Exemplars are the trace ids of the slowest requests and of failed
+	// ones (TestConfig.Trace), slowest first; absent without --trace.
+	Exemplars []Exemplar `json:"exemplars,omitempty"`
+	// ServerTiming aggregates the target's Server-Timing response headers;
+	// absent when no response carried one.
+	ServerTiming *ServerTimingReport `json:"serverTiming,omitempty"`
+}
+
+// ControlEvent is one live change of a running test's load.
+type ControlEvent struct {
+	// AtSec is when the change took effect, in seconds from the start of
+	// the measured window.
+	AtSec  float64 `json:"atSec"`
+	Action string  `json:"action"` // rate, workers, pause, resume, stop
+	// Rate (constant-rate) or Workers (closed loop) is the load from then
+	// on; 0 while paused.
+	Rate    int    `json:"rate,omitempty"`
+	Workers int    `json:"workers,omitempty"`
+	Source  string `json:"source,omitempty"` // keys (terminal) or api
+}
+
+// LoadSegment is a stretch of a run that ran one load (see
+// FinalResult.Segments). Its numbers come from the windows it spans only:
+// the latency percentiles are read from those windows' merged histograms.
+type LoadSegment struct {
+	Index   int    `json:"index"`
+	FromSec int    `json:"fromSec"` // first whole window, seconds from the measured start
+	ToSec   int    `json:"toSec"`   // end of the last window (exclusive)
+	Label   string `json:"label"`   // "rate 1000/s", "workers 20" or "paused"
+	Rate    int    `json:"rate,omitempty"`
+	Workers int    `json:"workers,omitempty"`
+	Paused  bool   `json:"paused,omitempty"`
+	// Windows is how many 1 s windows the segment spans; 0 when the load
+	// changed again within two seconds (nothing to measure).
+	Windows    int           `json:"windows"`
+	Requests   int64         `json:"requests"`
+	Failed     int64         `json:"failed"`
+	Dropped    int64         `json:"dropped,omitempty"`
+	Throughput float64       `json:"throughput"`
+	ErrorRate  float64       `json:"errorRate"` // percent
+	Latency    *LatencyStats `json:"latency,omitempty"`
+}
+
+// Exemplar is one traced request worth a look: among the slowest of the
+// run, or failed. TraceID and SpanID are what brench sent in traceparent
+// (random, never personal data).
+type Exemplar struct {
+	TraceID   string  `json:"traceId"`
+	SpanID    string  `json:"spanId"`
+	Kind      string  `json:"kind"`      // ExemplarSlowest or ExemplarFailed
+	T         float64 `json:"t"`         // seconds into the measured window (intended start)
+	LatencyMs float64 `json:"latencyMs"` // as in latency: from the intended start
+	Status    int     `json:"status"`    // HTTP status; 0 = no response, -1 = none (gRPC)
+	Error     string  `json:"error,omitempty"`
+	Step      string  `json:"step,omitempty"`
+}
+
+// Exemplar kinds.
+const (
+	ExemplarSlowest = "slowest"
+	ExemplarFailed  = "failed"
+)
+
+// ServerTimingReport is what the target said about its own time in
+// Server-Timing headers (W3C Server Timing), over the measured window.
+type ServerTimingReport struct {
+	// Responses counts responses that carried a Server-Timing header.
+	Responses int64 `json:"responses"`
+	// Total is the server's own time per response: its "total" metric when
+	// it sends one (TotalFrom "total"), else the sum of every metric's dur
+	// (TotalFrom "sum").
+	Total     LatencyStats `json:"total"`
+	TotalFrom string       `json:"totalFrom"`
+	// Metrics are the metric names seen (at most 16; Dropped counts entries
+	// of names past that cap), by share of server time, largest first.
+	Metrics []ServerTimingMetric `json:"metrics"`
+	Dropped int64                `json:"dropped,omitempty"`
+}
+
+// ServerTimingMetric is one Server-Timing metric name.
+type ServerTimingMetric struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"` // entries seen, with or without dur
+	// Dur covers the entries that had a dur (Dur.Count of them), in ms.
+	Dur LatencyStats `json:"dur"`
+	// SharePct is this metric's summed dur over the summed Total, 0-100.
+	SharePct float64 `json:"sharePct"`
+	// P99SharePct is this metric's p99 over Total's p99, 0-100 (absent for
+	// the total metric itself).
+	P99SharePct float64 `json:"p99SharePct,omitempty"`
+	// Desc counts desc values (cache;desc=hit), at most 8 per metric; a
+	// value that looks like a host, address or path is counted as "other".
+	Desc map[string]int64 `json:"desc,omitempty"`
 }
 
 // BaselineComparison is the outcome of brench run --baseline FILE: this run
@@ -655,4 +835,22 @@ type SLOCheck struct {
 	Actual    float64 `json:"actual"`    // the run's value in Unit (0 when Measured is false)
 	Measured  bool    `json:"measured"`  // false when the run had no requests to measure: the check fails
 	Pass      bool    `json:"pass"`
+	// Step and Status narrow the check to one scenario step and/or one
+	// status code or class ("503", "5xx"): p99{step=login}<200ms,
+	// error-rate{status=5xx}<0.1%. Absent for a whole-run check.
+	Step   string `json:"step,omitempty"`
+	Status string `json:"status,omitempty"`
+	// Reason says why a check was not measured when it is not "no requests"
+	// (for example a step that sent no request).
+	Reason string `json:"reason,omitempty"`
+}
+
+// AbortInfo records why a run was stopped early by --abort-on-fail.
+type AbortInfo struct {
+	Check     string  `json:"check"`     // the check that failed, canonical: p99<200ms
+	Actual    float64 `json:"actual"`    // its value when the run stopped, in Unit
+	Unit      string  `json:"unit"`      // ms, %, rps or "" for counts
+	AtSeconds float64 `json:"atSeconds"` // into the measured window
+	Requests  int64   `json:"requests"`  // requests measured when it was judged
+	Reason    string  `json:"reason"`    // one plain sentence
 }

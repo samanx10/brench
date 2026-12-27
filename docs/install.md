@@ -44,8 +44,11 @@ curl -fsSL .../install.sh | sh -s -- --dir /usr/local/bin --sudo       # system-
 Prefer to read before you run? Download the script, read it, then
 `sh install.sh --dry-run` and `sh install.sh`.
 
-Every download is `https://` only, redirects included (curl `--proto =https`,
-wget `--https-only` where it has it). A tag that is not shaped like `vX.Y.Z`
+Every download is `https://` only, redirects included. curl refuses an
+`http://` redirect itself (`--proto-redir =https`). wget cannot (GNU wget's
+`--https-only` is for recursive downloads, busybox has no such option), so the
+script logs the server's answers and throws away any download that was
+redirected to an `http://` address, before reading it. A tag that is not shaped like `vX.Y.Z`
 is refused. Rerunning the script upgrades or reinstalls in place: the new
 binary is written next to the old one and renamed over it, and a download
 that fails its checksum leaves the installed `brench` untouched.
@@ -66,6 +69,9 @@ later. It edits the raw user `Path` value (kept as `REG_EXPAND_SZ`, so entries
 such as `%USERPROFILE%\...` stay as they are), adds the folder once, and
 never touches the system PATH. No administrator rights needed. Rerunning it
 upgrades in place; a download that fails its checksum installs nothing.
+Downloads are `https://` only, redirects included: Windows PowerShell 5.1's
+`Invoke-WebRequest` would follow a redirect to plain http, so the script
+follows redirects itself, one at a time, and refuses any that leaves https.
 
 | Parameter | Environment variable | What it does |
 |---|---|---|
@@ -236,5 +242,6 @@ Delete the binary (`rm ~/.local/bin/brench` or `/usr/local/bin/brench`,
 plus any man pages you copied; on Windows the
 `%LOCALAPPDATA%\Programs\brench` folder and its PATH entry), or
 `brew uninstall brench` / `scoop uninstall brench`.
-History lives in the store file the UI uses (`STORE_PATH`, default
-`data/runs.json` relative to where you ran `brench serve`).
+History lives in the run history file (`STORE_PATH`, default
+`<user config dir>/brench/runs.json`, or an older `data/runs.json` in the
+folder you ran `brench serve` from); see `brench help history`.

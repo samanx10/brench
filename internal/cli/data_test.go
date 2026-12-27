@@ -51,7 +51,7 @@ func TestRunDataFlagChecksAndOutputs(t *testing.T) {
 	code := app.Main([]string{"run", srv.URL + "/?u={{.Data.user}}&p={{.Data.secret}}", "--allow-private", "-c", "2", "-d", "10s",
 		"--data", csvPath, "--data-mode", "unique", "--check", "status=200", "--check", "json=ok=true", "--check", "contains=nope",
 		"--json", jsonPath, "--junit", junitPath, "--md", mdPath, "--no-color"})
-	if code != ExitOK {
+	if code != ExitAssertions { // contains=nope fails on every response
 		t.Fatalf("exit %d\n%s\n%s", code, out, errb)
 	}
 	if got := strings.Join(seen(), ","); got != "alice,bob,carol" {

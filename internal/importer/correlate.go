@@ -403,8 +403,10 @@ func correlate(steps []models.Step, resps []*harResponse, vias [][]*harResponse,
 					where = append(where, "URL")
 					st.Name = replaceBounded(st.Name, strings.TrimPrefix(v[len(urlOrigin(v)):], "/"), func() string { return "{" + b.name + "}" }, new(int))
 				}
-			} else if s, n := replaceValue(st.URL, v, uref, qref); n > 0 {
-				st.URL = s
+			} else if s, n := replaceValue(st.URL[len(urlOrigin(st.URL)):], v, uref, qref); n > 0 {
+				// only after the origin: a value in the host or port stays
+				// as recorded (brench refuses a host from a template)
+				st.URL = urlOrigin(st.URL) + s
 				where = append(where, "URL")
 				// The step name came from the recorded path: show the variable.
 				st.Name = replaceBounded(st.Name, strings.TrimPrefix(v, "/"), func() string { return "{" + b.name + "}" }, new(int))
@@ -605,4 +607,66 @@ func replaceText(s, v string, ref func() string, n *int) string {
 		}
 		s = s[end:]
 	}
+}
+
+var (
+	uuidRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	hexIDRe    = regexp.MustCompile(`^[0-9a-fA-F]{16,}$`)
+	tokenishRe = regexp.MustCompile(`^[A-Za-z0-9_\-.~+/=]{24,}$`)
+)
+
+// idLike reports whether v looks made by a server for one session: a UUID,
+// a long hex id, or a long token mixing letters and digits.
+func idLike(v string) bool {
+	if !interesting(v) || strings.Contains(v, "{{") || strings.Contains(v, "${") {
+		return false
+	}
+	if uuidRe.MatchString(v) || hexIDRe.MatchString(v) {
+		return true
+	}
+	if tokenishRe.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.IndexFunc(v, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }) >= 0 {
+		return !strings.Contains(v, ".") || strings.Count(v, ".") == 2 // a JWT has two dots; a host name or file name more or fewer
+	}
+	return false
+}
+
+// unchainedValues lists values in the steps' URLs (path segments, query
+// values) that look made by a server but are sent as recorded: no recorded
+// response held them, so correlation could not chain them. At most 5.
+func unchainedValues(steps []models.Step) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i, st := range steps {
+		u, err := url.Parse(st.URL)
+		if err != nil {
+			continue
+		}
+		var vals []string
+		for _, seg := range strings.Split(u.EscapedPath(), "/") {
+			if s, err := url.PathUnescape(seg); err == nil {
+				vals = append(vals, s)
+			}
+		}
+		for _, vs := range u.Query() {
+			vals = append(vals, vs...)
+		}
+		for _, v := range vals {
+			if seen[v] || !idLike(v) {
+				continue
+			}
+			seen[v] = true
+			out = append(out, fmt.Sprintf("step %d (%s) sends %s as recorded: it looks made by the server, but no recorded response holds it. If it changes per session, add an extract rule to the step whose response returns it and use {{.Vars.NAME}} here, or take it from a --data column", i+1, st.Name, shortValue(v)))
+			if len(out) == 5 {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func shortValue(v string) string {
+	if len(v) > 16 {
+		return v[:12] + "..."
+	}
+	return v
 }

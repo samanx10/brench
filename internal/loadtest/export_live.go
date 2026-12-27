@@ -91,7 +91,7 @@ func (e *Engine) Live() LiveView {
 	}
 	if cfg.Executor == models.ExecutorConstantRate {
 		v.TargetRPS = e.liveTargetRPS(cfg, now)
-		due := e.sched.countBefore(earliest(now, e.measureEnd).Sub(e.runStart))
+		due := e.schedule().countBefore(earliest(now, e.measureEnd).Sub(e.runStart))
 		if b := due - e.nextSlot.Load(); b > 0 {
 			v.Backlog = b
 		}

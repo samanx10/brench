@@ -1,0 +1,5 @@
+url: https://api.example.com/me
+method: GET
+headers:
+  Authorization: Bearer ${env:TOKEN}
+# env: TOKEN

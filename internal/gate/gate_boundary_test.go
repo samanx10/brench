@@ -226,3 +226,36 @@ func TestConfigWarningSpeaksPlainly(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadlineAndCells(t *testing.T) {
+	lat := func(name string, ratio float64, status string) Metric {
+		return Metric{Name: name, Unit: "ms", LowerIsBetter: true, Ratio: ratio, Status: status, Gated: true}
+	}
+	for _, tc := range []struct {
+		r    Report
+		want string
+	}{
+		{Report{Regressed: true, Metrics: []Metric{lat("p50", 22.5, StatusRegression)}}, "current is 22x slower than baseline at p50"},
+		{Report{Regressed: true, Metrics: []Metric{lat("p99", 1.15, StatusRegression)}}, "current is 15% slower than baseline at p99"},
+		{Report{Regressed: true, Metrics: []Metric{{Name: "throughput", Unit: "req/s", Ratio: 0.05, Status: StatusRegression, Gated: true}}}, "current is 20x less throughput than baseline"},
+		{Report{Regressed: true, Metrics: []Metric{{Name: "errorRate", Unit: "%", Delta: 1.5, Status: StatusRegression, Gated: true}}}, "current is failing 1.50 pp more often than baseline"},
+		{Report{Metrics: []Metric{lat("p99", 0.4, StatusImprovement)}}, "no regression; current is 2.5x faster than baseline at p99"},
+		{Report{Noisy: true, Noise: 0.386, Mode: ModeInterleaved, Options: Options{MaxNoise: 0.2}}, "p50 varies 38.6% between rounds (limit 20%)"},
+		{Report{Options: Options{MaxRegression: 0.1}}, "no regression: no gated metric changed by more than 10%"},
+	} {
+		if got := Headline(tc.r); got != tc.want {
+			t.Errorf("Headline = %q, want %q", got, tc.want)
+		}
+	}
+	for v, want := range map[float64]string{0.258: "0.258 ms", 5.7: "5.70 ms", 42.13: "42.1 ms", 123.4: "123 ms", 32595.5: "32,596 ms"} {
+		if got := fmtMs(v); got != want {
+			t.Errorf("fmtMs(%v) = %q, want %q", v, got, want)
+		}
+	}
+	if got := value(Metric{Unit: "req/s"}, 32595.5); got != "32,596 req/s" {
+		t.Errorf("throughput cell %q", got)
+	}
+	if got := describe(Metric{Name: "p50", Ratio: 22.52, CILow: 20.1, CIHigh: 25, P: 0.01}); got != "p50 23x (95% CI 20x-25x, p=0.010)" {
+		t.Errorf("describe = %q", got)
+	}
+}

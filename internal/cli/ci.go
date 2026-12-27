@@ -164,7 +164,7 @@ func (a *App) ciRun(c ciOut, safe models.FinalResult, code int) {
 	if c == (ciOut{}) {
 		return
 	}
-	c.writeSummary(func(w io.Writer) error { return WriteMarkdown(w, safe) })
+	c.writeSummary(func(w io.Writer) error { return writeMarkdown(w, safe, a.runHist) })
 	errRate := 0.0
 	if safe.Metrics.TotalRequests > 0 {
 		errRate = 100 * float64(safe.Metrics.FailedRequests) / float64(safe.Metrics.TotalRequests)
@@ -195,6 +195,9 @@ func (a *App) ciRun(c ciOut, safe models.FinalResult, code int) {
 		{"rps", num(safe.Throughput)}, {"error_rate", num(errRate)}, {"requests", strconv.FormatInt(safe.Metrics.TotalRequests, 10)},
 		{"slo_pass", sloPass}, {"checks_pass_rate", checksRate},
 	}
+	if safe.Aborted != nil {
+		kv = append(kv, [2]string{"slo_aborted", "true"})
+	}
 	if safe.Baseline != nil {
 		kv = append(kv, [2]string{"baseline_regressed", strconv.FormatBool(safe.Baseline.Regressed)})
 		for _, m := range safe.Baseline.Metrics {
@@ -216,6 +219,9 @@ func (a *App) ciRun(c ciOut, safe models.FinalResult, code int) {
 		}
 		c.annotation("error", "brench", msg)
 	}
+	if a := safe.Aborted; a != nil {
+		c.annotation("error", "brench SLO", a.Reason)
+	}
 	if safe.SLO != nil {
 		for _, ch := range safe.SLO.Checks {
 			if !ch.Pass {
@@ -233,7 +239,7 @@ func (a *App) ciRun(c ciOut, safe models.FinalResult, code int) {
 			c.annotation("error", "brench baseline", l)
 		}
 	}
-	for _, f := range insights.Analyze(safe).Findings {
+	for _, f := range insights.AnalyzeWith(safe, insights.Extra{History: a.runHist}).Findings {
 		switch f.ID {
 		case "slo", "assertions", "baseline", "run-failed":
 			continue // annotated above, one line per check

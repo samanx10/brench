@@ -1,6 +1,6 @@
 # Handoff: s2-llm (`brench llm`)
 
-Branch `s2/llm`, worktree `C:\Users\Admin\dev\brench-wt\llm`. Windows, Go 1.27.3. No `-race` (no gcc).
+Branch `s2/llm`, worktree `~\dev\brench-wt\llm`. Windows, Go 1.27.3. No `-race` (no gcc).
 
 ## Commits
 - `d904207` feat(llm): streaming chat benchmark core with TTFT, ITL and knee detection (`internal/llm/`, `internal/loadtest/export_llm.go`)

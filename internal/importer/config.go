@@ -203,7 +203,7 @@ func (r *redactor) fallbacks(s, _ string) string {
 }
 
 func (r *redactor) header(name, value string) string {
-	if value == "" || !SensitiveHeader(name) {
+	if value == "" || !SensitiveHeader(name) || hasPlaceholder(value) {
 		return value
 	}
 	base := envName(name)
@@ -248,7 +248,7 @@ func (r *redactor) query(raw string) string {
 			name = k
 		}
 		switch {
-		case !sensitiveParam(name):
+		case !sensitiveParam(name), hasPlaceholder(v):
 		case varRef(v):
 			parts[i] = k + "=" + r.fallbacks(v, envName(name))
 		default:
@@ -312,7 +312,7 @@ func collectJSONSecrets(v any, out *[][2]string) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) && (!varRef(s) || fallbackRe.MatchString(s)) {
+			if s, ok := x[k].(string); ok && s != "" && sensitiveParam(k) && !hasPlaceholder(s) && (!varRef(s) || fallbackRe.MatchString(s)) {
 				*out = append(*out, [2]string{k, s})
 				continue
 			}
@@ -343,6 +343,7 @@ type fileConfig struct {
 	DurationSeconds   int                `yaml:"durationSeconds,omitempty"`
 	TimeoutSeconds    int                `yaml:"timeoutSeconds,omitempty"`
 	Assertions        *models.Assertions `yaml:"assertions,omitempty"`
+	Check             []models.Check     `yaml:"check,omitempty"`
 	Scenario          *models.Scenario   `yaml:"scenario,omitempty"`
 }
 
@@ -354,7 +355,7 @@ func YAML(cfg models.TestConfig, header string) ([]byte, error) {
 		Workers: cfg.Workers, RequestsPerSecond: cfg.RequestsPerSecond, Executor: cfg.Executor,
 		MaxInFlight: cfg.MaxInFlight, MaxDialsPerSec: cfg.MaxDialsPerSec, WarmupSeconds: cfg.WarmupSeconds,
 		RampUpSeconds: cfg.RampUpSeconds, DurationSeconds: cfg.DurationSeconds, TimeoutSeconds: cfg.TimeoutSeconds,
-		Assertions: cfg.Assertions, Scenario: cfg.Scenario,
+		Assertions: cfg.Assertions, Check: cfg.Check, Scenario: cfg.Scenario,
 	}
 	if len(fc.Headers) == 0 {
 		fc.Headers = nil

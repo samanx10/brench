@@ -38,6 +38,48 @@ func TestSplitVsArgs(t *testing.T) {
 	}
 }
 
+func TestSplitVsArgsUntilConfident(t *testing.T) {
+	cases := []struct {
+		args  []string
+		until bool
+		max   int
+		rest  string
+		err   string
+	}{
+		{[]string{"http://a/", "http://b/", "--until-confident"}, true, 0, "", ""},
+		{[]string{"--until-confident", "http://a/", "--max-rounds", "20", "http://b/", "-c", "2"}, true, 20, "-c 2", ""},
+		{[]string{"http://a/", "http://b/", "--until-confident=false", "--max-rounds=12"}, false, 12, "", ""},
+		{[]string{"http://a/", "http://b/", "--until-confident=maybe"}, false, 0, "", "--until-confident"},
+		{[]string{"http://a/", "http://b/", "--max-rounds", "x"}, false, 0, "", "the most rounds per side"},
+	}
+	for _, c := range cases {
+		o, rest, err := splitVsArgs(c.args)
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%v: err %v, want %q", c.args, err, c.err)
+			}
+			continue
+		}
+		if err != nil || o.untilConf != c.until || o.maxRounds != c.max || strings.Join(rest, " ") != c.rest || len(o.targets) != 2 {
+			t.Errorf("%v: %+v rest %q err %v", c.args, o, rest, err)
+		}
+	}
+}
+
+func TestVsUntilConfidentUsageErrors(t *testing.T) {
+	for args, want := range map[string]string{
+		"--max-rounds 20":                     "--max-rounds needs --until-confident",
+		"--until-confident --max-rounds 4":    "--max-rounds 4 is out of range: use 6-100",
+		"--until-confident --max-rounds 1000": "out of range",
+	} {
+		a, _, errb, _ := testApp(t)
+		argv := append([]string{"vs", "http://127.0.0.1:1/", "http://127.0.0.1:2/", "--allow-private"}, strings.Fields(args)...)
+		if code := a.Main(argv); code != ExitUsage || !strings.Contains(errb.String(), want) {
+			t.Errorf("%s: exit %d, stderr %s", args, code, errb.String())
+		}
+	}
+}
+
 func TestVsUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"vs", "http://127.0.0.1:1/"},

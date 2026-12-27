@@ -40,6 +40,8 @@ export function capabilities() {
   if (!capsPromise) capsPromise = getJson('/api/capabilities').then((r) => (r.ok && r.data && typeof r.data === 'object' ? r.data : {}));
   return capsPromise;
 }
+/** Forget the cached capabilities (after the page changed what the server allows). */
+export function refreshCapabilities() { capsPromise = null; return capabilities(); }
 export function shareImagesAvailable() {
   try { const c = sessionStorage.getItem(CAP_KEY); if (c === '1' || c === '0') return Promise.resolve(c === '1'); } catch { /* storage off */ }
   if (!capPromise) {

@@ -225,6 +225,14 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
+// history is every run in the history (nil when it cannot be read): the
+// trend finding reads it.
+func (s *Server) history() []models.FinalResult {
+	var runs []models.FinalResult
+	_ = s.withStore(func(st *store.FileStore) error { runs = store.All(st); return nil })
+	return runs
+}
+
 // openStore opens the history file fresh for each operation so runs saved by a
 // concurrently running `brench serve` are seen and not overwritten.
 func (s *Server) withStore(fn func(*store.FileStore) error) error {

@@ -117,3 +117,15 @@ func TestRenderTextNarrowGolden(t *testing.T) {
 		t.Errorf("narrow table should leave out the CI column and say so:\n%s", got)
 	}
 }
+
+// Short labels name the ratio column ("pr/main") instead of B/A.
+func TestRatioColumnNamesShortLabels(t *testing.T) {
+	c := widthFixture(t)
+	c.A.Label, c.B.Label = "main", "pr"
+	var buf bytes.Buffer
+	RenderText(&buf, c, TextOptions{Width: 100})
+	out := buf.String()
+	if !strings.Contains(out, " pr/main ") || !strings.Contains(out, "pr/main is the median") || !strings.Contains(out, "In short: ") || !strings.Contains(out, "  id ") {
+		t.Fatalf("render:\n%s", out)
+	}
+}

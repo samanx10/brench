@@ -1,0 +1,13 @@
+# Arguments for brench import mcp --args: tool name -> arguments.
+# Values may hold brench templates; a value that is one template, for an
+# argument the tool's schema types as a number or boolean, goes in without
+# quotes ({"a": 57}). Written as text, the arguments are sent as written.
+echo:
+  text: "hello {{randString 8}}"
+add:
+  a: "{{randInt 1 100}}"
+  b: 2
+slow:
+  ms: 20
+# fail takes no arguments and needs no entry; it reports isError: true on
+# every call, so its isError check fails in the report.

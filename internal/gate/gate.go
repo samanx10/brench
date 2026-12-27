@@ -280,6 +280,10 @@ func describe(m Metric) string {
 	if m.Name == "errorRate" {
 		return fmt.Sprintf("error rate %.2f%% -> %.2f%% (%s)", m.Baseline, m.Current, p)
 	}
+	if m.Ratio >= 2 {
+		// "+2152.3%" reads worse than it helps: say "22x"
+		return fmt.Sprintf("%s %s (95%% CI %s-%s, %s)", m.Name, RatioText(m.Ratio), RatioText(m.CILow), RatioText(m.CIHigh), p)
+	}
 	return fmt.Sprintf("%s %s (%.2fx, 95%% CI %.2fx-%.2fx, %s)", m.Name, change(m.Ratio), m.Ratio, m.CILow, m.CIHigh, p)
 }
 

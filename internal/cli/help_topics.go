@@ -50,10 +50,30 @@ by commas; --slo is repeatable. In a config file: slo: "p99<200ms,...".
   counts             requests failed dropped
   response checks    checks                             (% of --check passed)
 
+Narrow a check with filters in braces after the metric:
+  METRIC{step=NAME}  one scenario step's own numbers (latency, rates, rps,
+                     requests, failed); quote a name with spaces:
+                     p99{step="GET /items"}<100ms
+  METRIC{status=S}   requests that got status S (503) or class S (5xx):
+                     error-rate{status=5xx}<0.1% is their share of all
+                     requests, requests{status=429}<10 their count
+  Both together: failed{step=login,status=401}<1. Latency has no status
+  filter (brench keeps no histogram per status code).
+
+Stop early: --abort-on-fail ends the run once a check has clearly failed and
+writes the partial report, marked "stopped early", exit 1. It judges once a
+second from --abort-after (default 10s) into the measured window: a
+percentile pX needs 10/(1-X) requests in its scope (1,000 for p99), rates
+and avg 100; counts that only grow (failed<N, max<D) fail at once; rps and
+requests>N are judged at the end only. With --agents the controller judges
+the merged numbers (step= checks at the end only).
+
 Examples:
   brench https://api.example.com/ --rate 200 -d 1m --slo 'p99<250ms,error-rate<0.1%'
   brench https://api.example.com/ -c 50 --slo 'rps>1000' --slo 'p95<100ms'
   brench https://api.example.com/ --check status=200 --slo 'checks>99%'
+  brench -f flow.yaml --slo 'p99{step=login}<500ms,error-rate{status=5xx}<0.1%'
+  brench https://api.example.com/ --rate 500 -d 10m --slo 'error-rate<1%' --abort-on-fail
 
 Quote the list in your shell: < and > are redirections.
 See also: brench help checks, brench help baseline, brench gate
@@ -167,8 +187,66 @@ Examples:
 See also: brench help gate, docs/guide/ci.md
 `
 
+const trendsHelp = `brench help trends: is my service getting slower over time?
+
+brench serve and brench mcp keep every finished run in a history file.
+brench history trend reads one target's runs as a series: a table and a
+sparkline of p50, p95, p99, rps or errors, the change of each step, its
+significance test, and a reading such as "p99 has risen 3 runs in a row, +18%
+since 12 Dec: the last change was a real slowdown (p = 0.01, medium
+confidence)".
+
+Runs are grouped by target (method and URL, credentials redacted). Only runs
+with the latest run's load shape (load model, rate, workers, duration) are
+compared; the others are listed and named. A step is tested like --baseline
+(per-second windows, Mann-Whitney, Holm-adjusted); runs with fewer than 5
+windows are shown as not tested, never as significant.
+
+The web UI shows the same as a chart (History, Trends), and a new run that
+continues a worsening streak gets a "trend" finding in its report.
+
+Examples:
+  brench history trend
+  brench history trend http://127.0.0.1:8080/api --metric p99 --last 10
+  brench history trend --name checkout -o md
+
+See also: brench help history, brench help baseline, docs/guide/trends.md
+`
+
+const tracingHelp = `brench help tracing: why is p99 slow, and would real traffic see it?
+
+--trace sends a W3C traceparent header (random trace id, sampled) with every
+HTTP request and gRPC call. The report lists the trace ids of the 10 slowest
+requests (latency from the scheduled send) and of failed ones; your tracing
+backend has those traces if the target follows its caller's sampling.
+--trace-url T turns the ids into links ({trace_id} is replaced): clickable
+in terminals that show hyperlinks, links in the HTML report and the web UI.
+In a config file: trace: true, traceUrl: https://...
+
+Server-Timing headers (db;dur=53, cache;desc=hit) are read with no flag: the
+report shows each metric's p50/p99 and share of the server's time, and how
+much of the latency brench measured the server accounts for.
+
+--arrival spaces a fixed-rate run's requests: uniform (default, evenly),
+poisson (random gaps at the same average rate: many independent users) or
+burst:N (N at once, every N/rate seconds). Latency still counts from each
+request's scheduled time, so queueing is measured. A poisson run's seed is
+recorded (test.config.arrivalSeed); --seed N fixes it.
+
+Examples:
+  brench https://api.example.com/ --rate 200 -d 1m --trace
+  brench https://api.example.com/ --rate 200 --trace-url 'https://jaeger.example.com/trace/{trace_id}'
+  brench https://api.example.com/ --rate 500 -d 2m --arrival poisson
+  brench https://api.example.com/ --rate 500 -d 2m --arrival burst:50
+
+See also: docs/guide/tracing.md
+`
+
 // featureTopics are the help pages that are not commands.
 var featureTopics = map[string]string{
+	"tracing":  tracingHelp,
+	"trace":    tracingHelp,
+	"arrival":  tracingHelp,
 	"stages":   stagesHelp,
 	"slo":      sloHelp,
 	"checks":   checksHelp,
@@ -176,6 +254,7 @@ var featureTopics = map[string]string{
 	"data":     dataHelp,
 	"metrics":  metricsTopicHelp,
 	"baseline": baselineHelp,
+	"trends":   trendsHelp,
 }
 
 // helpTopicNames lists every name brench help accepts, for "did you mean"
@@ -184,7 +263,7 @@ func helpTopicNames() []string {
 	names := append([]string(nil), commandNames...)
 	names = append(names, "glossary")
 	for k := range featureTopics {
-		if k != "check" {
+		if k != "check" && k != "trace" && k != "arrival" {
 			names = append(names, k)
 		}
 	}
@@ -200,14 +279,22 @@ func (a *App) unknownHelpTopic(topic string) int {
 	}
 	fmt.Fprintln(a.stderr, msg)
 	fmt.Fprintf(a.stderr, "Commands: %s\n", strings.Join(withoutTopics(commandNames), ", "))
-	fmt.Fprintln(a.stderr, "Topics: stages, slo, checks, data, metrics, baseline, glossary")
+	fmt.Fprintf(a.stderr, "Topics: %s\n", strings.Join(topicOrder, ", "))
 	return ExitUsage
 }
+
+// topicOrder is the help topics in the order they are listed; a test keeps
+// it in step with featureTopics, so a new topic is never left out.
+var topicOrder = []string{"stages", "slo", "checks", "data", "metrics", "baseline", "trends", "tracing", "glossary"}
 
 func withoutTopics(names []string) []string {
 	var out []string
 	for _, n := range names {
-		if n != "help" && n != "demo" {
+		switch n {
+		case "help", "demo":
+		case "quickstart":
+			out = append(out, "quickstart (or demo)")
+		default:
 			out = append(out, n)
 		}
 	}

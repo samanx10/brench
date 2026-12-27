@@ -288,3 +288,19 @@ func TestCorrelateUnescapedURLValueUsesRaw(t *testing.T) {
 		t.Fatalf("url %q (%v)", steps[1].URL, corr)
 	}
 }
+
+// A server value that also appears in a later step's host or port (a tenant
+// that names a subdomain, a port number) is linked only where it stands in
+// the path or query: brench refuses a URL whose host comes from a template.
+func TestCorrelateNeverTemplatesTheHost(t *testing.T) {
+	steps, corr := importSteps(t, []fakeEntry{
+		{method: "GET", url: "https://api.example.com/whoami",
+			respHeaders: map[string]string{"Content-Type": "application/json"},
+			respBody:    `{"tenant":"acme-tenant-77"}`},
+		{method: "GET", url: "https://acme-tenant-77.example.com:18443/t/acme-tenant-77/orders?p=18443"},
+	})
+	want := "https://acme-tenant-77.example.com:18443/t/{{.Vars.tenant}}/orders?p=18443" // short numbers are never linked
+	if steps[1].URL != want {
+		t.Fatalf("url %q, want %q (%v)", steps[1].URL, want, corr)
+	}
+}

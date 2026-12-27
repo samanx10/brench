@@ -35,8 +35,9 @@ no HTTP status.
 
 Basics (the call):
       \-\-method M          package.Service/Method (required unless \-\-list)
-      \-\-data JSON         request message as JSON (default: empty message)
-      \-\-data\-file PATH    read the request JSON from a file
+      \-\-data JSON         request message as JSON (default: empty message);
+                          \-\-message JSON is the same
+      \-\-data\-file PATH    read the request JSON from a file (or \-\-message\-file)
   \-H, \-\-header "K: V"     gRPC metadata, repeatable
       \-\-list              list the server's methods by reflection (kind, request and
                           reply types, a JSON template) instead of running; takes
@@ -65,7 +66,7 @@ Load shape:
 
 Connection:
       \-\-plaintext         HTTP/2 without TLS (h2c), for local and test servers
-      \-\-insecure          TLS without certificate checks (self\-signed servers)
+  \-k, \-\-insecure          TLS without certificate checks (self\-signed servers)
 
 Output:
       \-\-json PATH         write the full report (schema v2) as JSON
@@ -80,11 +81,16 @@ except \-m, \-b, \-\-body\-file and \-f: see brench help run.
 
 Examples:
   brench grpc example.com:443 \-\-method helloworld.Greeter/SayHello \-c 20 \-d 30s
-  brench grpc api.example.com:443 \-\-method shop.Catalog/Get \-\-data '{"id":7}' \-\-rate 300 \-H "authorization: Bearer $TOKEN"
-  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-\-method brench.target.Target/Echo \-\-data '{"delayMs":5}' \-\-rate 200
-  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-\-method brench.target.Target/Stream \-\-data '{"count":20,"intervalMs":5}' \-\-rate 20
-  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-\-method brench.target.Target/Chat \-\-stream\-rate 50 \-c 10
-  brench grpc api.example.com:443 \-\-proto api/v1/shop.proto \-\-import\-path api \-\-method shop.v1.Catalog/Get \-\-data '{"id":7}'
+  brench grpc api.example.com:443 \-\-method shop.Catalog/Get \-\-data '{"id":7}' \e
+    \-\-rate 300 \-H "authorization: Bearer $TOKEN"
+  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-\-rate 200 \e
+    \-\-method brench.target.Target/Echo \-\-data '{"delayMs":5}'
+  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-\-rate 20 \e
+    \-\-method brench.target.Target/Stream \-\-data '{"count":20,"intervalMs":5}'
+  brench grpc 127.0.0.1:18550 \-\-plaintext \-\-allow\-private \-c 10 \e
+    \-\-method brench.target.Target/Chat \-\-stream\-rate 50
+  brench grpc api.example.com:443 \-\-proto api/v1/shop.proto \-\-import\-path api \e
+    \-\-method shop.v1.Catalog/Get \-\-data '{"id":7}'
 .fi
 .SH SEE ALSO
 .BR brench (1)

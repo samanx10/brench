@@ -13,7 +13,9 @@ Flags:
       \-\-host H              listen address (default 127.0.0.1, env HOST)
       \-\-port P              listen port (default 8080, env PORT)
       \-\-allow\-private       allow loopback and private targets (env ALLOW_PRIVATE)
-      \-\-store\-path PATH     history file (default data/runs.json, env STORE_PATH; empty = memory only)
+      \-\-store\-path PATH     history file (default: the run history brench run and mcp
+                            share, see brench help history; env STORE_PATH; empty =
+                            memory only); \-\-history PATH is the same
       \-\-max\-history N       runs kept in history (default 1000, env MAX_HISTORY)
       \-\-max\-workers N       safety cap on workers (default 1000, env MAX_WORKERS)
       \-\-max\-duration N      safety cap on duration in seconds (default 3600, env MAX_DURATION_SECONDS)
@@ -23,6 +25,7 @@ Flags:
                             ("loopback" = localhost and 127.0.0.1; default: loopback
                             names on a loopback listener; env ALLOWED_HOSTS). Set it
                             with \-\-host 0.0.0.0 so DNS\-rebinding pages are refused
+      \-\-open                open the web UI in the browser once it is listening
       \-\-pprof               expose /debug/pprof (env ENABLE_PPROF)
       \-\-shutdown\-timeout D  graceful shutdown timeout (default 10s, env SHUTDOWN_TIMEOUT)
       \-\-expand\-env          fill ${env:NAME} placeholders in configs sent to the API
@@ -33,10 +36,15 @@ Flags:
 Do not combine \-\-host 0.0.0.0 with \-\-allow\-private: anyone on your network could
 then use brench to send load to your private network.
 
+Local targets without a restart: on the default loopback listener (no \-\-cors,
+no \-\-allowed\-hosts) the web UI can allow them until the server stops
+("Allow local targets"). Anywhere else it shows the command to restart with.
+
 Examples:
   brench serve                                   http://127.0.0.1:8080
   brench serve \-\-port 9000 \-\-allow\-private       test your own local services
   brench serve \-\-store\-path ""                   keep history in memory only
+  brench serve \-\-open                            and open it in the browser
 .fi
 .SH SEE ALSO
 .BR brench (1)

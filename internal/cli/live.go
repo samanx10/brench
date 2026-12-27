@@ -95,6 +95,9 @@ func (a *App) newRunDisplay(opts runOptions, eng *loadtest.Engine, started time.
 		return &runDashboard{w: a.stderr, caps: caps, color: caps.Color && !opts.noColor, eng: eng, started: started, screen: tui.NewScreen(a.stderr)}
 	}
 	p := a.newProgress(eng.Config(), opts.quiet, opts.noColor, started)
+	if opts.set["requests"] {
+		p.count = int64(opts.requests)
+	}
 	p.stream = eng.Live().Stream // the call kind is known once the engine has started
 	return &progressDisplay{p: p, eng: eng}
 }
@@ -122,6 +125,18 @@ type runDashboard struct {
 	stopping bool
 	rate     rateMeter
 	msgRate  rateMeter // gRPC streaming: messages per second
+
+	// Live controls (live_keys.go): keys is on when keys are read; note
+	// is the outcome of the last key, shown until noteUntil.
+	keys      bool
+	note      string
+	noteUntil time.Time
+}
+
+// keyNote shows s on the controls line for a few seconds.
+func (d *runDashboard) keyNote(s string) {
+	d.note, d.noteUntil = s, time.Now().Add(keyNoteFor)
+	d.tick()
 }
 
 func (d *runDashboard) start()               { d.tick() }
@@ -147,6 +162,15 @@ func (d *runDashboard) tick() {
 	}
 	f.Checks, f.Data = d.eng.LiveChecks()
 	f.Stopping = d.stopping
+	if d.keys && !v.Done {
+		if st, err := d.eng.ControlState(); err == nil {
+			f.Keys = keysLine(st)
+			f.Paused = st.State == loadtest.ControlPaused
+		}
+		if d.note != "" && time.Now().Before(d.noteUntil) {
+			f.KeyNote = d.note
+		}
+	}
 	d.screen.Draw(tui.RenderRun(f, tui.Options{Width: w, Height: h, Color: d.color}))
 }
 

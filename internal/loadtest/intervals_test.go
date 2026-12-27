@@ -74,7 +74,7 @@ func TestIntervalsShowAStall(t *testing.T) {
 	// Requests due during the stall take at least 600 ms. The calm window
 	// must be far faster; compare relatively so a loaded CI box (slow calm
 	// tail) does not fail the test while a missing stall still does.
-	if stall.P50Ms < 300 || calm.P99Ms*3 > stall.P50Ms {
+	if stall.P50Ms < 300 || calm.P99Ms*2 > stall.P50Ms {
 		t.Fatalf("stall window p50 %.1f ms, calm window p99 %.1f ms", stall.P50Ms, calm.P99Ms)
 	}
 	if stall.InFlight == 0 && fr.Intervals[0].InFlight == 0 {

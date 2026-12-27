@@ -51,3 +51,44 @@ func MergeDataReports(lists ...[]models.DataReport) []models.DataReport {
 	}
 	return mergeDataReports(parts)
 }
+
+// MaxSamples is the most request samples one engine keeps (and reports in
+// a Partial).
+const MaxSamples = maxSamples
+
+// Shape is what a run of a config reports by name: its scenario steps (nil
+// for a single-URL run), its checks by step and name, and its data sources
+// (step, name and mode, in report order), with zero counts.
+type Shape struct {
+	Steps  []string
+	Checks []models.CheckStat
+	Data   []models.DataReport
+}
+
+// RunShape returns c's Shape. A distributed controller holds what an agent
+// sends against it: an agent can only report the steps, checks and sources
+// of the config it was given.
+func RunShape(c models.TestConfig) (Shape, error) {
+	p, err := newPlanSteps(c)
+	if err != nil {
+		return Shape{}, err
+	}
+	if err := p.prepareChecks(c); err != nil {
+		return Shape{}, err
+	}
+	sh := Shape{Steps: p.stepNames(), Checks: p.checks}
+	add := func(d *models.DataSource, step string) {
+		sh.Data = append(sh.Data, models.DataReport{Step: step, Source: d.Label(), Mode: dataMode(d)})
+	}
+	if c.Data != nil {
+		add(c.Data, "")
+	}
+	if p.scenario {
+		for i, st := range c.Scenario.Steps {
+			if st.Data != nil {
+				add(st.Data, p.steps[i].name)
+			}
+		}
+	}
+	return sh, nil
+}

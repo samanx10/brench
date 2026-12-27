@@ -106,7 +106,7 @@ func (e *Engine) MetricsView() MetricsView {
 	if v.ConstantRate {
 		v.TargetRPS = e.liveTargetRPS(cfg, now)
 		v.Scheduled = e.scheduledIn(now)
-		due := e.sched.countBefore(earliest(now, e.measureEnd).Sub(e.runStart))
+		due := e.schedule().countBefore(earliest(now, e.measureEnd).Sub(e.runStart))
 		if b := due - e.nextSlot.Load(); b > 0 {
 			v.Backlog = b
 		}
@@ -166,7 +166,7 @@ func (e *Engine) scheduledIn(t time.Time) int64 {
 	if t.Before(e.measureStart) {
 		return 0
 	}
-	n := e.sched.countBefore(t.Sub(e.runStart)) - e.sched.countBefore(e.measureStart.Sub(e.runStart))
+	n := e.schedule().countBefore(t.Sub(e.runStart)) - e.schedule().countBefore(e.measureStart.Sub(e.runStart))
 	return max(n, 0)
 }
 

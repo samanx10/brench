@@ -32,6 +32,7 @@ type llmReportView struct {
 	TTFTSVG, ITLSVG, TPSSVG                                                                 template.HTML
 	Levels                                                                                  []llmLevelRow
 	Setup                                                                                   []rvKV
+	SLO                                                                                     string // goodput SLO, "" without
 }
 
 type llmReadout struct{ Label, Value, Unit, Sub, Hint string }
@@ -42,6 +43,8 @@ type llmFailure struct {
 type llmLevelRow struct {
 	Conc, Requests, Failed, TTFT50, TTFT99, ITL50, ITL99, E2E50, E2E99, TPS, Stream string
 	HasFailed, Best, Estimated                                                      bool
+	GoodPct, GoodPerSec                                                             string // with an SLO
+	Meets                                                                           bool
 }
 
 const (
@@ -168,11 +171,15 @@ func buildLLMReportView(run models.LLMRun) llmReportView {
 		}
 	}
 	for _, l := range ls {
+		if g := run.Goodput; g != nil {
+			v.SLO = fmt.Sprintf("%s for %s%% of requests", g.Spec, strconv.FormatFloat(g.Attainment, 'f', -1, 64))
+		}
 		v.Levels = append(v.Levels, llmLevelRow{
 			Conc: strconv.Itoa(l.Concurrency), Requests: rptFmtInt(l.Requests), Failed: rptFmtInt(l.Failed),
 			TTFT50: rptLat(l.TTFT.P50), TTFT99: rptLat(l.TTFT.P99), ITL50: rptLat(l.ITL.P50), ITL99: rptLat(l.ITL.P99),
 			E2E50: rptLat(l.E2E.P50), E2E99: rptLat(l.E2E.P99), TPS: rptFmtRate(l.OutputTokensPerSec), Stream: rptFmtRate(l.PerStreamTokensPerSec.P50),
 			HasFailed: l.Failed > 0, Best: best != nil && l.Concurrency == best.Concurrency && !v.AllFailed, Estimated: l.TokensEstimated,
+			GoodPct: strconv.FormatFloat(l.GoodPct, 'f', -1, 64) + "%", GoodPerSec: strconv.FormatFloat(l.GoodPerSec, 'f', -1, 64), Meets: l.MeetsSLO,
 		})
 	}
 
@@ -291,9 +298,9 @@ const llmReportHTML = `<!doctype html>
 <div><div class="chead"><span class="label">Inter-token latency, ms</span><span class="legend"><span><i class="ln" style="background:var(--p50)"></i>p50</span><span><i class="ln" style="background:var(--p99)"></i>p99</span></span></div>{{.ITLSVG}}</div>
 <div><div class="chead"><span class="label">Output tokens per second</span><span class="legend"><span><i class="ln" style="background:var(--accent)"></i>all streams</span><span><i class="dash" style="color:var(--pmax)"></i>one stream p50 ×N</span></span></div>{{.TPSSVG}}</div>
 </div></section>{{end}}
-{{if .Levels}}<section class="panel"><h2>Per concurrency level</h2><p class="hint">The highlighted row has the highest total output. All times in ms, measured from when each request was sent.</p>
-<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th class="r">Streams</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">TTFT p50</th><th class="r">TTFT p99</th><th class="r">ITL p50</th><th class="r">ITL p99</th><th class="r">E2E p50</th><th class="r">E2E p99</th><th class="r">Total tok/s</th><th class="r">Stream tok/s p50</th></tr></thead><tbody>
-{{range .Levels}}<tr{{if .Best}} class="hl"{{end}}><td class="num r c-head"><b>{{.Conc}}</b>{{if .Estimated}} <span class="flag">est.</span>{{end}}</td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="TTFT p50">{{na .TTFT50}}</td><td class="num r" data-label="TTFT p99">{{na .TTFT99}}</td><td class="num r" data-label="ITL p50">{{na .ITL50}}</td><td class="num r" data-label="ITL p99">{{na .ITL99}}</td><td class="num r" data-label="E2E p50">{{na .E2E50}}</td><td class="num r" data-label="E2E p99">{{na .E2E99}}</td><td class="num r" data-label="Total tok/s"><b>{{.TPS}}</b></td><td class="num r" data-label="Stream tok/s p50">{{.Stream}}</td></tr>{{end}}
+{{if .Levels}}<section class="panel"><h2>Per concurrency level</h2><p class="hint">The highlighted row has the highest total output. All times in ms, measured from when each request was sent.{{if .SLO}} Good: requests that met the SLO ({{.SLO}}); a level in red missed it.{{end}}</p>
+<div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th class="r">Streams</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">TTFT p50</th><th class="r">TTFT p99</th><th class="r">ITL p50</th><th class="r">ITL p99</th><th class="r">E2E p50</th><th class="r">E2E p99</th><th class="r">Total tok/s</th><th class="r">Stream tok/s p50</th>{{if $.SLO}}<th class="r">Good</th><th class="r">Good req/s</th>{{end}}</tr></thead><tbody>
+{{range .Levels}}<tr{{if .Best}} class="hl"{{end}}><td class="num r c-head"><b>{{.Conc}}</b>{{if .Estimated}} <span class="flag">est.</span>{{end}}</td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="TTFT p50">{{na .TTFT50}}</td><td class="num r" data-label="TTFT p99">{{na .TTFT99}}</td><td class="num r" data-label="ITL p50">{{na .ITL50}}</td><td class="num r" data-label="ITL p99">{{na .ITL99}}</td><td class="num r" data-label="E2E p50">{{na .E2E50}}</td><td class="num r" data-label="E2E p99">{{na .E2E99}}</td><td class="num r" data-label="Total tok/s"><b>{{.TPS}}</b></td><td class="num r" data-label="Stream tok/s p50">{{.Stream}}</td>{{if $.SLO}}<td class="num r" data-label="Good"{{if not .Meets}} style="color:var(--fail)"{{end}}>{{.GoodPct}}</td><td class="num r" data-label="Good req/s">{{.GoodPerSec}}</td>{{end}}</tr>{{end}}
 </tbody></table></div></section>{{end}}
 <section class="panel"><h2>Setup</h2><p class="hint" style="margin-bottom:12px">Only the host of the endpoint is shown. API keys and prompt text are never written to reports.</p>
 <dl>{{range .Setup}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>{{end}}</dl></section>

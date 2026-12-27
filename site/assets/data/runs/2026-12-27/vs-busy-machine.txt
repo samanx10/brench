@@ -1,0 +1,66 @@
+note: --duration is ignored by vs: each round lasts --round (default 10s)
+brench vs: A (http://127.0.0.1:20701/sleep?ms=5) vs B (http://127.0.0.1:20701/sleep?ms=6)
+  fixed rate 100 req/s · 8 rounds x 10s per side, interleaved A,B,B,A · about 2m40s · Ctrl-C to stop
+  round 1/8  A                 100.0 req/s  p50    6.115 ms  p99   21.231 ms  0 errors
+  round 1/8  B                 100.0 req/s  p50    6.995 ms  p99   36.447 ms  0 errors
+  round 2/8  B                 100.0 req/s  p50   18.095 ms  p99   63.519 ms  0 errors
+  round 2/8  A                 100.0 req/s  p50    7.503 ms  p99   43.775 ms  0 errors
+  round 3/8  A                 100.0 req/s  p50    6.227 ms  p99   20.767 ms  0 errors
+  round 3/8  B                 100.0 req/s  p50    7.015 ms  p99   12.231 ms  0 errors
+  round 4/8  B                 100.0 req/s  p50    7.051 ms  p99    8.775 ms  0 errors
+  round 4/8  A                 100.0 req/s  p50    5.963 ms  p99   13.519 ms  0 errors
+  round 5/8  A                 100.0 req/s  p50    8.311 ms  p99   54.015 ms  0 errors
+  round 5/8  B                 100.0 req/s  p50    7.367 ms  p99   41.407 ms  0 errors
+  round 6/8  B                 100.0 req/s  p50    8.503 ms  p99   40.255 ms  0 errors
+  round 6/8  A                 100.0 req/s  p50    6.191 ms  p99   24.239 ms  0 errors
+  round 7/8  A                 100.0 req/s  p50   21.327 ms  p99   91.263 ms  0 errors
+  round 7/8  B                 100.0 req/s  p50   35.167 ms  p99  113.919 ms  0 errors
+  round 8/8  B                 100.0 req/s  p50   13.783 ms  p99   41.311 ms  0 errors
+  round 8/8  A                 100.0 req/s  p50   12.199 ms  p99   33.407 ms  0 errors
+
+  brench vs  A vs B
+  fixed rate 100 req/s · 8 rounds x 10s per side, interleaved A,B,B,A
+    A  A             http://127.0.0.1:20701/sleep?ms=5
+    B  B             http://127.0.0.1:20701/sleep?ms=6
+
+  Result   completed
+  Verdict  No significant difference between A and B at p99 (B/A 1.41x, 95% CI
+           0.54x–2.5x, p = 0.80).
+  In short No clear winner at p99: A and B are 10.0 ms (13%) apart, within the
+           noise of 8 rounds
+  Noise    Rounds were noisy: p99 of B varied 74% between rounds; quiet the
+           machine (close busy programs) or add --rounds for a firmer answer.
+
+  metric               A           B     B/A          95% CI         p  better
+  p50            6.62 ms     7.65 ms   1.16x      0.70x–2.6x      0.23  -
+  p95            35.3 ms     45.8 ms   1.56x      0.33x–3.8x      0.88  -
+  p99            65.4 ms     75.5 ms   1.41x      0.54x–2.5x      0.80  -
+  p99.9          91.6 ms      117 ms   1.15x      0.48x–2.1x      0.80  -
+  throughput     100.0/s     100.0/s   1.00x     1.00x–1.00x       1.0  -
+  errorRate        0.00%       0.00%   1.00x     1.00x–1.00x       1.0  -
+  B/A is the median of per-round values; better needs p < alpha and a change
+  above 5%. Values are all rounds merged.
+
+  Side by side                                   longer bar = larger value
+    p50        A ██████████████████████████░░░░ 6.62 ms
+               B ██████████████████████████████ 7.65 ms
+    p99        A ██████████████████████████░░░░ 65.4 ms
+               B ██████████████████████████████ 75.5 ms
+    throughput A ██████████████████████████████ 100.0/s
+               B ██████████████████████████████ 100.0/s
+
+  Rounds   order      p99 A      p99 B     req/s A     req/s B
+      1    A,B      21.2 ms    36.4 ms     100.0/s     100.0/s
+      2    B,A      43.8 ms    63.5 ms     100.0/s     100.0/s
+      3    A,B      20.8 ms    12.2 ms     100.0/s     100.0/s
+      4    B,A      13.5 ms    8.78 ms     100.0/s     100.0/s
+      5    A,B      54.0 ms    41.4 ms     100.0/s     100.0/s
+      6    B,A      24.2 ms    40.3 ms     100.0/s     100.0/s
+      7    A,B      91.3 ms     114 ms     100.0/s     100.0/s
+      8    B,A      33.4 ms    41.3 ms     100.0/s     100.0/s
+
+  Requests  A 8,000 · B 8,000
+  brench v0.0.0-20261227132841-8319033a03db · go1.27.5 · windows/amd64 · 8
+  CPUs · both sides measured from this machine
+  vs vs-1798380695718715000
+exit=0

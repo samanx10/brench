@@ -70,6 +70,21 @@ const (
 	// run goes. The controller runs older agents as before; their counts
 	// arrive with the result only, and Live.ChecksPartial says so.
 	CapLiveChecks = "livechecks1"
+	// CapTrace: the agent sends traceparent on every request (config
+	// trace, --trace) and reports Partial.Exemplars and Partial.ServerTiming.
+	// An older agent would send no trace context, so the controller refuses
+	// it for a traced run (Server-Timing alone is not refused: an older
+	// agent's share is just missing from that table).
+	CapTrace = "trace1"
+	// CapArrival: the agent runs a config's arrival process (arrival:
+	// poisson or burst:N, --arrival) with the controller's arrivalSeed. An
+	// older agent would space its arrivals evenly, so the controller
+	// refuses it.
+	CapArrival = "arrival1"
+	// CapOnce: the agent runs scenario steps with once: true once per
+	// virtual user. An older agent would pick them by weight, so the
+	// controller refuses it.
+	CapOnce = "once1"
 )
 
 // Message types.

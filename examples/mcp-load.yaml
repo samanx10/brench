@@ -1,0 +1,102 @@
+# Imported by brench import mcp from fakemcp 1.0.0, protocol 2025-06-18: 4 of 5 tools, weighted mode.
+# The server is stateful: each virtual user opens its own session; it answers with JSON.
+# initialize and notifications/initialized run once per virtual user (once: true).
+# Each tools/call step checks status 2xx, a JSON-RPC result (not an error) and
+# no isError: true; failed checks are counted in the report, not as failed requests.
+# 1 skipped (listed on stderr when imported).
+#
+# Made against the fake MCP server, then given assertions by hand:
+#   go run ./scripts/fakemcp &          # http://127.0.0.1:20475/mcp
+#   brench import mcp http://127.0.0.1:20475/mcp --allow-private \
+#     --args examples/mcp-load/args.yaml --weight echo=3 --name mcp-load -o examples/mcp-load.yaml
+# Run it: brench run -f examples/mcp-load.yaml --allow-private
+name: mcp-load
+method: POST
+headers:
+  Accept: application/json, text/event-stream
+  Content-Type: application/json
+workers: 5
+durationSeconds: 10
+assertions:
+  maxP99Ms: 200
+  maxErrorRate: 0
+scenario:
+  mode: weighted
+  steps:
+    - name: initialize
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      body: '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"brench","version":"dev"}}}'
+      extract:
+        session: header:Mcp-Session-Id
+      check:
+        - status: 2xx
+        - name: JSON-RPC result, not error
+          matches: '"result"\s*:'
+      once: true
+    - name: notifications/initialized
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      headers:
+        MCP-Protocol-Version: "2025-06-18"
+        Mcp-Session-Id: '{{.Vars.session}}'
+      body: '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+      check:
+        - status: 2xx
+      once: true
+    - name: tools/call echo
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      headers:
+        MCP-Protocol-Version: "2025-06-18"
+        Mcp-Session-Id: '{{.Vars.session}}'
+      body: '{"jsonrpc":"2.0","id":{{.RandInt}},"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello {{randString 8}}"}}}'
+      weight: 3
+      check:
+        - status: 2xx
+        - name: JSON-RPC result, not error
+          matches: '"result"\s*:'
+        - name: 'no isError: true'
+          notContains: '"isError":true'
+    - name: tools/call add
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      headers:
+        MCP-Protocol-Version: "2025-06-18"
+        Mcp-Session-Id: '{{.Vars.session}}'
+      body: '{"jsonrpc":"2.0","id":{{.RandInt}},"method":"tools/call","params":{"name":"add","arguments":{"a":{{randInt 1 100}},"b":2}}}'
+      weight: 1
+      check:
+        - status: 2xx
+        - name: JSON-RPC result, not error
+          matches: '"result"\s*:'
+        - name: 'no isError: true'
+          notContains: '"isError":true'
+    - name: tools/call slow
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      headers:
+        MCP-Protocol-Version: "2025-06-18"
+        Mcp-Session-Id: '{{.Vars.session}}'
+      body: '{"jsonrpc":"2.0","id":{{.RandInt}},"method":"tools/call","params":{"name":"slow","arguments":{"ms":20}}}'
+      weight: 1
+      check:
+        - status: 2xx
+        - name: JSON-RPC result, not error
+          matches: '"result"\s*:'
+        - name: 'no isError: true'
+          notContains: '"isError":true'
+    - name: tools/call fail
+      method: POST
+      url: http://127.0.0.1:20475/mcp
+      headers:
+        MCP-Protocol-Version: "2025-06-18"
+        Mcp-Session-Id: '{{.Vars.session}}'
+      body: '{"jsonrpc":"2.0","id":{{.RandInt}},"method":"tools/call","params":{"name":"fail","arguments":{}}}'
+      weight: 1
+      check:
+        - status: 2xx
+        - name: JSON-RPC result, not error
+          matches: '"result"\s*:'
+        - name: 'no isError: true'
+          notContains: '"isError":true'

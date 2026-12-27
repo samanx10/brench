@@ -66,7 +66,7 @@ func TestGRPCCommand(t *testing.T) {
 	a, stdout, stderr, _ := testApp(t)
 	code := a.Main([]string{"grpc", ln.Addr().String(), "--plaintext", "--method", prototarget.GRPCMethod, "--data", `{"message":"x","code":5}`,
 		"-H", "x-team: perf", "-c", "2", "-d", "1s", "--allow-private", "--json", out})
-	if code != ExitOK {
+	if code != ExitAssertions { // every call fails with NotFound, on purpose
 		t.Fatalf("exit %d\n%s", code, stderr)
 	}
 	r := readResult(t, out)

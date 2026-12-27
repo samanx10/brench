@@ -187,6 +187,19 @@ func SplitConfig(cfg models.TestConfig, n int) ([]models.TestConfig, error) {
 	return out, nil
 }
 
+// hasOnce reports whether cfg's scenario has a once step.
+func hasOnce(cfg models.TestConfig) bool {
+	if cfg.Scenario == nil {
+		return false
+	}
+	for _, st := range cfg.Scenario.Steps {
+		if st.Once {
+			return true
+		}
+	}
+	return false
+}
+
 // staged reports whether cfg has stages (rate or worker stages).
 func staged(cfg models.TestConfig) bool { return len(cfg.Stages) > 0 }
 
@@ -421,6 +434,22 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 				}
 				err = fmt.Errorf("agent runs brench %s, which does not run test data (data:, --data) or response checks (check:, --check): install the same brench version as the controller on every agent", v)
 			}
+			for _, need := range []struct {
+				on        bool
+				cap, what string
+			}{
+				{cfg.Trace, CapTrace, "send trace context (trace:, --trace)"},
+				{cfg.Arrival != "" && cfg.Arrival != models.ArrivalUniform, CapArrival, "run poisson or burst arrivals (arrival:, --arrival)"},
+				{hasOnce(cfg), CapOnce, "run once steps (once: true)"},
+			} {
+				if err == nil && need.on && !a.has(need.cap) {
+					v := a.rep.Version
+					if v == "" {
+						v = "an older version"
+					}
+					err = fmt.Errorf("agent runs brench %s, which cannot %s: install the same brench version as the controller on every agent", v, need.what)
+				}
+			}
 			if err == nil && loadtest.HasClientOptions(cfg) && !a.has(CapConn) {
 				v := a.rep.Version
 				if v == "" {
@@ -489,6 +518,24 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 			shares[i].RequestsPerSecond = cfg.RequestsPerSecond
 		}
 	}
+	if loadtest.IsPoisson(cfg.Arrival) {
+		// Agents that run slots of one schedule (stages, -n) must draw the
+		// same arrivals; agents that run their own part of the rate draw
+		// independent ones (independent Poisson processes add up to one at
+		// the total rate; identical ones would arrive in lockstep).
+		var seed uint64
+		if opts.Seed != nil {
+			seed = *opts.Seed
+		}
+		base := loadtest.ArrivalSeed(cfg.ArrivalSeed, opts.Seed != nil, seed)
+		one := shared || (staged(cfg) && !workerStaged(cfg))
+		for i := range shares {
+			shares[i].ArrivalSeed = base
+			if !one && len(shares) > 1 {
+				shares[i].ArrivalSeed = loadtest.AgentArrivalSeed(base, i)
+			}
+		}
+	}
 
 	delay := max(opts.StartDelay, 4*maxRTT)
 	mu.Lock()
@@ -552,6 +599,10 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 
 	for i, a := range live {
 		a.rep.Share = shares[i]
+		shape := newCheckShape(shares[i]) // what this agent may report
+		mu.Lock()
+		a.live.shape = shape
+		mu.Unlock()
 		var slots *Share
 		if staged(cfg) && len(live) > 1 {
 			slots = &Share{Index: i, Of: len(live)}
@@ -602,6 +653,7 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 					switch m.Type {
 					case MsgProgress:
 						if m.Snapshot != nil {
+							holdProgress(m.Snapshot) // agent text: agenttext.go
 							mu.Lock()
 							a.prog = *m.Snapshot
 							a.live.apply(m.Snapshot)
@@ -612,6 +664,13 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 							return errors.New("empty result")
 						}
 						mu.Lock()
+						holdPartial(m.Partial, a.live.shape)
+						if m.Partial.Checks != nil {
+							m.Partial.Checks = a.live.holdChecks(m.Partial.Checks)
+						}
+						if m.Partial.Data != nil {
+							m.Partial.Data = a.live.holdData(m.Partial.Data)
+						}
 						a.part = m.Partial
 						a.live.status = AgentDone
 						// an agent without CapLiveChecks reports its counts here
@@ -624,7 +683,7 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 						mu.Unlock()
 						return nil
 					case MsgError:
-						return errors.New(m.Error)
+						return errors.New(agentText(m.Error, maxAgentError))
 					case MsgPong:
 					}
 				}
@@ -764,7 +823,7 @@ func (a *agentState) handshake(opts Options) error {
 	if m.Type != MsgHello {
 		return fmt.Errorf("expected hello, got %q", m.Type)
 	}
-	a.rep.Version = m.Agent
+	a.rep.Version = agentText(m.Agent, maxAgentShort) // shown in reports and the terminal
 	a.caps = m.Caps
 	if m.NeedAu {
 		if opts.Token == "" {
@@ -778,7 +837,7 @@ func (a *agentState) handshake(opts Options) error {
 		return err
 	}
 	if m.Type == MsgError {
-		return errors.New(m.Error)
+		return errors.New(agentText(m.Error, maxAgentError))
 	}
 	if m.Type != MsgReady {
 		return fmt.Errorf("expected ready, got %q", m.Type)

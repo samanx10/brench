@@ -2,8 +2,13 @@
 // Self-contained: it drives the page through the same buttons a mouse would use,
 // so it needs no hooks into the other modules. Tabs are found generically by
 // [role=tab] with id "tab-<name>", so views added later get shortcuts for free.
-import { $, html, render, icon, toast } from './util.js';
-import { copyCli, useDemo, applyPreset, PRESETS, downloadConfig, collectConfig, validate } from './config.js';
+import { $, html, render, icon, toast, relTime, shortUrl } from './util.js';
+import { copyCli, useDemo, applyPreset, PRESETS, downloadConfig, collectConfig, validate, refreshLocal } from './config.js';
+import { normalize } from './normalize.js';
+import { openRun } from './history.js';
+import { capabilities } from './share.js';
+import { allowLocal, blockLocal } from './local.js';
+import { DOC_PAGES, feedbackUrl, serverVersion, runUpdateCheck } from './support.js';
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -43,6 +48,47 @@ function focusUrl() {
   if (u && !u.disabled) { u.focus(); u.select(); }
 }
 
+// Form sections by name, for "Jump to …" in the palette.
+const SECTIONS = [['Target', 'url'], ['Load model', 'rate'], ['Advanced', 'maxDialsPerSec'], ['Scenario', 'scenarioOn'], ['Test data', 'dataRows'], ['Checks', 'checks'], ['Pass / fail gates', 'slo'], ['Saved setups', 'profileName']];
+function jumpTo(fieldId) {
+  goTab('run');
+  const form = $('configForm');
+  if (form && form.classList.contains('has-results') && !form.classList.contains('editing')) {
+    const edit = form.querySelector('#configBar button');
+    if (edit && visible(edit)) edit.click();
+  }
+  const f = $(fieldId);
+  if (!f) return;
+  const d = f.closest('details');
+  if (d) { d.open = true; d.querySelector('summary').scrollIntoView({ block: 'start', behavior: 'auto' }); }
+  if (visible(f) && !f.disabled) f.focus({ preventScroll: true });
+  else if (d) d.querySelector('summary').focus();
+}
+const openUrl = (u) => { window.open(u, '_blank', 'noopener'); };
+
+// Recent runs and the server's local-target switch, fetched when the palette opens.
+let recent = [];
+let localSt = null;
+async function loadDynamic() {
+  try {
+    const r = await fetch('/api/tests?limit=6&offset=0');
+    if (r.ok) {
+      const d = await r.json();
+      recent = (d.tests || []).map(normalize).filter((v) => v.id);
+    }
+  } catch { /* offline: no recent runs */ }
+  try { const c = await capabilities(); localSt = c && c.localTargets; } catch { localSt = null; }
+}
+function dynamicCommands() {
+  const list = recent.map((v) => {
+    const when = relTime(v.createdAt);
+    return { id: `run-${v.id}`, label: `Open run: ${v.name || shortUrl(v.target)}${when ? ` · ${when}` : ''}`, keys: [], group: 'Recent runs', run: () => openRun(v.id) };
+  });
+  if (localSt && !localSt.allowed && localSt.toggle) list.push({ id: 'local-allow', label: 'Allow local targets (until brench serve stops)', keys: [], group: 'Actions', run: async () => { if (await allowLocal()) refreshLocal(); } });
+  if (localSt && localSt.session) list.push({ id: 'local-block', label: 'Block local targets again', keys: [], group: 'Actions', run: async () => { if (await blockLocal()) refreshLocal(); } });
+  return list;
+}
+
 function demo() { goTab('run'); useDemo().then((ok) => { if (ok) toast('Demo target set. Press R to start.'); }); }
 function saveFile() {
   const cfg = collectConfig();
@@ -72,6 +118,13 @@ function commands() {
     { id: 'sample', label: 'Open the sample report', keys: [], run: () => { location.href = '?fixture=report-v2'; } },
     { id: 'link', label: 'Copy config link', keys: [], run: () => { const b = $('shareConfig'); if (b && !b.disabled) b.click(); else toast('The config link is available when no run is going.', true); }, when: canLink },
     { id: 'help', label: 'Keyboard shortcuts', keys: ['?'], run: openHelp },
+    ...SECTIONS.map(([name, field]) => ({ id: `jump-${field}`, label: `Jump to: ${name}`, keys: [], group: 'Go to', run: () => jumpTo(field) })),
+    { id: 'docs', label: 'Open the docs: the web UI', keys: [], group: 'Help', run: () => openUrl(DOC_PAGES.web) },
+    { id: 'docs-reading', label: 'Open the docs: reading a report', keys: [], group: 'Help', run: () => openUrl(DOC_PAGES.reading) },
+    { id: 'docs-faq', label: 'Open the docs: FAQ', keys: [], group: 'Help', run: () => openUrl(DOC_PAGES.faq) },
+    { id: 'update', label: 'Check for updates', keys: [], group: 'Help', run: () => runUpdateCheck($('footUpdate')) },
+    { id: 'feedback', label: 'Report a problem on GitHub', keys: [], group: 'Help', run: async () => openUrl(feedbackUrl(await serverVersion(), (document.querySelector('[role="tab"][aria-selected="true"]') || { id: 'tab-run' }).id.replace(/^tab-/, ''))) },
+    ...dynamicCommands(),
   );
   // actions that do not apply in the current state are left out, not shown greyed
   return list.filter((c) => !c.when || c.when());
@@ -111,6 +164,7 @@ function openHelp() {
     <div class="row" style="justify-content:space-between"><h2 id="keysDialog-h">Keyboard shortcuts</h2>
       <button class="btn btn-icon btn-ghost" type="button" data-close aria-label="Close">${icon('x')}</button></div>
     <table class="tbl keys-tbl"><tbody>${rows.map(([k, what]) => html`<tr><td>${keyCaps(k)}</td><td>${what}</td></tr>`)}</tbody></table>
+    <p class="hint">More in the docs: <a href="${DOC_PAGES.web}" target="_blank" rel="noopener">the web UI</a> · <a href="${DOC_PAGES.reading}" target="_blank" rel="noopener">reading a report</a>.</p>
     <p class="hint">Single-key shortcuts are ignored while you type in a field (press <kbd>Esc</kbd> first to leave it); <kbd>${MOD}</kbd> <kbd>K</kbd> works anywhere, <kbd>${MOD}</kbd> <kbd>/</kbd> inside a field.</p>
   </div>`);
   d.querySelector('[data-close]').addEventListener('click', () => d.close());
@@ -123,20 +177,23 @@ function openPalette() {
   const d = dialog('paletteDialog', 'Command palette');
   render(d, html`<div class="palette">
     <h2 id="paletteDialog-h" class="sr-only">Command palette</h2>
-    <input type="text" id="palInput" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" placeholder="Type a command…" autocomplete="off" spellcheck="false">
+    <input type="text" id="palInput" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" placeholder="Type a command…" autocomplete="off" spellcheck="false">
     <ul id="palList" role="listbox" aria-label="Commands"></ul>
     <p class="hint pal-foot"><kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to run · <kbd>Esc</kbd> to close</p>
   </div>`);
   const input = d.querySelector('#palInput');
   const list = d.querySelector('#palList');
-  const all = commands();
+  let all = commands();
   let shown = all;
+  loadDynamic().then(() => { if (d.open) { all = commands(); draw(); } });
   const draw = () => {
     const q = input.value.trim().toLowerCase();
-    shown = q ? all.filter((c) => c.label.toLowerCase().includes(q) || c.id.includes(q)) : all;
+    // every word must match, in any order: "run check" finds "Open run: checkout"
+    const words = q.split(/\s+/).filter(Boolean);
+    shown = words.length ? all.filter((c) => words.every((w) => c.label.toLowerCase().includes(w) || c.id.includes(w))) : all;
     palSel = Math.min(palSel, Math.max(0, shown.length - 1));
     render(list, shown.length
-      ? shown.map((c, i) => html`<li role="option" id="${`pal-${c.id}`}" aria-selected="${String(i === palSel)}" data-i="${i}"><span>${c.label}</span><span class="pal-keys">${keyCaps(c.keys)}</span></li>`)
+      ? shown.map((c, i) => html`<li role="option" id="${`pal-${c.id}`}" aria-selected="${String(i === palSel)}" data-i="${i}"><span>${c.label}</span><span class="pal-keys">${c.group ? html`<span class="pal-group">${c.group}</span>` : ''}${keyCaps(c.keys)}</span></li>`)
       : html`<li class="pal-empty" role="option" aria-disabled="true">No command matches “${input.value}”.</li>`);
     if (shown[palSel]) { input.setAttribute('aria-activedescendant', `pal-${shown[palSel].id}`); list.children[palSel].scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
   };

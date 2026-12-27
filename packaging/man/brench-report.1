@@ -35,6 +35,12 @@ Outputs (use \- as PATH for stdout, at most one):
                          for the node_exporter textfile collector (written
                          atomically; \- for stdout). Runs only
       \-\-metrics\-label K=V  extra label on every series, repeatable
+      \-\-history FILE     a run history (brench run \-\-history, brench serve): the
+                         terminal summary, \-\-html and \-\-md of a run include its
+                         trend finding when the run continues a worsening streak
+      \-\-open             open the HTML report in the browser (the \-\-html or
+                         \-\-share\-dir file, else one written next to the run
+                         history)
       \-\-theme T          poster theme: dark (default) or light
       \-\-no\-color         no ANSI colours in the terminal summary
 
@@ -50,6 +56,8 @@ Examples:
   brench report run.json \-\-og\-png og.png \-\-png poster.png
   brench report run.json \-\-site public \-\-base\-url https://you.github.io/bench
   brench report run.json \-\-md \- >> "$GITHUB_STEP_SUMMARY"
+  brench report run.json \-\-html report.html \-\-history bench\-history.json
+  brench report run.json \-\-open
 .fi
 .SH SEE ALSO
 .BR brench (1)

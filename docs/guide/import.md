@@ -1,12 +1,17 @@
-# Import from curl, HAR and OpenAPI
+# Import from curl, HAR, OpenAPI, .http, Postman, Bruno and MCP servers
 
-Start from what you already have: a curl command, a browser recording or an API spec. brench turns each into a run, or into a config file you can keep and edit.
+Start from what you already have: a curl command, a browser recording, an API spec, the requests you already keep next to your code, or an MCP server. brench turns each into a run, or into a config file you can keep and edit.
 
 | You have | Command | You get |
 |---|---|---|
 | A curl command | `brench curl [run flags] -- curl …` | A benchmark of that request, or its config with `--print-config` |
 | A HAR file from the browser | `brench import har session.har` | A scenario config: the requests in order, with the pauses the browser made |
 | An OpenAPI 3.0/3.1 or Swagger 2.0 spec | `brench import openapi openapi.yaml` | A weighted scenario: one step per operation it can fill in |
+| A `.http` / `.rest` file (VS Code REST Client, JetBrains HTTP Client) | `brench import http api.http --env dev` | A sequence scenario in file order (a plain config for one request) |
+| A Postman collection v2.1 (and environment) | `brench import postman shop.json -e staging.json` | A sequence scenario, folders in order |
+| A Bruno collection folder | `brench import bruno ./notes-api --env local` | A sequence scenario, by `seq` |
+| A one-off request in httpie / xh style | `brench run POST :8080/users name=ada` | A run (see [request items](cli.md#request-items-httpie-style)) |
+| An MCP server (Streamable HTTP) | `brench import mcp https://host/mcp` | A weighted scenario: a session per virtual user, then one `tools/call` step per tool |
 
 Only benchmark systems you own or may test. The usual [safety rules](faq.md) apply: private and loopback targets need `--allow-private`.
 
@@ -217,6 +222,19 @@ To avoid false links, values shorter than 6 characters, booleans, numbers that l
 
 `--no-correlate` turns all of this off and replays every value as recorded (and no cookie jar).
 
+### Status checks and the summary
+
+Every step also gets a [check](config.md#checks) for the status the recording got (for a folded redirect, the final status): `check: [{status: "201"}]`. Correlation is a guess until a replay proves it, and a check that fails says which step drifted from the recording (a 401 where the browser got 200 means a token was not chained). Checks do not fail requests; read them in the checks table, or gate on them with `--slo 'checks>99%'`. `--no-checks` leaves them out.
+
+After the correlated lines, the import sums up and points at values it could not chain:
+
+```text
+summary: 4 values chained from 3 responses, 2 cookies in the cookie jar, 6 of 6 steps check the recorded status (--no-checks leaves them out); try it once with brench run -f FILE -n 1 -c 1 and read the checks
+suggestion: step 4 (GET /orders/3f2b...) sends 3f2b9c1e-8d4... as recorded: it looks made by the server, but no recorded response holds it. If it changes per session, add an extract rule to the step whose response returns it and use {{.Vars.NAME}} here, or take it from a --data column
+```
+
+A suggestion is a value in a URL path or query that looks made by a server for one session (a UUID, a long hex id, a long token) that no recorded response contained, for example because the response that created it was filtered out by `--include-host` or was not in the recording. Up to five are listed.
+
 Weighted mode (`--weighted`) correlates too, with the same `{{.Vars.<name>}}` references. Its steps are picked at random, so a step can be picked before the one that produces its value; such a step [waits](config.md#step-fields): a step that is ready runs in its place, and the early pick is counted in the step's `skipped` column (terminal, Markdown) and `steps[].skipped` (JSON), not as a failure. A step that sends back a cookie another step set gets `needsCookies` and waits for the cookie the same way. Extracted values and the cookie jar live as long as the virtual user, so a value is the one its producing step last returned to that user. What can still fail when a step is picked: values a step uses up, such as a CSRF token the login spends or an item a `DELETE` removed, are stale until their producer runs again. Use sequence mode to replay a session in order. (Configs imported before this change hold ``{{(or .Vars.x `recorded`)}}`` fallbacks; a use inside `or` does not wait, so they behave as they did.)
 
 To check a session end to end, `scripts/sessionapp` is a small stateful app (CSRF form, token login, session cookies, created ids behind an absolute `Location`, a cookie set on a `303` the client follows) that can also record a session of itself: `go run ./scripts/sessionapp -record session.har`. Its tests import a fresh recording and replay it on both HTTP clients (`BRENCH_HTTP_CLIENT` unset and `nethttp`): in sequence mode every step is answered 2xx and the folded `GET /welcome -> /home` step reaches `/home` once per iteration (twice with `--keep-redirects`); in weighted mode every step succeeds at least once, no step that sends the bearer token is answered 401, and the early picks are counted as skipped.
@@ -248,6 +266,182 @@ An operation that cannot be filled in (with `--no-generate`, a path parameter wi
 ```text
 skipped GET /owners/{ownerId}/pets: path parameter {ownerId} has no example or default: pass --param ownerId=VALUE
 ```
+
+## brench import http
+
+VS Code REST Client and JetBrains HTTP Client files (`.http`, `.rest`) are often already in the repository. Import one and run it:
+
+```bash
+brench import http api.http --env dev -o api.yaml
+brench run -f api.yaml -c 20 -d 30s
+```
+
+```http
+@contentType = application/json
+
+### Log in
+# @name login
+POST {{baseUrl}}/login
+Content-Type: {{contentType}}
+
+{"username": "{{user}}", "password": "{{password}}"}
+
+> {%
+  client.global.set("auth_token", response.body.token);
+%}
+
+### Create an item
+POST {{baseUrl}}/items
+Authorization: Bearer {{auth_token}}
+X-Request-Id: {{$guid}}
+
+{"name": "widget"}
+
+### Read it back
+GET {{baseUrl}}/items/{{login.response.body.$.user.id}}
+```
+
+What is read:
+
+| In the file | In the config |
+|---|---|
+| `###` separators (the text after `###` names the step), `# @name x` / `// @name x` | One step per request, in order. `--weighted` makes a mix with weight 1 each. One request gives a plain run config. |
+| `METHOD URL [HTTP/1.1]`, a URL alone (GET), `?a=1` / `&b=2` on indented lines below it, headers, a blank line, then the body | The step's method, URL, headers and body. No scheme means `http://`; a path-only URL takes its host from a `Host:` header. |
+| `@name = value` file variables, `{{name}}` | Filled in when you import (file variables beat the environment). |
+| `http-client.env.json`, `http-client.private.env.json` next to the file, REST Client's `rest-client.environmentVariables` in `.vscode/settings.json` (this folder or up to four parents), `$shared` | `--env NAME` picks one; `--env-file` and `--private-env-file` name other files. **Private values are never written out**, even with `--show-secrets`: they become `${env:NAME}` placeholders to set before the run. |
+| `client.global.set("x", response.body.a.b)` or `response.headers.valueOf("X")` in a `> {% %}` handler, REST Client `{{login.response.body.$.a.b}}` / `{{login.response.headers.X}}` | An [`extract`](config.md#step-fields) rule on that step and `{{.Vars.x}}` in later ones (listed as `chained ...`). |
+| `client.assert(response.status === 201)` | A `status: 201` [check](config.md#checks) on the step. |
+| `{{$guid}}`, `{{$uuid}}`, `{{$random.uuid}}`, `{{$randomInt 1 10}}`, `{{$random.integer(1, 10)}}`, `{{$random.alphanumeric(8)}}` | `{{uuid}}`, `{{randInt 1 10}}`, `{{randString 8}}` (random per request). |
+| `{{$processEnv NAME}}`, `{{$env.NAME}}` | `${env:NAME}`, filled in from the environment when the config loads. `{{$dotenv}}` is not read: brench never reads `.env` files on its own. |
+| `< ./body.json` (sent as it is), `<@ ./body.json` (variables filled in) | The file's content as the body, relative to the `.http` file, up to 1 MiB. |
+| `GRAPHQL` requests, `X-Request-Type: GraphQL` | A `POST` with `{"query": ..., "variables": ...}`. |
+
+What is not imported, and said so: the rest of a JavaScript response handler (`not imported: request 2 (login): the response handler is JavaScript; ...`), handler scripts in files (`> ./check.js`), pre-request scripts (`< {% %}`), multipart bodies with `< file` parts, `WEBSOCKET` and `GRPC` requests (use [brench ws](websocket.md) or [brench grpc](grpc.md)), and dynamic variables brench has no template for, such as `{{$timestamp}}` (that request is skipped with the reason; use a fixed value or a [`--data`](config.md#test-data) column). Request settings such as `# @no-redirect` are ignored with a note.
+
+**Hosts stay literal.** The scheme, host and port must be known when you import: brench checks the target before a run, so a host can never come from a template or an `${env:}` placeholder. A request whose `{{baseUrl}}` has no value is skipped, and the message names the environments to pick from:
+
+```text
+skipped request 1 (Health): the scheme and host must be written out (brench checks the target before a run), but here they come from {{baseUrl}}, which has no value: pick an environment with --env (environments: dev, staging)
+```
+
+A variable without a value after the host (a path segment, a header, the body) becomes an `${env:NAME}` placeholder, with a note. Secret-looking values written in the file (an `Authorization` header, a `password` field, a variable named `apiKey`) become placeholders too, unless you pass `--show-secrets`. When a target is `localhost` or a private address, the suggested command adds `--allow-private`.
+
+## brench import postman
+
+Export the collection (Collection v2.1) and, if you use one, the environment, then:
+
+```bash
+brench import postman shop.postman_collection.json -e staging.postman_environment.json -o shop.yaml
+brench import postman shop.postman_collection.json -e staging.json --folder Products   # one folder
+```
+
+- **Order and names.** Requests run in the collection's order, folders included; a step is named `Folder / Request`. `--folder NAME` (or `Users/Admin`) keeps one folder.
+- **Variables.** Collection variables, then the environment's (which win). Environment values of type `secret` are never written out: they become `${env:NAME}`. Variables with secret-looking names (`token`, `password`, `apiKey` ...) become placeholders unless `--show-secrets`. Path variables (`/users/:id`) are filled in; disabled headers, query parameters and form fields are left out. Dynamic variables: `{{$guid}}`, `{{$randomUUID}}`, `{{$randomInt}}` (0 to 1000), `{{$randomAlphaNumeric}}`, `{{$randomBoolean}}`; others skip the request with the reason.
+- **Auth**, inherited from folders and the collection unless a request sets its own: bearer gives `Authorization: Bearer ...`, basic `Authorization: Basic ...` (from variables: `Basic ${env:BASIC_AUTH}`, which you set to base64 of `user:password`), API key a header or a query parameter, OAuth 2.0 the access token as a bearer token (brench does not fetch or refresh tokens). Other types (AWS signature, digest, Hawk, NTLM ...) are listed as not imported.
+- **Bodies**: raw (JSON gets `Content-Type: application/json` when the request has none), `x-www-form-urlencoded` (values query-escaped), form-data (a multipart body; file parts are sent empty, the collection does not hold the files), GraphQL. A binary file body is skipped.
+- **Test scripts.** `pm.environment.set("token", pm.response.json().access_token)` (also `pm.collectionVariables`, `pm.globals`, `pm.variables`, a `var data = pm.response.json()` alias and `pm.response.headers.get("X")`) becomes an extract and `{{.Vars.token}}` in later steps; `pm.response.to.have.status(200)` and `pm.expect(pm.response.code).to.eql(200)` become status checks. Every other line, and every pre-request script, is listed as not imported:
+
+```text
+chained accessToken = access_token of step 1 -> step 2 header Authorization, step 3 header Authorization
+not imported: Auth / Log in: 1 test script line was not imported (brench reads pm.environment.set(NAME, pm.response.json().PATH) and status checks): pm.expect(jsonData.user.name).to.eql("demo");
+```
+
+## brench import bruno
+
+Point it at the collection folder (the one with `bruno.json`):
+
+```bash
+brench import bruno ./notes-api --env local -o notes.yaml
+```
+
+Requests in a folder run by their `seq`, then sub-folders (by their `folder.bru` `seq`, then name); `--folder users` keeps one. `--env NAME` reads `environments/NAME.bru`; names under `vars:secret` are never written out (Bruno keeps their values outside the file), so they become `${env:NAME}`. `{{process.env.NAME}}` becomes `${env:NAME}` (the collection's `.env` file is not read). `collection.bru` headers and auth apply to every request (`auth: inherit`). Bodies: `json`, `text`, `xml`, `form-urlencoded` and `graphql`; `params:query` and `params:path` are filled in, `~disabled` entries left out. `vars:post-response` (`token: res.body.token`, `sid: res.headers['x-session']`), `bru.setVar("x", res.body.x)` in scripts and `assert` `res.status: eq 200` become extracts and checks; other assertions and scripts are listed as not imported.
+## brench import mcp
+
+Load test a [Model Context Protocol](https://modelcontextprotocol.io) server that speaks the **Streamable HTTP** transport: the endpoint (usually `/mcp`) that takes JSON-RPC messages by `POST`. brench connects once as a client, asks the server for its tools and writes an ordinary brench config that calls them. The run itself is plain HTTP, with every brench flag, report and check.
+
+```bash
+brench import mcp https://mcp.example.com/mcp --bearer "$TOKEN" --args mcp-args.yaml -o mcp.yaml
+brench run -f mcp.yaml -c 20 -d 60s
+```
+
+This is not `brench mcp`, which is brench's *own* MCP server for coding agents ([MCP and agents](mcp.md)). `brench import mcp` points brench at *your* MCP server to measure it. A server that only speaks stdio cannot be load tested over HTTP; the older HTTP+SSE transport (a `GET /sse` stream plus a separate `POST` endpoint) is not supported either.
+
+**At import**, brench sends `initialize` (asking for protocol `2025-06-18`, or `--protocol-version`), keeps the `Mcp-Session-Id` the server returns, sends `notifications/initialized`, then `tools/list`, following `nextCursor` (at most 100 pages and 1,000 tools), and finally ends the session with `DELETE`. Answers may be `application/json` or `text/event-stream` (SSE `data:` events; log and progress notifications before the answer are skipped). Each response is read up to 4 MiB with a 10 s timeout. The address is checked like a run's: private and loopback addresses need `--allow-private`, also after redirects and DNS.
+
+**The config** is a weighted scenario:
+
+| Step | Runs | Sends |
+|---|---|---|
+| `initialize` | once per virtual user (`once: true`) | the same `initialize`; extracts `session: header:Mcp-Session-Id` when the server issued one at import |
+| `notifications/initialized` | once per virtual user, after it | the notification, with `Mcp-Session-Id: {{.Vars.session}}` |
+| `tools/call NAME` | every iteration, picked by `weight` | `{"jsonrpc":"2.0","id":{{.RandInt}},"method":"tools/call","params":{"name":"NAME","arguments":{...}}}` |
+
+Every request sends `Accept: application/json, text/event-stream` and `Content-Type: application/json`; after `initialize` also `MCP-Protocol-Version` with the version the server chose. So each virtual user opens its own session and keeps it for the run, the way an agent's client does, and the per-step table shows `initialize` (the session set-up cost) apart from each tool's latency. A **stateless** server (no `Mcp-Session-Id`) gets the same steps without the session header. A virtual user whose set-up fails tries it again on its next iteration (see [once steps](config.md#step-fields)). At a fixed rate (`--rate`) users start only as the rate needs them, so a fast server sees a handful of `initialize` calls, not one per arrival, and those calls take no arrival slot: every scheduled arrival is a tool call.
+
+**Arguments** come from `--args FILE`, JSON or YAML, a map from tool name to its arguments ([example](../../examples/mcp-load/args.yaml)):
+
+```yaml
+search:
+  query: "shoes {{randString 4}}"       # templates work in values
+  limit: "{{randInt 1 50}}"             # one template, a number in the schema: sent as 23, not "23"
+get_order: '{"id": {{randInt 1 1000}}}'  # text: sent as written (any JSON object)
+recent:                                  # empty: {}
+```
+
+Values may use every [template](config.md#templates) (`{{randInt}}`, `{{uuid}}`, `{{randItem "a" "b"}}`, `{{.Data.column}}` with `data:` added to the config). A value that is exactly one template, for an argument the tool's `inputSchema` types as `integer`, `number` or `boolean`, is written without quotes. Arguments written as text are sent as written. `${env:NAME}` in the file stays a placeholder that `brench run` fills in. A tool with no entry is called with `{}` when its schema requires nothing; otherwise it is **skipped** with a line naming the required arguments:
+
+```text
+skipped tool add: needs arguments a, b: add them to the --args file
+skipped tool delete_all: marked destructive (destructiveHint: true); pass --include-destructive to call it under load
+note: not marked read-only, called on every pick: create_ticket; benchmark a server whose data you may change
+```
+
+**Which tools.** By default every tool the server lists, in its order, at most 18 (the scenario limit of 20 steps, less the two set-up steps; the rest are listed as skipped). `--tools a,b` picks tools in that order, `--weight NAME=N` sets a tool's weight (repeat; default 1). Tools whose annotations say `destructiveHint: true` are skipped unless `--include-destructive`, also when named in `--tools`. A tool without annotations is not skipped (MCP treats it as possibly destructive), but it is named in the note above, as is any tool not marked `readOnlyHint: true`. Point the run at a server whose data you may change.
+
+**Checks.** Each `tools/call` step has three [checks](config.md#checks). They count in the report and do not turn a request into a failure, so latency stays comparable; add `--slo 'checks>99%'` to fail the run on them.
+
+| Check | Fails when |
+|---|---|
+| `status is 2xx` | the server answered 4xx/5xx: a lost or expired session (404), a bad header (400), auth (401) |
+| `JSON-RPC result, not error` (`matches: '"result"\s*:'`) | the answer is a JSON-RPC error, such as an unknown tool or bad arguments (`-32602`): a response holds `result` or `error`, never both |
+| `no isError: true` (`notContains`) | the tool ran and reported a failure in its result (`"isError":true`) |
+
+They are body patterns, not `json` checks, so they read SSE answers too. The `isError` pattern is written the way the server wrote its own JSON at import (`"isError":true`, or `"isError": true` for a server that puts a space after colons). A quote inside a JSON string is escaped, so a tool whose *text* mentions `"result":` does not pass the second check by accident. A result whose `structuredContent` has its own `isError: true` would be counted as a tool error.
+
+**Auth and headers.** `-H 'Name: value'` (repeat) and `--bearer TOKEN` are sent at import and copied into the config. In the file, `Authorization`, cookies and API-key or token headers become `${env:NAME}` placeholders ([below](#secrets-and-placeholders)); `--show-secrets` keeps the values. A session or token that expires is not renewed during a run: a server that ends idle sessions early shows up as `404`s in a step's status codes.
+
+Flags: `--args FILE`, `--tools LIST`, `--weight NAME=N`, `--include-destructive`, `-H/--header`, `--bearer`, `--show-secrets`, `--protocol-version V`, `--allow-private`, `-o/--output`, `--name` (default: the server's `serverInfo.name`) and `--max-steps N` (3 to 20, the set-up included). The config sets `workers: 10` and `durationSeconds: 30` like the other imports. Import commands only write configs; run the result with `brench run -f`:
+
+```bash
+brench import mcp https://mcp.example.com/mcp --args mcp-args.yaml -o mcp.yaml && brench run -f mcp.yaml
+```
+
+**Try it locally** with the fake server in this repository. It has the tools `echo`, `add`, `slow`, `fail` (always `isError`) and `delete_all` (destructive), and runs stateful or `-stateless`, answering JSON or `-sse`:
+
+```bash
+go run ./scripts/fakemcp &                         # http://127.0.0.1:20475/mcp
+brench import mcp http://127.0.0.1:20475/mcp --allow-private \
+  --args examples/mcp-load/args.yaml --weight echo=3 -o mcp.yaml
+brench run -f mcp.yaml --allow-private -c 4 -d 5s
+```
+
+```text
+  Steps                                                    per scenario step
+    step                        requests   failed        p50        p99
+    initialize                         4        0     831 ms     835 ms
+    notifications/initialized          4        0    3.07 ms    3.47 ms
+    tools/call echo                1,300        0    2.13 ms    12.0 ms
+    tools/call add                   423        0    2.17 ms    12.4 ms
+    tools/call slow                  430        0    23.3 ms    33.2 ms
+    tools/call fail                  433        0    2.37 ms    16.2 ms
+  ...
+  ✓ tools/call fail: JSON-RPC result, not error        433        0   100.00%
+  ✗ tools/call fail: no isError: true                    0      433     0.00%
+```
+
+Four virtual users, four sessions: `initialize` ran once for each. It is each user's first request, so its latency includes opening the connection (see Connect under "Where the time went"; this run was on a busy Windows machine). `fail` answers every call quickly with `isError: true`, so its requests succeed and its check fails: that is how a tool error under load looks. Because that check fails on every response, the run exits 1 and its verdict names the check (import with `--tools` that leaves `fail` out to keep it out of the run).
+
+**When to use it**: to size an MCP server before agents use it at scale (how many concurrent sessions, which tool is slow, where the p99 is), and in CI with [`brench gate`](ci.md) to catch a tool that got slower. brench measures the server; an agent's end-to-end time also includes its model.
 
 ## Secrets and placeholders
 

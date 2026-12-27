@@ -41,6 +41,12 @@ func buildOmission(executor string, t *totals, dropped int64) *models.OmissionRe
 // closed-loop tool does not report brench's service time: while the target
 // stalls it sends fewer requests, so the stall is sampled less often and its
 // p99 is typically lower than both of brench's numbers.
+// NoBacklogPhrase is in the omission verdict exactly when the gap between
+// p99 from the schedule and service time is significant but no request had
+// to wait for a free sender: the gap is the load generator starting late.
+// insights reads it so the findings never call that queueing.
+const NoBacklogPhrase = "no request had to wait for a free sender"
+
 const closedLoopNote = "A closed-loop tool sends fewer requests while the target is slow, so it samples the slow stretch less often and would typically report a lower p99 than either number."
 
 // stallRatio: a service-time p99 this many times its p50 means the target
@@ -68,8 +74,7 @@ func omissionVerdict(r *models.OmissionReport, corrected, service, serviceP50, t
 	significant := gap > time.Millisecond && float64(corrected) > 1.1*float64(service)
 	switch {
 	case significant && backlogged == 0:
-		v = fmt.Sprintf("p99 from the intended send time is %s against %s of service time, but no request had to wait for a "+
-			"free sender: the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.",
+		v = fmt.Sprintf("p99 from the intended send time is %s against %s of service time, but "+NoBacklogPhrase+": the gap is the load generator starting requests late (timer and scheduler jitter), not queueing at the target.",
 			fmtDur(corrected), fmtDur(service))
 	case significant:
 		ratio := float64(corrected) / float64(max(service, time.Microsecond))
@@ -112,7 +117,7 @@ func fmtRatio(x float64) string {
 	return fmt.Sprintf("%.1fx", x)
 }
 
-// fmtDur formats a latency for sentences: 0.850 ms, 4.20 ms, 42.0 ms, 1.31 s.
+// fmtDur formats a latency for sentences: 0.850 ms, 4.20 ms, 42.0 ms, 489 ms, 1.31 s.
 // Sub-millisecond values stay in ms (to 1 µs), so one sentence never mixes
 // "1.54 ms" with "629 µs".
 func fmtDur(d time.Duration) string {
@@ -123,8 +128,11 @@ func fmtDur(d time.Duration) string {
 		return fmt.Sprintf("%.3f ms", float64(d.Microseconds())/1e3)
 	case d < 10*time.Millisecond:
 		return fmt.Sprintf("%.2f ms", float64(d)/1e6)
-	case d < time.Second:
+	case d < 100*time.Millisecond:
 		return fmt.Sprintf("%.1f ms", float64(d)/1e6)
+	case d < time.Second:
+		// three digits, as the report prints latencies: 489 ms, not 488.7
+		return fmt.Sprintf("%.0f ms", float64(d)/1e6)
 	}
 	return fmt.Sprintf("%.2f s", d.Seconds())
 }

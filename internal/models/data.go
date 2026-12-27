@@ -123,6 +123,22 @@ type Check struct {
 // scalars decode into it as written.
 type Text string
 
+// UnmarshalYAML takes a scalar as written, or a list of scalars (joined
+// with commas, as UnmarshalJSON does): status: [200, 201].
+func (t *Text) UnmarshalYAML(unmarshal func(any) error) error {
+	var s string
+	if err := unmarshal(&s); err == nil {
+		*t = Text(s)
+		return nil
+	}
+	var list []string
+	if err := unmarshal(&list); err != nil {
+		return fmt.Errorf("want a value or a list of values")
+	}
+	*t = Text(strings.Join(list, ","))
+	return nil
+}
+
 // UnmarshalJSON takes a string, number, boolean or array of scalars.
 func (t *Text) UnmarshalJSON(b []byte) error {
 	b = bytes.TrimSpace(b)

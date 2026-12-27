@@ -140,7 +140,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 		}
 		shown, expanded = t.Restore(cfg), true
 	}
-	if err := loadtest.ValidateConfig(cfg, s.limits); err != nil {
+	if err := loadtest.ValidateConfig(cfg, s.runLimits()); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -149,7 +149,8 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if expanded {
 		s.shownConfigs.Store(id, shown)
 	}
-	engine := loadtest.NewEngine(id, cfg, s.limits)
+	engine := loadtest.NewEngine(id, cfg, s.runLimits())
+	engine.EnableControls() // POST /api/tests/{id}/control (api_control.go)
 	s.mu.Lock()
 	if s.busyLocked(w) {
 		s.mu.Unlock()
@@ -269,7 +270,7 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handles /api/tests/{id}, /api/tests/{id}/stop, /api/tests/{id}/results, /api/tests/{id}/report.html, DELETE
+// handles /api/tests/{id}, /api/tests/{id}/stop, /api/tests/{id}/control, /api/tests/{id}/results, /api/tests/{id}/report.html, DELETE
 func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/tests/")
 	if path == "" {
@@ -314,9 +315,13 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]string{"status": engine.Status(), "id": id})
 			return
 		}
+		if len(parts) == 2 && parts[1] == "control" && r.Method == http.MethodPost {
+			s.handleControl(w, r, engine)
+			return
+		}
 		if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
 			result := s.shownResult(engine)
-			writeJSON(w, http.StatusOK, withInsights(result))
+			writeJSON(w, http.StatusOK, s.withInsights(result))
 			return
 		}
 		if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {
@@ -347,8 +352,12 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 	if s.store != nil {
 		if fr, found := s.store.Get(id); found {
 			fr.Test.Config = loadtest.RedactCredentials(fr.Test.Config)
+			if len(parts) == 2 && parts[1] == "control" && r.Method == http.MethodPost {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": loadtest.ErrControlFinished.Error()})
+				return
+			}
 			if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
-				writeJSON(w, http.StatusOK, withInsights(fr))
+				writeJSON(w, http.StatusOK, s.withInsights(fr))
 				return
 			}
 			if len(parts) == 2 && parts[1] == "report.html" && r.Method == http.MethodGet {

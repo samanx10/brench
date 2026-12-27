@@ -279,8 +279,8 @@ func splitDistFlags(args []string) (distFlags, []string, error) {
 	return d, rest, nil
 }
 
-// runOrDist is `brench run`: a normal run, or a distributed one with --agents.
-func (a *App) runOrDist(args []string) int {
+// runOrDistOnce is one run: local, or distributed with --agents.
+func (a *App) runOrDistOnce(args []string) int {
 	d, rest, err := splitDistFlags(args)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
@@ -339,6 +339,14 @@ func (a *App) runDist(args []string, d distFlags) int {
 		return ExitUsage
 	}
 	opts.base = a.baseConfig
+	opts.stdin = a.stdin
+	if err := a.resolveBenchmark(&opts); err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	if found := opts.discoverConfig(); found != "" {
+		a.printWrapped(a.stderr, "note: "+found)
+	}
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
@@ -412,6 +420,12 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
+	hist, err := loadRunHistory(opts)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
+	}
+	a.runHist = hist.earlier()
 	ci := a.ciTargets(opts.githubSummary, opts.noCIOutput, mdPaths(targets)...)
 	human := a.stdout
 	if toStdout(targets) {
@@ -540,7 +554,18 @@ func (a *App) runDist(args []string, d distFlags) int {
 			}
 		}
 	}
-	res, err := dist.Run(ctx, id, cfg, eps, runOpts)
+	abort := newDistAbort(cfg, cancel)
+	if abort != nil {
+		show := runOpts.OnLive
+		runOpts.OnLive = func(l dist.Live) {
+			abort.judge(l)
+			if show != nil {
+				show(l)
+			}
+		}
+	}
+	res, err := dist.Run(ctx, id, abort.agentConfig(cfg), eps, runOpts)
+	interrupted := ctx.Err() != nil && abort.aborted() == nil
 	if mx != nil {
 		var last metrics.Snapshot
 		if s := lastLive.Load(); s != nil {
@@ -592,6 +617,8 @@ func (a *App) runDist(args []string, d distFlags) int {
 		fmt.Fprintf(a.stderr, "warning: %s\n", fr.Test.Error)
 	}
 	fr.Test.Config.SLO = cfg.SLO
+	fr.Test.Config.AbortOnFail, fr.Test.Config.AbortAfterSeconds = cfg.AbortOnFail, cfg.AbortAfterSeconds
+	fr.Aborted = abort.aborted()
 	evaluateSLO(&fr)
 	bl.apply(&fr)
 	safe := redactResult(fr)
@@ -599,6 +626,10 @@ func (a *App) runDist(args []string, d distFlags) int {
 	if c := a.writeSave(bl, safe); c != ExitOK {
 		code = c
 	}
+	if c := a.saveHistory(hist, safe); c != ExitOK {
+		code = c
+	}
+	a.saveRunLog(safe, opts.historyPath)
 	if opts.shareDir != "" {
 		if _, err := WriteShareDirRun(opts.shareDir, safe); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --share-dir %s: %v\n", opts.shareDir, err)
@@ -611,10 +642,10 @@ func (a *App) runDist(args []string, d distFlags) int {
 	if opts.quiet {
 		fmt.Fprintln(human, quietLine(fr))
 	} else {
-		RenderReport(human, fr, ReportOptions{Color: a.colorFor(human, opts.noColor), Interrupted: ctx.Err() != nil, Width: a.lineWidth(human)})
+		RenderReport(human, fr, ReportOptions{Color: a.colorFor(human, opts.noColor), Interrupted: interrupted, Width: a.lineWidth(human), History: a.runHist})
 	}
 	a.printBaseline(human, fr, opts.quiet)
-	final := distExit(fr, code, res.Partial, ctx.Err() != nil)
+	final := distExit(fr, code, res.Partial, interrupted)
 	a.ciRun(ci, safe, final)
 	if ctx.Err() == nil {
 		lingering.Store(true)
@@ -630,6 +661,8 @@ func distExit(fr models.FinalResult, code int, partial, interrupted bool) int {
 		return code
 	case partial:
 		return ExitRunFailed
+	case fr.Aborted != nil: // --abort-on-fail: an SLO check failed
+		return ExitAssertions
 	case interrupted:
 		return ExitInterrupted
 	case fr.Assertions != nil && !fr.Assertions.Passed:

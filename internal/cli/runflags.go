@@ -188,6 +188,9 @@ func (o runOptions) applyLoadShape(cfg *models.TestConfig, getenv func(string) s
 			return nil, usagef("--seed must be a whole number from 0 to 18446744073709551615, got %q", o.seed)
 		}
 	}
+	if err := o.applyArrival(cfg); err != nil {
+		return nil, err
+	}
 	if !o.set["requests"] {
 		return notes, nil
 	}
@@ -298,6 +301,60 @@ func (o runOptions) applyStages(cfg *models.TestConfig) error {
 	return nil
 }
 
+// applyArrival applies --arrival (or checks arrival: from a config file)
+// and fixes a poisson run's seed now, so -n can size the run and the
+// report records the seed (the same seed repeats the same arrivals).
+func (o runOptions) applyArrival(cfg *models.TestConfig) error {
+	if o.set["arrival"] {
+		cfg.Arrival = o.arrival
+	}
+	if cfg.Arrival == "" {
+		return nil
+	}
+	a, err := loadtest.ParseArrival(cfg.Arrival)
+	if err != nil {
+		return usagef("--%v", err)
+	}
+	cfg.Arrival = a
+	if a == "" {
+		return nil
+	}
+	if effectiveExecutor(*cfg) != models.ExecutorConstantRate {
+		return usagef("--arrival %s spaces the requests of a fixed schedule: add --rate N (or --stages with rates)", a)
+	}
+	if loadtest.IsPoisson(a) {
+		var seed uint64
+		if o.set["seed"] {
+			seed, _ = strconv.ParseUint(o.seed, 10, 64)
+		}
+		cfg.ArrivalSeed = loadtest.ArrivalSeed(cfg.ArrivalSeed, o.set["seed"], seed)
+	}
+	return nil
+}
+
+// applyTrace applies --trace and --trace-url.
+func (o runOptions) applyTrace(cfg *models.TestConfig) error {
+	if o.set["trace"] {
+		cfg.Trace = o.trace
+	}
+	if o.set["trace-url"] {
+		cfg.TraceURL = strings.TrimSpace(o.traceURL)
+		if cfg.TraceURL != "" {
+			cfg.Trace = true
+		}
+	}
+	if cfg.TraceURL != "" {
+		cfg.Trace = true
+		if err := loadtest.ValidateTraceURL(cfg.TraceURL); err != nil {
+			return usageError{err}
+		}
+	}
+	if cfg.Trace && (cfg.Protocol == models.ProtocolWebSocket) {
+		return usagef("--trace adds a traceparent header to HTTP requests and gRPC calls; WebSocket messages have none: drop --trace")
+	}
+	return nil
+}
+
 // parseStages reads "30s:100,1m:500,30s:0" (DURATION:RATE pairs, rate in
 // requests per second) or "30s:10w,1m:50w,30s:0w" (DURATION:WORKERS, closed
 // loop). Every stage uses the same unit.
@@ -379,8 +436,25 @@ func (o runOptions) applySLO(cfg *models.TestConfig) error {
 	if len(o.slo) > 0 {
 		spec = strings.Join(o.slo, ",")
 	}
+	if o.set["abort-on-fail"] {
+		cfg.AbortOnFail = o.abortOnFail
+	}
+	if o.set["abort-after"] {
+		cfg.AbortAfterSeconds = o.abortAfter.n
+		if o.abortAfter.n == 0 {
+			// 0 is the field's "default" value: --abort-after 0 means judge
+			// from the first second, so store the smallest delay there is.
+			cfg.AbortAfterSeconds = 1
+		}
+		if !o.set["abort-on-fail"] {
+			cfg.AbortOnFail = true // --abort-after implies --abort-on-fail
+		}
+	}
 	if strings.TrimSpace(spec) == "" {
 		cfg.SLO = ""
+		if cfg.AbortOnFail {
+			return usagef("--abort-on-fail stops a run on a failed SLO check: give the checks with --slo, for example --slo 'p99<300ms,error-rate<1%%' --abort-on-fail")
+		}
 		return nil
 	}
 	checks, err := slo.Parse(spec)
@@ -409,7 +483,7 @@ var transportFlags = []string{"cacert", "cert", "key", "insecure", "sni", "tls-m
 var httpOnlyFlags = []string{"http1", "http2", "proxy", "max-conns", "disable-keepalive"}
 
 // runOnlyFlags produce or judge a single run's report.
-var runOnlyFlags = []string{"slo", "requests", "stages", "output", "html", "csv", "baseline", "save-baseline", "fail-on-regression"}
+var runOnlyFlags = []string{"slo", "abort-on-fail", "abort-after", "requests", "stages", "output", "html", "csv", "baseline", "save-baseline", "fail-on-regression", "history", "print-curl", "show-secrets", "no-preflight"}
 
 // rejectFlags returns a usage error naming the first flag of names that was
 // given, with why.
@@ -430,6 +504,11 @@ func (o runOptions) engineSetup(cfg models.TestConfig) (func(*loadtest.Engine), 
 	// vs runs share them, and the run's clock never includes the read.
 	sets, err := loadtest.LoadDataSets(cfg)
 	if err != nil {
+		return nil, usageError{err}
+	}
+	// A template typo is a usage error found now, not a run that sends
+	// "<no value>" to the target for its whole length.
+	if err := loadtest.CheckTemplates(cfg, sets); err != nil {
 		return nil, usageError{err}
 	}
 	if cfg.Protocol == models.ProtocolWebSocket || cfg.Protocol == models.ProtocolGRPC {

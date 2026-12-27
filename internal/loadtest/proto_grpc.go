@@ -609,6 +609,9 @@ func (s *grpcSession) do(ctx context.Context, intended time.Time, measured bool)
 	if s.c.md != nil {
 		ctx = metadata.NewOutgoingContext(ctx, s.c.md)
 	}
+	if tp, ok := traceparentFrom(ctx); ok {
+		ctx = metadata.AppendToOutgoingContext(ctx, "traceparent", tp)
+	}
 	req := s.c.req
 	err := s.conn.Invoke(ctx, s.c.method, &req, &s.resp, grpc.ForceCodecV2(rawCodec{}))
 	if err == nil {
@@ -620,6 +623,9 @@ func (s *grpcSession) do(ctx context.Context, intended time.Time, measured bool)
 func (s *grpcSession) newStream(ctx context.Context, desc *grpc.StreamDesc) (grpc.ClientStream, error) {
 	if s.c.md != nil {
 		ctx = metadata.NewOutgoingContext(ctx, s.c.md)
+	}
+	if tp, ok := traceparentFrom(ctx); ok {
+		ctx = metadata.AppendToOutgoingContext(ctx, "traceparent", tp)
 	}
 	return s.conn.NewStream(ctx, desc, s.c.method, grpc.ForceCodecV2(rawCodec{}))
 }

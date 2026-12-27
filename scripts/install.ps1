@@ -45,6 +45,48 @@ function Assert-SafeUrl([string]$url) {
     throw "not an https URL: $url"
 }
 
+# Get-Https downloads url to outFile, or returns the body as text when
+# outFile is empty. Invoke-WebRequest and Invoke-RestMethod follow a
+# redirect from https to plain http on Windows PowerShell 5.1, so redirects
+# are followed here, one at a time (at most 10), and every Location must be
+# https (http only with BRENCH_ALLOW_HTTP=1, for the local tests). Nothing
+# from a refused hop is read.
+function Get-Https([string]$url, [string]$outFile) {
+    for ($hop = 0; $hop -le 10; $hop++) {
+        $req = [Net.HttpWebRequest]::Create($url)
+        $req.AllowAutoRedirect = $false
+        $req.UserAgent = 'brench-install' # the GitHub API refuses requests without one
+        try { $resp = $req.GetResponse() }
+        catch [Net.WebException] {
+            $r = $_.Exception.Response
+            if ($r) { $code = [int]$r.StatusCode; $r.Close(); throw "HTTP $code from $url" }
+            throw $_.Exception.Message
+        }
+        try {
+            $code = [int]$resp.StatusCode
+            if ($code -ge 300 -and $code -lt 400) {
+                $loc = $resp.Headers['Location']
+                if (-not $loc) { throw "HTTP $code from $url without a Location" }
+                $next = ([Uri]::new([Uri]$url, $loc)).AbsoluteUri
+                $plainOk = $env:BRENCH_ALLOW_HTTP -eq '1' -and $next -match '^http://'
+                if ($next -notmatch '^https://' -and -not $plainOk) { throw "$url redirected to plain http: $next (https only; nothing used)" }
+                $url = $next
+                continue
+            }
+            $stream = $resp.GetResponseStream()
+            if ($outFile) {
+                $fs = [IO.File]::Create($outFile)
+                try { $stream.CopyTo($fs) } finally { $fs.Close() }
+                return
+            }
+            $reader = New-Object IO.StreamReader($stream)
+            try { return $reader.ReadToEnd() } finally { $reader.Close() }
+        }
+        finally { $resp.Close() }
+    }
+    throw "too many redirects from $url"
+}
+
 if ($AddToPath -and $NoPath) { throw 'pass -AddToPath or -NoPath, not both' }
 if ($env:BRENCH_ADD_TO_PATH -eq '1' -and -not $NoPath) { $AddToPath = $true }
 
@@ -63,12 +105,12 @@ if (-not $Version) {
     $api = $env:BRENCH_API_URL
     if (-not $api) { $api = "https://api.github.com/repos/$repo/releases/latest" }
     Assert-SafeUrl $api
-    try { $Version = (Invoke-RestMethod -UseBasicParsing -Uri $api).tag_name }
-    catch { throw "could not find the latest release at $api (none published yet, offline, or rate-limited); pass -Version vX.Y.Z" }
+    try { $Version = (Get-Https $api '' | ConvertFrom-Json).tag_name }
+    catch { throw "could not find the latest release at $api ($($_.Exception.Message); none published yet, offline, or rate-limited); pass -Version vX.Y.Z" }
     if (-not $Version) { throw "no tag_name in the answer from $api; pass -Version vX.Y.Z" }
 }
 if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
-if ($Version -notmatch '^v[0-9][A-Za-z0-9.+-]*$') { throw "not a release tag: $Version (want vX.Y.Z)" }
+if ($Version -cnotmatch '^v[0-9][A-Za-z0-9.+-]*\z') { throw "not a release tag: $Version (want vX.Y.Z)" }
 
 $base = $env:BRENCH_DOWNLOAD_URL
 if (-not $base) { $base = "https://github.com/$repo/releases/download/$Version" }
@@ -138,7 +180,7 @@ try {
     $zip = Join-Path $tmp $archive
     $sums = Join-Path $tmp 'checksums.txt'
     foreach ($f in @(@("$base/$archive", $zip), @("$base/checksums.txt", $sums))) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $f[0] -OutFile $f[1] }
+        try { Get-Https $f[0] $f[1] }
         catch { throw "download failed: $($f[0]) ($($_.Exception.Message)); does release $Version exist?" }
     }
 
@@ -148,17 +190,39 @@ try {
         if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $archive) { $want = $parts[0].ToLower() }
     }
     if (-not $want) { throw "$archive is not listed in checksums.txt" }
-    $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+    # .NET rather than Get-FileHash: on Windows PowerShell 5.1 started from
+    # PowerShell 7 (PSModulePath inherited), Get-FileHash's module does not
+    # autoload and the cmdlet is "not recognized".
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fs = [IO.File]::OpenRead($zip)
+    try { $got = (($sha.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) -join '') }
+    finally { $fs.Close(); $sha.Dispose() }
     if ($want -ne $got) { throw "checksum mismatch for ${archive}: want $want, got $got (nothing installed)" }
     Write-Step "checksum ok ($got)"
 
-    Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'x') -Force
-    $exe = Join-Path $tmp 'x\brench.exe'
-    if (-not (Test-Path $exe)) { throw "brench.exe not found in $archive" }
+    # Only brench.exe is needed. ZipFile reads that one entry; Expand-Archive
+    # loads its module and unpacks everything, about 1.5 s more on PS 5.1.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $exe = Join-Path $tmp 'brench.exe'
+    $za = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entry = $za.Entries | Where-Object { $_.FullName -eq 'brench.exe' } | Select-Object -First 1
+        if (-not $entry) { throw "brench.exe not found in $archive" }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe, $true)
+    }
+    finally { $za.Dispose() }
 
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-    try { Copy-Item -Force $exe $installed }
-    catch { throw "could not write $installed ($($_.Exception.Message)); is brench running? Close it, or pass -Dir" }
+    # Right after brench.exe ran (a reinstall, or the version check of the
+    # previous install), antivirus may still hold it open for a moment:
+    # retry for up to 5 s before giving up.
+    for ($try = 1; ; $try++) {
+        try { Copy-Item -Force $exe $installed; break }
+        catch {
+            if ($try -ge 20) { throw "could not write $installed ($($_.Exception.Message)); is brench running? Close it, or pass -Dir" }
+            Start-Sleep -Milliseconds 250
+        }
+    }
     Write-Step "installed $(& $installed version) to $installed"
 }
 finally {

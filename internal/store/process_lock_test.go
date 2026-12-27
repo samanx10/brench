@@ -22,11 +22,12 @@ func TestHelperWriterProcess(t *testing.T) {
 		t.Skip("helper process only")
 	}
 	n, _ := strconv.Atoi(os.Getenv("BRENCH_STORE_WRITES"))
-	// Start together: wait for the child's first save.
-	for d := time.Now().Add(20 * time.Second); time.Now().Before(d); time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(p); err == nil {
-			break
-		}
+	// Start together: say ready, then wait for the parent's go.
+	if err := os.WriteFile(p+".ready", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFile(p+".go", time.Minute) {
+		t.Fatal("no go from the parent")
 	}
 	st, err := NewFileStore(p, 1000)
 	if err != nil {
@@ -60,11 +61,13 @@ func TestSeparateProcessesKeepEveryRun(t *testing.T) {
 		}
 		out <- err
 	}()
-	// Start together: wait for the child's first save.
-	for d := time.Now().Add(20 * time.Second); time.Now().Before(d); time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(p); err == nil {
-			break
-		}
+	// Start together: both processes save from the moment the child is up
+	// (a fixed wait would only measure how fast the runner starts a process).
+	if !waitFile(p+".ready", time.Minute) {
+		t.Fatal("the writer process did not start")
+	}
+	if err := os.WriteFile(p+".go", nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	st, err := NewFileStore(p, 1000)
 	if err != nil {
@@ -86,6 +89,16 @@ func TestSeparateProcessesKeepEveryRun(t *testing.T) {
 	if _, err := os.Stat(p + ".lock"); !os.IsNotExist(err) {
 		t.Fatalf("lock file left: %v", err)
 	}
+}
+
+// waitFile waits up to d for path to exist.
+func waitFile(path string, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Another writer's save that leaves the file the same size with the same

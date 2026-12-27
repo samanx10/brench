@@ -99,7 +99,14 @@ if [ "$ext" = zip ]; then
   if command -v unzip >/dev/null 2>&1; then
     unzip -q "$work/$archive" -d "$work/x"
   else
-    powershell -NoProfile -Command "Expand-Archive -LiteralPath '$work/$archive' -DestinationPath '$work/x'"
+    # PowerShell needs Windows paths (Git Bash /tmp/... means nothing to it),
+    # and .NET ZipFile avoids Expand-Archive, whose module may not autoload
+    # when powershell.exe inherits PowerShell 7's PSModulePath.
+    zip_w="$work/$archive" x_w="$work/x"
+    if command -v cygpath >/dev/null 2>&1; then
+      zip_w=$(cygpath -w "$zip_w") x_w=$(cygpath -w "$x_w")
+    fi
+    powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('$zip_w', '$x_w')"
   fi
   exe=brench.exe
 else

@@ -138,3 +138,24 @@ func TestLLMCommandUsageErrors(t *testing.T) {
 		t.Fatal("help llm")
 	}
 }
+
+// The terminal header shows the base URL as written files do: without the
+// login or a key in the query (a terminal gets shared and recorded too).
+func TestLLMTerminalHeaderRedactsTheBaseURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	base := strings.Replace(srv.URL, "http://", "http://user:pw-hidden@", 1) + "/v1?api_key=key-hidden"
+	a, out, errb := llmApp(nil)
+	if code := a.Main([]string{"llm", "--base-url", base, "--model", "m", "--allow-private", "-n", "1"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	text := out.String() + errb.String()
+	if !strings.Contains(text, "brench llm  http://redacted@") || !strings.Contains(text, "api_key=redacted") {
+		t.Errorf("header does not show the redacted base URL:\n%s", text)
+	}
+	if strings.Contains(text, "pw-hidden") || strings.Contains(text, "key-hidden") {
+		t.Errorf("the base URL's login or key reached the terminal:\n%s", text)
+	}
+}

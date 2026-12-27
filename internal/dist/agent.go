@@ -289,7 +289,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 }
 
 // agentCaps are the capabilities this agent announces in hello.
-var agentCaps = []string{CapProto, CapStages, CapConn, CapSeedCount, CapData, CapStageCap, CapProxy, CapLiveChecks}
+var agentCaps = []string{CapProto, CapStages, CapConn, CapSeedCount, CapData, CapStageCap, CapProxy, CapLiveChecks, CapTrace, CapArrival, CapOnce}
 
 // progressTracker builds progress messages: cumulative counters plus what
 // the histograms and the published windows gained since the last message.

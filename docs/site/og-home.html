@@ -1,0 +1,100 @@
+<!doctype html>
+<!--
+  Source of site/og.png, the 1200x630 social card of the landing page.
+  It uses the landing page's own fonts, styles and Benchy drawing.
+  To redraw it, serve the repository root over HTTP and screenshot #card at
+  1200x630 (device scale 1), for example with Playwright:
+    python -m http.server 8000 --bind 127.0.0.1
+    page.goto('http://127.0.0.1:8000/docs/site/og-home.html'); page.locator('#card').screenshot({ path: 'site/og.png' })
+-->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>brench social card</title>
+<link rel="stylesheet" href="../../site/assets/home.css">
+<style>
+  html, body { margin: 0; background: #ccc; }
+  html.js .hero-copy > *, html.js .benchy { animation: none; }
+  #card {
+    position: relative; width: 1200px; height: 630px; overflow: hidden; background: var(--canvas);
+  }
+  .og-col {
+    position: absolute; left: 56px; right: 56px; top: 0; bottom: 0; background: var(--paper);
+    border-inline: 1px solid var(--line);
+  }
+  .og-col::before, .og-col::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 14px;
+    background-image:
+      repeating-linear-gradient(to bottom, var(--muted) 0 1px, transparent 1px 40px),
+      repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 8px);
+    background-size: 10px 100%, 5px 100%; background-repeat: no-repeat; opacity: .9;
+  }
+  .og-col::before { right: 100%; background-position: right 0 top 0, right 0 top 0; }
+  .og-col::after { left: 100%; background-position: left 0 top 0, left 0 top 0; }
+  .og-top {
+    position: absolute; left: 0; right: 0; top: 0; height: 76px; display: flex; align-items: center; gap: 12px;
+    padding: 0 52px; border-bottom: 1px solid var(--line);
+  }
+  .og-top .brand { font-size: 24px; }
+  .og-top .brand-mark { width: 21px; height: 24px; }
+  .og-url { margin-left: auto; font: 400 17px/1 var(--mono); color: var(--muted); letter-spacing: .02em; }
+  .og-copy { position: absolute; left: 52px; top: 136px; width: 640px; }
+  .og-copy .eyebrow { font-size: 15px; margin-bottom: 26px; }
+  .og-copy .pixel-h1 { font-size: 84px; }
+  .og-copy .meta-line { font-size: 17px; margin-top: 34px; }
+  .og-stage { position: absolute; right: 70px; top: 128px; width: 360px; height: 360px; }
+  .og-stage .stage { cursor: default; }
+  .og-stage .bezel { inset: -14px; width: calc(100% + 28px); height: calc(100% + 28px); }
+  .og-foot {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 64px; display: flex; align-items: center; gap: 22px;
+    padding: 0 52px; border-top: 1px solid var(--line); font: 400 16px/1 var(--mono); color: var(--muted);
+  }
+  .og-foot b { color: var(--accent-strong); font-weight: 500; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div class="og-col">
+    <div class="og-top">
+      <span class="brand">
+        <svg class="brand-mark" viewBox="0 0 14 16" aria-hidden="true" shape-rendering="crispEdges">
+          <path d="M6 0h2v1H6zM5 1h4v1H5zM6 2h2v1H6zM4 3h6v1H4zM2 4h2v1H2zm8 0h2v1h-2zM1 5h1v1H1zm11 0h1v1h-1zM1 6h1v4H1zm11 0h1v4h-1zM4 7h1v2H4zm5 0h1v2H9zM6 10h2v1H6zM1 10h1v1H1zm11 0h1v1h-1zM2 11h2v1H2zm8 0h2v1h-2zM4 12h6v1H4zM4 13h1v2H4zm5 0h1v2H9zM3 15h2v1H3zm6 0h2v1H9z"/>
+        </svg>
+        <span>brench</span>
+      </span>
+      <span class="og-url">samanx10.github.io/brench</span>
+    </div>
+    <div class="og-copy hero-copy">
+      <p class="eyebrow">Load tests for HTTP, WebSocket and gRPC</p>
+      <p class="pixel-h1">
+        <span class="line">See the <mark class="hl">p99</mark></span>
+        <span class="line">your users <mark class="hl">felt</mark>.</span>
+      </p>
+      <p class="meta-line">MIT licence · one Go binary · no account</p>
+    </div>
+    <div class="og-stage">
+      <svg class="bezel" viewBox="0 0 200 200" aria-hidden="true"></svg>
+      <div class="stage" id="stage"><canvas class="benchy-canvas" width="96" height="96"></canvas></div>
+    </div>
+    <div class="og-foot"><span>times each request from when it was <b>due</b>, so queueing shows up in p99</span></div>
+  </div>
+</div>
+<script src="../../site/assets/benchy.js"></script>
+<script>
+  document.documentElement.classList.add('js');
+  var NS = 'http://www.w3.org/2000/svg', bezel = document.querySelector('.bezel');
+  for (var i = 0; i < 60; i++) {
+    var a = i / 60 * Math.PI * 2, major = i % 5 === 0, r0 = major ? 91 : 94, r1 = 99;
+    var l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', (100 + Math.sin(a) * r0).toFixed(2)); l.setAttribute('y1', (100 - Math.cos(a) * r0).toFixed(2));
+    l.setAttribute('x2', (100 + Math.sin(a) * r1).toFixed(2)); l.setAttribute('y2', (100 - Math.cos(a) * r1).toFixed(2));
+    l.setAttribute('class', (major ? 'major' : '') + (i <= 41 ? ' on' : ''));
+    bezel.appendChild(l);
+  }
+  var stage = document.getElementById('stage');
+  stage.style.color = 'var(--benchy-ink)';
+  var b = Benchy.create(stage.querySelector('canvas'), stage);
+  document.fonts.ready.then(function () { b.render({ tick: 0, sweep: 41 / 60, blink: false, sprint: 0, wave: 0 }); document.body.dataset.ready = '1'; });
+</script>
+</body>
+</html>

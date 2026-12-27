@@ -32,9 +32,13 @@ type Explanation struct {
 }
 
 // Explain reads a FinalResult with internal/insights.
-func Explain(r models.FinalResult) Explanation {
+func Explain(r models.FinalResult) Explanation { return ExplainWith(r, nil) }
+
+// ExplainWith reads a FinalResult with earlier runs from the history, so the
+// findings can include the trend finding.
+func ExplainWith(r models.FinalResult, history []models.FinalResult) Explanation {
 	c := r.Test.Config
-	rep := insights.Analyze(r)
+	rep := insights.AnalyzeWith(r, insights.Extra{History: history})
 	ex := Explanation{ID: r.Test.ID, Verdict: rep.Verdict, Trust: string(rep.Trust), TrustWhy: rep.TrustWhy,
 		Insights: rep.Findings, SLO: r.SLO}
 	lat := r.Latency

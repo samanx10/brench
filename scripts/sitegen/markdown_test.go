@@ -97,3 +97,26 @@ func TestEscapesRawHTML(t *testing.T) {
 		t.Fatalf("raw HTML not escaped: %s", d.Body)
 	}
 }
+
+func TestStripComments(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"inline", []string{"Text. <!-- TODO: link -->"}, []string{"Text."}},
+		{"own line", []string{"a", "<!-- note -->", "b"}, []string{"a", "b"}},
+		{"middle", []string{"a <!-- x --> b"}, []string{"a  b"}},
+		{"code span", []string{"write `<!-- x -->` here"}, []string{"write `<!-- x -->` here"}},
+		{"fence", []string{"```html", "<!-- kept -->", "```", "<!-- gone -->"}, []string{"```html", "<!-- kept -->", "```"}},
+		{"unclosed", []string{"a <!-- open"}, []string{"a <!-- open"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stripComments(tt.in)
+			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
+				t.Errorf("stripComments(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}

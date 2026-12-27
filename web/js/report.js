@@ -2,11 +2,13 @@
 import { html, render, trusted, icon, fmtMs, fmtSecExact, fmtDur, fmtInt, fmtRate, fmtPct, fmtSec, whenTag, fmtLat, lat, NNBSP, isNum, statusClass, statusLabel, download, safeFileName, toast } from './util.js';
 import { HINT, TILE } from './hints.js';
 import { normalize } from './normalize.js';
-import { TimeChart, ScatterChart, HistChart } from './charts.js';
+import { TimeChart, ScatterChart, HistChart, NinesChart, HeatChart } from './charts.js';
+import { heatBins, HEAT_MIN_SAMPLES } from './nines.js';
 import { tipMarkup, isDemoUrl, copyCli, needsFile, downloadConfig, collectConfig } from './config.js';
 import { reading, whatNext, applyPatch, sloLines } from './summary.js';
 import { getJson, runMarkdown, copyText, exportMenuMarkup, wireExportMenu } from './share.js';
 import { protoOf, GRPC_CODES, WS_ERRORS, redactedSize } from './proto.js';
+import { serverTimingMarkup, tracesMarkup, arrivalText } from './tracing.js';
 import { baselineRows, baselineHead, baselinePill, checkRows, dataLines, cpuText, agentRows, CPU_WARN_PCT } from './results.js';
 
 const HTTP_WORDS = protoOf({});
@@ -289,6 +291,44 @@ const PHASE_SKIP = {
   connect: 'No new connection was opened during the measured window.',
   tls: 'No TLS handshake: the target is plain http, or every connection was reused.',
 };
+// Where the p99 went (phases.tail): the slowest 1% against typical requests,
+// part by part; the same parts, order and thresholds as insights.TailBreakdown.
+const TAIL_PARTS = [['ttfb', 'server wait', '--accent'], ['queue', 'queued before sending', '--d-hidden'], ['connect', 'new connections', '--d-p50'], ['transfer', 'reading the body', '--d-p99'], ['other', 'before the request was written', '--ink-subtle']];
+function tailPart(g, k) {
+  if (k === 'ttfb') return g.ttfbMs || 0;
+  if (k === 'queue') return g.queueMs || 0;
+  if (k === 'connect') return (g.dnsMs || 0) + (g.connectMs || 0) + (g.tlsMs || 0);
+  if (k === 'transfer') return g.transferMs || 0;
+  return g.otherMs || 0;
+}
+export function tailBreakdown(tc) {
+  if (!tc || !tc.tail || !tc.typical || !tc.tail.requests || !tc.typical.requests) return null;
+  const extra = tc.tail.latencyMs - tc.typical.latencyMs;
+  if (!(extra >= 0.5) || tc.tail.latencyMs < 1.5 * tc.typical.latencyMs) return null;
+  const parts = TAIL_PARTS.map(([k, lbl, c]) => ({ k, lbl, c, tail: tailPart(tc.tail, k), typ: tailPart(tc.typical, k) }));
+  parts.sort((a, b) => (b.tail - b.typ) - (a.tail - a.typ)); // stable, like sort.SliceStable
+  return { extra, parts };
+}
+function tailMarkup(tc) {
+  const b = tailBreakdown(tc);
+  if (!b) return '';
+  const scale = tc.tail.latencyMs;
+  const said = b.parts.filter((x) => x.tail - x.typ >= 0.05 * b.extra && x.tail - x.typ > 0.001).map((x) => `${x.lbl} +${fmtMs(x.tail - x.typ)}${NNBSP}ms`);
+  const row = (name, total, get) => {
+    const used = b.parts.reduce((a, x) => a + get(x) / scale, 0);
+    return html`<div class="tailrow"><span class="hint">${name}</span>
+      <div class="phasebar" role="img" aria-label="${`${name}: ${fmtMs(total)}${NNBSP}ms`}">${b.parts.filter((x) => get(x) > 0).map((x) => html`<div style="${trusted(`flex:${(get(x) / scale).toFixed(4)} 1 0;background:var(${x.c})`)}" title="${`${x.lbl}: ${fmtMs(get(x))}${NNBSP}ms`}"></div>`)}${used < 1 ? html`<div class="tail-rest" style="${trusted(`flex:${(1 - used).toFixed(4)} 1 0`)}"></div>` : ''}</div>
+      <span class="num">${fmtMs(total)}${NNBSP}ms</span></div>`;
+  };
+  return html`<div class="tail-cmp">
+    <span class="label phasebar-label">Where the p99 went: the slowest 1% against typical requests (mean)</span>
+    ${row('Typical', tc.typical.latencyMs, (x) => x.typ)}
+    ${row('Slowest 1%', tc.tail.latencyMs, (x) => x.tail)}
+    <p class="hint">${b.parts.filter((x) => x.tail > 0 || x.typ > 0).map((x) => html`<span class="tail-key"><span class="sw" style="${trusted(`background:var(${x.c})`)}"></span>${x.lbl}</span>`)}</p>
+    <p class="hint">Slowest ${fmtInt(tc.tail.requests)} requests (${fmtMs(tc.fromMs)}${NNBSP}ms and up) against typical ones (p40-p60): ${said.join(', ')}.</p>
+  </div>`;
+}
+
 const PHASES = [['dns', 'DNS', '--d-max'], ['connect', 'Connect', '--d-p50'], ['tls', 'TLS', '--neterr'], ['ttfb', 'Waiting (TTFB)', '--accent'], ['transfer', 'Download', '--d-p99']];
 function phasesMarkup(v) {
   const p = v.phases;
@@ -311,6 +351,7 @@ function phasesMarkup(v) {
           : html`<span class="v">${lat(x.s.p50)} <small class="muted">p50</small> · ${lat(x.s.p99)} <small class="muted">p99</small></span>
         <span class="hint">${HINT[x.k]}${x.k !== 'ttfb' && x.k !== 'transfer' ? ` ${fmtInt(x.s.count)} request${x.s.count === 1 ? '' : 's'}.` : ''}</span></div>`}`)}
     </div>
+    ${tailMarkup(p.tail)}
   </section>`;
 }
 
@@ -332,17 +373,40 @@ function stepsMarkup(v) {
   </section>`;
 }
 
-// run --baseline: this run against a saved result, metric by metric.
-function baselineMarkup(raw) {
+// Load changes: a run whose rate or workers were changed while it ran
+// (live controls) has one row per load, so the totals that mix loads are
+// not the only numbers (the HTML report's "Load changes" table).
+function segmentsMarkup(raw) {
+  const segs = raw.segments || [];
+  if (!segs.length) return '';
+  const changes = (raw.controls || []).filter((c) => c.action !== 'stop').length;
+  const rows = segs.map((g) => {
+    const L = g.latency || {};
+    const span = `${fmtInt(g.fromSec)}–${fmtInt(g.toSec)} s`;
+    if (!g.windows) return html`<tr><td class="c-head"><b>${span}</b></td><td data-label="Load">${g.label}</td><td class="hint" colspan="6">changed again within a second: not measured</td></tr>`;
+    return html`<tr><td class="c-head"><b>${span}</b></td><td data-label="Load">${g.label}</td><td class="num r" data-label="Requests">${fmtInt(g.requests)}</td><td class="num r" data-label="req/s">${fmtRate(g.throughput)}</td>
+      <td class="num r ${g.failed ? 'delta-up' : ''}" data-label="Errors">${fmtPct(g.errorRate)}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td></tr>`;
+  });
+  return html`<section class="panel" aria-labelledby="seg-h">
+    <div class="panel-head"><div class="panel-title"><h3 id="seg-h">Load changes</h3><p class="hint">The load was changed ${fmtInt(changes)} ${changes === 1 ? 'time' : 'times'} while the run was measured, so the totals above mix loads. Here each load on its own; the second a change happened in belongs to neither row.</p></div></div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Seconds</th><th scope="col">Load</th><th scope="col" class="r">Requests</th><th scope="col" class="r">req/s</th><th scope="col" class="r">Errors</th><th scope="col" class="r">p50 ms</th><th scope="col" class="r">p95 ms</th><th scope="col" class="r">p99 ms</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </section>`;
+}
+
+// run --baseline: this run against a saved result, metric by metric (also
+// History > Trends, for two runs of a trend).
+// opts: title, older/newer column names, and noVerdict (no regression pill:
+// two runs of a trend have no --fail-on-regression limit to pass).
+export function baselineMarkup(raw, opts = {}) {
   const b = raw && raw.baseline;
   const rows = baselineRows(b);
   if (!rows.length) return '';
   const { head, note } = baselineHead(b);
   return html`<section class="panel" aria-labelledby="bl-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="bl-h">Compared with the baseline</h3><p class="hint">${head}. ${note}</p></div>
-      <span class="${b.regressed ? 'pill pill-fail' : 'pill pill-pass'}">${b.regressed ? 'regression' : 'no regression'}</span></div>
-    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Metric</th><th scope="col" class="r">Baseline</th><th scope="col" class="r">This run</th><th scope="col" class="r">Change</th><th scope="col">Test</th><th scope="col" class="r">Limit</th><th scope="col">Status</th></tr></thead>
-    <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.metric}</b></td><td class="num r" data-label="Baseline">${r.baseline}</td><td class="num r" data-label="This run">${r.current}</td><td class="num r" data-label="Change"><b>${r.change}</b></td><td class="hint" data-label="Test">${r.test}</td><td class="num r" data-label="Limit">${r.limit || '–'}</td><td data-label="Status"><span class="${baselinePill(r.status)}">${r.status}</span></td></tr>`)}</tbody></table></div>
+    <div class="panel-head"><div class="panel-title"><h3 id="bl-h">${opts.title || 'Compared with the baseline'}</h3><p class="hint">${head}. ${note}</p></div>
+      ${opts.noVerdict ? '' : html`<span class="${b.regressed ? 'pill pill-fail' : 'pill pill-pass'}">${b.regressed ? 'regression' : 'no regression'}</span>`}</div>
+    <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Metric</th><th scope="col" class="r">${opts.older || 'Baseline'}</th><th scope="col" class="r">${opts.newer || 'This run'}</th><th scope="col" class="r">Change</th><th scope="col">Test</th><th scope="col" class="r">Limit</th><th scope="col">Status</th></tr></thead>
+    <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.metric}</b></td><td class="num r" data-label="${opts.older || 'Baseline'}">${r.baseline}</td><td class="num r" data-label="${opts.newer || 'This run'}">${r.current}</td><td class="num r" data-label="Change"><b>${r.change}</b></td><td class="hint" data-label="Test">${r.test}</td><td class="num r" data-label="Limit">${r.limit || '–'}</td><td data-label="Status"><span class="${baselinePill(r.status)}">${r.status}</span></td></tr>`)}</tbody></table></div>
     ${(b.notes || []).map((n) => html`<p class="hint" style="margin-top:var(--s-2)">${n}</p>`)}
   </section>`;
 }
@@ -377,6 +441,8 @@ function envMarkup(v) {
       ${item('Executor', v.executor === 'constant-rate' ? 'constant-rate (open model)' : w.proto === 'http' ? 'closed (fixed workers)' : 'closed (fixed connections)')}
       ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}`) : item(w.proto === 'http' ? 'Workers' : 'Connections', fmtInt(c.workers))}
       ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : w.gap ? '' : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}` : 'none')}
+      ${arrivalText(c) ? item('Arrivals', arrivalText(c)) : ''}
+      ${c.trace ? item('Trace context', 'traceparent on every request') : ''}
       ${item('Measured', v.plannedSec && Math.abs(v.durationSec - v.plannedSec) > 0.05 ? `${fmtSecExact(v.durationSec)} of ${fmtSec(v.plannedSec)} planned` : fmtSecExact(v.durationSec))}
       ${item('Warmup', v.warmupSec ? fmtSec(v.warmupSec) + ' (excluded)' : 'none')}
       ${item('Ramp-up', c.rampUpSeconds ? fmtSec(c.rampUpSeconds) : 'none')}
@@ -536,6 +602,37 @@ export function exportItems(v, served) {
   return items;
 }
 
+// ---------- latency by percentile + heatmap (S16 concept 10) ----------
+// the time axis of the report's charts: the measured window, or the last second if later
+const reportXMax = (v) => Math.max(v.durationSec || 0, v.series.length ? v.series[v.series.length - 1].t : 0);
+function ninesMarkup(v) {
+  const w = v.words;
+  const heat = heatBins(v.samples, reportXMax(v));
+  return html`<div class="two-col nines-row">
+    <section class="panel" aria-labelledby="nines-h">
+      <div class="panel-head"><div class="panel-title"><h3 id="nines-h">${w.gap ? 'Gap by percentile' : 'Latency by percentile'}</h3><p class="hint">Read it left to right: how slow the typical ${w.one} was, then the slowest 1 in 10, 1 in 100, 1 in 1,000. A line that bends up sharply on the right is a tail problem the average hides.</p></div></div>
+      ${v.histogram.length ? html`<div class="chart-wrap"><canvas class="chart" id="rep-nines"></canvas></div><p class="hint" style="margin-top:var(--s-2)">Each step is a histogram bucket's upper bound; the dots are the exact percentiles. The axis ends at the last nine this many ${w.many} can show.</p>`
+        : html`<p class="chart-empty">${v.schema < 2 ? 'No histogram in schema-1 runs.' : 'No histogram was recorded for this run.'}</p>`}
+    </section>
+    <section class="panel" aria-labelledby="heat-h">
+      <div class="panel-head"><div class="panel-title"><h3 id="heat-h">Latency heatmap</h3><p class="hint">Each column is a second, each row a latency band; darker means more ${w.many}. Bands that come and go show stalls or a second mode the percentiles blur.</p></div></div>
+      ${heat ? html`<div class="chart-wrap"><canvas class="chart" id="rep-heat"></canvas></div><p class="hint" style="margin-top:var(--s-2)">Drawn from the ${fmtInt(heat.plotted)} sampled ${w.many}${heat.colSec > 1 ? `, ${heat.colSec}\u202Fs per column` : ''}, so it shows shape, not totals.</p>`
+        : html`<p class="chart-empty">${v.samples.length ? `Too few sampled ${w.many} for a heatmap (${fmtInt(v.samples.length)}; it needs ${HEAT_MIN_SAMPLES}).` : 'No sampled requests in this run.'}</p>`}
+    </section>
+  </div>`;
+}
+function mountNines(v) {
+  const L = v.latency;
+  const cn = document.getElementById('rep-nines');
+  if (cn) {
+    const markers = [[0.5, L.p50, 'p50', '--d-p50'], [0.9, L.p90, 'p90', '--ink-muted'], [0.99, L.p99, 'p99', '--d-p99'], [0.999, L.p999, 'p99.9', '--ink']]
+      .filter(([, x]) => isNum(x) && x > 0).map(([f, x, label, color]) => ({ f, v: x, label, color }));
+    track(new NinesChart(cn, { markers, label: `Latency by percentile: p50 ${fmtMs(L.p50)} ms, p99 ${fmtMs(L.p99)} ms${L.p999 ? `, p99.9 ${fmtMs(L.p999)} ms` : ''}.` })).update(v.histogram);
+  }
+  const ch = document.getElementById('rep-heat');
+  if (ch) track(new HeatChart(ch, { xMax: reportXMax(v), label: `Latency heatmap of ${v.samples.length} sampled requests by second and latency band.` })).update(v.samples);
+}
+
 export function renderReport(root, raw, ctx = {}) {
   destroyCharts();
   const v = normalize(raw);
@@ -615,8 +712,12 @@ export function renderReport(root, raw, ctx = {}) {
       </section>
     </div>
 
+    ${ninesMarkup(v)}
     ${phasesMarkup(v)}
+    ${serverTimingMarkup(v.raw)}
+    ${tracesMarkup(v.raw)}
     ${stepsMarkup(v)}
+    ${segmentsMarkup(v.raw)}
     ${checksMarkup(v.raw)}
     ${statusTable(v)}
     ${envMarkup(v)}
@@ -635,10 +736,11 @@ export function renderReport(root, raw, ctx = {}) {
     })).update(v.histogram);
   }
 
+  mountNines(v);
   const rr = root.querySelector('[data-act="rerun"]');
   if (rr) rr.addEventListener('click', () => ctx.onRerun(v.cfg));
   const cli = root.querySelector('[data-act="cli"]');
-  if (cli) cli.addEventListener('click', () => (needsFile(v.cfg) ? downloadConfig(v.cfg) : copyCli(v.cfg)));
+  if (cli) cli.addEventListener('click', () => (needsFile(v.cfg) ? downloadConfig(v.cfg) : copyCli(v.cfg, cli)));
   mountSummary(root, v, ctx);
   wireExportMenu(root, exportItems(v, served), raw, { md: async () => toast(await copyText(runMarkdown(raw)) ? 'Markdown summary copied' : 'Could not copy. Your browser blocked the clipboard.', false) });
   return v;

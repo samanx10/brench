@@ -151,6 +151,15 @@ func TestVsRealDetectsSlowerTarget(t *testing.T) {
 }
 
 // Two identical servers: no significant difference.
+//
+// Four rounds a side give a smallest p of 0.029, so one cold or delayed
+// round on a busy machine can make even the median "significant" (seen:
+// 1.31x at p50, p = 0.029, under a loaded parallel suite): at alpha 0.05 a
+// correct comparator says so about once in 20 noisy runs. A p50 verdict is
+// therefore checked again with a second comparison: the test fails only
+// when both find the same side faster at the median by more than 15%. A
+// comparator that really favours a side or an order repeats it; independent
+// noise does it twice in the same direction well under 1 run in 800.
 func TestVsRealIdenticalTargetsNoDifference(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real 8 s comparison")
@@ -158,30 +167,41 @@ func TestVsRealIdenticalTargetsNoDifference(t *testing.T) {
 	one, two := sleepServer(t, 5*time.Millisecond), sleepServer(t, 5*time.Millisecond)
 	cfg := vsConfig(one.URL, two.URL)
 	cfg.LabelA, cfg.LabelB = "one", "two"
-	c := runVs(t, cfg)
-	if starved := starvedRounds(c); len(starved) > 0 {
-		// A starved round is a real difference between the rounds, so a
-		// verdict either way is honest; there is nothing about the targets
-		// left to check.
-		t.Logf("machine starved the generator in %v; verdict %q not checked", starved, c.Verdict)
-		return
+	var first string // the side the first comparison found faster at p50
+	for attempt := 1; attempt <= 2; attempt++ {
+		c := runVs(t, cfg)
+		if starved := starvedRounds(c); len(starved) > 0 {
+			// A starved round is a real difference between the rounds, so a
+			// verdict either way is honest; there is nothing about the
+			// targets left to check.
+			t.Logf("machine starved the generator in %v; verdict %q not checked", starved, c.Verdict)
+			return
+		}
+		if c.Winner == "" && strings.HasPrefix(c.Verdict, "No significant difference between one and two") {
+			return
+		}
+		// A busy machine moves the tail between rounds for real, so a p99
+		// or throughput verdict on identical servers is possible (seen:
+		// "2.3x faster at p99, p = 0.029"). The p50 may also tip at that
+		// smallest p when one round runs cold (seen on Windows: A's first
+		// round 7.9 ms, all others 6.0-6.4 ms, ratio 0.94). Identical
+		// servers must still not differ by more than 15% at the median.
+		p50, _ := metricByName(c.Metrics, "p50")
+		p50Verdict := p50.Significant || strings.Contains(c.Verdict, "at p50")
+		if !p50Verdict || (p50.Ratio >= 0.85 && p50.Ratio <= 1/0.85) {
+			t.Logf("busy machine: verdict %q on identical servers (p50 within 15%%)", c.Verdict)
+			return
+		}
+		faster := "one"
+		if p50.Ratio < 1 {
+			faster = "two"
+		}
+		t.Logf("comparison %d: winner %q verdict %q, p50 %+v (A rounds %v, B rounds %v)", attempt, c.Winner, c.Verdict, p50, p50.RoundsA, p50.RoundsB)
+		if attempt == 2 && faster == first {
+			t.Fatalf("two comparisons of identical servers both found %s faster at p50 by more than 15%%", faster)
+		}
+		first = faster
 	}
-	if c.Winner == "" && strings.HasPrefix(c.Verdict, "No significant difference between one and two") {
-		return
-	}
-	// A busy machine moves the tail between rounds for real, so a p99 or
-	// throughput verdict on identical servers is possible (seen: "2.3x
-	// faster at p99, p = 0.029", the smallest p four rounds allow). The
-	// median of two identical servers must still not differ.
-	// The p50 may also tip at that smallest p when one round runs cold
-	// (seen on Windows under the parallel suite: A's first round 7.9 ms, all
-	// others 6.0-6.4 ms, ratio 0.94). Identical servers must still not differ
-	// by more than a few percent at the median.
-	p50, _ := metricByName(c.Metrics, "p50")
-	if (p50.Significant || strings.Contains(c.Verdict, "at p50")) && (p50.Ratio < 0.85 || p50.Ratio > 1/0.85) {
-		t.Fatalf("winner %q verdict %q, p50 %+v", c.Winner, c.Verdict, p50)
-	}
-	t.Logf("busy machine: verdict %q on identical servers (p50 not significant)", c.Verdict)
 }
 
 func TestVsStopKeepsFinishedRounds(t *testing.T) {

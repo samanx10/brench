@@ -44,8 +44,7 @@ func newStagedSchedule(stages []models.Stage) rateSchedule {
 }
 
 // stagedAt is when slot k is due (math.MaxInt64 after the last stage).
-func (s rateSchedule) stagedAt(k int64) time.Duration {
-	fk := float64(k)
+func (s rateSchedule) stagedAt(fk float64) time.Duration {
 	for _, g := range s.segs {
 		if fk >= g.before+g.slots || g.slots <= 0 {
 			continue
@@ -86,21 +85,25 @@ func (s rateSchedule) stagedCount(t time.Duration) float64 {
 // "fell behind the schedule" compares like with like.
 func (e *Engine) targetRPS(cfg models.TestConfig) float64 {
 	rampInWindow := cfg.RampUpSeconds > cfg.WarmupSeconds
-	if (len(cfg.Stages) == 0 || len(e.sched.segs) == 0) && !rampInWindow {
-		return float64(cfg.RequestsPerSecond) * e.sched.share()
+	sched := e.schedule()
+	if (len(cfg.Stages) == 0 || len(sched.segs) == 0) && !rampInWindow && len(sched.tails) == 0 {
+		return float64(cfg.RequestsPerSecond) * sched.share()
 	}
 	off := e.measureStart.Sub(e.runStart)
 	m := e.measured()
 	if m <= 0 {
 		return 0
 	}
-	n := e.sched.countBefore(off+m) - e.sched.countBefore(off)
+	n := sched.countBefore(off+m) - sched.countBefore(off)
 	return float64(n) / m.Seconds()
 }
 
 // liveTargetRPS is the rate the schedule asks for at now (this engine's
 // share of it when it runs a share, see SetShare).
 func (e *Engine) liveTargetRPS(cfg models.TestConfig, now time.Time) float64 {
+	if r, ok := e.schedule().rateAt(now.Sub(e.runStart)); ok {
+		return r // a live change (control.go), already this engine's share
+	}
 	if len(cfg.Stages) == 0 || len(e.sched.segs) == 0 {
 		return float64(cfg.RequestsPerSecond) * e.sched.share()
 	}

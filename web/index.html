@@ -91,7 +91,7 @@
               <label class="field" id="bodyField" data-help="body"><span>Body</span>
                 <textarea id="body" rows="3" placeholder='{"name":"user-{{.RandInt}}"}' spellcheck="false"></textarea>
                 <span class="row row-wrap body-tools"><button class="btn btn-sm" type="button" id="bodyFileBtn"><svg aria-hidden="true"><use href="#i-doc"/></svg>Load from a file…</button><input type="file" id="bodyFile" hidden><span class="hint" id="bodyInfo"></span></span>
-                <span class="hint">Leave empty for GET. Templates: <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> in scenarios.</span>
+                <span class="hint">Leave empty for GET. A JSON body adds <code>Content-Type: application/json</code> for you. Templates: <code>{{.RandInt}}</code>, and <code>{{.Vars.name}}</code> in scenarios.</span>
               </label>
               <div id="protoSlot"></div>
             </div>
@@ -107,8 +107,8 @@
               </fieldset>
               <p class="explain" id="modeExplain"></p>
               <div class="grid2" id="rateFields">
-                <label class="field" data-help="rate"><span id="rateLbl">Rate (req/s)</span><input id="rate" type="number" min="1" max="10000" value="100"><span class="hint">Requests sent per second, on schedule.</span></label>
-                <label class="field" data-help="maxInFlight"><span>Max in-flight</span><input id="maxInFlight" type="number" min="1" max="10000" placeholder="workers"><span class="hint">Cap on open requests. Overflow is counted as dropped.</span></label>
+                <label class="field" data-help="rate"><span id="rateLbl">Rate (req/s)</span><input id="rate" type="number" min="1" max="10000" value="20"><span class="hint">Requests sent per second, on schedule.</span></label>
+                <label class="field" data-help="maxInFlight"><span>Max in-flight</span><input id="maxInFlight" type="number" min="1" max="10000" placeholder="auto: 20"><span class="hint">Cap on open requests. Overflow is counted as dropped. Empty = auto, about one second of the rate (10 to 1,000).</span></label>
               </div>
               <label class="field" id="wsPerConnF" data-help="wsPerConn" hidden><span>Rate per connection (msg/s) <span class="muted">(optional)</span></span>
                 <input id="wsPerConn" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="off" aria-describedby="wsPerConnHint">
@@ -118,8 +118,8 @@
                 <label class="field" data-help="throttle"><span id="throttleLbl">Throttle (req/s)</span><input id="throttle" type="number" min="0" max="10000" value="0"><span class="hint">0 = as fast as the workers can go.</span></label>
               </div>
               <div class="grid2">
-                <label class="field" data-help="duration"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="30"><span class="hint">Measured window.</span></label>
-                <label class="field" data-help="warmup"><span>Warmup (s)</span><input id="warmup" type="number" min="0" max="600" value="5"><span class="hint">Runs first, never counted.</span></label>
+                <label class="field" data-help="duration"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="10"><span class="hint">Measured window.</span></label>
+                <label class="field" data-help="warmup"><span>Warmup (s)</span><input id="warmup" type="number" min="0" max="600" value="2"><span class="hint">Runs first, never counted.</span></label>
                 <label class="field" data-help="rampUp"><span>Ramp-up (s)</span><input id="rampUp" type="number" min="0" max="3600" value="0"><span class="hint" id="rampHint">Rate climbs from 0 to target.</span></label>
                 <label class="field" data-help="timeout"><span>Timeout (s)</span><input id="timeout" type="number" min="1" max="60" value="10"><span class="hint">Slower requests fail as timeout.</span></label>
               </div>
@@ -136,6 +136,12 @@
                 <input id="maxDialsPerSec" type="number" min="-1" max="1000000" step="1" inputmode="numeric" placeholder="0" aria-describedby="maxDialsHint">
                 <span class="hint" id="maxDialsHint">Paces how fast the run opens connections, so a cold pool or a stall does not overflow the server's accept queue. Empty or 0 = the default (500/s after a burst of 50 when brench runs on Windows, no limit elsewhere), -1 = no limit, any other number = at most that many new connections per second. Waiting for a connection counts in latency.</span>
               </label>
+              <div class="grid2" id="arrivalFields">
+                <label class="field" data-help="arrival"><span>Arrivals <span class="muted">(fixed rate)</span></span><select id="arrival" aria-describedby="arrivalHint"><option value="">Uniform (evenly spaced)</option><option value="poisson">Poisson (random gaps, like real users)</option><option value="burst">Bursts</option></select><span class="hint" id="arrivalHint">How the requests of each second are spread. The average rate is the same; latency still counts from each request's due time.</span></label>
+                <label class="field" id="burstF" data-help="burst" hidden><span>Burst size</span><input id="burst" type="number" min="2" max="10000" step="1" inputmode="numeric" placeholder="10"><span class="hint">N requests at the same instant, every N/rate seconds.</span></label>
+              </div>
+              <label class="check" data-help="trace"><input type="checkbox" id="trace"><span>Send trace context <span class="muted">(W3C traceparent; the report names the slowest trace ids)</span></span></label>
+              <label class="field" id="traceUrlF" data-help="traceUrl" hidden><span>Trace link <span class="muted">(optional)</span></span><input id="traceUrl" type="text" autocomplete="off" spellcheck="false" placeholder="https://jaeger.example.com/trace/{trace_id}"><span class="hint">Makes the trace ids links: {trace_id} is replaced. The link is only shown, never fetched.</span></label>
               <fieldset class="client-opts" id="clientOpts">
                 <legend>TLS &amp; connection</legend>
                 <label class="check" data-help="tlsInsecure"><input type="checkbox" id="tlsInsecure"><span>Skip certificate checks <span class="muted">(-k, self-signed test servers)</span></span></label>
@@ -285,6 +291,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="sr-only" id="srCopy" role="status" aria-live="polite"></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
@@ -14,6 +15,7 @@ import (
 	"github.com/samanx10/brench/internal/models"
 	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/server"
+	"github.com/samanx10/brench/internal/trend"
 )
 
 const reportHelp = `Usage:
@@ -47,6 +49,12 @@ Outputs (use - as PATH for stdout, at most one):
                          for the node_exporter textfile collector (written
                          atomically; - for stdout). Runs only
       --metrics-label K=V  extra label on every series, repeatable
+      --history FILE     a run history (brench run --history, brench serve): the
+                         terminal summary, --html and --md of a run include its
+                         trend finding when the run continues a worsening streak
+      --open             open the HTML report in the browser (the --html or
+                         --share-dir file, else one written next to the run
+                         history)
       --theme T          poster theme: dark (default) or light
       --no-color         no ANSI colours in the terminal summary
 
@@ -62,6 +70,8 @@ Examples:
   brench report run.json --og-png og.png --png poster.png
   brench report run.json --site public --base-url https://you.github.io/bench
   brench report run.json --md - >> "$GITHUB_STEP_SUMMARY"
+  brench report run.json --html report.html --history bench-history.json
+  brench report run.json --open
 `
 
 type reportOptions struct {
@@ -70,7 +80,9 @@ type reportOptions struct {
 	png, ogPNG, badgePNG, site, baseURL string
 	theme                               string
 	noColor                             bool
+	open                                bool
 	promTextfile                        string
+	history                             string
 	metricsLabels                       stringList
 }
 
@@ -93,7 +105,9 @@ func parseReportArgs(args []string) (reportOptions, error) {
 	fs.StringVar(&o.site, "site", "", "")
 	fs.StringVar(&o.baseURL, "base-url", "", "")
 	fs.StringVar(&o.theme, "theme", "", "")
+	fs.StringVar(&o.history, "history", "", "")
 	fs.BoolVar(&o.noColor, "no-color", false, "")
+	fs.BoolVar(&o.open, "open", false, "")
 	fs.StringVar(&o.promTextfile, "prometheus-textfile", "", "")
 	fs.Var(&o.metricsLabels, "metrics-label", "")
 
@@ -185,16 +199,39 @@ func (a *App) report(args []string) int {
 	}
 	doc = redactDoc(doc)
 	ropts := share.Options{Theme: o.theme}
+	var hist []models.FinalResult
+	if o.history != "" {
+		if doc.Kind != share.KindRun {
+			fmt.Fprintln(a.stderr, "brench: --history works with a run result (brench run --json), not a comparison or an LLM run")
+			return ExitUsage
+		}
+		if hist, err = loadHistory(o.history); err != nil {
+			fmt.Fprintf(a.stderr, "brench: --history: %v\n", err)
+			return ExitUsage
+		}
+	}
+	htmlOut := func(w io.Writer) error {
+		if doc.Kind == share.KindRun {
+			return server.RenderReportWith(w, *doc.Run, hist)
+		}
+		return writeHTML(w, doc)
+	}
+	mdOut := func(w io.Writer) error {
+		if doc.Kind == share.KindRun {
+			return writeMarkdown(w, *doc.Run, hist)
+		}
+		return writeMarkdownDoc(w, doc)
+	}
 
 	outs := []struct {
 		flag, path string
 		render     func(io.Writer) error
 	}{
-		{"--html", o.html, func(w io.Writer) error { return writeHTML(w, doc) }},
+		{"--html", o.html, htmlOut},
 		{"--svg", o.svg, func(w io.Writer) error { return writeString(w, poster(doc, ropts)) }},
 		{"--og", o.og, func(w io.Writer) error { return writeString(w, ogCard(doc, ropts)) }},
 		{"--badge", o.badge, func(w io.Writer) error { return writeString(w, badge(doc)) }},
-		{"--md", o.md, func(w io.Writer) error { return writeMarkdownDoc(w, doc) }},
+		{"--md", o.md, mdOut},
 		{"--png", o.png, func(w io.Writer) error { return share.PNG(w, poster(doc, ropts)) }},
 		{"--og-png", o.ogPNG, func(w io.Writer) error { return share.PNG(w, ogCard(doc, ropts)) }},
 		{"--badge-png", o.badgePNG, func(w io.Writer) error { return writeBadgePNG(w, doc) }},
@@ -241,10 +278,16 @@ func (a *App) report(args []string) int {
 			}
 		}
 	}
+	if o.open {
+		if c := a.openReport(o, doc, htmlOut); c != ExitOK {
+			code = c
+		}
+		wrote = true
+	}
 	if !wrote {
 		switch doc.Kind {
 		case share.KindRun:
-			RenderReport(a.stdout, *doc.Run, ReportOptions{Color: a.colorFor(a.stdout, o.noColor), Width: a.lineWidth(a.stdout)})
+			RenderReport(a.stdout, *doc.Run, ReportOptions{Color: a.colorFor(a.stdout, o.noColor), Width: a.lineWidth(a.stdout), History: hist})
 		default:
 			if err := writeMarkdownDoc(a.stdout, doc); err != nil {
 				code = ExitRunFailed
@@ -422,4 +465,27 @@ func WriteShareDirRun(dir string, r models.FinalResult) ([]string, error) {
 // WriteShareDir writes the share files for any decoded brench document.
 func WriteShareDir(dir string, d share.Doc) ([]string, error) {
 	return writeShareDir(dir, d, share.Options{})
+}
+
+// openReport opens the HTML report of a report command: the --html file,
+// the --share-dir report, or a new file next to the run history.
+func (a *App) openReport(o reportOptions, doc share.Doc, html func(io.Writer) error) int {
+	switch {
+	case o.html != "" && o.html != "-":
+		a.open(o.html)
+	case o.shareDir != "":
+		a.open(filepath.Join(o.shareDir, "report.html"))
+	default:
+		name := "report"
+		if doc.Kind == share.KindRun && doc.Run != nil {
+			name = trend.ShortID(doc.Run.Test.ID)
+		}
+		file := a.reportFile(name)
+		if err := a.writeOutput(file, html); err != nil {
+			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr("--open", file, err))
+			return ExitRunFailed
+		}
+		a.open(file)
+	}
+	return ExitOK
 }

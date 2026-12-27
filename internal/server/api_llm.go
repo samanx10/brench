@@ -119,12 +119,13 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := body.LLMConfig
-	allowPrivate := a.srv.limits.AllowPrivate
+	limits := a.srv.runLimits()
+	allowPrivate := limits.AllowPrivate
 	if err := llm.Validate(&cfg, allowPrivate); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := llm.CheckServerLimits(cfg, a.srv.limits); err != nil {
+	if err := llm.CheckServerLimits(cfg, limits); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -150,7 +151,7 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		defer cancel()
-		res := llm.RunWithin(ctx, cfg, opt, a.srv.limits)
+		res := llm.RunWithin(ctx, cfg, opt, limits)
 		res.ID, res.Name, res.CreatedAt = id, body.Name, run.CreatedAt
 		res = redactLLM(res) // history, the API and llm-runs.json never hold the URL's login or key
 		a.mu.Lock()

@@ -23,6 +23,13 @@ var wsFlags = []protoFlag{{"mode", true}, {"message", true}, {"message-file", tr
 var grpcFlags = []protoFlag{{"method", true}, {"data", true}, {"data-file", true}, {"plaintext", false}, {"insecure", false}, {"protoset", true}, {"connections", true},
 	{"proto", true}, {"import-path", true}, {"stream-messages", true}, {"stream-rate", true}, {"list", false}}
 
+// protoAliases are other names for a command's own flags, used when the
+// command has the canonical flag and not the alias itself: grpc takes
+// --message for --data (ws and init call the request body --message), and
+// -k for --insecure as brench run does. ws has its own --message, so it is
+// not rewritten there.
+var protoAliases = map[string]string{"message": "data", "message-file": "data-file", "k": "insecure"}
+
 // repeatable flags may be given more than once (values collect, comma-joined).
 var repeatable = map[string]bool{"proto": true, "import-path": true}
 
@@ -60,6 +67,13 @@ func takeProtoFlags(args []string, fl []protoFlag) (map[string]string, []string,
 		for j := range fl {
 			if fl[j].name == name {
 				f = &fl[j]
+			}
+		}
+		if canon, ok := protoAliases[name]; ok && f == nil {
+			for j := range fl {
+				if fl[j].name == canon {
+					f, name = &fl[j], canon
+				}
 			}
 		}
 		if f == nil {
@@ -246,6 +260,8 @@ func (a *App) runProto(cfg models.TestConfig, rest []string, fl []protoFlag, hel
 				err = usagef("brench %s builds the config from its flags: drop -f/--config (or use brench run -f with protocol: %s in the file)", cmd, cfg.Protocol)
 			case o.set["method"] || o.set["body"] || o.set["body-file"]:
 				err = usagef("-m/--method, -b/--body and --body-file are HTTP flags; see brench help %s", cmd)
+			case o.printCurl || o.showSecrets:
+				err = usagef("--print-curl and --show-secrets print an HTTP request as curl: use them with brench run")
 			}
 		}
 	}
@@ -350,8 +366,9 @@ no HTTP status.
 
 Basics (the call):
       --method M          package.Service/Method (required unless --list)
-      --data JSON         request message as JSON (default: empty message)
-      --data-file PATH    read the request JSON from a file
+      --data JSON         request message as JSON (default: empty message);
+                          --message JSON is the same
+      --data-file PATH    read the request JSON from a file (or --message-file)
   -H, --header "K: V"     gRPC metadata, repeatable
       --list              list the server's methods by reflection (kind, request and
                           reply types, a JSON template) instead of running; takes
@@ -380,7 +397,7 @@ Load shape:
 
 Connection:
       --plaintext         HTTP/2 without TLS (h2c), for local and test servers
-      --insecure          TLS without certificate checks (self-signed servers)
+  -k, --insecure          TLS without certificate checks (self-signed servers)
 
 Output:
       --json PATH         write the full report (schema v2) as JSON
@@ -395,9 +412,14 @@ except -m, -b, --body-file and -f: see brench help run.
 
 Examples:
   brench grpc example.com:443 --method helloworld.Greeter/SayHello -c 20 -d 30s
-  brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' --rate 300 -H "authorization: Bearer $TOKEN"
-  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Echo --data '{"delayMs":5}' --rate 200
-  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Stream --data '{"count":20,"intervalMs":5}' --rate 20
-  brench grpc 127.0.0.1:18550 --plaintext --allow-private --method brench.target.Target/Chat --stream-rate 50 -c 10
-  brench grpc api.example.com:443 --proto api/v1/shop.proto --import-path api --method shop.v1.Catalog/Get --data '{"id":7}'
+  brench grpc api.example.com:443 --method shop.Catalog/Get --data '{"id":7}' \
+    --rate 300 -H "authorization: Bearer $TOKEN"
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private --rate 200 \
+    --method brench.target.Target/Echo --data '{"delayMs":5}'
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private --rate 20 \
+    --method brench.target.Target/Stream --data '{"count":20,"intervalMs":5}'
+  brench grpc 127.0.0.1:18550 --plaintext --allow-private -c 10 \
+    --method brench.target.Target/Chat --stream-rate 50
+  brench grpc api.example.com:443 --proto api/v1/shop.proto --import-path api \
+    --method shop.v1.Catalog/Get --data '{"id":7}'
 `

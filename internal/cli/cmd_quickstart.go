@@ -114,6 +114,7 @@ func parseDurationArg(s string) (time.Duration, error) {
 }
 
 func (a *App) quickstart(args []string) int {
+	a.noSave = true // demo runs on a built-in server stay out of the run history
 	o, err := parseQuickstart(args)
 	if errors.Is(err, errHelp) {
 		a.showHelp(quickstartHelp)

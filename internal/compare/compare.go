@@ -43,6 +43,9 @@ func Normalize(cfg *models.VsConfig) {
 	if cfg.MinChange == 0 {
 		cfg.MinChange = DefaultMinChange
 	}
+	if cfg.UntilConfident && cfg.MaxRounds == 0 {
+		cfg.MaxRounds = max(DefaultMaxRounds, cfg.Rounds)
+	}
 	cfg.LabelA = strings.TrimSpace(cfg.LabelA)
 	cfg.LabelB = strings.TrimSpace(cfg.LabelB)
 	if cfg.LabelA == "" {
@@ -75,6 +78,10 @@ func Validate(cfg models.VsConfig, limits models.Limits) error {
 		return fmt.Errorf("--min-change %g is out of range: use a fraction between 0 and 1, for example 0.05 or 5%%", cfg.MinChange)
 	case cfg.Base.Scenario != nil:
 		return errors.New("vs compares two URLs with the same request; scenarios are not supported (-f with steps): compare one step at a time, or run the scenario against each target with brench run --json and compare those")
+	case cfg.MaxRounds != 0 && !cfg.UntilConfident:
+		return errors.New("--max-rounds needs --until-confident (without it vs runs exactly --rounds)")
+	case cfg.UntilConfident && (cfg.MaxRounds < cfg.Rounds || cfg.MaxRounds > MaxRounds):
+		return fmt.Errorf("--max-rounds %d is out of range: use %d-%d (at least --rounds, the rounds per look)", cfg.MaxRounds, cfg.Rounds, MaxRounds)
 	case cfg.LabelA == cfg.LabelB:
 		return fmt.Errorf("the two labels must differ (both are %q): set --label-a and --label-b", cfg.LabelA)
 	}
@@ -86,15 +93,28 @@ func Validate(cfg models.VsConfig, limits models.Limits) error {
 	if limits.MaxDurationSeconds > 0 {
 		total := TotalSeconds(cfg)
 		if total > limits.MaxDurationSeconds {
+			if cfg.UntilConfident {
+				return fmt.Errorf("comparison could run %ds (2 sides x up to %d rounds x %ds + warmup), over the %ds limit: use a smaller --max-rounds or a shorter --round", total, cfg.MaxRounds, cfg.RoundSeconds, limits.MaxDurationSeconds)
+			}
 			return fmt.Errorf("comparison would run %ds (2 sides x %d rounds x %ds + warmup), over the %ds limit: use fewer --rounds or a shorter --round", total, cfg.Rounds, cfg.RoundSeconds, limits.MaxDurationSeconds)
 		}
 	}
 	return nil
 }
 
-// TotalSeconds is how long a comparison runs, warmup included.
+// TotalSeconds is how long a comparison runs, warmup included: at most, for
+// --until-confident (it may stop at an earlier look).
 func TotalSeconds(cfg models.VsConfig) int {
-	return 2 * (cfg.Rounds*cfg.RoundSeconds + cfg.Base.WarmupSeconds)
+	return 2 * (PlannedRounds(cfg)*cfg.RoundSeconds + cfg.Base.WarmupSeconds)
+}
+
+// PlannedRounds is the most rounds per side cfg runs: Rounds, or MaxRounds
+// for --until-confident.
+func PlannedRounds(cfg models.VsConfig) int {
+	if cfg.UntilConfident && cfg.MaxRounds > 0 {
+		return cfg.MaxRounds
+	}
+	return cfg.Rounds
 }
 
 // sideConfig is the run config for one side's round.
@@ -130,7 +150,11 @@ type Progress struct {
 	Steps  int    `json:"steps"` // 2 * rounds
 	// Warmup is true while the side now running is in its warmup (not
 	// counted), so a UI can say "warming up" instead of "round 1".
-	Warmup   bool                    `json:"warmup,omitempty"`
+	Warmup bool `json:"warmup,omitempty"`
+	// Look and Looks count the looks of a --until-confident comparison:
+	// Look is the next look (1-based), Looks how many are planned.
+	Look     int                     `json:"look,omitempty"`
+	Looks    int                     `json:"looks,omitempty"`
 	Snapshot *models.MetricsSnapshot `json:"snapshot,omitempty"`
 }
 
@@ -158,7 +182,14 @@ type Runner struct {
 	newEng   func(id string, cfg models.TestConfig, limits models.Limits) engine
 	onRunEnd func(side string, round int, fr models.FinalResult)
 	setup    func(*loadtest.Engine) // SetEngineSetup
+	seq      *seqState              // --until-confident only
+	onLook   func(LookInfo)
 }
+
+// OnLook registers a callback called after every look of a
+// --until-confident comparison, from the runner goroutine. Set it before
+// Start.
+func (r *Runner) OnLook(f func(LookInfo)) { r.onLook = f }
 
 // SetEngineSetup registers f, called on every round's engine before it
 // starts: the CLI uses it for TLS and transport options. Call it before Start.
@@ -200,6 +231,9 @@ func New(id string, cfg models.VsConfig, limits models.Limits) (*Runner, error) 
 	}
 	r.sides[0] = newSideAcc(cfg.LabelA, cfg.TargetA)
 	r.sides[1] = newSideAcc(cfg.LabelB, cfg.TargetB)
+	if cfg.UntilConfident {
+		r.seq = &seqState{sched: Schedule(cfg.Rounds, cfg.MaxRounds, cfg.Alpha)}
+	}
 	return r, nil
 }
 
@@ -254,7 +288,12 @@ func (r *Runner) Status() string {
 // Progress returns a live snapshot.
 func (r *Runner) Progress() Progress {
 	r.mu.Lock()
-	p := Progress{ID: r.id, Status: r.status, Round: r.round, Rounds: r.cfg.Rounds, Side: r.side, Step: r.step, Steps: 2 * r.cfg.Rounds}
+	planned := PlannedRounds(r.cfg)
+	p := Progress{ID: r.id, Status: r.status, Round: r.round, Rounds: planned, Side: r.side, Step: r.step, Steps: 2 * planned}
+	if r.seq != nil {
+		p.Looks = len(r.seq.sched)
+		p.Look = min(r.seq.looks+1, p.Looks)
+	}
 	cur := r.cur
 	r.mu.Unlock()
 	switch p.Side {
@@ -303,7 +342,7 @@ func (r *Runner) loop(ctx context.Context) {
 	end := models.StatusCompleted
 	errMsg := ""
 rounds:
-	for i := 0; i < r.cfg.Rounds; i++ {
+	for i := 0; i < PlannedRounds(r.cfg); i++ {
 		order := []int{0, 1}
 		if i%2 == 1 {
 			order = []int{1, 0}
@@ -321,6 +360,19 @@ rounds:
 			if status != models.StatusCompleted {
 				end = models.StatusCancelled
 				break rounds
+			}
+		}
+		if r.seq != nil {
+			r.mu.Lock()
+			looked := lookAt(r.seq.sched, i+1) >= 0
+			stop := r.seq.look(r.sides[0].rounds, r.sides[1].rounds, i+1, r.cfg.MinChange)
+			info := r.seq.info()
+			r.mu.Unlock()
+			if looked && r.onLook != nil {
+				r.onLook(info)
+			}
+			if stop {
+				break
 			}
 		}
 	}
@@ -400,8 +452,17 @@ func (r *Runner) buildLocked() models.Comparison {
 	}
 	c.A = r.sides[0].side(r.id+"-a", r.cfg, r.status, r.env)
 	c.B = r.sides[1].side(r.id+"-b", r.cfg, r.status, r.env)
-	c.Metrics = Analyze(c.A, c.B, r.cfg.Alpha, r.cfg.MinChange)
-	c.Winner, c.Verdict = Verdict(c.A, c.B, c.Metrics, r.cfg.Alpha)
+	if r.seq != nil {
+		n := min(len(c.A.Rounds), len(c.B.Rounds))
+		alpha, _ := r.seq.analysisAlpha(n)
+		c.Metrics = Analyze(c.A, c.B, alpha, r.cfg.MinChange)
+		p99, _ := metricByName(c.Metrics, decisionMetric)
+		c.Sequential = r.seq.record(r.cfg, n, r.status, p99)
+		c.Winner, c.Verdict = seqVerdict(c.A, c.B, c.Metrics, c.Sequential, r.cfg.MinChange)
+	} else {
+		c.Metrics = Analyze(c.A, c.B, r.cfg.Alpha, r.cfg.MinChange)
+		c.Winner, c.Verdict = Verdict(c.A, c.B, c.Metrics, r.cfg.Alpha)
+	}
 	if c.Status == models.StatusFailed {
 		c.Winner = ""
 		c.Verdict = "The comparison failed: " + r.errMsg

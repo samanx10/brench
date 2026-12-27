@@ -41,8 +41,9 @@ check_regression, list_runs, get_run.
 Flags:
       --allow-private     let tool calls target private and loopback addresses;
                           each call must also pass "allowPrivate": true
-      --store-path P      run history shared with brench serve
-                          (default: env STORE_PATH, else <user config dir>/brench/runs.json)
+      --store-path P      run history shared with brench serve (also --history P)
+                          (default: env STORE_PATH, else the run history brench run
+                          and serve share: <user config dir>/brench/runs.json)
       --report-dir D      where full JSON reports are written
                           (default: <dir of store>/reports; "" disables)
       --max-duration N    longest single benchmark in seconds (default 300)
@@ -68,6 +69,7 @@ func (a *App) mcp(args []string) int {
 	cfg := config.LoadFromEnvFunc(a.getenv)
 	allowPrivate := fs.Bool("allow-private", cfg.Limits.AllowPrivate, "")
 	storePath := fs.String("store-path", a.getenv("STORE_PATH"), "")
+	fs.StringVar(storePath, "history", *storePath, "") // brench run --history's name for the same file
 	reportDir := fs.String("report-dir", "\x00default", "")
 	maxDuration := fs.Int("max-duration", 300, "")
 	logLevel := fs.String("log-level", "warn", "")
@@ -98,8 +100,11 @@ func (a *App) mcp(args []string) int {
 		return ExitUsage
 	}
 	if *storePath == "" {
-		if dir, err := os.UserConfigDir(); err == nil {
-			*storePath = filepath.Join(dir, "brench", "runs.json")
+		// the history brench run and brench serve share (storepath.go)
+		c := a.defaultStore()
+		*storePath = c.Path
+		if n := c.legacyNote(); n != "" {
+			fmt.Fprintln(a.stderr, n)
 		}
 	}
 	if *reportDir == "\x00default" {

@@ -22,6 +22,8 @@ import (
 
 const initHelp = `Usage:
   brench init [URL] [flags]
+  brench init --template NAME [URL] [-o FILE]
+  brench init ci github|gitlab|circleci|jenkins [flags]
 
 Asks what you want to test and writes a commented config file (brench.yaml)
 plus the exact command to run it. On a terminal it asks questions; with --yes,
@@ -40,6 +42,7 @@ What to test (--mode):
 
 Flags:
   -m, --mode M            one of the modes above
+  -t, --template NAME     write a ready template instead (see Templates below)
   -d, --duration D        how long to measure: 10s, 1m or seconds (default 10s quick, 30s otherwise)
   -r, --rate N            requests per second (rate mode, default 100)
   -c, --concurrency N     connections (default 10, 50 for max)
@@ -59,6 +62,25 @@ Flags:
 The file is checked with the same rules brench run uses before it is written.
 Nothing is sent to the target.
 
+Templates (--template NAME, no questions; --template list shows them):
+  api       a REST endpoint at a fixed rate, with response checks and an SLO
+  scenario  log in, then call the API with the token (extract and checks)
+  llm       an OpenAI-compatible chat endpoint as plain HTTP
+  ws        a WebSocket echo server
+  grpc      a unary gRPC method found by server reflection
+
+CI files (brench init ci NAME): start the service, wait for it, run brench
+with an SLO and keep the reports. github uses the brench action; gitlab,
+circleci and jenkins install brench with go install. The target is the
+config file (-f, or brench.yaml when it exists), else the URL.
+  -f, --config FILE       config to run (default brench.yaml when it exists)
+      --slo S             pass/fail rule (default p99<500ms,error-rate<1%)
+      --start CMD         command that starts your service (default: a TODO)
+      --health URL        URL to poll until the service answers (default: the target)
+      --gate              github: an interleaved pull-request gate instead
+  -o, --output PATH       default .github/workflows/brench.yml, .gitlab-ci.yml,
+                          .circleci/config.yml or Jenkinsfile; - = stdout
+
 Examples:
   brench init                                   ask me
   brench init https://api.example.com/health -y
@@ -66,6 +88,8 @@ Examples:
   brench init https://old.example.com --mode compare --url-b https://new.example.com -y
   brench init --mode har --har session.har -y
   brench init 127.0.0.1:50051 --mode grpc --grpc-method pkg.Svc/Get --plaintext -y
+  brench init --template scenario https://staging.example.com
+  brench init ci github --start "make run &"
 `
 
 // Init modes.
@@ -242,6 +266,12 @@ func guessInitMode(raw string) string {
 }
 
 func (a *App) initCmd(args []string) int {
+	if len(args) > 0 && args[0] == "ci" {
+		return a.initCI(args[1:])
+	}
+	if name, rest, ok := takeTemplateFlag(args); ok {
+		return a.initTemplate(name, rest)
+	}
 	o, err := parseInitArgs(args)
 	if errors.Is(err, errHelp) {
 		a.showHelp(initHelp)
@@ -790,6 +820,7 @@ func renderInitConfig(o initOpts) string {
 	if file == "-" {
 		file = "brench.yaml"
 	}
+	w("%s", schemaModeline)
 	w("# Made by `brench init`. Every field is explained in docs/guide/config.md.\n")
 	w("# Run it:\n#   %s\n", strings.Join(initCommand(o, file), " "))
 	w("# Flags override the file, e.g. a longer run: add -d 2m\n")

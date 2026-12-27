@@ -44,6 +44,11 @@ type Server struct {
 	// loopback is set by Serve when the listener is on a loopback address:
 	// requests must then name a loopback host (DNS rebinding guard).
 	loopback atomic.Bool
+	// localTargets: the web UI allowed private and local targets until
+	// the server stops (api_local.go; loopback listeners only).
+	localTargets atomic.Bool
+	// version backs GET /api/version/check (api_version.go).
+	version versionChecker
 	// demoURL is the loopback (or own-address) URL of the demo target,
 	// set by Serve from the listener.
 	demoURL atomic.Value // string
@@ -229,6 +234,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/ws/tests/", s.handleWebSocket)
 	s.shareRoutes()
 	s.registerCompareRoutes()
+	s.registerTrendRoutes()
 	s.uiRoutes()
 	s.mux.HandleFunc("/", s.handleWeb)
 	// pprof via default mux if enabled — explicitly handle

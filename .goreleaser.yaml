@@ -132,21 +132,30 @@ homebrew_casks:
     manpages:
       - man/brench.1
       - man/brench-run.1
+      - man/brench-probe.1
       - man/brench-curl.1
       - man/brench-import.1
       - man/brench-ws.1
       - man/brench-grpc.1
       - man/brench-gate.1
+      - man/brench-find.1
       - man/brench-vs.1
       - man/brench-serve.1
       - man/brench-mcp.1
       - man/brench-agent.1
       - man/brench-llm.1
       - man/brench-report.1
+      - man/brench-history.1
+      - man/brench-last.1
+      - man/brench-again.1
+      - man/brench-diff.1
+      - man/brench-ls.1
       - man/brench-share.1
       - man/brench-share-server.1
       - man/brench-doctor.1
       - man/brench-init.1
+      - man/brench-validate.1
+      - man/brench-schema.1
       - man/brench-quickstart.1
       - man/brench-completion.1
       - man/brench-version.1

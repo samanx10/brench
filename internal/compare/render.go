@@ -69,26 +69,34 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 	if o.Interrupted {
 		status += " (interrupted: finished rounds only)"
 	}
-	fmt.Fprintf(w, "  Result   %s\n", status)
-	prose := min(68, width-12)
+	fmt.Fprintf(w, "  Result    %s\n", status)
+	prose := min(67, width-13)
+	const cont = "            "
 	for i, line := range wrap(c.Verdict, prose) {
-		head := "  Verdict  "
+		head := "  Verdict   "
 		if i > 0 {
-			head = "           "
+			head = cont
 		}
 		fmt.Fprintln(w, head+paint(ansiBold, line))
 	}
 	// The practical reading: by how much, in the metric's unit, and how sure.
 	rd := insights.ReadComparison(c)
 	for i, line := range wrap(rd.Headline, prose) {
-		head := "  In short "
+		head := "  In short: "
 		if i > 0 {
-			head = "           "
+			head = cont
 		}
 		fmt.Fprintln(w, head+line)
 	}
 	for i, line := range wrap(rd.Noise, prose) {
-		head := "  Noise    "
+		head := "  Noise     "
+		if i > 0 {
+			head = cont
+		}
+		fmt.Fprintln(w, head+paint(ansiDim, line))
+	}
+	for i, line := range wrap(LooksLine(c.Sequential, c.Config.Alpha), prose) {
+		head := "  Looks    "
 		if i > 0 {
 			head = "           "
 		}
@@ -105,7 +113,13 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		}
 		fmt.Fprintf(w, "  %s %s %s %s %s %s  %s\n", padR(name, 10), padL(a, vw), padL(b, vw), padL(ratio, 7), padL(ci, 15), padL(p, 9), better)
 	}
-	row("metric", la, lb, "B/A", "95% CI", "p", "better")
+	// The ratio column names the sides when they fit ("pr/main"), so
+	// nobody has to map A and B back to labels.
+	ratioHead := "B/A"
+	if h := c.B.Label + "/" + c.A.Label; runeLen(h) <= 7 && c.A.Label != "" && c.B.Label != "" {
+		ratioHead = h
+	}
+	row("metric", la, lb, ratioHead, "95% CI", "p", "better")
 	for _, m := range c.Metrics {
 		better := "-"
 		if m.Significant {
@@ -114,7 +128,7 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 		row(displayName(m.Name), sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB),
 			ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
-	note := fmt.Sprintf("B/A is the median of per-round values; better needs p < alpha and a change above %s. Values are all rounds merged.", pct(c.Config.MinChange))
+	note := fmt.Sprintf("%s is the median of per-round values; better needs p < alpha and a change above %s. Values are all rounds merged.", ratioHead, pct(c.Config.MinChange))
 	if narrow {
 		note += " The 95% CI and p columns need 76 columns; --md shows them too."
 	}
@@ -185,7 +199,18 @@ func RenderText(w io.Writer, c models.Comparison, o TextOptions) {
 			fmt.Fprintln(w, "  "+paint(ansiDim, line))
 		}
 	}
-	fmt.Fprintf(w, "  vs %s\n", c.ID)
+	fmt.Fprintf(w, "  id %s\n", c.ID)
+}
+
+// LooksLine describes a sequential comparison's looks in one line, "" for a
+// fixed number of rounds: "2 of 5 (12 of up to 30 rounds per side); p99
+// tested at alpha 0.011 at this look, ...".
+func LooksLine(q *models.VsSequential, alpha float64) string {
+	if q == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d of %d (%d of up to %d rounds per side); p99 tested at alpha %s at this look, so peeking keeps the false-positive rate at %g or below (Pocock-type alpha spending)",
+		q.Looks, q.LooksPlanned, q.RoundsUsed, q.MaxRounds, fmtAlpha(q.NominalAlpha), alpha)
 }
 
 // QuietLine is the one-line summary for --quiet.
@@ -206,6 +231,9 @@ func Method(cfg models.VsConfig) string {
 		load = fmt.Sprintf("%d connections (closed loop)", b.Workers)
 	}
 	s := fmt.Sprintf("%s · %d rounds x %ds per side, interleaved A,B,B,A", load, cfg.Rounds, cfg.RoundSeconds)
+	if cfg.UntilConfident {
+		s = fmt.Sprintf("%s · up to %d rounds x %ds per side, interleaved A,B,B,A · a look every %d rounds, stops when p99 is clear", load, PlannedRounds(cfg), cfg.RoundSeconds, cfg.Rounds)
+	}
 	if b.WarmupSeconds > 0 {
 		s += fmt.Sprintf(" · %ds warmup per side", b.WarmupSeconds)
 	}
@@ -224,6 +252,9 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 		}
 		b.WriteString("\n\n")
 	}
+	if l := LooksLine(c.Sequential, c.Config.Alpha); l != "" {
+		fmt.Fprintf(&b, "Looks: %s\n\n", mdEscape(l))
+	}
 	fmt.Fprintf(&b, "A: `%s` · B: `%s`  \n", mdCode(c.Config.TargetA), mdCode(c.Config.TargetB))
 	fmt.Fprintf(&b, "%s\n\n", mdEscape(Method(c.Config)))
 	fmt.Fprintf(&b, "| Metric | %s | %s | B/A | 95%% CI | p | Better |\n", mdEscape(c.A.Label), mdEscape(c.B.Label))
@@ -239,7 +270,11 @@ func WriteMarkdown(w io.Writer, c models.Comparison) error {
 			sideValue(m.A, m.Unit, emptyA), sideValue(m.B, m.Unit, emptyB), ratioText(m, emptyA || emptyB), ciText(m), pTextFor(m.P, emptyA || emptyB), better)
 	}
 	b.WriteString("\nB/A is the median of per-round values with a bootstrap 95% CI; p is a two-sided Mann–Whitney U test over rounds. ")
-	fmt.Fprintf(&b, "A difference counts when p < %g and the change is above %s.\n\n", c.Config.Alpha, pct(c.Config.MinChange))
+	alpha := c.Config.Alpha
+	if q := c.Sequential; q != nil {
+		alpha = q.NominalAlpha // the last look's share of alpha
+	}
+	fmt.Fprintf(&b, "A difference counts when p < %g and the change is above %s.\n\n", alpha, pct(c.Config.MinChange))
 	b.WriteString("<details><summary>Per-round results</summary>\n\n")
 	b.WriteString("| Round | Order | p99 A | p99 B | req/s A | req/s B |\n|---:|---|---:|---:|---:|---:|\n")
 	n := max(len(c.A.Rounds), len(c.B.Rounds))

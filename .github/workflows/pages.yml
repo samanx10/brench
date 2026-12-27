@@ -13,6 +13,13 @@ on:
       - "site/**"
       - "docs/**"
       - "scripts/sitegen/**"
+      # site pages generated from files outside docs/
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - "llms.txt"
+      - "go.mod"
+      - "internal/render/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

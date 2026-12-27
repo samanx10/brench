@@ -78,13 +78,34 @@ check_url() {
 	esac
 }
 
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t brench)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
 # fetch URL OUT downloads URL to the file OUT ("-" for stdout).
 if command -v curl >/dev/null 2>&1; then
 	fetch() { curl -fsSL --proto "$proto" --proto-redir "$proto" --retry 3 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then
-	wget_https=""
-	[ "$ALLOW_HTTP" = 1 ] || ! wget --help 2>&1 | grep -q -- --https-only || wget_https=--https-only
-	fetch() { wget -q ${wget_https:+"$wget_https"} -O "$2" "$1"; }
+	# wget cannot refuse a redirect to plain http up front (GNU's
+	# --https-only is for recursive downloads only; busybox has no such
+	# option), so the server's answers are logged (-S) and a download whose
+	# redirects went to an http:// Location is thrown away. The body always
+	# goes to a file first, so a downgraded answer is never read, not even
+	# the release API's.
+	fetch() {
+		out=$2
+		[ "$out" = - ] && out="$tmp/stdout"
+		rm -f "$out" "$tmp/wget.log"
+		ok=0
+		wget -S -O "$out" "$1" 2>"$tmp/wget.log" && ok=1
+		if [ "$ALLOW_HTTP" != 1 ] && grep -iq '^[[:space:]]*location:[[:space:]]*http://' "$tmp/wget.log"; then
+			rm -f "$out"
+			say "error: $1 redirected to plain http: $(grep -i '^[[:space:]]*location:[[:space:]]*http://' "$tmp/wget.log" | head -n 1 | sed 's/^[[:space:]]*//') (https only; nothing used)"
+			return 1
+		fi
+		[ "$ok" = 1 ] || return 1
+		[ "$2" = - ] && cat "$out"
+		return 0
+	}
 else
 	die "need curl or wget to download the release"
 fi
@@ -114,7 +135,7 @@ esac
 if [ -z "$VERSION" ]; then
 	api="${BRENCH_API_URL:-https://api.github.com/repos/$REPO/releases/latest}"
 	check_url "$api"
-	VERSION=$(fetch "$api" - 2>/dev/null |
+	VERSION=$(fetch "$api" - |
 		sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1) || true
 	[ -n "$VERSION" ] || die "could not find the latest release at $api (none published yet, offline, or rate-limited); pass --version vX.Y.Z"
 fi
@@ -162,9 +183,6 @@ if [ "$DRY_RUN" = 1 ]; then
 	say "install:   $INSTALL_DIR/brench${SUDO:+ (with sudo)}"
 	exit 0
 fi
-
-tmp=$(mktemp -d 2>/dev/null || mktemp -d -t brench)
-trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "downloading $archive ($VERSION)"
 fetch "$base/$archive" "$tmp/$archive" || die "download failed: $base/$archive (does release $VERSION exist?)"

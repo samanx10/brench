@@ -12,9 +12,20 @@
 //	                        every request is held until the stall ends (a GC
 //	                        pause or a DB lock). Stalls are aligned to the
 //	                        server's start time.
+//	/cap?ms=N&slots=K       a server with K workers: each request holds one
+//	                        for N ms (default 5 ms, 8 slots), later ones wait
+//	                        in line, so it sustains about K*1000/N req/s and
+//	                        queues past that (for brench find)
 //	/status?code=N          responds with status N
 //	/json                   {"id": <n>, "token": "t-<n>"} with an increasing n
 //	/big?kb=N               N KB body
+//	/app?db=MS&app=MS&slow=N&slowms=MS
+//	                        an app with a database: sleeps about db+app ms
+//	                        (db varies by up to ±50%), and every Nth request
+//	                        (default 50) spends slowms (default 200) more in
+//	                        the database. Answers with Server-Timing (db, app,
+//	                        cache;desc=hit|miss) and logs the traceparent of
+//	                        each slow request to stderr ("slow traceparent=...").
 //	/ws/echo?delay_ms=N&every=S&for=MS
 //	                        WebSocket: echoes each message after N ms, with
 //	                        optional stalls like /stall
@@ -43,6 +54,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -161,6 +173,31 @@ func newHandler(start time.Time) http.Handler {
 		}
 		w.Write(helloBody)
 	})
+	var capMu sync.Mutex
+	capSlots := map[int]chan struct{}{}
+	mux.HandleFunc("/cap", func(w http.ResponseWriter, r *http.Request) {
+		ms := intParam(r, "ms", 5, 0, 60_000)
+		k := intParam(r, "slots", 8, 1, 1024)
+		capMu.Lock()
+		sem := capSlots[k]
+		if sem == nil {
+			sem = make(chan struct{}, k)
+			capSlots[k] = sem
+		}
+		capMu.Unlock()
+		select {
+		case sem <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
+		defer func() { <-sem }()
+		select {
+		case <-time.After(time.Duration(ms) * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		w.Write(helloBody)
+	})
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(intParam(r, "code", 200, 100, 599))
 	})
@@ -168,6 +205,30 @@ func newHandler(start time.Time) http.Handler {
 		n := jsonSeq.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"id": %d, "token": "t-%d"}`, n, n)
+	})
+	var appSeq atomic.Int64
+	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
+		n := appSeq.Add(1)
+		db := float64(intParam(r, "db", 5, 0, 10_000))
+		app := float64(intParam(r, "app", 2, 0, 10_000))
+		every := int64(intParam(r, "slow", 50, 1, 1_000_000))
+		db *= 0.5 + float64((n*7919)%1000)/1000 // ±50%, deterministic
+		slow := n%every == 0
+		if slow {
+			db += float64(intParam(r, "slowms", 200, 0, 60_000))
+			log.Printf("slow traceparent=%s", r.Header.Get("Traceparent"))
+		}
+		select {
+		case <-time.After(time.Duration((db + app) * float64(time.Millisecond))):
+		case <-r.Context().Done():
+			return
+		}
+		cache := "hit"
+		if n%4 == 0 {
+			cache = "miss"
+		}
+		w.Header().Set("Server-Timing", fmt.Sprintf("db;dur=%.1f, app;dur=%.1f, cache;desc=%s", db, app, cache))
+		w.Write(helloBody)
 	})
 	mux.HandleFunc("/big", func(w http.ResponseWriter, r *http.Request) {
 		n := intParam(r, "kb", 64, 0, 10*1024)

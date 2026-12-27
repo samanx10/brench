@@ -5,9 +5,9 @@
     A  baseline-main   http://127.0.0.1:9100/
     B  candidate-pr42  http://127.0.0.1:9200/
 
-  Result   completed
-  Verdict  Rust is 2.6x faster at p99 (95% CI 2.4x–2.8x, p = 0.002)
-  In short candidate-pr42 is 14.5 ms faster at p99 (62% lower), very confident
+  Result    completed
+  Verdict   Rust is 2.6x faster at p99 (95% CI 2.4x–2.8x, p = 0.002)
+  In short: candidate-pr42 is 13.5 ms faster at p99 (60% lower), very confident
 
   metric      baseline-main candidate-pr42     B/A          95% CI         p  better
   p50               15.3 ms        5.20 ms   0.34x     0.32x–0.36x    0.0022  candidate-pr42
@@ -38,4 +38,4 @@
   Requests  A 386,040 · B 1,138,440
   brench v0.2.0 · go1.27.3 · linux/amd64 · 2 CPUs · both sides measured from
   this machine
-  vs cmp-1766412000
+  id cmp-1766412000

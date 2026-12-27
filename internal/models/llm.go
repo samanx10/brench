@@ -17,6 +17,22 @@ type LLMRun struct {
 	Verdict       string       `json:"verdict"`
 	Environment   *Environment `json:"environment,omitempty"`
 	Error         string       `json:"error,omitempty"`
+	// Goodput is the SLO reading of the sweep (LLMConfig.SLO set). Optional.
+	Goodput *LLMGoodput `json:"goodput,omitempty"`
+}
+
+// LLMGoodput says which concurrency levels met the per-request SLO.
+type LLMGoodput struct {
+	Spec       string  `json:"spec"`       // the SLO, canonical
+	Attainment float64 `json:"attainment"` // percent of requests that must be good
+	// BestConcurrency is the highest level that met the SLO, 0 when none
+	// did; BestGoodPerSec its good requests per second.
+	BestConcurrency int     `json:"bestConcurrency"`
+	BestGoodPerSec  float64 `json:"bestGoodPerSec,omitempty"`
+	// PeakGoodPerSec and PeakConcurrency: the level with the most good
+	// requests per second, met or not.
+	PeakGoodPerSec  float64 `json:"peakGoodPerSec,omitempty"`
+	PeakConcurrency int     `json:"peakConcurrency,omitempty"`
 }
 
 type LLMConfig struct {
@@ -30,6 +46,13 @@ type LLMConfig struct {
 	RequestsPerLevel int     `json:"requestsPerLevel,omitempty"` // alternative to duration
 	TimeoutSeconds   int     `json:"timeoutSeconds"`
 	Temperature      float64 `json:"temperature"`
+	// SLO is the per-request goodput objective, e.g. "ttft<500ms,itl<50ms"
+	// (canonical form). A request is good when it succeeded and met every
+	// check. Optional.
+	SLO string `json:"slo,omitempty"`
+	// SLOAttainment is the share of good requests, in percent, a level
+	// needs to count as meeting the SLO (default 99). Set with SLO.
+	SLOAttainment float64 `json:"sloAttainment,omitempty"`
 }
 
 // LLMLevel is one concurrency level. Token counts come from the server's usage
@@ -56,4 +79,12 @@ type LLMLevel struct {
 	WallSeconds float64          `json:"wallSeconds"`
 	StatusCodes map[int]int64    `json:"statusCodes"`
 	Errors      map[string]int64 `json:"errors,omitempty"`
+	// Goodput fields, with an SLO only (LLMConfig.SLO). Good counts the
+	// requests that succeeded and met every check; GoodPerSec and
+	// GoodTokensPerSec divide by WallSeconds like OutputTokensPerSec.
+	Good             int64   `json:"good,omitempty"`
+	GoodPct          float64 `json:"goodPct,omitempty"` // Good / Requests, percent
+	GoodPerSec       float64 `json:"goodPerSec,omitempty"`
+	GoodTokensPerSec float64 `json:"goodTokensPerSec,omitempty"`
+	MeetsSLO         bool    `json:"meetsSlo,omitempty"` // GoodPct >= SLOAttainment
 }

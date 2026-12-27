@@ -316,6 +316,17 @@ func TestBackendsGetParsedConfig(t *testing.T) {
 	if !strings.Contains(r.Content[0].Text, "2x faster") || !strings.Contains(string(r.Structured), `"winner":"a"`) {
 		t.Errorf("compare_targets result = %s / %s", r.Content[0].Text, r.Structured)
 	}
+	r = c.tool("compare_targets", map[string]any{"targetA": "http://127.0.0.1:1/a", "targetB": "http://127.0.0.1:2/b",
+		"rounds": 4, "roundSeconds": 1, "untilConfident": true, "maxRounds": 12, "allowPrivate": true})
+	if v := st.vs; r.IsError || !v.UntilConfident || v.MaxRounds != 12 || v.Rounds != 4 {
+		t.Errorf("until-confident compare_targets: %+v, config %+v", r, *v)
+	}
+	// The budget counts the most rounds it could run.
+	r = c.tool("compare_targets", map[string]any{"targetA": "http://127.0.0.1:1/a", "targetB": "http://127.0.0.1:2/b",
+		"roundSeconds": 3, "untilConfident": true, "allowPrivate": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "could run 180s (2 x 30 rounds x 3s)") {
+		t.Errorf("until-confident budget: %+v", r)
+	}
 
 	r = c.tool("benchmark_llm", map[string]any{"baseUrl": "http://127.0.0.1:3/v1", "model": "m1", "concurrency": []int{1, 4}, "durationSeconds": 10, "maxTokens": 64})
 	if r.IsError || st.llm == nil {

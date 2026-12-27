@@ -14,11 +14,26 @@ Mann–Whitney U test and a bootstrap 95% CI of the median ratio B/A.
 
 Comparison:
       \-\-rounds N          rounds per side (default 6; 4 is the minimum that can reach p < 0.05)
-      \-\-round D           load per side per round: 10s, 1m or seconds (default 10s)
+      \-\-round D           load per side per round: 10s, 1m or seconds (default 10s);
+                          \-d D means the same in vs
       \-\-label\-a S         name for A in the report (default A)
       \-\-label\-b S         name for B in the report (default B)
       \-\-alpha P           significance level (default 0.05)
       \-\-min\-change F      smallest change that counts: 0.05 or 5% (default 5%)
+      \-\-until\-confident   run \-\-rounds at a time and stop as soon as p99 clearly
+                          differs, or is within \-\-min\-change either way; each look
+                          tests at its share of \-\-alpha, so peeking does not raise
+                          the false\-positive rate
+      \-\-max\-rounds N      most rounds per side with \-\-until\-confident (default 30)
+
+Servers:
+      \-\-exec CMD          start one server for both targets first, stop it after
+      \-\-exec\-a CMD        start A's server (with \-\-exec\-b: two builds side by side)
+      \-\-exec\-b CMD        start B's server
+      \-\-wait\-for T, \-\-exec\-timeout D, \-\-exec\-log FILE  as for brench run
+                          (\-\-exec\-log F writes F.a.log and F.b.log with \-a/\-b)
+  Each server must be ready (its target's port accepts a connection) before
+  the first round; loopback targets are then allowed without \-\-allow\-private.
 
 Every run flag (\-c, \-\-rate, \-\-executor, \-\-max\-in\-flight, \-\-warmup, \-\-timeout,
 \-m, \-H, \-b, \-\-body\-file, \-f, \-\-allow\-private, ...) sets the shared load; see
@@ -40,14 +55,22 @@ Output:
       \-\-no\-color          no ANSI colours
       \-\-live / \-\-no\-live  live dashboard with A/B running medians (default on a terminal)
 
-Exit codes: 0 finished (whatever the verdict), 2 usage error, 3 a round failed or
-an output could not be written, 130 interrupted (finished rounds are reported).
+Before the first round brench opens one connection to each target (no request
+is sent): a target it cannot reach exits 3 at once. \-\-no\-preflight skips it.
+
+Exit codes: 0 finished (whatever the verdict), 2 usage error, 3 a target could
+not be reached, a round failed or an output could not be written, 130
+interrupted (finished rounds are reported).
 Use brench gate to fail a build on a regression.
 
 Examples:
   brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ \-\-allow\-private \e
       \-\-label\-a node \-\-label\-b rust \-\-rate 2000 \-\-round 10s \-\-rounds 6
   brench vs https://old.example.com/api https://new.example.com/api \-c 20 \-\-md \-
+  brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ \e
+      \-\-exec\-a "./old \-port 3000" \-\-exec\-b "./new \-port 3001"
+  brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ \-\-allow\-private \e
+      \-\-rate 500 \-\-round 5s \-\-until\-confident
 .fi
 .SH SEE ALSO
 .BR brench (1)

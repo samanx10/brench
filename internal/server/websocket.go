@@ -97,6 +97,16 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if cfg.Executor == models.ExecutorConstantRate {
 				snap.TargetRPS = float64(cfg.RequestsPerSecond)
 			}
+			if st, err := engine.ControlState(); err == nil {
+				c := controlBody(st)
+				snap.Control = &c
+				if st.OpenModel {
+					snap.TargetRPS = float64(st.Rate) // the live rate
+					if st.State == loadtest.ControlPaused {
+						snap.TargetRPS = 0
+					}
+				}
+			}
 			snap.Live = lw.line(engine, cfg, snap)
 			// include final status; a client that stops reading must not
 			// block the handler forever
@@ -113,7 +123,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				_ = conn.WriteJSON(map[string]interface{}{
 					"type":   "final",
-					"result": withInsights(result),
+					"result": s.withInsights(result),
 				})
 				return
 			}
@@ -136,6 +146,9 @@ type liveSnapshot struct {
 	// Live is the plain-English live line (insights.LiveStatus) once a
 	// measured one-second window has closed.
 	Live *insights.LiveLine `json:"live,omitempty"`
+	// Control is the run's live-control state (POST /api/tests/{id}/control);
+	// absent once the run has finished or for runs that cannot take controls.
+	Control *controlResponse `json:"control,omitempty"`
 }
 
 // liveWindows keeps one connection's closed windows for the live line.

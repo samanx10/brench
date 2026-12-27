@@ -11,22 +11,33 @@ brench init then writes a config for your own service.
 
 Usage:
   brench <URL> [flags]          benchmark a URL (same as brench run)
+  brench probe URL [flags]      send one request, show the request, response and timings
   brench run [URL] [flags]      benchmark a URL or a config file
   brench curl \-\- curl ...       benchmark the request a curl command makes
   brench import har|openapi F   make a config from a browser HAR or an OpenAPI spec
+  brench import mcp URL         make a config that calls an MCP server's tools
   brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
   brench grpc HOST:PORT [flags] benchmark gRPC calls, unary or streaming
   brench gate [flags]           fail CI on a significant performance regression
+  brench find URL \-\-slo LIST    the highest rate the target sustains within an SLO
   brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
   brench serve [flags]          start the local web UI on http://127.0.0.1:8080
   brench mcp [flags]            MCP server on stdio for coding agents (docs/agents.md)
   brench agent [flags]          load agent for distributed runs (run \-\-agents)
   brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
   brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
+  brench last [\-\-open]          the newest run again (\-o json|md|html)
+  brench again [flags]          repeat the newest run (flags override) and compare
+  brench diff [A] [B]           compare two saved runs, with a significance test
+  brench history [list|show|rm] every run brench saved, newest first
+  brench history trend [TARGET] is a target getting slower? its runs over time
+  brench ls                     the named benchmarks in ./brench.yaml
   brench share <file> \-\-server URL  upload a result to a share server, get a link
   brench share\-server \-\-data DIR    self\-hosted share links with link previews
   brench doctor [URL] [\-\-json]  check this machine (and target) for a trustworthy benchmark
   brench init [URL]             answer a few questions, get a commented brench.yaml
+  brench validate [FILE...]     check config files without sending load (CI, pre\-commit)
+  brench schema                 print the JSON Schema of config files (editor autocomplete)
   brench quickstart             a 5\-second demo on a built\-in server, explained
   brench completion SHELL       shell completion for bash, zsh, fish or powershell
   brench version [\-\-check]      print version information (\-\-check: is there a newer release?)
@@ -37,6 +48,8 @@ Help topics (brench help TOPIC):
   slo       pass or fail a run       checks    look at every response
   data      rows from a file         metrics   Prometheus, Grafana, OTel
   baseline  catch a regression against a saved run
+  tracing   trace ids, Server\-Timing, poisson or burst arrival
+  trends    is my service getting slower over time?
 
 Examples:
   brench https://example.com \-c 50 \-d 10s        50 connections for 10 seconds
@@ -157,10 +170,30 @@ by commas; \-\-slo is repeatable. In a config file: slo: "p99<200ms,...".
   counts             requests failed dropped
   response checks    checks                             (% of \-\-check passed)
 
+Narrow a check with filters in braces after the metric:
+  METRIC{step=NAME}  one scenario step's own numbers (latency, rates, rps,
+                     requests, failed); quote a name with spaces:
+                     p99{step="GET /items"}<100ms
+  METRIC{status=S}   requests that got status S (503) or class S (5xx):
+                     error\-rate{status=5xx}<0.1% is their share of all
+                     requests, requests{status=429}<10 their count
+  Both together: failed{step=login,status=401}<1. Latency has no status
+  filter (brench keeps no histogram per status code).
+
+Stop early: \-\-abort\-on\-fail ends the run once a check has clearly failed and
+writes the partial report, marked "stopped early", exit 1. It judges once a
+second from \-\-abort\-after (default 10s) into the measured window: a
+percentile pX needs 10/(1\-X) requests in its scope (1,000 for p99), rates
+and avg 100; counts that only grow (failed<N, max<D) fail at once; rps and
+requests>N are judged at the end only. With \-\-agents the controller judges
+the merged numbers (step= checks at the end only).
+
 Examples:
   brench https://api.example.com/ \-\-rate 200 \-d 1m \-\-slo 'p99<250ms,error\-rate<0.1%'
   brench https://api.example.com/ \-c 50 \-\-slo 'rps>1000' \-\-slo 'p95<100ms'
   brench https://api.example.com/ \-\-check status=200 \-\-slo 'checks>99%'
+  brench \-f flow.yaml \-\-slo 'p99{step=login}<500ms,error\-rate{status=5xx}<0.1%'
+  brench https://api.example.com/ \-\-rate 500 \-d 10m \-\-slo 'error\-rate<1%' \-\-abort\-on\-fail
 
 Quote the list in your shell: < and > are redirections.
 See also: brench help checks, brench help baseline, brench gate
@@ -277,6 +310,33 @@ Examples:
 
 See also: brench help gate, docs/guide/ci.md
 .fi
+.SH TOPIC: TRENDS
+.nf
+brench help trends: is my service getting slower over time?
+
+brench serve and brench mcp keep every finished run in a history file.
+brench history trend reads one target's runs as a series: a table and a
+sparkline of p50, p95, p99, rps or errors, the change of each step, its
+significance test, and a reading such as "p99 has risen 3 runs in a row, +18%
+since 12 Dec: the last change was a real slowdown (p = 0.01, medium
+confidence)".
+
+Runs are grouped by target (method and URL, credentials redacted). Only runs
+with the latest run's load shape (load model, rate, workers, duration) are
+compared; the others are listed and named. A step is tested like \-\-baseline
+(per\-second windows, Mann\-Whitney, Holm\-adjusted); runs with fewer than 5
+windows are shown as not tested, never as significant.
+
+The web UI shows the same as a chart (History, Trends), and a new run that
+continues a worsening streak gets a "trend" finding in its report.
+
+Examples:
+  brench history trend
+  brench history trend http://127.0.0.1:8080/api \-\-metric p99 \-\-last 10
+  brench history trend \-\-name checkout \-o md
+
+See also: brench help history, brench help baseline, docs/guide/trends.md
+.fi
 .SH EXIT STATUS
 .TP
 .B 0
@@ -302,21 +362,30 @@ when you ask.
 https://github.com/samanx10/brench and the guides in its docs/ directory.
 .SH SEE ALSO
 .BR brench\-run (1),
+.BR brench\-probe (1),
 .BR brench\-curl (1),
 .BR brench\-import (1),
 .BR brench\-ws (1),
 .BR brench\-grpc (1),
 .BR brench\-gate (1),
+.BR brench\-find (1),
 .BR brench\-vs (1),
 .BR brench\-serve (1),
 .BR brench\-mcp (1),
 .BR brench\-agent (1),
 .BR brench\-llm (1),
 .BR brench\-report (1),
+.BR brench\-history (1),
+.BR brench\-last (1),
+.BR brench\-again (1),
+.BR brench\-diff (1),
+.BR brench\-ls (1),
 .BR brench\-share (1),
 .BR brench\-share\-server (1),
 .BR brench\-doctor (1),
 .BR brench\-init (1),
+.BR brench\-validate (1),
+.BR brench\-schema (1),
 .BR brench\-quickstart (1),
 .BR brench\-completion (1),
 .BR brench\-version (1)

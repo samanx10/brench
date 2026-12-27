@@ -446,6 +446,13 @@ html.dark .tbl-scroll {
 .phase-list .ph .label { display: flex; align-items: center; gap: 6px; }
 .phase-list .sw { width: 9px; height: 9px; border-radius: 2px; }
 @media (max-width: 760px) { .phase-list { grid-template-columns: 1fr 1fr; } }
+.tail-cmp { margin-top: var(--s-5); display: grid; gap: var(--s-2); }
+.tailrow { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 5.5rem; gap: var(--s-2); align-items: center; }
+.tailrow .phasebar { height: 16px; }
+.tailrow .num { text-align: right; font: 500 var(--t-13)/1.2 var(--font-mono); }
+.tailrow .tail-rest { background: transparent; min-width: 0; }
+.tail-key { display: inline-flex; align-items: center; gap: 6px; margin-right: var(--s-3); }
+.tail-key .sw { width: 9px; height: 9px; border-radius: 2px; }
 
 /* environment */
 .env { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s-3) var(--s-5); }
@@ -650,3 +657,7 @@ html.dark dialog::backdrop { background: oklch(0 0 0 / 0.6); }
   .results > .empty { min-height: calc(100vh - 88px); display: flex; flex-direction: column; }
   .results > .empty > .cli-eq { margin-top: auto; padding-top: var(--s-5); border-top: var(--hair); }
 }
+
+/* Server-Timing share bars (tracing.js) */
+.stbar { display: inline-block; width: 88px; height: 6px; border-radius: 3px; background: var(--line); vertical-align: 1px; overflow: hidden; }
+.stbar > span { display: block; height: 100%; background: var(--accent); }

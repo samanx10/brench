@@ -6,7 +6,7 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 SMOKE_PORT ?= 18091
 
-.PHONY: help fmt fmt-check vet lint vuln test test-race check build install serve smoke site site-check docker release-check release-snapshot clean
+.PHONY: help fmt fmt-check vet lint vuln test test-race check build install serve smoke site site-check schema docker release-check release-snapshot clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -53,6 +53,9 @@ site: ## regenerate site/docs from docs/ (commit the result)
 
 site-check: ## fail if site/docs is stale or a link in site/ is broken
 	go run ./scripts/sitegen -check
+
+schema: ## regenerate schema/brench.schema.json from the config types (commit the result)
+	go run ./scripts/schemagen
 
 docker: ## build the container image from source
 	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) -t brench:$(VERSION) .

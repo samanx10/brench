@@ -68,6 +68,13 @@ type RunFrame struct {
 	Checks        []models.CheckStat
 	Data          []models.DataReport
 	ChecksPartial bool
+
+	// Keys, when set, is the live-controls line (brench run on a terminal):
+	// the keys, or the outcome of the last one pressed when KeyNote is set.
+	// Paused shows the paused badge.
+	Keys    string
+	KeyNote string
+	Paused  bool
 }
 
 const indent = "  "
@@ -144,6 +151,12 @@ func RenderRun(f RunFrame, o Options) string {
 		add(l)
 	}
 	add(errorLine(f, p, in))
+	switch {
+	case f.KeyNote != "":
+		add(p.cyan(truncate(f.KeyNote, in)))
+	case f.Keys != "":
+		add(p.dim(truncate(f.Keys, in)))
+	}
 	if h := liveHint(f); h != "" {
 		// the hint takes the footer's line, so the frame keeps its height
 		add(p.warn(fitHint("▲ "+h, in)))
@@ -163,6 +176,8 @@ func phaseBadge(f RunFrame, p pen) string {
 		return p.bold("■ done")
 	case f.Stopping:
 		return p.yellow("● stopping")
+	case f.Paused:
+		return p.yellow("‖ paused")
 	case f.Phase == "connecting":
 		return p.yellow("● connecting")
 	case f.Phase == "starting":
@@ -631,7 +646,7 @@ func fitHint(h string, in int) string {
 // liveHint is insights.LiveHint over the frame while load is measured. It
 // reads only closed one-second windows, so it changes at most once a second.
 func liveHint(f RunFrame) string {
-	if f.Done || f.Stopping || f.Phase != "measure" {
+	if f.Done || f.Stopping || f.Paused || f.Phase != "measure" {
 		return ""
 	}
 	return insights.LiveHint(insights.Live{Intervals: f.Intervals, OpenModel: f.OpenModel, TargetRPS: f.TargetRPS,

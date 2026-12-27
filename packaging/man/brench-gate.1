@@ -70,10 +70,15 @@ Gate flags:
                               (also BRENCH_CI_OUTPUT=off)
 
 Every other flag is a run flag (see 'brench help run'); each of the N runs
-uses the same configuration. Output flags of 'run' (\-\-junit) are not used.
+uses the same configuration. Refused: run's report and export flags (\-o,
+\-\-html, \-\-csv, \-\-junit, \-\-share, \-\-share\-dir, \-\-slo, \-\-fail\-on\-regression,
+\-\-history, \-\-prometheus, \-\-otlp, \-\-influx, \-\-metrics\-*), \-n, \-\-stages and
+\-\-live.
 
 Exit codes: 0 no regression (or too noisy without \-\-fail\-on\-noise),
-1 regression (or too noisy with \-\-fail\-on\-noise), 2 usage error, 3 a run failed.
+1 regression (or too noisy with \-\-fail\-on\-noise), 2 usage error, 3 a run failed
+or a target could not be reached (the connect check before the first run; nothing
+was sent; \-\-no\-preflight skips it).
 
 Examples:
   brench gate \-\-baseline\-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ \-\-allow\-private \-c 10 \-d 5s

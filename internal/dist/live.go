@@ -95,6 +95,24 @@ type liveState struct {
 	checks     []models.CheckStat
 	data       []models.DataReport
 	liveChecks bool
+	// shape holds what the agent may report for its config (agenttext.go);
+	// nil takes the counts as sent.
+	shape *checkShape
+}
+
+// holdChecks and holdData apply s.shape.
+func (s *liveState) holdChecks(c []models.CheckStat) []models.CheckStat {
+	if s.shape == nil {
+		return c
+	}
+	return s.shape.holdChecks(c)
+}
+
+func (s *liveState) holdData(d []models.DataReport) []models.DataReport {
+	if s.shape == nil {
+		return d
+	}
+	return s.shape.holdData(d)
 }
 
 // apply folds one progress message into the agent's live state. A bad
@@ -110,10 +128,10 @@ func (s *liveState) apply(p *Progress) {
 	}
 	s.prog.Stream = nil
 	if p.Checks != nil {
-		s.checks = p.Checks
+		s.checks = s.holdChecks(p.Checks)
 	}
 	if p.Data != nil {
-		s.data = p.Data
+		s.data = s.holdData(p.Data)
 	}
 	s.prog.Checks, s.prog.Data = nil, nil
 	if p.Phase != "" && s.status != AgentFailed && s.status != AgentDone {

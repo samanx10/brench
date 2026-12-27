@@ -110,7 +110,7 @@ func TestInitNonInteractiveModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(b)
-			if !strings.HasPrefix(text, "# Made by `brench init`") || strings.Count(text, "#") < 10 {
+			if !strings.HasPrefix(text, schemaModeline+"# Made by `brench init`") || strings.Count(text, "#") < 10 {
 				t.Errorf("config is not commented:\n%s", text)
 			}
 			cfg, err := LoadConfigFile(path)

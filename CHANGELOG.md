@@ -11,6 +11,266 @@ files stay readable.
 Nothing has been tagged yet. Everything below is planned to ship as **v0.2.0**,
 the first release of brench under this name.
 
+### Added (Sprint 16)
+
+- **A dev loop.** Every CLI run (`run`, `curl`, `ws`, `grpc`, `run
+  --agents`) is saved to one run history that `serve`, `mcp` and `history`
+  share. `brench last [-o text|json|md|html] [--open]` shows the newest run;
+  `brench again [RUN] [flags]` repeats a run (flags you add override the saved
+  ones) and compares it with the previous one; `brench diff [A] [B]` tests two
+  runs against each other (per-second windows, Holm-adjusted); `brench history
+  list|show|rm` (`brench history` alone lists). RUN is a short id, a prefix,
+  `last` or `~N`. Saved command lines are redacted: secrets are never stored,
+  and `again` asks for them. `--no-save` / `BRENCH_NO_SAVE=1` opt out;
+  `MAX_HISTORY` caps the file (1000).
+- **`--watch [PATHS]`** reruns on every change to the config, data, body or
+  header files (or the paths given) with a compact before/now table;
+  **`--exec CMD`** starts your server, waits until it answers (`--wait-for`,
+  `--exec-timeout`), runs, and stops it (also for `vs`); **`--open`** opens
+  the HTML report (`last`, `report`) or the UI (`serve`).
+- **Named benchmarks**: a `benchmarks:` map in `brench.yaml`, run with
+  `brench NAME` or `brench run NAME`, listed with `brench ls`.
+- **Config files**: `brench run` with no URL uses `./brench.yaml` (`.yml`,
+  `.json`) and says so; `-f -` reads stdin; `environments:` with `-e NAME`,
+  `--env-file FILE` (dotenv, opt-in), `baseUrl`, `vars`, Go durations for
+  `duration`/`warmup`/`rampUp`/`timeout`, `allowPrivate: true`, `$schema`;
+  `${env:NAME:-default}` and `${env:NAME:?message}`; `BRENCH_ALLOW_PRIVATE=1`.
+  `brench validate [FILE...]` (every environment, line numbers, did-you-mean),
+  `brench schema` and a committed JSON Schema (`schema/brench.schema.json`;
+  `init`, `import` and `curl --print-config` add the `yaml-language-server`
+  line). `brench run --dry-run` prints the resolved config; `brench run
+  --once` (`--debug`) and `brench probe URL` send one request (or one pass
+  through the steps) with curl -v style output, timings, extracts and checks.
+- **Imports and request shortcuts**: `brench import http` (JetBrains/VS Code
+  `.http` files and their environments), `brench import postman` (v2.0/v2.1,
+  `-e ENV`, `--folder`), `brench import bruno DIR`, `brench import mcp URL`
+  (a weighted scenario over an MCP server's tools, set up once per virtual
+  user). HAR imports get a status check per step and id suggestions.
+  Request items: `brench run [METHOD] URL Header:value field=value
+  field:=json param==value`, `brench :8080/x` for localhost, `brench POST
+  URL ...`. `--print-curl` prints the resolved request and sends nothing.
+  `brench init --template api|scenario|llm|ws|grpc` and `brench init ci
+  github|gitlab|circleci|jenkins` (`--gate` for a PR gate).
+- **Go library**: the public package `github.com/samanx10/brench/bench`
+  (`bench.Run`, `bench.Compare`, results with `JSON()`, `EvaluateSLO`) and
+  `bench/brenchtest` for `go test` (`Run(t, handlerOrURL, opts...)`,
+  `AssertP99Below`, `AssertSLO`, `AssertNoRegression`, `BRENCH_REPORT_DIR`);
+  `examples/go-test/`, docs/guide/go-library.md. Semver for both packages.
+- **Statistics and control**: SLO filters `p99{step=login}<300ms`,
+  `error-rate{status=5xx}<1%`; `--abort-on-fail` / `--abort-after D` stop a
+  run on a clear SLO miss (exit 1, `aborted` in the report); `brench vs
+  --until-confident [--max-rounds N]` stops when p99 is clearly different or
+  clearly equivalent (alpha-spending looks). Live load controls: `+`/`-`,
+  space and `q` in the `brench run` dashboard (`--no-keys`), `POST
+  /api/tests/{id}/control` and buttons in the web UI; the report gets
+  `controls`, `segments` and a "Load changes" table (terminal, HTML report,
+  web report).
+- **Tracing and arrivals**: `--trace` sends a W3C `traceparent` per request
+  and lists the slowest and failed trace ids (`--trace-url` makes them
+  links); Server-Timing headers are read automatically ("Server says");
+  `--arrival poisson|burst:N` (seeded, `arrivalSeed` recorded); `once: true`
+  scenario steps for per-user set-up (login, MCP `initialize`). `brench help
+  tracing`, docs/guide/tracing.md. The web run form has Arrivals, Burst size,
+  Send trace context and Trace link fields.
+- **Insights**: `brench find` (the highest fixed rate that meets an SLO,
+  doubling then binary search, USL fit); findings `tail-cause` (what the
+  slowest 1% spent their time on, also a "Slowest 1%" line and chart),
+  `littles-law`, `capacity` (USL over stages/ramp runs), `timer-jitter`,
+  `server-timing`, `traces`; `brench llm --slo 'ttft<500ms,itl<50ms'`
+  goodput per level.
+- **Errors you can act on**: a connect check before every run, `vs` and
+  `gate` (exit 3 in about a second with the reason; `--no-preflight`), an
+  early stop when the first 3 s are all connection errors, template typos
+  caught before the run (`{{.Data.nmae}}` suggests the column), body
+  Content-Type sniffed (JSON, form, text) and taken from `-b @file`'s
+  extension, plain verdicts for all-failed runs ("check the auth header"),
+  `brench localhost:3000` suggests `http://` and the `:3000` shorthand.
+  Aliases: `vs -d`, `serve --history`, `mcp --history`, `grpc -k`, `grpc
+  --message`.
+- **Web UI**: allow local targets from the page (`/api/local-targets`), an
+  update check (`/api/version/check`), latency-by-percentile chart and
+  heatmap (web and HTML report), the form in the address (`?config=`, secrets
+  left out) and a per-tab draft, command palette jumps and recent runs, live
+  controls.
+- **Docs and site**: troubleshooting (every common message and the fix), brench
+  in your project (task runners, hooks, compose, CI), migration guides from
+  k6, vegeta, oha/hey/wrk and Locust/Artillery, 26 task recipes, dev loop,
+  find, tracing; the site gains changelog, roadmap, security, privacy,
+  accessibility, badges and licence pages, a 404, docs search, an Atom feed,
+  sitemap, `llms.txt`/`llms-full.txt`, social cards and copy/share buttons.
+
+### Breaking and behaviour changes (Sprint 16)
+
+- **Exit 1 when every request failed**, or a `--check` failed on every
+  response (was 0). Checks that fail on only some responses do not change the
+  exit code.
+- **Exit 3 before any load** when a target's port refuses, its name does not
+  resolve or the connect times out, for `run`, `vs` and `gate` (both
+  targets); and exit 3 with a partial report when the first 3 s of a run are
+  all connection errors. `--no-preflight` restores the old behaviour.
+- **Exit 2 for template typos** (`{{.Data.x}}` with no column x, `{{.Vars.x}}`
+  no step extracts, a malformed action); they were sent as `<no value>` or
+  literally. Applies to serve, MCP and agents too.
+- **Body Content-Type is sniffed**: form and text bodies are no longer sent as
+  `application/json` (CLI, config files, serve API, MCP). An explicit header
+  still wins.
+- **CLI runs are saved to the run history by default** (`--no-save`,
+  `BRENCH_NO_SAVE=1`). The default history moved from `data/runs.json` in the
+  current folder to `<UserConfigDir>/brench/runs.json` (mcp's old default); an
+  existing `data/runs.json` in the folder is still used, with a note. Docker
+  and compose set `STORE_PATH=/data/runs.json` and are unaffected. A running
+  `serve` now sees runs other processes add or remove.
+- **`--exec` allows a literal loopback target**: with `--exec`, a target on
+  `localhost`, `127.x` or `::1` gets `--allow-private` added with a note,
+  because brench started that server itself. Private LAN addresses still need
+  the flag. (Pending the owner's decision; may be reverted before release.)
+- `brench run` with no URL runs `./brench.yaml` when it exists (was "missing
+  URL"); also `gate` and `run --agents`. `brench NAME`, `brench :8080/x` and
+  `brench POST URL ...` run instead of "unknown command"; `brench run URL
+  a=b` takes request items instead of "expected one URL".
+- `brench history` with no subcommand lists runs (was help and exit 2).
+- `duration`, `warmup`, `timeout`, `rampUp`, `baseUrl`, `vars`,
+  `environments`, `allowPrivate` and `$schema` are valid config keys (were
+  "unknown field"). `init`, `import` and `curl --print-config` output starts
+  with a `# yaml-language-server` line; `brench import har` writes a `check:`
+  per step (`--no-checks` for the old file) and prints `summary:` and
+  `suggestion:` lines.
+- `vs -d` sets the round length (was ignored). The vs "In short" amounts
+  come from round medians (they used merged values and could contradict the
+  verdict). vs text: `In short:` layout, ratio column named by the labels,
+  `id` footer, padded round column. gate text: a headline, aligned table and
+  ratios (`p50 20x (95% CI ...)`) instead of `+2152.3%`; JSON unchanged.
+- **Once steps at a fixed rate**: in the open model, virtual users now start
+  as the rate needs them (as k6's arrival executors grow their pool), and a
+  new user runs its `once` steps before its first arrival, outside the
+  schedule. Set-up requests take no arrival slot, are measured from their
+  actual send, appear under their own step and count in the run's totals;
+  every scheduled slot goes to the other steps. At 100 req/s against a fast
+  server the login runs a handful of times.
+- New findings may appear on existing runs: `tail-cause`, `littles-law`
+  (closed-loop warning, lowers trust to medium), `capacity`, `timer-jitter`,
+  `server-timing` (whenever the target sends Server-Timing); `stall` needs a
+  p99 of at least 20 ms. A run against a target that sends Server-Timing gains
+  a "Server says" section.
+- Rates of 1,000 req/s and more print without a decimal.
+- The web form's first run is 10 s at 20/s with a 2 s warmup (was 30 s at
+  100/s with 5 s); the page address follows the form (`?config=`) and the tab
+  (`?view=`); `/api/capabilities` has `localTargets`. `brench serve` prints a
+  line when local targets are blocked.
+- The site generator owns more files (changelog, roadmap, legal pages, search,
+  sitemap, feed, `llms*.txt`, social cards, the footer of hand-written
+  pages); `sitegen -check` also checks absolute site URLs.
+
+### Fixed (Sprint 16)
+
+- The run log redacted flags but not request items: `Authorization:...`,
+  `password=...` and `token==...` would have been saved in
+  `runs.commands.json`; they are now redacted and `brench again` asks for the
+  full command.
+- Once steps at a fixed rate: every early arrival landed on a new virtual
+  user, so a 100 req/s login flow sent about 200 logins and no other step.
+- The web live controls called the right endpoint only for rate runs; they now
+  use `POST /api/tests/{id}/control`, have workers for closed-loop runs and say
+  paused.
+- The short-run finding suggested `-d 30s` for a run that ended on its request
+  count; it now suggests a larger `-n`.
+- Web Compare named the ratio B/A; it now uses the labels (`pr/main`) like the
+  CLI. Copy CLI keeps `--arrival`, `--trace`, `--trace-url` and
+  `--abort-on-fail`.
+- `brench diff` printed its confidence twice.
+- sitegen printed HTML comments as visible text and copied them into the
+  Markdown copies and `llms-full.txt`.
+- vs "In short" amounts could disagree with the verdict after a spike round.
+- `brench help nope` missed the trends topic; `brench localhost:PORT`
+  suggested `https://`.
+
+### Added (Sprint 15)
+
+- **Trends: "is my service getting slower?"** `brench history trend
+  [TARGET|--name N] [--metric p99|p50|rps|errors] [--last N] [-o
+  text|json|csv|md]` reads the run history as per-target series: runs are
+  grouped by target and load shape, each step from one comparable run to
+  the next is tested (the `--baseline` test over per-second windows,
+  Holm-adjusted), and the reading says how long a streak has lasted and
+  whether its last step was significant. A table, a sparkline and a
+  narrow layout below 64 columns; `--latest` picks the target of the newest
+  completed run; `--dir DIR` reads saved `-o json` results, baselines and
+  history files; `brench help trends`; man page `brench-history.1`.
+- **`brench run --history FILE`** (also `ws`, `grpc`, `curl` and `run
+  --agents`) reads a history before the run and adds the redacted result to
+  it afterwards (the `brench serve` format, under its lock, at most 1000
+  runs); **`brench report FILE --history FILE`** adds the trend finding to a
+  saved run's terminal, `--html` and `--md` reports.
+- **Web History > Trends**: a target's runs as a chart with significant
+  slowdowns marked and runs under another load shown apart, metric chips,
+  last N, a reading banner, open any run, or compare any two (baseline table
+  or side by side); deep link `#history/trends?target=&metric=&last=`.
+- **`GET /api/trends`** (targets), `GET /api/trends?target=|name=&metric=&last=`
+  (one trend) and `GET /api/trends/compare?a=&b=` (two runs, redacted);
+  `Trend` documented in the report schema (additive).
+- **`trend` finding** (warning or info): this run continues a worsening
+  streak (2 or more steps) among the target's last 10 same-shape runs. Shown
+  where the history is read: serve results and the WebSocket final frame,
+  the HTML report of a stored run, MCP `run_benchmark`, `get_run` and
+  `explain_result`, and `brench run --history`.
+- GitHub Action **`history` input**: adds `--history FILE` to run, ws, grpc
+  and curl and the target's trend (`brench history trend --latest -o md`) to
+  the job summary; docs/guide/ci.md has the `actions/cache` recipe.
+- CI: `scripts/citest` runs `go test -json` and turns every failing test into
+  an annotation readable through the check-runs API (all `go test` steps use
+  it); `scripts/ci-stress.sh` reruns the suite in a CPU-limited container like
+  a shared runner; docs/maintainers.md "CI notes".
+
+### Breaking and behaviour changes (Sprint 15)
+
+- **`brench gate` refuses the run flags it used to ignore**: `--junit`,
+  `--share`, `--share-dir`, `--live`, `--no-live`, `--metrics-*` and
+  `--history` (one message); its completions drop them and list gate's own
+  `--baseline` and `--save-baseline` again.
+- **URL templates**: a template before the path (scheme, host, port or
+  login) gets a refusal that says why and what to do instead (it was a parse
+  error); `{{define}}`, `{{template}}` and `{{block}}` are refused in URLs
+  (their output skipped escaping). Bodies and headers keep them.
+- `brench import` never puts a variable in a URL's host or port.
+- **Distributed: the controller validates what agents report.** Check counts
+  and data use are held to the checks and data sources of the config each
+  agent got (controller's names, counts >= 0); agent text (errors, notes,
+  columns, phase, environment, version) is cleaned of control characters and
+  bounded; at most 64 error kinds per agent (the rest under "other kinds")
+  and 64 status codes (0-999); result steps only the config's; samples at
+  most 5,000.
+- `brench llm`'s terminal header and live view show the base URL redacted,
+  like its written files.
+- The closed-loop verdict names a rate to rerun with ("--rate 46 shows it")
+  instead of "--rate N".
+- **install.ps1 is faster**: it extracts only `brench.exe` (ZipFile, not
+  Expand-Archive) and retries a copy blocked by antivirus for up to 5 s. It
+  follows redirects itself and refuses one to plain `http://` (Windows
+  PowerShell 5.1 followed it), and refuses a tag with a trailing newline.
+- install.sh with wget (no curl) throws away a download redirected to plain
+  `http://`, with "redirected to plain http"; its API fetch no longer hides
+  curl's error.
+- History saves on Windows: when another process holds `runs.json` for more
+  than 1 s, a save returns "reading the history before saving: ..." instead
+  of writing over runs it could not read (the run stays in memory and the
+  next save writes it).
+
+### Fixed (Sprint 15)
+
+- **net/http new-connection counts now match the server.** A connection
+  dialled for one request and handed to another (net/http reports it as
+  reused) was never counted as new and its DNS, connect and TLS samples were
+  dropped; on the net/http path the count was 2-4x too low (measured with
+  `BRENCH_HTTP_CLIENT=nethttp` against an HTTP/1.1 server). Baselines taken before this change show the jump. Dial
+  phases now follow the connection to the first request that uses it.
+- Two brench processes sharing a history on Windows could lose runs: a lock
+  file pending deletion read as "no lock".
+- `brench grpc --help` and `brench llm --help` examples fit in 80 columns.
+- Flaky tests under CPU starvation (dial-phase, cross-process store,
+  identical-target comparison, keep-alive connection count, the fake LLM
+  server's TTFT), a test-only race in the access-log test, and a pipefail
+  race in the gate comment script (`scripts/gate/comment.sh`).
+
 ### Added (Sprint 14)
 
 - **Comparison HTML report and CSV**: `brench vs -o

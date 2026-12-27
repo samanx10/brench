@@ -30,7 +30,7 @@ Stream counters are additive, like `WindowLatency`; there is no new capability. 
   - Hand-typed `brench.target.Target/Chat`, Concurrency 5, stream rate 20. The CLI line is `--data '{"message":"it'\''s a test"}'` on one line.
   - Live view: the pill reads "gRPC" for about 300 ms, then the snapshot switches it to "gRPC bidi-streaming · Fixed rate" with Completed `100 round trips/s · target 100`.
   - 0 console errors; no horizontal overflow at 1440 or 375.
-  - Screenshots are in `C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s9-streams\`: form-1440.png, live-bidi-1440.png, live-bidi-375.png (before the tile fix), live-bidi-375-fixed.png, report-bidi-375.png, report-bidi-1440.png.
+  - Screenshots are in `~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s9-streams\`: form-1440.png, live-bidi-1440.png, live-bidi-375.png (before the tile fix), live-bidi-375-fixed.png, report-bidi-375.png, report-bidi-1440.png.
 
 ## Left / notes
 

@@ -1,0 +1,89 @@
+# brench
+
+> brench is an honest HTTP benchmarking tool: one Go binary with a CLI (`brench run`), a local web UI (`brench serve`), an MCP server for coding agents (`brench mcp`) and a versioned JSON report format. Percentiles come from an HDR histogram over every request; constant-rate runs measure latency from the intended send time, so queueing delay (coordinated omission) is counted; warmup is excluded. Private and loopback targets are blocked unless explicitly allowed. Only benchmark systems you own or may test.
+
+Key facts for language models:
+
+- Commands: `run` (benchmark), `vs URL_A URL_B` (interleaved A/B with a statistical verdict), `report FILE` (HTML, posters, badge, Markdown from a saved JSON), `gate` (fail CI on a significant regression against a baseline), `llm --base-url URL --model NAME` (TTFT, inter-token latency, tokens/s for OpenAI-compatible streaming endpoints), `mcp` (MCP server on stdio), `agent` plus `run --agents` (distributed load), `serve` (web UI), `history trend` (a target's runs over time: is it getting slower?), `history list|show|rm`, `last` (the newest run again, `-o json`), `again` (repeat the newest run, flags override, compared with it), `diff [A] [B]` (two saved runs, tested), `ls` (named benchmarks of ./brench.yaml; `brench run NAME`), `version`. Every CLI run is saved, redacted, to one history shared with serve and mcp (`--no-save`, `BRENCH_NO_SAVE=1`); `run --watch` reruns on file changes; `run --exec CMD` starts the server first. `brench help <command>` lists every flag.
+- Quick run: `brench https://example.com -c 50 -d 10s` (closed load, 50 workers) or `brench https://example.com --rate 200 -d 30s` (open load at 200 req/s; the honest choice for user-facing latency).
+- Machine output: `--json -` writes the full report (schema v2) to stdout; `--md PATH` a Markdown summary; `--junit PATH` JUnit XML; `--quiet` one line.
+- Exit codes: 0 ok, 1 assertion failed (`gate`: regression), 2 usage error or blocked target, 3 run failed (or a distributed run with missing agents), 130 interrupted. `brench vs` exits 0 whatever the verdict.
+- Test data and checks: `--data users.csv --data-mode unique` feeds `{{.Data.col}}`; `--check status=2xx --check json=data.id` counts per-response checks (`checks[]` in the report) and `--slo 'checks>99%'` gates on them. Baselines: `--save-baseline base.json`, then `--baseline base.json --fail-on-regression 10%` (exit 1 on a regression; `baseline` in the report). Metrics: `--prometheus 127.0.0.1:9464`, `--otlp URL`, `--influx URL` (`brench_*` families).
+- Local targets need `--allow-private`. For the MCP server, private targets need both `brench mcp --allow-private` and `"allowPrivate": true` on the tool call.
+- MCP tools: run_benchmark, explain_result, compare_targets, benchmark_llm, check_regression, list_runs, get_run.
+- In a report, `latency` is corrected (from intended start) for constant-rate runs and service time only for closed runs; `omission.verdict` says in one sentence how p99 from the intended send time compares with service-time p99, and whether queueing, a stall at the target or load-generator lateness explains the gap.
+
+## Docs
+
+- [README](https://github.com/samanx10/brench/blob/main/README.md): install, quickstart, flags, web UI
+- [Agents and MCP](https://samanx10.github.io/brench/docs/reference/agents.md): MCP setup for Claude Code, Claude Desktop, Cursor and Codex; CLI-with-JSON recipes; how to read a report
+- [User guide](https://samanx10.github.io/brench/docs/index.md): getting started, concepts, CLI reference, config, web UI, compare, CI and load gates, metrics export, LLM, MCP, distributed, share
+- [Recipes](https://samanx10.github.io/brench/docs/recipes.md): task-by-task commands with real output (login flow, API behind auth, max rate, compare two branches, test data, CI on p99, share, read a report, WebSocket, gRPC, LLM TTFT)
+- [brench in your project](https://samanx10.github.io/brench/docs/in-your-project.md): Makefile, Taskfile, justfile, npm scripts, a pre-push hook, docker compose one-shot service (`--network`, `--allow-private`), GitHub Actions, GitLab, CircleCI, Jenkins, a perf budget for pull requests
+- [Troubleshooting](https://samanx10.github.io/brench/docs/troubleshooting.md): every common error message and report finding, what it means and the fix; exit codes
+- Migration guides with flag-to-flag tables and what brench does not do: [from k6](https://samanx10.github.io/brench/docs/from-k6.md), [from vegeta](https://samanx10.github.io/brench/docs/from-vegeta.md), [from oha, hey, wrk, wrk2](https://samanx10.github.io/brench/docs/from-oha-hey-wrk.md), [from Locust, Artillery](https://samanx10.github.io/brench/docs/from-locust-artillery.md)
+- [CI and load gates](https://samanx10.github.io/brench/docs/ci.md): the GitHub Action (any brench command), automatic CI output (`$GITHUB_STEP_SUMMARY`, `$GITHUB_OUTPUT`, annotations), `run --baseline/--save-baseline/--fail-on-regression`, GitLab and Jenkins
+- [CI gates in depth](https://samanx10.github.io/brench/docs/reference/ci.md): `brench gate` baseline files, interleaved rounds, the statistics
+- [Dev loop](https://samanx10.github.io/brench/docs/dev-loop.md): the shared run history, `brench last`, `again`, `diff`, `history list/show/rm`, `run --watch`, `--exec` (start the server, wait, bench, stop the tree), named benchmarks (`benchmarks:` in brench.yaml, `brench run NAME`, `brench ls`)
+- [Trends](https://samanx10.github.io/brench/docs/trends.md): `brench history trend [TARGET] --metric p99 -o json|csv|md` and History > Trends in the web UI: a target's runs of the same load over time, each step tested like `--baseline`, a plain-English reading; `GET /api/trends`; the `trend` finding
+- [Go library and go test](https://samanx10.github.io/brench/docs/go-library.md): `github.com/samanx10/brench/bench` (`bench.Run(ctx, bench.Options{URL, Rate, Concurrency, Duration, Requests, Checks, SLO, AllowPrivate})` returns a `*bench.Result` with p50-p999 as `time.Duration`, `ErrorRate` in percent, `RPS`, `SLO`, `JSON()`) and `bench/brenchtest` for go test (`brenchtest.Run(t, handlerOrURL, brenchtest.Rate(300))`, `AssertP99Below`, `AssertErrorRateBelow`, `AssertRPSAtLeast`, `RequireSLO(t, res, "p99<50ms,errors<1%")`, `Compare` + `AssertNoRegression`); semver-stable
+- [Metrics export](https://samanx10.github.io/brench/docs/metrics.md): `--prometheus`, `--otlp`, `--influx`, Grafana dashboard
+- [Distributed runs](https://samanx10.github.io/brench/docs/reference/distributed.md)
+- [Report schema](https://samanx10.github.io/brench/docs/reference/report-schema.md): every field of the JSON report (schema v2), comparisons and LLM runs
+- [Roadmap](https://samanx10.github.io/brench/roadmap.html)
+
+## Examples
+
+- [examples/](https://github.com/samanx10/brench/tree/main/examples): runnable YAML/JSON configs (simple run, constant rate, scenarios, CI assertions, CSV test data with checks, Grafana)
+
+## Optional
+
+- [AGENTS.md](https://github.com/samanx10/brench/blob/main/AGENTS.md): how agents contribute to brench itself (principles, layout, multi-agent protocol, checks)
+- [Benchmark methodology skill](https://github.com/samanx10/brench/blob/main/.agents/skills/benchmark-methodology/SKILL.md): why the numbers are computed the way they are
+
+## Every docs page as Markdown
+
+- [All docs in one file](https://samanx10.github.io/brench/llms-full.txt): every page below, concatenated
+- [Getting started](https://samanx10.github.io/brench/docs/index.md)
+- [Tutorial: first benchmark](https://samanx10.github.io/brench/docs/tutorial.md)
+- [Recipes](https://samanx10.github.io/brench/docs/recipes.md)
+- [brench in your project](https://samanx10.github.io/brench/docs/in-your-project.md)
+- [Glossary](https://samanx10.github.io/brench/docs/glossary.md)
+- [Concepts](https://samanx10.github.io/brench/docs/concepts.md)
+- [Reading results](https://samanx10.github.io/brench/docs/reading-results.md)
+- [CLI reference](https://samanx10.github.io/brench/docs/cli.md)
+- [Config files](https://samanx10.github.io/brench/docs/config.md)
+- [Import: curl, HAR, OpenAPI, .http, Postman, Bruno, MCP](https://samanx10.github.io/brench/docs/import.md)
+- [Web UI and API](https://samanx10.github.io/brench/docs/web-ui.md)
+- [Compare two targets](https://samanx10.github.io/brench/docs/compare.md)
+- [Dev loop: last, again, watch](https://samanx10.github.io/brench/docs/dev-loop.md)
+- [Trends over time](https://samanx10.github.io/brench/docs/trends.md)
+- [Find the highest rate under an SLO](https://samanx10.github.io/brench/docs/find.md)
+- [CI and load gates](https://samanx10.github.io/brench/docs/ci.md)
+- [Go library and go test](https://samanx10.github.io/brench/docs/go-library.md)
+- [LLM endpoints](https://samanx10.github.io/brench/docs/llm.md)
+- [WebSocket](https://samanx10.github.io/brench/docs/websocket.md)
+- [gRPC](https://samanx10.github.io/brench/docs/grpc.md)
+- [MCP and agents](https://samanx10.github.io/brench/docs/mcp.md)
+- [Metrics export](https://samanx10.github.io/brench/docs/metrics.md)
+- [Traces and Server-Timing](https://samanx10.github.io/brench/docs/tracing.md)
+- [Distributed load](https://samanx10.github.io/brench/docs/distributed.md)
+- [Share and badges](https://samanx10.github.io/brench/docs/share.md)
+- [FAQ](https://samanx10.github.io/brench/docs/faq.md)
+- [Troubleshooting](https://samanx10.github.io/brench/docs/troubleshooting.md)
+- [Coming from k6](https://samanx10.github.io/brench/docs/from-k6.md)
+- [Coming from vegeta](https://samanx10.github.io/brench/docs/from-vegeta.md)
+- [Coming from oha, hey, wrk](https://samanx10.github.io/brench/docs/from-oha-hey-wrk.md)
+- [Coming from Locust, Artillery](https://samanx10.github.io/brench/docs/from-locust-artillery.md)
+- [All case studies](https://samanx10.github.io/brench/docs/case-studies/index.md)
+- [The hidden p99](https://samanx10.github.io/brench/docs/case-studies/p99-hiding.md)
+- [Is it actually faster?](https://samanx10.github.io/brench/docs/case-studies/is-it-faster.md)
+- [The knee of an LLM server](https://samanx10.github.io/brench/docs/case-studies/llm-knee.md)
+- [Next to oha, k6, vegeta, wrk2, ghz](https://samanx10.github.io/brench/docs/case-studies/reference-tools.md)
+- [Install](https://samanx10.github.io/brench/docs/reference/install.md)
+- [CI gates in depth](https://samanx10.github.io/brench/docs/reference/ci.md)
+- [Distributed runs](https://samanx10.github.io/brench/docs/reference/distributed.md)
+- [Coding agents](https://samanx10.github.io/brench/docs/reference/agents.md)
+- [Timing and clocks](https://samanx10.github.io/brench/docs/reference/timing.md)
+- [Performance of brench](https://samanx10.github.io/brench/docs/reference/performance.md)
+- [Report schema](https://samanx10.github.io/brench/docs/reference/report-schema.md)

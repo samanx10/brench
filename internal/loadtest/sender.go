@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -40,10 +39,13 @@ type sender struct {
 	e     *Engine
 	sh    *shard
 	state *senderState
-	ctx   context.Context // the run context with this sender's tracer attached
-	tr    *tracer
-	rng   *rand.Rand
-	rec   requestRecord
+	ctx   context.Context // the run context with this sender's first tracer attached
+	tr    *tracer         // the tracer of the request in flight (one of tracers)
+	// tracers holds the sender's tracers: one, plus another while a dial
+	// started by an earlier request is still pending (see pickTracer).
+	tracers []*tracer
+	rng     *rand.Rand
+	rec     requestRecord
 	// backlogged: the current constant-rate slot was overdue when claimed.
 	backlogged bool
 	// ps is this sender's WebSocket or gRPC session (nil for HTTP).
@@ -79,13 +81,32 @@ type sender struct {
 	rows            []map[string]string
 	js              jsonCache // the response body decoded once (extract, checks)
 	checkRes        []bool    // the current request's check outcomes
+
+	// onceDone: this virtual user's once steps (plan.once) all succeeded.
+	// onceVars keeps what they extracted, for sequence mode, which clears
+	// vars every iteration. lastFailed: the last exec got no 2xx/3xx.
+	onceDone   bool
+	onceVars   map[string]any
+	lastFailed bool
+
+	// Trace context (trace.go), with TestConfig.Trace only. tp holds the
+	// current request's ids and tpBuf its traceparent value. On the direct
+	// HTTP/1.1 path wireTP[i] is where the value sits in wire[i] (-1: not
+	// there); tpHdr[i] is step i's prepared header with its own Traceparent
+	// slice, whose value is set per request.
+	trace  bool
+	tp     traceIDs
+	tpBuf  [traceparentLen]byte
+	wireTP []int
+	tpHdr  []http.Header
+	// st holds the current response's Server-Timing entries (servertiming.go).
+	st []stEntry
 }
 
 func (e *Engine) newSender(i int) *sender {
 	st := &senderState{}
 	st.sec.Store(idleSec)
 	e.senders = append(e.senders, st)
-	tr := newTracer()
 	var ps protoSession
 	if e.proto != nil {
 		ps = e.proto.session(i)
@@ -95,12 +116,11 @@ func (e *Engine) newSender(i int) *sender {
 		e:     e,
 		sh:    e.rec.shardFor(i),
 		state: st,
-		ctx:   httptrace.WithClientTrace(e.ctx, tr.trace),
-		tr:    tr,
 		rng:   e.senderRand(i),
 		prev:  make(map[string]any),
 		vars:  make(map[string]any),
 		idx:   i,
+		trace: e.config.Trace && (ps == nil || protoTraceable(e.proto)),
 	}
 	s.client = e.client
 	if e.h1 != nil {
@@ -109,11 +129,55 @@ func (e *Engine) newSender(i int) *sender {
 		// (s.h1.deadline) without a context and timer per request.
 		s.client = &http.Client{Transport: s.h1, CheckRedirect: e.client.CheckRedirect}
 	}
+	base := e.ctx
 	if e.plan.cookies {
 		s.resetJar()
-		s.ctx = context.WithValue(s.ctx, jarKey{}, s) // redirects reach the jar
+		base = context.WithValue(base, jarKey{}, s) // redirects reach the jar
 	}
+	s.tr = newSenderTracer(base)
+	s.tracers = []*tracer{s.tr}
+	s.ctx = s.tr.ctx
 	return s
+}
+
+// maxTracers bounds a sender's tracers. Past it a request shares a tracer
+// that still has a dial pending, and the TLS times of the dials involved are
+// left out (tracer.mixed) rather than guessed.
+const maxTracers = 8
+
+// pickTracer chooses the tracer for the next request: the current one
+// unless a dial started under it is still pending. That happens when
+// net/http gave the earlier request a connection another request freed
+// while its own dial was running: the dial goes on in the background, and
+// its TLS hooks would otherwise fire during this request. One atomic load
+// per request; a new tracer (and its context) is made only the first time
+// a sender needs a second one.
+func (s *sender) pickTracer() {
+	if s.tr == nil || s.tr.pending.Load() == 0 {
+		return
+	}
+	for _, t := range s.tracers {
+		if t.pending.Load() == 0 {
+			s.tr = t
+			return
+		}
+	}
+	if len(s.tracers) < maxTracers {
+		base := s.e.ctx
+		if s.e.plan.cookies {
+			base = context.WithValue(base, jarKey{}, s)
+		}
+		s.tr = newSenderTracer(base)
+		s.tracers = append(s.tracers, s.tr)
+	}
+}
+
+// reqCtx is the context of the request being built: the current tracer's.
+func (s *sender) reqCtx() context.Context {
+	if s.tr != nil && s.tr.ctx != nil {
+		return s.tr.ctx
+	}
+	return s.ctx
 }
 
 // resetJar gives the sender an empty cookie jar: every virtual user has its
@@ -167,6 +231,10 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		}
 		s.topRow = row
 	}
+	if len(p.once) > 0 && !s.onceDone {
+		s.runOnce(intended, measured)
+		return
+	}
 	if !p.sequence {
 		i := p.pick(s.rng)
 		if p.deferring {
@@ -185,18 +253,56 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		return
 	}
 	clear(s.vars)
-	if s.jar != nil {
+	for k, v := range s.onceVars {
+		s.vars[k] = v
+	}
+	if s.jar != nil && len(p.once) == 0 {
+		// (with once steps the jar keeps the set-up's cookies)
 		s.resetJar()
 	}
+	first := true
 	for i := range p.steps {
-		if i > 0 {
+		if p.steps[i].once {
+			continue
+		}
+		if !first {
 			intended = time.Time{}
 		}
+		first = false
 		if !s.exec(i, intended, measured) || s.ctx.Err() != nil {
 			return
 		}
 		if tt := p.steps[i].thinkTime; tt > 0 && !sleepUntil(s.ctx, clock.Now().Add(tt)) {
 			return
+		}
+	}
+}
+
+// runOnce runs the plan's once steps in order: this iteration is the
+// virtual user's set-up. Only the first request has the iteration's slot.
+// If one fails (no 2xx/3xx response) the rest are skipped and the set-up
+// runs again on the next iteration; once all succeed it never runs again.
+func (s *sender) runOnce(intended time.Time, measured bool) {
+	p := s.e.plan
+	for n, i := range p.once {
+		if n > 0 {
+			intended = time.Time{}
+		}
+		if !s.exec(i, intended, measured) || s.ctx.Err() != nil {
+			return
+		}
+		if s.lastFailed {
+			return
+		}
+		if tt := p.steps[i].thinkTime; tt > 0 && p.sequence && !sleepUntil(s.ctx, clock.Now().Add(tt)) {
+			return
+		}
+	}
+	s.onceDone = true
+	if p.sequence {
+		s.onceVars = make(map[string]any, len(s.vars))
+		for k, v := range s.vars {
+			s.onceVars[k] = v
 		}
 	}
 }
@@ -214,8 +320,14 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 		}
 		s.stepRow = row
 	}
+	s.pickTracer()
+	if s.trace {
+		s.tp.fresh()
+		s.tp.write(s.tpBuf[:])
+	}
 	req, err := s.newRequest(i, st)
 	if err != nil {
+		s.lastFailed = true
 		if measured {
 			now := clock.Now()
 			s.rec.phases = phaseTimes{d: [numPhases]time.Duration{-1, -1, -1, -1, -1}}
@@ -259,7 +371,14 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 	}
 	end := clock.Now()
 	s.state.busy.Store(false)
+	s.lastFailed = errCat != "" || !isSuccess(status)
 
+	s.st = s.st[:0]
+	if measured && errCat == "" {
+		if v := resp.Header["Server-Timing"]; len(v) > 0 {
+			s.st = parseServerTiming(v, s.st)
+		}
+	}
 	if st.bodyNeed {
 		s.js.reset(s.body)
 	}
@@ -333,6 +452,11 @@ func (s *sender) finish(step int, intended, start, end time.Time, status int, er
 	if s.e.plan.scenario {
 		r.step = step
 	}
+	r.trace = nil
+	if s.trace {
+		r.trace = &s.tp
+	}
+	r.st = s.st
 	r.checks, r.checkBase = nil, 0
 	if st := &s.e.plan.steps[step]; len(st.checks) > 0 && !r.proto {
 		r.checks, r.checkBase = s.checkRes[:len(st.checks)], st.checkBase
@@ -433,7 +557,7 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 	case len(st.body) > 0:
 		body = bytes.NewReader(st.body)
 	}
-	req, err := http.NewRequestWithContext(s.ctx, st.method, rawURL, body)
+	req, err := http.NewRequestWithContext(s.reqCtx(), st.method, rawURL, body)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +571,7 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 		for _, c := range s.jar.Cookies(req.URL) {
 			req.AddCookie(c)
 		}
-	case len(st.headerTmpls) == 0:
+	case len(st.headerTmpls) == 0 && !s.trace:
 		req.Header = st.header // read-only: net/http never mutates request headers
 	default:
 		h := st.header.Clone()
@@ -456,7 +580,13 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 		}
 		req.Header = h
 	}
-	if st.host != "" {
+	if s.trace {
+		req.Header[traceHeader] = []string{string(s.tpBuf[:])}
+	}
+	switch {
+	case st.hostTmpl != nil:
+		req.Host = s.render(st.hostTmpl, "")
+	case st.host != "":
 		req.Host = st.host
 	}
 	return req, nil
@@ -481,6 +611,17 @@ func (s *sender) staticRequest(i int, st *preparedStep) (*http.Request, error) {
 			return nil, err
 		}
 		req.Header = st.header
+		if s.trace {
+			// The sender's own copy, whose Traceparent value changes per
+			// request (net/http reads it only while the request is sent).
+			if s.tpHdr == nil {
+				s.tpHdr = make([]http.Header, len(s.e.plan.steps))
+			}
+			h := st.header.Clone()
+			h[traceHeader] = []string{tracePlaceholder}
+			s.tpHdr[i] = h
+			req.Header = h
+		}
 		if st.host != "" {
 			req.Host = st.host
 		}
@@ -489,13 +630,26 @@ func (s *sender) staticRequest(i int, st *preparedStep) (*http.Request, error) {
 		if s.h1 != nil && s.h1.pool.eligible(req) {
 			s.wire = append(s.wire, make([][]byte, len(s.static)-len(s.wire))...)
 			s.wire[i] = formatRequest(req)
+			if s.trace {
+				s.wireTP = append(s.wireTP, make([]int, len(s.static)-len(s.wireTP))...)
+				s.wireTP[i] = traceOffset(s.wire[i])
+				if s.wireTP[i] < 0 {
+					s.wire[i] = nil // never send a placeholder id
+				}
+			}
 		}
 	}
+	if s.trace {
+		// For net/http, redirects and the direct path's fallbacks.
+		s.tpHdr[i][traceHeader][0] = string(s.tpBuf[:])
+	}
 	if s.h1 != nil && s.wire != nil && s.wire[i] != nil {
+		if s.trace {
+			copy(s.wire[i][s.wireTP[i]:], s.tpBuf[:])
+		}
 		s.h1.wire, s.h1.wireURL = s.wire[i], tmpl.URL
 	}
-	req := new(http.Request)
-	*req = *tmpl
+	req := tmpl.WithContext(s.reqCtx()) // a shallow copy, as before
 	if tmpl.GetBody != nil {
 		req.Body, _ = tmpl.GetBody() // a reader over st.body: never fails
 	}

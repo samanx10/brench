@@ -90,6 +90,24 @@ func Validate(cfg *models.LLMConfig, allowPrivate bool) error {
 	} else {
 		cfg.PromptSet = ""
 	}
+	if strings.TrimSpace(cfg.SLO) == "" {
+		cfg.SLO = ""
+		if cfg.SLOAttainment != 0 {
+			return errors.New("--slo-attainment needs --slo: give the per-request checks, for example --slo 'ttft<500ms,itl<50ms'")
+		}
+		return nil
+	}
+	checks, err := ParseSLO(cfg.SLO)
+	if err != nil {
+		return err
+	}
+	cfg.SLO = SLOSpec(checks)
+	if cfg.SLOAttainment == 0 {
+		cfg.SLOAttainment = DefaultAttainment
+	}
+	if cfg.SLOAttainment < 1 || cfg.SLOAttainment > 100 {
+		return fmt.Errorf("--slo-attainment %g is out of range: the share of good requests a level needs, 1-100%%", cfg.SLOAttainment)
+	}
 	return nil
 }
 
@@ -256,21 +274,26 @@ func Run(ctx context.Context, cfg models.LLMConfig, opt Options) models.LLMRun {
 		client = loadtest.NewGuardedClient(opt.AllowPrivate, maxC, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	}
 	q := &requester{client: client, url: cfg.BaseURL + "/chat/completions", body: raw, apiKey: opt.APIKey, prompt: prompt}
+	var checks []SLOCheck
+	if cfg.SLO != "" {
+		checks, _ = ParseSLO(cfg.SLO) // Validate parsed it
+	}
 	for i, c := range cfg.Concurrency {
 		if ctx.Err() != nil {
 			break
 		}
-		run.Levels = append(run.Levels, runLevel(ctx, q, cfg, c, i, opt.Progress, opt.Observe))
+		run.Levels = append(run.Levels, runLevel(ctx, q, cfg, c, i, opt.Progress, opt.Observe, checks))
 	}
 	run.Status = "completed"
 	if ctx.Err() != nil {
 		run.Status = "cancelled"
 	}
-	run.Verdict = Verdict(run.Levels)
+	run.Goodput = Goodput(cfg, run.Levels)
+	run.Verdict = Verdict(run.Levels) + goodputVerdict(run.Goodput, run.Levels)
 	return run
 }
 
-func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx int, progress func(int, int, int), observe func(int, Sample)) models.LLMLevel {
+func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx int, progress func(int, int, int), observe func(int, Sample), checks []SLOCheck) models.LLMLevel {
 	var (
 		mu      sync.Mutex
 		results []result
@@ -316,7 +339,12 @@ func runLevel(ctx context.Context, q *requester, cfg models.LLMConfig, conc, idx
 		}()
 	}
 	wg.Wait()
-	return aggregate(conc, results, clock.Since(start))
+	wall := clock.Since(start)
+	lv := aggregate(conc, results, wall)
+	if len(checks) > 0 {
+		addGoodput(&lv, results, wall, checks, cfg.SLOAttainment)
+	}
+	return lv
 }
 
 func aggregate(conc int, results []result, wall time.Duration) models.LLMLevel {

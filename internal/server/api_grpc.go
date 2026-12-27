@@ -64,7 +64,7 @@ func (s *Server) handleGRPCMethods(w http.ResponseWriter, r *http.Request) {
 		flag := func(k string) bool { v := strings.ToLower(q.Get(k)); return v == "1" || v == "true" }
 		req = grpcDiscoverRequest{Target: q.Get("target"), Plaintext: flag("plaintext"), Insecure: flag("insecure")}
 	}
-	methods, err := loadtest.DiscoverGRPC(r.Context(), s.limits, loadtest.GRPCDiscoverOptions{
+	methods, err := loadtest.DiscoverGRPC(r.Context(), s.runLimits(), loadtest.GRPCDiscoverOptions{
 		Target: req.Target, Plaintext: req.Plaintext, Insecure: req.Insecure, Metadata: req.Headers, Timeout: grpcDiscoverTimeout,
 	})
 	if err != nil {

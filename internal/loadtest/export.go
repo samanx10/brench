@@ -90,19 +90,23 @@ type PartialStep struct {
 
 // Partial is everything one engine measured, in a form that merges exactly.
 type Partial struct {
-	Status          string                `json:"status"`
-	Error           string                `json:"error,omitempty"`
-	DurationSec     float64               `json:"durationSec"`
-	WarmupSec       float64               `json:"warmupSec,omitempty"`
-	OK              int64                 `json:"ok"`
-	Failed          int64                 `json:"failed"`
-	StatusCodes     map[int]int64         `json:"statusCodes,omitempty"`
-	Errors          map[string]int64      `json:"errors,omitempty"`
-	Latency         EncodedHistogram      `json:"latency"`
-	Service         EncodedHistogram      `json:"service"`
-	Phases          []EncodedHistogram    `json:"phases,omitempty"`
-	NewConns        int64                 `json:"newConns,omitempty"`
-	ReusedConns     int64                 `json:"reusedConns,omitempty"`
+	Status      string             `json:"status"`
+	Error       string             `json:"error,omitempty"`
+	DurationSec float64            `json:"durationSec"`
+	WarmupSec   float64            `json:"warmupSec,omitempty"`
+	OK          int64              `json:"ok"`
+	Failed      int64              `json:"failed"`
+	StatusCodes map[int]int64      `json:"statusCodes,omitempty"`
+	Errors      map[string]int64   `json:"errors,omitempty"`
+	Latency     EncodedHistogram   `json:"latency"`
+	Service     EncodedHistogram   `json:"service"`
+	Phases      []EncodedHistogram `json:"phases,omitempty"`
+	NewConns    int64              `json:"newConns,omitempty"`
+	ReusedConns int64              `json:"reusedConns,omitempty"`
+	// Tail holds the non-empty tail-attribution buckets (tailcause.go).
+	// Optional: older agents leave it out and the merged run has no
+	// phases.tail unless every agent sent one.
+	Tail            []TailWire            `json:"tail,omitempty"`
 	LateStarts      int64                 `json:"lateStarts,omitempty"`
 	Backlogged      int64                 `json:"backlogged,omitempty"`
 	MaxQueueDelayNs int64                 `json:"maxQueueDelayNs,omitempty"`
@@ -133,6 +137,10 @@ type Partial struct {
 	// (dist.CapData; optional fields within protocol v2).
 	Checks []models.CheckStat  `json:"checks,omitempty"`
 	Data   []models.DataReport `json:"data,omitempty"`
+	// Exemplars and ServerTiming are the agent's traced requests and
+	// Server-Timing totals (dist.CapTrace; optional fields within v2).
+	Exemplars    []models.Exemplar    `json:"exemplars,omitempty"`
+	ServerTiming *PartialServerTiming `json:"serverTiming,omitempty"`
 }
 
 // Partial returns the engine's mergeable totals. Call it after Wait.
@@ -143,7 +151,7 @@ func (e *Engine) Partial() *Partial {
 		DurationSec: fr.DurationSec, WarmupSec: fr.WarmupSec,
 		Dropped: fr.Metrics.DroppedIterations, Samples: fr.Samples,
 		Intervals: fr.Intervals, Environment: fr.Environment,
-		Checks: fr.Checks, Data: fr.Data,
+		Checks: fr.Checks, Data: fr.Data, Exemplars: fr.Exemplars,
 	}
 	if e.keepWinHist {
 		p.WindowLatency = e.WindowHistograms(0)
@@ -166,6 +174,8 @@ func (e *Engine) Partial() *Partial {
 		p.Phases = append(p.Phases, t.phases.h[i].Encode())
 	}
 	p.NewConns, p.ReusedConns = t.phases.newConns, t.phases.reusedConns
+	p.Tail = t.phases.tail.encode()
+	p.ServerTiming = t.serverTiming.partial()
 	p.LateStarts, p.Backlogged = t.lateStarts, t.backlogged
 	p.MaxQueueDelayNs = int64(t.maxQueueDelay)
 	for i := range t.steps {
@@ -213,7 +223,9 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 	}
 	t := &totals{counts: counts{status: map[int]int64{}, errors: map[string]int64{}}}
 	var durSec, warmSec float64
+	var exemplars [][]models.Exemplar
 	var dropped int64
+	tailMissing := false
 	stepIdx := map[string]int{}
 	var stepNames []string
 	for _, p := range parts {
@@ -239,6 +251,17 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		}
 		t.ok += p.OK
 		t.failed += p.Failed
+		exemplars = append(exemplars, p.Exemplars)
+		if p.ServerTiming != nil {
+			a, err := decodeServerTiming(p.ServerTiming)
+			if err != nil {
+				return models.FinalResult{}, err
+			}
+			if t.serverTiming == nil {
+				t.serverTiming = newServerTimingAcc()
+			}
+			t.serverTiming.merge(a)
+		}
 		for k, v := range p.StatusCodes {
 			t.status[k] += v
 		}
@@ -247,6 +270,10 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		}
 		t.phases.newConns += p.NewConns
 		t.phases.reusedConns += p.ReusedConns
+		if len(p.Tail) == 0 && p.NewConns+p.ReusedConns > 0 {
+			tailMissing = true // an older agent: its slow requests are unknown
+		}
+		t.phases.tail.mergeWire(p.Tail)
 		t.lateStarts += p.LateStarts
 		t.backlogged += p.Backlogged
 		t.maxQueueDelay = max(t.maxQueueDelay, time.Duration(p.MaxQueueDelayNs))
@@ -347,7 +374,12 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 	}
 	fr.Omission = buildOmission(test.Config.Executor, t, dropped)
 	fr.Phases = t.phases.stats()
+	if tailMissing && fr.Phases != nil {
+		fr.Phases.Tail = nil
+	}
 	fr.Steps = t.stepStats(stepNames)
+	fr.Exemplars = MergeExemplars(exemplars...)
+	fr.ServerTiming = t.serverTiming.report()
 	fr.Checks = mergeChecks(parts)
 	fr.Data = mergeDataReports(parts)
 	fr.Intervals = mergeIntervals(parts)

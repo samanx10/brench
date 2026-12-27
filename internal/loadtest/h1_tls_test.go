@@ -114,12 +114,16 @@ func TestH1EngineHTTPSMatchesNetHTTP(t *testing.T) {
 		// (wantConn), so on a slow machine (-race) a worker can start on a
 		// returned connection and fewer than 4 count as new; each new one
 		// still has its own handshake.
-		wantMin := int64(4)
+		// net/http can also finish a dial nobody waits for any more (the
+		// worker took a returned connection meanwhile); the per-dial
+		// recorder counts that connection too, so under -race on a slow
+		// runner it may open a few more than one per worker.
+		wantMin, wantMax := int64(4), int64(4)
 		if !h1 {
-			wantMin = 1
+			wantMin, wantMax = 1, 8
 		}
-		if p == nil || p.NewConns < wantMin || p.NewConns > 4 || p.TLS.Count != p.NewConns || p.TLS.P50 <= 0 {
-			t.Fatalf("h1=%v: phases %+v, want %d to 4 new connections with a TLS handshake each", h1, p, wantMin)
+		if p == nil || p.NewConns < wantMin || p.NewConns > wantMax || p.TLS.Count != p.NewConns || p.TLS.P50 <= 0 {
+			t.Fatalf("h1=%v: phases %+v, want %d to %d new connections with a TLS handshake each", h1, p, wantMin, wantMax)
 		}
 		if v := p.TTFB.P50; v < 19 || v > 150 {
 			t.Errorf("h1=%v: ttfb p50 %.2f ms, want about 20", h1, v)

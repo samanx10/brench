@@ -44,7 +44,7 @@ Checked and fine: console 0 errors in every pass (the one expected entry is the 
 
 ## Screenshots
 
-`C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s10-web\shots\`: before-1440-empty.png, before-1440-report.png, before-375-dark-report.png; after-1440-empty.png, after-1440-help.png, after-1440-report-top.png (summary, what next, share images), after-1440-closed-report.png, after-1440-compare-form.png, after-1440-keys.png, after-768-empty.png, after-375-dark-history.png, after-375-dark-summary.png, after-375-scenario.png.
+`~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s10-web\shots\`: before-1440-empty.png, before-1440-report.png, before-375-dark-report.png; after-1440-empty.png, after-1440-help.png, after-1440-report-top.png (summary, what next, share images), after-1440-closed-report.png, after-1440-compare-form.png, after-1440-keys.png, after-768-empty.png, after-375-dark-history.png, after-375-dark-summary.png, after-375-scenario.png.
 
 ## Tests
 
@@ -67,4 +67,4 @@ Checked and fine: console 0 errors in every pass (the one expected entry is the 
 - The live view has no plain-English line while running (the summary appears with the report).
 - Each field's ? is one more tab stop; with ~30 fields that is noticeable for keyboard users. A roving "help mode" could replace them later.
 - The LLM view was not re-audited beyond overflow and console.
-- Playwright MCP logs land in `C:\Users\Admin\.playwright-mcp\` (shared folder, not cleaned).
+- Playwright MCP logs land in `~\.playwright-mcp\` (shared folder, not cleaned).

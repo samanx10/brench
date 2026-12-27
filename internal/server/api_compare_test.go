@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -146,5 +147,28 @@ func TestCompareAPIValidation(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("missing id: %d", resp.StatusCode)
+	}
+}
+
+func TestCompareAPIUntilConfidentValidation(t *testing.T) {
+	l := models.DefaultLimits()
+	l.AllowPrivate = true
+	s := New(l, nil)
+	api := httptest.NewServer(s.Handler())
+	defer api.Close()
+	for body, want := range map[string]string{
+		`{"targetA":"http://127.0.0.1:1/","targetB":"http://127.0.0.1:2/","maxRounds":20}`:                                          "--max-rounds needs --until-confident",
+		`{"targetA":"http://127.0.0.1:1/","targetB":"http://127.0.0.1:2/","untilConfident":true,"rounds":8,"maxRounds":6}`:          "out of range",
+		`{"targetA":"http://127.0.0.1:1/","targetB":"http://127.0.0.1:2/","untilConfident":true,"maxRounds":100,"roundSeconds":60}`: "over the",
+	} {
+		resp, err := http.Post(api.URL+"/api/compare", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), want) {
+			t.Errorf("%s: %d %s, want 400 with %q", body, resp.StatusCode, b, want)
+		}
 	}
 }

@@ -18,6 +18,16 @@ import (
 )
 
 func (a *App) serve(args []string) int {
+	open := false
+	rest := make([]string, 0, len(args))
+	for _, x := range args {
+		if x == "--open" || x == "-open" {
+			open = true
+			continue
+		}
+		rest = append(rest, x)
+	}
+	args = rest
 	cfg, err := config.ApplyFlags(config.LoadFromEnv(), args)
 	if errors.Is(err, flag.ErrHelp) {
 		a.showHelp(serveHelp)
@@ -29,6 +39,18 @@ func (a *App) serve(args []string) int {
 	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	// The default history is the one brench run and brench mcp use
+	// (storepath.go): CLI runs show up under History.
+	if a.getenv("STORE_PATH") == "" && !argsHaveFlag(args, "store-path") {
+		c := a.defaultStore()
+		if c.Path != "" {
+			cfg.StorePath = c.Path
+		}
+		if n := c.legacyNote(); n != "" {
+			a.printWrapped(a.stderr, n)
+		}
+	}
 
 	if cfg.Limits.AllowPrivate && !isLoopbackHost(cfg.Host) {
 		fmt.Fprintf(a.stderr, "warning: listening on %s with private targets allowed: anyone who can reach this port can send load into your network\n", cfg.Host)
@@ -44,10 +66,21 @@ func (a *App) serve(args []string) int {
 		return ExitRunFailed
 	}
 	srv := server.NewWithConfig(cfg, web.FS)
+	srv.SetVersionCheck(a.serveVersionCheck)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 
-	fmt.Fprintf(a.stderr, "brench %s web UI on http://%s  (Ctrl-C to stop)\n", a.build.Version, net.JoinHostPort(displayHost(cfg.Host), cfg.Port))
+	uiURL := "http://" + net.JoinHostPort(displayHost(cfg.Host), cfg.Port)
+	fmt.Fprintf(a.stderr, "brench %s web UI on %s  (Ctrl-C to stop)\n", a.build.Version, uiURL)
+	if cfg.StorePath != "" {
+		fmt.Fprintf(a.stderr, "history: %s\n", cfg.StorePath)
+	}
+	if !cfg.Limits.AllowPrivate && isLoopbackHost(cfg.Host) {
+		fmt.Fprintln(a.stderr, "Testing a service on this machine? Allow local targets from the page, or restart with --allow-private.")
+	}
+	if open {
+		a.open(openableURL(cfg.Host, cfg.Port))
+	}
 
 	sig := make(chan os.Signal, 1)
 	a.notify(sig)
@@ -106,4 +139,14 @@ func listenAdvice(err error, port, fix string) string {
 		return "this machine has no such address: use --host 127.0.0.1 (the default) or an address of this machine"
 	}
 	return msg
+}
+
+// openableURL is the web UI's address for a browser on this machine: a
+// wildcard listener is reached on 127.0.0.1.
+func openableURL(host, port string) string {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/"
 }

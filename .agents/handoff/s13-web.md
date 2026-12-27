@@ -46,7 +46,7 @@ Status: **done.** 2026-12-26. Windows 11, Go 1.27.5, node 22. Local commits only
 
 ## Screenshots
 
-`C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s13-web\`:
+`~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s13-web\`:
 - final pass, 0 console errors: `final-{start,live,report-menu,compare,llm,history}-{1440,375}-{light,dark}.png` (24 files)
 - audit: before-start-1440, before-live-1440, before-report-1440, before-compare-1440, before-llm-1440, before-llm-allfail-1440, after-share-menu-1440, after-compare-result-1440, after-compare-result-375-dark, after-llm-allfail-1440, after-llm-report-1440, after-llm-report-375-dark (.png)
 

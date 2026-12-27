@@ -78,6 +78,9 @@ func LoadFromEnvFunc(getenv func(string) string) Config {
 	}
 	c.Limits.DefaultTimeoutSeconds = e.int("DEFAULT_TIMEOUT_SECONDS", c.Limits.DefaultTimeoutSeconds)
 	c.Limits.AllowPrivate = e.bool("ALLOW_PRIVATE", c.Limits.AllowPrivate)
+	if e.bool("BRENCH_ALLOW_PRIVATE", false) { // the same, under brench's own prefix
+		c.Limits.AllowPrivate = true
+	}
 	return c
 }
 
@@ -98,6 +101,7 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 	fs.IntVar(&c.Limits.MaxRPS, "max-rps", c.Limits.MaxRPS, "max RPS (env MAX_REQUESTS_PER_SECOND)")
 	fs.BoolVar(&c.Limits.AllowPrivate, "allow-private", c.Limits.AllowPrivate, "allow private IPs (env ALLOW_PRIVATE)")
 	fs.StringVar(&c.StorePath, "store-path", c.StorePath, "history store path (env STORE_PATH)")
+	fs.StringVar(&c.StorePath, "history", c.StorePath, "same as --store-path, the name brench run and brench history use")
 	fs.IntVar(&c.MaxHistory, "max-history", c.MaxHistory, "max history runs (env MAX_HISTORY)")
 	fs.BoolVar(&c.ExpandEnv, "expand-env", c.ExpandEnv, "fill ${env:NAME} in submitted configs, for --env-allow names only")
 	envAllow := strings.Join(c.EnvAllow, ",")

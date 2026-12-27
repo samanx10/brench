@@ -31,6 +31,9 @@ export function enterCompare() { if (state === 'idle') loadList(); }
 // "A · checkout" when a side has its own label; just "A" when its label is the letter.
 const tagged = (tag, label) => (label && label !== tag ? `${tag} · ${label}` : tag);
 const named = (label, tag) => (label && label !== tag ? label : '');
+// The ratio's name: "pr/main" from the labels when they are set and short
+// (as the CLI's ratio column), else B/A.
+export const ratioName = (la, lb) => (named(la, 'A') && named(lb, 'B') && `${lb}/${la}`.length <= 24 ? `${lb}/${la}` : 'B/A');
 const sideLabel = (c, s) => (c[s] && c[s].label) || (c.config && c.config[s === 'a' ? 'labelA' : 'labelB']) || s.toUpperCase();
 const sideTarget = (c, s) => (c[s] && c[s].target) || (c.config && c.config[s === 'a' ? 'targetA' : 'targetB']) || '';
 export const listOf = (d) => (Array.isArray(d) ? d : (d && (d.comparisons || d.items || d.results || d.runs)) || []);
@@ -566,14 +569,14 @@ export function showComparison(c, ctx = {}) {
 
     <section class="panel" aria-labelledby="cmp-t-h">
       <div class="panel-head"><div class="panel-title"><h2 id="cmp-t-h">Side by side</h2>
-        <p class="hint">A and B are all rounds merged. B/A is the median of per-round ratios, with its 95% confidence interval. p is the chance of a difference this big if the two were really the same.</p></div></div>
+        <p class="hint">A and B are all rounds merged. ${ratioName(la, lb)} is the median of per-round ratios, with its 95% confidence interval. p is the chance of a difference this big if the two were really the same.</p></div></div>
       <div class="tbl-scroll"><table class="tbl cmp-tbl">
-        <thead><tr><th scope="col">Metric</th><th scope="col" class="r">${tagged('A', la)}</th><th scope="col" class="r">${tagged('B', lb)}</th><th scope="col" class="r">B/A</th><th scope="col" class="r">95% CI</th><th scope="col" class="r">p</th><th scope="col">Significant</th><th scope="col">Result</th></tr></thead>
+        <thead><tr><th scope="col">Metric</th><th scope="col" class="r">${tagged('A', la)}</th><th scope="col" class="r">${tagged('B', lb)}</th><th scope="col" class="r">${ratioName(la, lb)}</th><th scope="col" class="r">95% CI</th><th scope="col" class="r">p</th><th scope="col">Significant</th><th scope="col">Result</th></tr></thead>
         <tbody>${metrics.map((m) => html`<tr>
           <td><b>${NAMES[m.name] || m.name}</b> <span class="muted">${unitTxt(m)}</span><span class="hint">${mhint(m.name)}</span></td>
           <td class="num r" data-label="${tagged('A', la)}">${emptyA ? 'n/a' : fmtVal(m, m.a)}</td>
           <td class="num r" data-label="${tagged('B', lb)}">${emptyB ? 'n/a' : fmtVal(m, m.b)}</td>
-          <td class="num r" data-label="B/A"><b>${emptyA || emptyB ? 'n/a' : fmtX(m.ratio)}</b></td>
+          <td class="num r" data-label="${ratioName(la, lb)}"><b>${emptyA || emptyB ? 'n/a' : fmtX(m.ratio)}</b></td>
           <td class="num r" data-label="95% CI">${fmtX(m.ciLow)}–${fmtX(m.ciHigh)}</td>
           <td class="num r" data-label="p">${fmtP(m.p)}</td>
           <td data-label="Significant">${m.significant ? html`<span class="sig-yes">yes</span>` : html`<span class="sig-no">no</span>`}</td>
@@ -590,7 +593,7 @@ export function showComparison(c, ctx = {}) {
       <div class="two-col">
         <div class="stack">
           <p class="explain"><strong>Interleaved rounds.</strong> Each round runs ${fmtInt(cfg.roundSeconds)}\u202Fs of the same load on A and then B, and the order flips every round (A B, B A, …), so a warming cache or a noisy neighbour hits both sides.</p>
-          <p class="explain"><strong>Mann–Whitney U</strong> compares the ${fmtInt(cfg.rounds)} per-round values of each side without assuming a bell curve. <strong>Bootstrap CI</strong>: the per-round values are resampled thousands of times to get a 95% range for the ratio B/A.</p>
+          <p class="explain"><strong>Mann–Whitney U</strong> compares the ${fmtInt(cfg.rounds)} per-round values of each side without assuming a bell curve. <strong>Bootstrap CI</strong>: the per-round values are resampled thousands of times to get a 95% range for the ratio ${ratioName(la, lb)}.</p>
           <p class="explain">A metric counts as different only if p is below ${cfg.alpha ?? '—'} <em>and</em> the change is at least ${isNum(cfg.minChange) ? fmtPct(cfg.minChange * 100, 0) : '—'}. A ratio is always shown with the raw numbers next to it.</p>
         </div>
         <dl class="env">
@@ -650,7 +653,7 @@ function ratioPanel(metrics, la, lb) {
   const rows = usable.map((m) => {
     const p = pos(m.ratio), lo = isNum(m.ciLow) && m.ciLow > 0 ? pos(m.ciLow) : p, hi = isNum(m.ciHigh) && m.ciHigh > 0 ? pos(m.ciHigh) : p;
     const left = Math.min(50, p), width = Math.abs(p - 50);
-    const label = `${NAMES[m.name] || m.name}: B/A ${fmtX(m.ratio)}, 95% CI ${fmtX(m.ciLow)} to ${fmtX(m.ciHigh)}. ${phrase(m, la, lb)}.`;
+    const label = `${NAMES[m.name] || m.name}: ${ratioName(la, lb)} ${fmtX(m.ratio)}, 95% CI ${fmtX(m.ciLow)} to ${fmtX(m.ciHigh)}. ${phrase(m, la, lb)}.`;
     return html`<div class="rb-row">
       <div class="rb-name"><b>${NAMES[m.name] || m.name}</b><span class="num">${fmtX(m.ratio)}</span><span class="${m.significant ? 'rb-word' : 'rb-word muted'}">${phrase(m, la, lb)}</span></div>
       <div class="rb-track" role="img" aria-label="${label}">
@@ -662,7 +665,7 @@ function ratioPanel(metrics, la, lb) {
     </div>`;
   });
   return html`<section class="panel" aria-labelledby="cmp-r-h">
-    <div class="panel-head"><div class="panel-title"><h2 id="cmp-r-h">Ratio B/A, log scale</h2>
+    <div class="panel-head"><div class="panel-title"><h2 id="cmp-r-h">Ratio ${ratioName(la, lb)}, log scale</h2>
       <p class="hint">The centre line is 1×: no change. Left means ${lb} measured lower than ${la}, right means higher. For latency and errors lower is better; for throughput higher is better. The line with end caps above each bar is the 95% confidence interval: if it crosses 1×, the difference may be noise.</p></div>
       <span class="legend"><span><i style="color:var(--accent)"></i>significant</span><span><i style="color:var(--ink-subtle)"></i>not significant</span><span><i style="color:var(--ink)"></i>95% CI</span></span></div>
     <div class="rb">

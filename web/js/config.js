@@ -1,9 +1,10 @@
 // Config panel: speaks TestConfig v2 (executor, warmup, maxInFlight, scenario mode,
 // per-step extract and think time), plus curl import, profiles and share links.
-import { $, html, render, trusted, icon, toast, fmtInt, download } from './util.js';
+import { $, html, render, trusted, icon, toast, fmtInt, download, copyWithFeedback } from './util.js';
 import { MODE_EXPLAIN, SCENARIO_EXPLAIN } from './hints.js';
 import { initHelp } from './help.js';
-import { capabilities } from './share.js';
+import { capabilities, refreshCapabilities } from './share.js';
+import { localMarkup, wireLocal, localNote } from './local.js';
 import { parseDataRows, dataRowsText, parseChecks, checkLine, checkText } from './datachecks.js';
 import { wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, applyProto, protoError, markInvalid, protoCli, wsUrlError, grpcTargetError, protoOf } from './proto.js';
 
@@ -171,6 +172,10 @@ function syncMode() {
   $('rateFields').hidden = ex !== 'constant-rate';
   $('stagesF').hidden = ex !== 'constant-rate';
   $('closedFields').hidden = ex !== 'closed';
+  $('arrivalFields').hidden = ex !== 'constant-rate' || protocol() !== 'http';
+  $('burstF').hidden = $('arrival').value !== 'burst';
+  $('traceUrlF').hidden = !$('trace').checked || protocol() !== 'http';
+  $('trace').closest('label').hidden = protocol() !== 'http';
   $('rampHint').textContent = ex === 'constant-rate' ? 'Rate climbs from 0 to target.' : 'Workers start gradually.';
   const on = $('scenarioOn').checked && protocol() === 'http';
   $('scenarioBody').hidden = !on;
@@ -218,15 +223,92 @@ function summarize() {
   clearDialsIfValid($('maxDialsPerSec'));
   const dialsText = dials === 0 ? '' : dials === -1 ? 'no connection pacing' : Number.isInteger(dials) && dials > 0 ? `${fmtInt(dials)} new conns/s` : 'check';
   syncClientForm();
-  const adv = [dialsText, ...clientSummary(clientOptions(readClientForm(), protocol()))].filter(Boolean);
+  const arr = arrivalVal();
+  const traceText = protocol() === 'http' && $('trace').checked ? 'trace context' : '';
+  const adv = [arr && executor() === 'constant-rate' && protocol() === 'http' ? `${arr} arrivals` : '', traceText, dialsText, ...clientSummary(clientOptions(readClientForm(), protocol()))].filter(Boolean);
   $('sumAdvanced').textContent = adv.length ? adv.join(' · ') : 'defaults';
   syncBar();
   refreshEmpty();
+  $('maxInFlight').placeholder = `auto: ${fmtInt(autoInFlight(numVal('rate', 0)))}`;
+  scheduleDraft();
+}
+
+// ---------- Content-Type follows the body ----------
+// A fresh form has no headers: a GET sends none (S16 W4). Typing a JSON body adds
+// Content-Type: application/json once, marked as automatic; clearing the body takes
+// that row away again unless you edited it. Other bodies (CSV, form data, text)
+// get no guess: add the header that fits.
+const looksJson = (b) => /^\s*[[{]/.test(b || '');
+function syncContentType() {
+  const body = $('body').value;
+  const rows = [...$('headers').querySelectorAll(':scope > .kv-row')];
+  const ct = rows.find((r) => /^content-type$/i.test(r.querySelector('input').value.trim()));
+  if (!ct && looksJson(body)) {
+    const row = kvRow($('headers'), 'Content-Type', 'application/json');
+    row.dataset.auto = 'application/json';
+  } else if (ct && ct.dataset.auto && !body.trim() && ct.querySelectorAll('input')[1].value.trim() === ct.dataset.auto) {
+    ct.remove();
+  }
+}
+
+// ---------- the form lives in the address (deep link) and survives a reload ----------
+// The address gets ?config= (the same format as "Copy config link") with secrets
+// left out: Authorization, Cookie and other credential headers, URL logins, test
+// data rows and an inline CA. The whole form, secrets included, is kept for this
+// tab only (sessionStorage) and comes back on reload when the address still matches.
+const DRAFT_KEY = 'brench.draft';
+const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|apikey)$|token|secret|passw|session|signature|credential|[-_]key$/i;
+const SECRET_QUERY = /^(access_token|token|api_?key|key|secret|password|passwd|sig|signature|auth|session)$/i;
+const hideUrl = (u) => {
+  if (!u) return u;
+  let out = String(u).replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@?#]+@/i, '$1redacted@');
+  out = out.replace(/([?&])([^=&#]+)=([^&#]*)/g, (m, sep, k, v) => (SECRET_QUERY.test(decodeURIComponent(k)) && v ? `${sep}${k}=redacted` : m));
+  return out;
+};
+const hideHeaders = (h) => (h ? Object.fromEntries(Object.entries(h).map(([k, v]) => [k, SECRET_HEADER.test(k) && v ? '[redacted]' : v])) : h);
+/** linkableConfig(cfg): a copy fit for an address bar or a link, with secrets marked "[redacted]" / "redacted". */
+export function linkableConfig(cfg) {
+  const out = JSON.parse(JSON.stringify(cfg));
+  out.headers = hideHeaders(out.headers);
+  out.url = hideUrl(out.url);
+  if (out.data) delete out.data;
+  if (out.tls && out.tls.caPem) { delete out.tls.caPem; if (!Object.keys(out.tls).length) delete out.tls; }
+  if (out.connection && out.connection.proxy) out.connection.proxy = hideUrl(/:\/\//.test(out.connection.proxy) ? out.connection.proxy : `http://${out.connection.proxy}`);
+  if (out.scenario && Array.isArray(out.scenario.steps)) out.scenario.steps = out.scenario.steps.map((st) => ({ ...st, headers: hideHeaders(st.headers), url: hideUrl(st.url) }));
+  return out;
+}
+export const encodeConfig = (cfg) => btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
+const MAX_URL_CONFIG = 6000; // characters of base64; a bigger form (a long body) stays out of the address
+let baseline = null; // the untouched form, set by initConfig: no ?config while the form equals it
+let draftTimer = 0;
+let draftPaused = false; // while the page itself fills the form from a link or a draft
+function scheduleDraft() {
+  if (baseline === null || draftPaused) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 300);
+}
+function saveDraft() {
+  const params = new URLSearchParams(location.search);
+  if (params.has('fixture')) return; // sample data never rewrites the address
+  const cfg = collectConfig();
+  const full = JSON.stringify(cfg);
+  if (full === baseline) params.delete('config');
+  else {
+    const enc = encodeConfig(linkableConfig(cfg));
+    if (enc.length <= MAX_URL_CONFIG) params.set('config', enc); else params.delete('config');
+  }
+  const q = params.toString();
+  const search = q ? `?${q}` : '';
+  if (search !== location.search) history.replaceState(history.state, '', `${location.pathname}${search}${location.hash}`);
+  try {
+    if (full === baseline) sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ config: params.get('config') || '', cfg }));
+  } catch { /* storage off or full: the address still has the setup */ }
 }
 
 // ---------- CLI equivalent of the form ----------
 const shq = (v) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
-const isPrivateHost = (u) => {
+export const isPrivateHost = (u) => {
   try {
     if (!/^[a-z]+:\/\//i.test(u)) u = `grpc://${u}`; // host:port
     const h = new URL(u).hostname.replace(/^\[|\]$/g, '');
@@ -312,11 +394,15 @@ export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   if (cfg.warmupSeconds && !staged) p.push('--warmup', `${cfg.warmupSeconds}s`);
   if (cfg.rampUpSeconds && !staged) p.push('--ramp', `${cfg.rampUpSeconds}s`);
   if (cfg.timeoutSeconds && cfg.timeoutSeconds !== 10) p.push('--timeout', `${cfg.timeoutSeconds}s`);
+  if (cfg.arrival && cfg.arrival !== 'uniform' && cfg.executor === 'constant-rate') p.push('--arrival', shq(cfg.arrival));
+  if (cfg.traceUrl) p.push('--trace-url', shq(cfg.traceUrl));
+  else if (cfg.trace) p.push('--trace');
   p.push(...clientCli(cfg));
   if (cfg.name) p.push('--name', shq(cfg.name));
   const slo = [cfg.slo, gatesAsSlo(cfg.assertions)].filter(Boolean).join(',');
   (cfg.check || []).forEach((c) => p.push('--check', shq(checkLine(c))));
   if (slo) p.push('--slo', shq(slo));
+  if (slo && cfg.abortOnFail) p.push(...(cfg.abortAfterSeconds ? ['--abort-after', `${cfg.abortAfterSeconds}s`] : ['--abort-on-fail']));
   const proxy = cfg.connection && cfg.connection.proxy;
   if (urls.some(isPrivateHost) || (proxy && isPrivateHost(/:\/\//.test(proxy) ? proxy : `http://${proxy}`))) p.push('--allow-private');
   return p.join(' ');
@@ -481,7 +567,12 @@ export const isDemoUrl = (u) => typeof u === 'string' && /^https?:\/\/[^/]+\/dem
 export async function useDemo() {
   caps = await capabilities();
   if (!caps.demo) { toast('This brench server has no demo target. Update brench, or enter your own URL.', true); return false; }
-  if (!caps.demo.usable) { toast('The demo runs on this machine, so the server must allow local targets: restart with brench serve --allow-private.', true); return false; }
+  if (!caps.demo.usable) {
+    const lt = caps.localTargets;
+    toast(lt && lt.toggle ? 'The demo runs on this machine, and local targets are blocked: press "Allow local targets" in the first-run guide, then try again.'
+      : `The demo runs on this machine, so the server must allow local targets: restart with ${(lt && lt.restart) || 'brench serve --allow-private'}.`, true);
+    return false;
+  }
   document.querySelector('input[name="protocol"][value="http"]').checked = true; lastProto = 'http';
   $('url').value = demoUrl(caps.demo); $('method').value = 'GET'; $('body').value = '';
   $('scenarioOn').checked = false;
@@ -496,6 +587,7 @@ const targetOk = (cfg) => (cfg.protocol === 'websocket' ? !wsUrlError(cfg.url) :
 // ---------- first-run panel ----------
 function demoMarkup() {
   if (caps && caps.demo && !caps.demo.usable) {
+    if (caps.localTargets) return localMarkup(caps.localTargets, 'No server of your own yet? Try the built-in demo target, or a service on this machine. Both are local, and this brench server blocks local targets until you allow them.');
     return html`<p class="hint demo-off">No server of your own yet? brench has a built-in demo target, but it runs on this machine, so it needs local targets allowed: restart with <code>brench serve --allow-private</code>.</p>`;
   }
   return '';
@@ -545,20 +637,40 @@ export function renderEmpty(root) {
   root.querySelectorAll('[data-empty]').forEach((b) => b.addEventListener('click', async () => {
     const act = b.dataset.empty;
     if (act === 'curl') $('curlBtn').click();
-    else if (act === 'copycli') copyCli();
+    else if (act === 'copycli') copyCli(undefined, b);
     else if (act === 'file') downloadConfig();
     else if (act === 'compare') { const t = $('tab-compare'); if (t) t.click(); }
     else if (act === 'start') $('configForm').requestSubmit();
     else if (act === 'demo') { if (await useDemo()) { toast('Demo target set. Pick a preset, or press Start run.'); const f = document.querySelector('#main [data-preset]'); if (f) f.focus(); } else renderEmpty(root); }
   }));
+  if (caps && caps.localTargets) {
+    wireLocal(root, caps.localTargets, async () => {
+      caps = await refreshCapabilities();
+      syncRunHint();
+      renderEmpty(root);
+      const d = root.querySelector('[data-empty="demo"]'); if (d) d.focus();
+    });
+  }
   root.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
     applyPreset(b.dataset.preset);
     const st = document.querySelector('#main [data-empty="start"]');
     if (st) st.focus(); else { const u = $('url'); if (u && !u.disabled) u.focus(); }
   }));
 }
-export function copyCli(cfg) {
+/** The line under Start run says what this server allows right now. */
+export function syncRunHint() {
+  const h = $('runHint');
+  if (h && caps) h.textContent = localNote(caps.localTargets);
+}
+/** The server's local-target answer changed (the page allowed them elsewhere). */
+export async function refreshLocal() {
+  caps = await refreshCapabilities();
+  syncRunHint();
+  const code = $('cliEq'); if (code) renderEmpty(code.closest('.empty').parentElement);
+}
+export function copyCli(cfg, btn) {
   const text = cfg ? cliCommand(cfg, { fromForm: false }) : cliCommand();
+  if (btn) { copyWithFeedback(btn, text); return; }
   navigator.clipboard.writeText(text).then(() => toast('Command copied'), () => toast('Copy failed: your browser blocked clipboard access', true));
 }
 export function downloadConfig(cfg = collectConfig()) {
@@ -627,6 +739,21 @@ export function bodyHeaders(headers, body) {
   return Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== 'content-type'));
 }
 
+// ---------- arrivals: "" (uniform) | "poisson" | "burst:N" ----------
+// The form keeps the kind and the burst size apart; the config has one
+// string, as brench run --arrival takes it.
+export function arrivalVal() {
+  const kind = $('arrival').value;
+  if (kind !== 'burst') return kind;
+  const n = numVal('burst', 0);
+  return `burst:${n >= 2 ? n : 10}`;
+}
+function applyArrival(a) {
+  const m = /^burst(?::(\d+))?$/.exec(String(a || ''));
+  $('arrival').value = m ? 'burst' : a === 'poisson' ? 'poisson' : '';
+  $('burst').value = m && m[1] ? m[1] : '';
+}
+
 export function collectConfig() {
   const ex = executor();
   const pr = protocol();
@@ -667,6 +794,15 @@ export function collectConfig() {
   }
   const dials = dialsVal($('maxDialsPerSec'));
   if (Number.isInteger(dials) && dials !== 0) cfg.maxDialsPerSec = dials;
+  if (pr === 'http') {
+    const arr = arrivalVal();
+    if (arr && ex === 'constant-rate') cfg.arrival = arr;
+    if ($('trace').checked) {
+      cfg.trace = true;
+      const tu = $('traceUrl').value.trim();
+      if (tu) cfg.traceUrl = tu;
+    }
+  }
   const a = {};
   for (const [id, key] of Object.entries(GATE_MAP)) { const v = fltVal(id); if (v !== undefined) a[key] = v; }
   const codes = parseStatusList($('aStatus').value);
@@ -776,6 +912,10 @@ export function applyConfig(cfg) {
   if (cfg.timeoutSeconds) $('timeout').value = cfg.timeoutSeconds;
   $('maxDialsPerSec').value = cfg.maxDialsPerSec ? cfg.maxDialsPerSec : '';
   if (cfg.maxDialsPerSec) $('advancedSect').open = true;
+  applyArrival(cfg.arrival);
+  $('trace').checked = !!(cfg.trace || cfg.traceUrl);
+  $('traceUrl').value = cfg.traceUrl || '';
+  if (cfg.arrival || cfg.trace || cfg.traceUrl) $('advancedSect').open = true;
   applyClientForm(cfg);
   const a = cfg.assertions || {};
   $('aP95').value = a.maxP95Ms ?? ''; $('aP99').value = a.maxP99Ms ?? ''; $('aP999').value = a.maxP999Ms ?? '';
@@ -834,6 +974,8 @@ export function validate(cfg) {
     if (cfg.executor === 'constant-rate' && !(cfg.requestsPerSecond > 0)) return 'Fixed rate needs a rate above 0.';
     const dm = dialsError($('maxDialsPerSec'));
     if (dm) { $('advancedSect').open = true; $('maxDialsPerSec').focus(); return dm; }
+    if ($('arrival').value === 'burst' && $('burst').value.trim() !== '' && !(numVal('burst', 0) >= 2)) { $('burst').setAttribute('aria-invalid', 'true'); openField($('burst')); return 'Burst size must be a whole number of at least 2 (empty = 10).'; }
+    $('burst').removeAttribute('aria-invalid');
     return '';
   }
   const scenario = cfg.scenario;
@@ -966,7 +1108,6 @@ async function refreshProfiles() {
 export function initConfig({ onSubmit, onStop }) {
   render($('protoSlot'), html`${wsFieldsMarkup('r')}${grpcFieldsMarkup('r')}`);
   wireProto(document, 'r', { onChange: () => syncMode(), target: () => $('url').value, headers: () => readKV($('headers')) });
-  kvRow($('headers'), 'Content-Type', 'application/json');
   $('addHeader').addEventListener('click', () => kvRow($('headers')).querySelector('input').focus());
   $('addStep').addEventListener('click', () => { stepCard().querySelector('.s-name').focus(); syncMode(); });
   document.querySelectorAll('input[name="executor"], input[name="scMode"], #scenarioOn, input[name="protocol"]').forEach((e) => e.addEventListener('change', () => {
@@ -993,8 +1134,10 @@ export function initConfig({ onSubmit, onStop }) {
     summarize();
     toast(`Body loaded from ${f.name}`);
   });
-  $('body').addEventListener('input', () => { $('bodyInfo').textContent = ''; });
+  $('body').addEventListener('input', () => { $('bodyInfo').textContent = ''; syncContentType(); });
   $('wsPerConn').addEventListener('input', syncMode);
+  $('arrival').addEventListener('change', syncMode);
+  $('trace').addEventListener('change', syncMode);
   $('maxInFlight').addEventListener('input', () => { if (perConn()) syncMode(); });
   $('configForm').addEventListener('input', summarize);
   $('configForm').addEventListener('change', summarize);
@@ -1045,14 +1188,22 @@ export function initConfig({ onSubmit, onStop }) {
     downloadConfig(cfg);
   });
   $('shareConfig').addEventListener('click', () => {
-    const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(collectConfig()))));
-    const url = `${location.origin}${location.pathname}?config=${encodeURIComponent(b64)}`;
-    navigator.clipboard.writeText(url).then(() => toast('Config link copied'), () => toast('Copy failed: your browser blocked clipboard access', true));
+    const url = `${location.origin}${location.pathname}?config=${encodeURIComponent(encodeConfig(collectConfig()))}`;
+    copyWithFeedback($('shareConfig'), url);
   });
+  baseline = JSON.stringify(collectConfig());
+  draftPaused = true;
   try {
     const q = new URLSearchParams(location.search).get('config');
-    if (q) { applyConfig(JSON.parse(decodeURIComponent(escape(atob(q))))); toast('Loaded config from the link'); }
+    let draft = null;
+    try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null'); } catch { /* storage off */ }
+    if (draft && draft.cfg && (draft.config || '') === (q || '') && (q || !new URLSearchParams(location.search).has('fixture'))) {
+      // a reload of this tab: the whole form comes back, credentials included
+      applyConfig(draft.cfg);
+      syncContentType();
+    } else if (q) { applyConfig(JSON.parse(decodeURIComponent(escape(atob(q))))); toast('Loaded config from the link'); }
   } catch { toast('The config link could not be read', true); }
+  draftPaused = false;
   refreshProfiles();
   initCollapse();
   initHelp(document);
@@ -1060,6 +1211,7 @@ export function initConfig({ onSubmit, onStop }) {
   // the demo target and limits come from the server; redraw the first-run panel once known
   capabilities().then((c) => {
     caps = c;
+    syncRunHint();
     const l = c.limits || {};
     const cap = (id, v) => { if (v > 0 && $(id)) $(id).max = v; };
     cap('rate', l.maxRps); cap('throttle', l.maxRps); cap('workers', l.maxWorkers); cap('maxInFlight', l.maxWorkers); cap('duration', l.maxDurationSeconds);

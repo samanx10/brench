@@ -47,6 +47,14 @@ Load shape:
   -d, --duration D         time per level, e.g. 30s (default 30s)
   -n, --requests N         requests per level instead of a duration
 
+Goodput (per-request SLO):
+      --slo LIST           a request is good when it finished and met every check:
+                           ttft (first token), itl (its mean gap between tokens,
+                           alias tpot), e2e (whole stream); e.g. 'ttft<500ms,itl<50ms'.
+                           Each level shows good req/s, and the verdict names the
+                           highest concurrency meeting the SLO
+      --slo-attainment P   share of good requests a level needs (default 99%)
+
 Output:
   -o, --output F           print one format to stdout: json, md, html, csv (one row
                            per level) or text; or write FILE.json, .md, .html or .csv
@@ -65,12 +73,16 @@ Output:
 Safety:
       --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
 
-Unlike ws and grpc, llm has its own flags only: run flags such as --rate or
---slo do not apply.
+Unlike ws and grpc, llm has its own flags only: run flags such as --rate do
+not apply, and --slo here judges each request (above), not the whole run.
 
 Examples:
-  brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 --allow-private -c 1,2,4 -n 20
-  brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY -c 1,4 -d 20s
+  brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 \
+    --allow-private -c 1,2,4 -n 20
+  brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini \
+    --api-key-env OPENAI_API_KEY -c 1,4 -d 20s
+  brench llm --base-url http://127.0.0.1:8000/v1 --model qwen --allow-private \
+    -c 1,4,8,16 -n 50 --slo 'ttft<500ms,itl<50ms'
 `
 
 func parseConcurrency(s string) ([]int, error) {
@@ -99,6 +111,7 @@ func (a *App) llm(args []string) int {
 		cfg                                      models.LLMConfig
 		conc, promptFile, keyEnv, jsonOut, mdOut string
 		htmlOut, csvOut, output                  string
+		sloSpec, attain                          string
 		shareDir, shareURL                       string
 		dur, timeout                             time.Duration
 		allowPrivate, noUsage, help              bool
@@ -134,6 +147,8 @@ func (a *App) llm(args []string) int {
 	fs.StringVar(&shareDir, "share-dir", "", "")
 	fs.StringVar(&shareURL, "share", "", "")
 	fs.StringVar(&cfg.Model, "m", "", "")
+	fs.StringVar(&sloSpec, "slo", "", "")
+	fs.StringVar(&attain, "slo-attainment", "", "")
 	name := fs.String("name", "", "")
 	fs.BoolVar(&help, "help", false, "")
 	fs.BoolVar(&help, "h", false, "")
@@ -152,6 +167,15 @@ func (a *App) llm(args []string) int {
 	if cfg.Concurrency, err = parseConcurrency(conc); err != nil {
 		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
 		return ExitUsage
+	}
+	cfg.SLO = sloSpec
+	if attain != "" {
+		v, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(attain), "%"), 64)
+		if err != nil {
+			fmt.Fprintf(a.stderr, "brench llm: invalid value %q for --slo-attainment: want a percentage, for example 99%% or 95\n", attain)
+			return ExitUsage
+		}
+		cfg.SLOAttainment = v
 	}
 	cfg.DurationSeconds = int((dur + time.Second - 1) / time.Second)
 	cfg.TimeoutSeconds = int((timeout + time.Second - 1) / time.Second)
@@ -227,7 +251,11 @@ func (a *App) llm(args []string) int {
 			fmt.Fprint(human, "\r\033[K")
 		}
 	}
-	llm.WriteText(human, run)
+	// The terminal shows the run as written files do: never the base URL's
+	// login or key (a screen gets shared, recorded and pasted too).
+	safe := run
+	safe.Config.BaseURL = loadtest.RedactURL(safe.Config.BaseURL)
+	llm.WriteText(human, safe)
 
 	code := ExitOK
 	switch run.Status {
@@ -236,8 +264,6 @@ func (a *App) llm(args []string) int {
 	case "cancelled":
 		code = ExitInterrupted
 	}
-	safe := run
-	safe.Config.BaseURL = loadtest.RedactURL(safe.Config.BaseURL) // written reports never hold the URL's login or key
 	for _, t := range targets {
 		if err := a.writeOutput(t.path, func(w io.Writer) error { return writeLLMOutput(w, t.format, safe) }); err != nil {
 			fmt.Fprintf(a.stderr, "brench llm: %v\n", writeErr(t.flag, t.path, err))

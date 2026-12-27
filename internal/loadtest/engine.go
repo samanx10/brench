@@ -40,6 +40,7 @@ type Engine struct {
 	status      string
 	errMsg      string
 	userStopped bool
+	aborted     *models.AbortInfo // set by watchSLO when --abort-on-fail stopped the run
 	startedAt   *time.Time
 	endedAt     *time.Time
 	stoppedAt   time.Time // when the context ended (zero while it has not)
@@ -65,7 +66,14 @@ type Engine struct {
 	senders      []*senderState // their published state, read by the collector
 	tlsConfig    *tls.Config    // tests only: trust a local TLS server
 	dialRate     int            // new connections per second; 0 = platform default (DefaultDialPacing), < 0 = unlimited
-	sched        rateSchedule   // constant-rate only
+	sched        rateSchedule   // constant-rate only; live changes go through schedule()
+
+	// Live controls (control.go): nil unless EnableControls ran and the run
+	// can take them.
+	ctl        *controller
+	refusedCtl string                       // why Start turned controls off
+	schedP     atomic.Pointer[rateSchedule] // the schedule in force, set for controllable constant-rate runs
+	workerCap  atomic.Int64                 // closed loop: workers allowed to send
 
 	transportOpts TransportOptions // SetTransportOptions
 	maxRequests   int64            // SetMaxRequests; 0 = no count
@@ -84,7 +92,10 @@ type Engine struct {
 
 	nextSlot      atomic.Int64 // constant-rate: next unclaimed slot
 	activeWorkers atomic.Int64
-	drainCut      atomic.Bool // the drain grace ran out and in-flight requests were aborted
+	// vu grows the senders on demand for a plan with once steps
+	// (constant_rate.go); nil otherwise.
+	vu       *vuPool
+	drainCut atomic.Bool // the drain grace ran out and in-flight requests were aborted
 
 	// Owned by the collector goroutine, then by finish once it has exited.
 	nextWindow    int64     // first window not yet published
@@ -94,7 +105,20 @@ type Engine struct {
 	inflightAt    []int64   // in-flight gauge sampled at the end of each window
 	collectorDone chan struct{}
 
+	logger *slog.Logger // SetLogger; nil: slog.Default()
+
 	done chan struct{}
+}
+
+// SetLogger sends the engine's log lines (run started and finished, drain
+// warnings) to l instead of slog.Default(). Call it before Start.
+func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l }
+
+func (e *Engine) log() *slog.Logger {
+	if e.logger != nil {
+		return e.logger
+	}
+	return slog.Default()
 }
 
 // SetDialRate limits how many new connections per second the run may open
@@ -196,6 +220,8 @@ func (e *Engine) Start(parent context.Context) error {
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
 	e.transport = e.client.Transport.(*http.Transport)
 	e.client.Transport = e.transportOpts.apply(e.transport, e.limits.AllowPrivate)
+	// Outermost: each connection carries its own dial phases (phases.go).
+	e.transport.DialContext = recordDials(e.transport.DialContext)
 	if e.proto, err = newProtoClient(e, cfg); err != nil {
 		e.cancel()
 		return e.fail(err)
@@ -244,6 +270,17 @@ func (e *Engine) Start(parent context.Context) error {
 		if len(cfg.Stages) > 0 {
 			e.sched = newStagedSchedule(cfg.Stages)
 		}
+		if cfg.Arrival != "" {
+			if IsPoisson(cfg.Arrival) {
+				// The result's config records the seed used, so the run
+				// can repeat its exact arrivals.
+				cfg.ArrivalSeed = arrivalSeed(cfg.ArrivalSeed, e.seeded, e.seed)
+				e.mu.Lock()
+				e.config.ArrivalSeed = cfg.ArrivalSeed
+				e.mu.Unlock()
+			}
+			e.sched.arr = newArrival(cfg.Arrival, cfg.ArrivalSeed)
+		}
 		if e.maxRequests > 0 {
 			// -n at a fixed rate: the schedule ends after n measured slots
 			// and so does the measured window, at the moment the next slot
@@ -258,6 +295,7 @@ func (e *Engine) Start(parent context.Context) error {
 			e.sched.shareIdx, e.sched.shareOf = int64(e.shareIdx), int64(e.shareOf)
 		}
 	}
+	e.initControls(cfg, conc)
 	if workerStaged(cfg) {
 		e.workerSpans = make([][]workSpan, conc)
 		for j := range e.workerSpans {
@@ -295,7 +333,7 @@ func (e *Engine) Start(parent context.Context) error {
 		e.mu.Unlock()
 	})
 
-	slog.Info("test started", "id", e.id, "executor", cfg.Executor, "workers", cfg.Workers,
+	e.log().Info("test started", "id", e.id, "executor", cfg.Executor, "workers", cfg.Workers,
 		"rate", cfg.RequestsPerSecond, "duration", cfg.DurationSeconds, "warmup", cfg.WarmupSeconds)
 	go e.run()
 	return nil
@@ -358,6 +396,9 @@ var drainSlack = time.Second
 
 func (e *Engine) run() {
 	go e.collect()
+	if e.config.AbortOnFail && e.config.SLO != "" {
+		go e.watchSLO()
+	}
 	var wg sync.WaitGroup
 	switch {
 	case e.config.Protocol == models.ProtocolWebSocket && wsMode(e.config) == models.WSModeSubscribe:
@@ -378,7 +419,7 @@ func (e *Engine) run() {
 	case <-e.ctx.Done():
 		<-workersDone
 	case <-drain.C:
-		slog.Warn("aborting requests still in flight after the drain grace period", "id", e.id)
+		e.log().Warn("aborting requests still in flight after the drain grace period", "id", e.id)
 		e.drainCut.Store(true) // before cancel: senders read it once their request is aborted
 		e.cancel()
 		<-workersDone
@@ -441,7 +482,7 @@ func (e *Engine) finish() {
 		e.proto.close()
 	}
 	close(e.done)
-	slog.Info("test finished", "id", e.id, "status", status, "requests", fr.Metrics.TotalRequests)
+	e.log().Info("test finished", "id", e.id, "status", status, "requests", fr.Metrics.TotalRequests)
 }
 
 // runClosed starts the closed-model workers: each sends its next iteration
@@ -503,6 +544,9 @@ func (s *sender) closedLoop(limiter *rate.Limiter, until time.Time) {
 		}
 		now := clock.Now()
 		if !now.Before(until) {
+			return
+		}
+		if e.ctl != nil && !s.closedTurn(until) {
 			return
 		}
 		measured := !now.Before(e.measureStart)

@@ -300,8 +300,8 @@ func TestRunHelpMatchesFlags(t *testing.T) {
 		documented[strings.TrimLeft(f, "-")] = true
 	}
 	for name := range documented {
-		if name == "help" {
-			continue
+		if name == "help" || loopBoolFlags[name] || loopValueFlags[name] {
+			continue // taken before the run flags (takeLoopFlags)
 		}
 		args := []string{"--" + name}
 		if len(name) == 1 {

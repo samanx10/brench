@@ -42,7 +42,7 @@ Servers (all mine, all stopped by PID): scripts/target 127.0.0.1:19260, `brench 
 
 ## Evidence
 
-- Screenshots `C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s11-ux\shots\`: before-375-dark-llm.png, after-1440-live-ok.png, after-1440-light-live-ok.png, after-1440-live-behind.png, after-375-dark-live-failing.png, after-1440-help-ctrl-slash.png, after-1440-keys-overlay.png, after-1440-dark-llm-form.png, after-1440-dark-llm-running.png, after-1440-dark-llm-report.png, after-375-light-llm-form.png, after-375-light-llm-report.png.
+- Screenshots `~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s11-ux\shots\`: before-375-dark-llm.png, after-1440-live-ok.png, after-1440-light-live-ok.png, after-1440-live-behind.png, after-375-dark-live-failing.png, after-1440-help-ctrl-slash.png, after-1440-keys-overlay.png, after-1440-dark-llm-form.png, after-1440-dark-llm-running.png, after-1440-dark-llm-report.png, after-375-light-llm-form.png, after-375-light-llm-report.png.
 - Terminal transcripts: `...\scratchpad\s11-ux\tty\` (init-rate-{60,80,120}, init-ctrlc-{60,120}, plain-*, quickstart-*, steps files) and `...\scratchpad\s11-ux\tui\` (`<run>-{60,80,120}-{live,final}.txt` + .ansi).
 - Tests: `TestLiveStatus`, `TestLiveSnapshotCarriesLiveLine`, `TestWebLiveLine`, `TestWebHelpKeyboardPath`, `TestWebLLMFormCli`, `TestInitWrapsToTerminal`, `TestInitCtrlCWritesNothing`, `TestReflow*`, `TestStartScreenFits`, `TestRenderTextNarrowGolden`, ttycheck `TestKeysAndSteps`, `TestPlainJoinsRepaintsAndFindsColour`.
 - gofmt clean, `go vet ./...` clean (and scripts/ttycheck), `go run ./scripts/sitegen -check` 52 ok, full `go test ./... -count=1` all ok (exit 0).

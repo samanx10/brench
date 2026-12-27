@@ -2,7 +2,7 @@
 
 **No significant difference at p99** (ratio 1.02× (95% CI 0.97×–1.07×) · p = 0.41)
 
-In short: No clear winner at p99: nginx 1.27 and nginx 1.29 are 0.467 ms (2%) apart, within the noise of 6 rounds.
+In short: No clear winner at p99: nginx 1.27 and nginx 1.29 are 1.03 ms (4.4%) apart, within the noise of 6 rounds.
 
 nginx 1.29 had the lower p99 in 1 of 6 paired rounds.
 

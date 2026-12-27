@@ -85,13 +85,15 @@ func vsComparison() models.Comparison {
 func TestReadComparison(t *testing.T) {
 	c := vsComparison()
 	got := ReadComparison(c)
-	if got.Headline != "fast is 2.10 ms faster at p99 (6% lower), confident" || got.Noisy {
+	// The amounts are the per-round medians (32.95 vs 35), not the merged values.
+	if got.Headline != "fast is 2.05 ms faster at p99 (5.9% lower), confident" || got.Noisy {
 		t.Errorf("reading %+v", got)
 	}
 
 	// p well under 0.01 and a CI clear of the minimum change
 	c.Metrics[1].P, c.Metrics[1].CILow, c.Metrics[1].CIHigh, c.Metrics[1].B, c.Metrics[1].Ratio = 0.002, 1.5, 1.8, 50, 1.6
-	if got := ReadComparison(c); got.Confidence != "very confident" || !strings.Contains(got.Headline, "17.1 ms faster at p99 (34% lower)") {
+	c.Metrics[1].RoundsB = []float64{50, 49.8, 50.2, 50.1, 49.9, 50}
+	if got := ReadComparison(c); got.Confidence != "very confident" || !strings.Contains(got.Headline, "17.0 ms faster at p99 (34% lower)") {
 		t.Errorf("very confident: %+v", got)
 	}
 
@@ -108,7 +110,7 @@ func TestReadComparison(t *testing.T) {
 	c.Metrics[1].Significant, c.Metrics[1].Better, c.Metrics[1].P = false, "", 0.4
 	c.Metrics[1].RoundsB = []float64{20, 50, 35, 60, 25, 40}
 	got = ReadComparison(c)
-	if got.Confidence != "not sure" || !strings.HasPrefix(got.Headline, "No clear winner at p99: fast and slow are 2.10 ms (6%) apart") {
+	if got.Confidence != "not sure" || !strings.HasPrefix(got.Headline, "No clear winner at p99: fast and slow are 4.55 ms (12%) apart") {
 		t.Errorf("no difference: %+v", got)
 	}
 	if !got.Noisy || !strings.Contains(got.Noise, "p99 of slow varied") || !strings.Contains(got.Noise, "--rounds") {
@@ -118,6 +120,7 @@ func TestReadComparison(t *testing.T) {
 	// tiny absolute difference
 	c = vsComparison()
 	c.Metrics[1].A, c.Metrics[1].B = 0.5, 0.56
+	c.Metrics[1].RoundsA, c.Metrics[1].RoundsB = []float64{0.5, 0.5, 0.5}, []float64{0.56, 0.56, 0.56}
 	if got := ReadComparison(c); !strings.Contains(got.Headline, "small in absolute terms") {
 		t.Errorf("tiny: %+v", got)
 	}
@@ -141,5 +144,18 @@ func TestCV(t *testing.T) {
 	}
 	if v := cv([]float64{1, 3}); v < 0.70 || v > 0.71 {
 		t.Errorf("cv = %v", v)
+	}
+}
+
+// A spike round can make the merged p99 of the winner the larger one; the
+// reading must not then say "X ms faster" from the merged values.
+func TestReadComparisonUsesRoundMedians(t *testing.T) {
+	c := vsComparison()
+	c.Metrics[1].A, c.Metrics[1].B = 132, 54 // fast had one 400 ms round
+	c.Metrics[1].RoundsA = []float64{30, 31, 400, 30, 32, 31}
+	c.Metrics[1].RoundsB = []float64{50, 52, 54, 55, 51, 53}
+	got := ReadComparison(c)
+	if got.Headline != "fast is 21.5 ms faster at p99 (41% lower), confident" {
+		t.Errorf("reading %+v", got)
 	}
 }

@@ -40,7 +40,7 @@ func TestWeightedStepWaitsForItsValues(t *testing.T) {
 }
 
 func TestPlanNeeds(t *testing.T) {
-	p, err := newPlan(models.TestConfig{URL: "http://x/", Scenario: &models.Scenario{Steps: []models.Step{
+	p, err := newPlanSteps(models.TestConfig{URL: "http://x/", Scenario: &models.Scenario{Steps: []models.Step{
 		{URL: "http://x/login", Extract: map[string]string{"token": "token", "next": "next"}},
 		{URL: "http://x/a/{{.Vars.token}}?n={{urlquery .Vars.user}}"},                              // user: nobody extracts it
 		{URL: "http://x/b/{{(or .Vars.token `rec`)}}", Body: `{{if .Vars.token}}x{{end}}`},         // guarded: no need

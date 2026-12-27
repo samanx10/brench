@@ -1,0 +1,41 @@
+brench gate: interleaved, baseline http://127.0.0.1:20701/sleep?ms=5 vs current http://127.0.0.1:20701/sleep?ms=5
+  8 rounds x 3s per side, about 48s
+brench gate: round 1/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.86 ms, p99 6.96 ms, p99.9 14.5 ms, 100.00% ok
+brench gate: round 1/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 5.96 ms, p99 7.06 ms, p99.9 10.9 ms, 100.00% ok
+brench gate: round 2/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 6.01 ms, p99 6.68 ms, p99.9 10.4 ms, 100.00% ok
+brench gate: round 2/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.94 ms, p99 6.76 ms, p99.9 9.85 ms, 100.00% ok
+brench gate: round 3/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.86 ms, p99 6.85 ms, p99.9 7.48 ms, 100.00% ok
+brench gate: round 3/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 6.02 ms, p99 6.73 ms, p99.9 8.77 ms, 100.00% ok
+brench gate: round 4/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 5.98 ms, p99 6.90 ms, p99.9 9.91 ms, 100.00% ok
+brench gate: round 4/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.70 ms, p99 6.57 ms, p99.9 8.63 ms, 100.00% ok
+brench gate: round 5/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.05 ms, p99 7.19 ms, p99.9 9.44 ms, 100.00% ok
+brench gate: round 5/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 6.01 ms, p99 7.04 ms, p99.9 9.28 ms, 100.00% ok
+brench gate: round 6/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 6.01 ms, p99 7.09 ms, p99.9 8.38 ms, 100.00% ok
+brench gate: round 6/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.89 ms, p99 6.79 ms, p99.9 9.83 ms, 100.00% ok
+brench gate: round 7/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.46 ms, p99 7.54 ms, p99.9 9.39 ms, 100.00% ok
+brench gate: round 7/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 6.69 ms, p99 11.1 ms, p99.9 15.8 ms, 100.00% ok
+brench gate: round 8/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 5.76 ms, p99 7.10 ms, p99.9 13.0 ms, 100.00% ok
+brench gate: round 8/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.13 ms, p99 56.3 ms, p99.9 103 ms, 100.00% ok
+brench gate  PASS
+  baseline http://127.0.0.1:20701/sleep?ms=5
+  current  http://127.0.0.1:20701/sleep?ms=5
+  interleaved · 8 paired rounds · max regression 10% · alpha 0.05
+
+  metric         baseline      current    ratio       95% CI     p*  result
+  p50             5.92 ms      6.01 ms    1.02x  0.99x-1.04x  0.750  unchanged
+  p95             6.52 ms      6.56 ms    1.01x  0.99x-1.06x  0.742  not gated
+  p99              6.9 ms      7.05 ms    1.00x  0.98x-1.05x  0.844  not gated
+  throughput  100.0 req/s  100.0 req/s    1.00x  1.00x-1.00x  1.000  unchanged
+  errorRate         0.00%        0.00% +0.00 pp            -  1.000  unchanged
+  * p is Holm-adjusted across the 3 gated metrics
+    (p50, throughput, errorRate); not-gated rows show their own p
+    and cannot fail the gate (gate on them with --metrics).
+
+  No regression: no gated metric (p50, throughput, errorRate) changed by more than 10% with Holm-adjusted p < 0.05.
+  noise: p50 varies 3.3% (limit 20%)
+
+  baseline/current are medians of per-round values; ratio = median of the
+  per-round ratios current/baseline. A gated metric regresses only if its
+  adjusted paired Wilcoxon signed-rank p < alpha and the change exceeds the
+  threshold (error rate: percentage points).
+exit=0

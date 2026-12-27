@@ -1,4 +1,4 @@
-/* brench site: theme toggle, copy buttons on code blocks, mobile nav.
+/* brench site: theme toggle, copy buttons, focusable scrolling code, mobile nav.
  * No dependencies. Loaded with `defer` on every page. */
 (function () {
   'use strict';
@@ -86,26 +86,65 @@
     clone.querySelectorAll('.p, .prompt').forEach(function (n) { n.remove(); });
     return clone.textContent.replace(/\n+$/, '');
   }
+  var liveRegion;
+  function announce(msg) {
+    if (!liveRegion) {
+      liveRegion = document.createElement('div');
+      liveRegion.className = 'sr-only';
+      liveRegion.setAttribute('aria-live', 'polite');
+      document.body.appendChild(liveRegion);
+    }
+    liveRegion.textContent = '';
+    setTimeout(function () { liveRegion.textContent = msg; }, 30);
+  }
+  // One behaviour for every copy button on the site: the label says "Copied ✓"
+  // (or how to copy by hand), a live region tells screen readers, and the
+  // width is locked so the swap does not move anything.
+  function wireCopy(btn, getText, selectNode) {
+    var label = btn.textContent, timer;
+    btn.addEventListener('click', function () {
+      var text = getText();
+      if (!text) return;
+      if (!btn.dataset.state) btn.style.minWidth = btn.offsetWidth + 'px';
+      copyText(text).then(function () {
+        btn.textContent = 'Copied ✓'; btn.dataset.state = 'copied';
+        announce('Copied to the clipboard');
+      }, function () {
+        btn.textContent = 'Press Ctrl+C'; btn.dataset.state = 'error';
+        var node = selectNode && selectNode();
+        if (node) { var r = document.createRange(); r.selectNodeContents(node); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+        announce('Copy failed. ' + (node ? 'The code is selected: press Ctrl+C.' : 'Select the text and press Ctrl+C.'));
+      });
+      clearTimeout(timer);
+      timer = setTimeout(function () { btn.textContent = label; delete btn.dataset.state; btn.style.minWidth = ''; }, 1500);
+    });
+  }
+
+  // Buttons written into the page: data-copy="text", or data-copy-from="prev"
+  // for the code block just before the button.
+  document.querySelectorAll('button.copy[data-copy], button.copy[data-copy-from]').forEach(function (btn) {
+    function source() {
+      if (btn.dataset.copyFrom !== 'prev') return null;
+      var prev = btn.previousElementSibling;
+      return prev && (prev.querySelector('code') || prev);
+    }
+    wireCopy(btn, function () {
+      if (btn.dataset.copy) return btn.dataset.copy;
+      var n = source();
+      return n ? codeText(n) : '';
+    }, source);
+  });
+
+  // Every other code block gets a button, unless it has one or opts out.
   document.querySelectorAll('pre > code').forEach(function (code) {
     var pre = code.parentNode;
-    if (pre.hasAttribute('data-no-copy') || (pre.parentNode.querySelector && pre.parentNode.querySelector(':scope > .copy-btn'))) return;
+    if (pre.hasAttribute('data-no-copy') || (pre.parentNode.querySelector && pre.parentNode.querySelector(':scope > .copy-btn, :scope > button.copy'))) return;
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'copy-btn';
     btn.textContent = 'Copy';
     btn.setAttribute('aria-label', 'Copy code to clipboard');
-    var timer;
-    btn.addEventListener('click', function () {
-      copyText(codeText(code)).then(function () {
-        btn.textContent = 'Copied'; btn.dataset.state = 'copied';
-      }, function () {
-        btn.textContent = 'Press Ctrl+C'; btn.dataset.state = 'error';
-        var r = document.createRange(); r.selectNodeContents(code);
-        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
-      });
-      clearTimeout(timer);
-      timer = setTimeout(function () { btn.textContent = 'Copy'; delete btn.dataset.state; }, 1600);
-    });
+    wireCopy(btn, function () { return codeText(code); }, function () { return code; });
     // Put the button in a wrapper so it stays put when the block scrolls sideways.
     var wrap = pre.parentNode;
     if (!wrap.classList || !wrap.classList.contains('code-wrap')) {
@@ -116,4 +155,24 @@
     }
     wrap.appendChild(btn);
   });
+
+  /* ---------- scrolling code blocks take keyboard focus ---------- */
+  // A block that scrolls sideways must be reachable with the keyboard, so it
+  // can be scrolled with the arrow keys; one that fits stays out of the tab order.
+  var scrollers = document.querySelectorAll('pre, .code-chip > code');
+  function markScrollers() {
+    scrollers.forEach(function (el) {
+      if (el.dataset.focusable === 'always') return;
+      var scrolls = el.scrollWidth > el.clientWidth + 1;
+      if (scrolls && !el.hasAttribute('tabindex')) { el.setAttribute('tabindex', '0'); el.dataset.focusable = 'auto'; }
+      else if (!scrolls && el.dataset.focusable === 'auto') { el.removeAttribute('tabindex'); delete el.dataset.focusable; }
+    });
+  }
+  scrollers.forEach(function (el) { if (el.hasAttribute('tabindex') && !el.dataset.focusable) el.dataset.focusable = 'always'; });
+  markScrollers();
+  var resizeTimer;
+  window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(markScrollers, 150); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(markScrollers);
+  // tabs show hidden blocks: check again after a click or key
+  ['click', 'keyup'].forEach(function (ev) { document.addEventListener(ev, function () { requestAnimationFrame(markScrollers); }); });
 })();

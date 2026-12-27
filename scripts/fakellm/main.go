@@ -40,7 +40,7 @@ type Config struct {
 type StreamTiming struct {
 	Arrived time.Time       // handler entered (request fully received)
 	Queued  time.Duration   // Arrived to a generation slot (0 without Slots)
-	TTFT    time.Duration   // Arrived to the first content token written
+	TTFT    time.Duration   // Arrived to the write of the first content token
 	Gaps    []time.Duration // between consecutive content tokens
 	Gen     time.Duration   // first content token to [DONE] written
 	Tokens  int
@@ -139,11 +139,15 @@ func Handler(cfg Config) http.Handler {
 			if i == cut {
 				return // mid-stream disconnect
 			}
+			// The time is taken before the write: a client cannot see the
+			// token earlier than this, while a starved server may return
+			// from the write (and flush) after the client already has it.
+			at := time.Now()
 			if !send(chunk(fmt.Sprintf("tok%d ", i), "")) {
 				return
 			}
 			if cfg.Observe != nil {
-				written = append(written, time.Now())
+				written = append(written, at)
 			}
 		}
 		send(chunk("", "length"))

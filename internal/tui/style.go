@@ -73,6 +73,10 @@ func (p pen) warn(t string) string {
 func visible(s string) int {
 	n := 0
 	for i := 0; i < len(s); {
+		if j := OSCEnd(s, i); j > i {
+			i = j
+			continue
+		}
 		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
 			j := i + 2
 			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
@@ -88,10 +92,32 @@ func visible(s string) int {
 	return n
 }
 
-// StripANSI removes SGR escapes (used by tests and the plain fallback).
+// OSCEnd returns the index just past an OSC escape (ESC ] ... ended by BEL
+// or ESC \, such as an OSC 8 hyperlink) that starts at s[i], or i when
+// none starts there. An OSC takes no columns.
+func OSCEnd(s string, i int) int {
+	if i+1 >= len(s) || s[i] != 0x1b || s[i+1] != ']' {
+		return i
+	}
+	for j := i + 2; j < len(s); j++ {
+		switch {
+		case s[j] == 0x07:
+			return j + 1
+		case s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\':
+			return j + 2
+		}
+	}
+	return len(s)
+}
+
+// StripANSI removes SGR and OSC escapes (used by tests and the plain fallback).
 func StripANSI(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
+		if j := OSCEnd(s, i); j > i {
+			i = j
+			continue
+		}
 		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
 			j := i + 2
 			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {

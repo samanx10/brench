@@ -58,10 +58,11 @@ func (a *App) completion(args []string) int {
 func commandHelp() map[string]string {
 	return map[string]string{
 		"run": runHelp + distRunHelp, "agent": agentHelp, "serve": serveHelp, "mcp": mcpHelp,
-		"gate": gateHelp + runHelp, "llm": llmHelp, "report": reportHelp, "share": shareHelp,
+		"gate": gateHelp + runHelp, "find": findHelp + runHelp, "llm": llmHelp, "report": reportHelp, "history": historyHelp, "share": shareHelp,
 		"share-server": shareServerHelp, "vs": vsHelp + runHelp, "doctor": doctorHelp, "curl": curlHelp + runHelp,
-		"import": importHelp, "ws": wsHelp + runHelp + distRunHelp, "grpc": grpcHelp + runHelp + distRunHelp,
-		"init": initHelp, "quickstart": quickstartHelp, "demo": quickstartHelp,
+		"import": importHelpText(), "ws": wsHelp + runHelp + distRunHelp, "grpc": grpcHelp + runHelp + distRunHelp,
+		"init": initHelp, "validate": validateHelp, "schema": schemaHelp, "probe": probeHelp + runHelp, "quickstart": quickstartHelp, "demo": quickstartHelp,
+		"last": lastHelp, "again": againHelp + runHelp, "diff": diffHelp, "ls": lsHelp,
 		"completion": completionHelp, "version": versionHelp, "help": "",
 	}
 }
@@ -110,7 +111,12 @@ func completionCommands() []completionCmd {
 		}
 		return m
 	}
-	drops := map[string]map[string]bool{"gate": refused(runOnlyFlags, "-n", "-o"), "vs": refused(vsRefusedFlags, "-n")}
+	drops := map[string]map[string]bool{"gate": refused(append(append([]string{}, gateRefusedFlags...), loopFlagNames...), "-n", "-o"),
+		"vs":   refused(append(append([]string{}, vsRefusedFlags...), "watch", "no-save"), "-n"),
+		"find": refused(append(append([]string{}, findRefusedFlags...), loopFlagNames...), "-n", "-d", "-r")}
+	for _, f := range gateFlagNames() {
+		delete(drops["gate"], "--"+f) // gate's own --baseline and --save-baseline are not run's
+	}
 	for _, n := range commandNames {
 		flags := helpFlags(help[n])
 		if drop, ok := drops[n]; ok {
@@ -130,9 +136,10 @@ func completionCommands() []completionCmd {
 
 // subWords are second words some commands take.
 var subWords = map[string][]string{
-	"import":     {"har", "openapi"},
+	"import":     {"har", "openapi", "http", "postman", "bruno", "mcp"},
+	"history":    {"list", "show", "rm", "trend"},
 	"completion": {"bash", "zsh", "fish", "powershell"},
-	"help":       {"glossary", "stages", "slo", "checks", "data", "metrics", "baseline"}, // and the command names
+	"help":       {"glossary", "stages", "slo", "checks", "data", "metrics", "baseline", "trends", "tracing"}, // and the command names
 }
 
 func bashCompletion(cmds []completionCmd) string {
@@ -144,9 +151,10 @@ func bashCompletion(cmds []completionCmd) string {
 	b.WriteString("# bash completion for brench (brench completion bash)\n_brench() {\n")
 	b.WriteString("  local cur prev cmd\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n  cmd=\"${COMP_WORDS[1]}\"\n")
 	fmt.Fprintf(&b, "  if [ \"$COMP_CWORD\" -eq 1 ]; then\n    COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n    return\n  fi\n", strings.Join(names, " "))
-	b.WriteString("  case \"$prev\" in\n    -f|--config|--body-file|--header-file|--cacert|--cert|--key|--json|--junit|--md|--html|--csv|--share-dir|--proto|--protoset|--data-file|--message-file|--prompt-file|--baseline|--current|--save-baseline)\n      COMPREPLY=( $(compgen -f -- \"$cur\") ); return ;;\n")
+	b.WriteString("  case \"$prev\" in\n    -f|--config|--body-file|--header-file|--cacert|--cert|--key|--json|--junit|--md|--html|--csv|--share-dir|--proto|--protoset|--data-file|--message-file|--prompt-file|--baseline|--current|--save-baseline|--args)\n      COMPREPLY=( $(compgen -f -- \"$cur\") ); return ;;\n")
 	b.WriteString("    -o|--output) COMPREPLY=( $(compgen -W \"json md junit html csv csv:steps text quiet\" -f -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --executor) COMPREPLY=( $(compgen -W \"closed constant-rate\" -- \"$cur\") ); return ;;\n")
+	b.WriteString("    --arrival) COMPREPLY=( $(compgen -W \"uniform poisson burst burst:10\" -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --tls-min) COMPREPLY=( $(compgen -W \"1.0 1.1 1.2 1.3\" -- \"$cur\") ); return ;;\n")
 	b.WriteString("    --mode) COMPREPLY=( $(compgen -W \"echo connect subscribe\" -- \"$cur\") ); return ;;\n  esac\n")
 	b.WriteString("  case \"$cmd\" in\n")
@@ -156,6 +164,11 @@ func bashCompletion(cmds []completionCmd) string {
 			words = append(append([]string{}, names...), subWords["help"]...)
 		} else if w, ok := subWords[c.name]; ok {
 			words = append(append([]string{}, w...), words...)
+		}
+		if c.name == "run" {
+			// and the named benchmarks of ./brench.yaml
+			fmt.Fprintf(&b, "    %s) COMPREPLY=( $(compgen -W \"%s $(brench ls --names 2>/dev/null)\" -- \"$cur\") ) ;;\n", c.name, strings.Join(words, " "))
+			continue
 		}
 		fmt.Fprintf(&b, "    %s) COMPREPLY=( $(compgen -W %q -- \"$cur\") ) ;;\n", c.name, strings.Join(words, " "))
 	}
@@ -172,6 +185,7 @@ func fishCompletion(cmds []completionCmd) string {
 		names[i] = c.name
 	}
 	b.WriteString("# fish completion for brench (brench completion fish)\ncomplete -c brench -f\n")
+	b.WriteString("complete -c brench -n '__fish_seen_subcommand_from run' -a '(brench ls --names 2>/dev/null)'\n")
 	fmt.Fprintf(&b, "complete -c brench -n '__fish_use_subcommand' -a '%s'\n", strings.Join(names, " "))
 	for _, c := range cmds {
 		if w, ok := subWords[c.name]; ok && len(w) > 0 {

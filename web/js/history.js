@@ -5,6 +5,8 @@ import { normalize } from './normalize.js';
 import { TimeChart } from './charts.js';
 import { modeName } from './report.js';
 import { getJson, times } from './share.js';
+import { showTrends, seedTrends } from './trends.js';
+import { TRENDS_HASH, shortRunId } from './trendmodel.js';
 
 const LIMIT = 20;
 let offset = 0, rows = [], total = 0, pick = { A: '', B: '' }, cmpCharts = [], state = 'loading', errMsg = '';
@@ -14,6 +16,17 @@ let query = '';
 const matches = (v) => !query || `${v.name} ${v.target} ${v.status}`.toLowerCase().includes(query.toLowerCase());
 const other = { compare: { rows: [], missing: true, err: '' }, llm: { rows: [], missing: true, err: '' } };
 const listOf = (d) => (Array.isArray(d) ? d : (d && (d.comparisons || d.runs || d.items || d.llm || d.results)) || []);
+
+/** Opens History on the Trends chip (the #history/trends address). */
+export function openTrends(params) {
+  filter = 'trends';
+  seedTrends(params);
+}
+
+// leaving the Trends chip drops its address
+function leaveTrendsHash() {
+  if (location.hash.startsWith(TRENDS_HASH)) history.replaceState(null, '', `${location.pathname}${location.search}`);
+}
 
 export function initHistory(el, open, opts = {}) {
   root = el; onOpen = open;
@@ -44,8 +57,8 @@ export async function loadHistory() {
 
 function chipsMarkup() {
   const n = { all: total + other.compare.rows.length + other.llm.rows.length, runs: total, compare: other.compare.rows.length, llm: other.llm.rows.length };
-  const chip = (k, label) => html`<button class="chip" type="button" data-filter="${k}" aria-pressed="${String(filter === k)}">${label}<span class="num">${fmtInt(n[k])}</span></button>`;
-  return html`<div class="chips" role="group" aria-label="Show">${chip('all', 'All')}${chip('runs', 'Runs')}${chip('compare', 'Compare')}${chip('llm', 'LLM')}</div>`;
+  const chip = (k, label) => html`<button class="chip" type="button" data-filter="${k}" aria-pressed="${String(filter === k)}">${label}${k in n ? html`<span class="num">${fmtInt(n[k])}</span>` : ''}</button>`;
+  return html`<div class="chips" role="group" aria-label="Show">${chip('all', 'All')}${chip('runs', 'Runs')}${chip('compare', 'Compare')}${chip('llm', 'LLM')}${chip('trends', 'Trends')}</div>`;
 }
 
 function otherPanel(kind) {
@@ -116,7 +129,7 @@ function draw() {
   const pages = total > LIMIT;
   const showRuns = filter === 'all' || filter === 'runs';
   render(root, html`
-    <div class="hist-bar">${chipsMarkup()}<span class="row"><label class="hist-search"><span class="sr-only">Filter saved runs on this page</span><input type="search" id="histQuery" placeholder="Filter by name or URL" value="${query}" autocomplete="off" spellcheck="false"></label>${openFile ? html`<button class="btn btn-sm" type="button" data-openfile title="Open a result someone sent you, or one saved with brench run -o json">${icon('doc')}Open a file…</button><input type="file" accept=".json,application/json" data-file hidden>` : ''}<button class="btn btn-sm" type="button" data-refresh>Refresh</button></span></div>
+    <div class="hist-bar">${chipsMarkup()}<span class="row"><label class="hist-search" ${filter === 'trends' ? trusted('hidden') : ''}><span class="sr-only">Filter saved runs on this page</span><input type="search" id="histQuery" placeholder="Filter by name or URL" value="${query}" autocomplete="off" spellcheck="false"></label>${openFile ? html`<button class="btn btn-sm" type="button" data-openfile title="Open a result someone sent you, or one saved with brench run -o json">${icon('doc')}Open a file…</button><input type="file" accept=".json,application/json" data-file hidden>` : ''}<button class="btn btn-sm" type="button" data-refresh>Refresh</button></span></div>
     ${showRuns ? html`<section class="panel" aria-labelledby="hist-h">
       <div class="panel-head"><div class="panel-title"><h2 id="hist-h">Saved runs</h2><p class="hint">Use <strong>Set A</strong> and <strong>Set B</strong> on two runs to compare them. Compare runs of the same mode, target and setup.</p></div></div>
       ${rows.length && !shown.length ? html`<p class="hint">No run on this page matches “${query}”. <button class="linkish" type="button" data-clearq>Clear the filter</button></p>` : ''}
@@ -130,7 +143,8 @@ function draw() {
     </section>` : ''}
     ${showRuns ? html`<div id="cmp"></div>` : ''}
     ${filter === 'all' || filter === 'compare' ? otherPanel('compare') : ''}
-    ${filter === 'all' || filter === 'llm' ? otherPanel('llm') : ''}`);
+    ${filter === 'all' || filter === 'llm' ? otherPanel('llm') : ''}
+    ${filter === 'trends' ? html`<div id="trends"></div>` : ''}`);
   root.querySelector('[data-refresh]').addEventListener('click', loadHistory);
   const of = root.querySelector('[data-openfile]');
   if (of) {
@@ -142,7 +156,9 @@ function draw() {
   q.addEventListener('input', () => { query = q.value; draw(); const n = root.querySelector('#histQuery'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
   const cq = root.querySelector('[data-clearq]'); if (cq) cq.addEventListener('click', () => { query = ''; draw(); root.querySelector('#histQuery').focus(); });
   root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
-    filter = b.dataset.filter; draw();
+    filter = b.dataset.filter;
+    if (filter !== 'trends') leaveTrendsHash();
+    draw();
     const f = root.querySelector(`[data-filter="${filter}"]`); if (f) f.focus();
   }));
   root.querySelectorAll('[data-open-compare]').forEach((b) => b.addEventListener('click', () => openCompare(b.dataset.openCompare)));
@@ -158,6 +174,15 @@ function draw() {
     const f = root.querySelector(`input[name="${i.name}"][value="${CSS.escape(i.value)}"]`); if (f) f.focus();
   }));
   if (showRuns) compare();
+  if (filter === 'trends') {
+    showTrends(root.querySelector('#trends'), {
+      open: openRun,
+      sideBySide: (a, b) => {
+        pick = { A: a, B: b }; filter = 'runs'; leaveTrendsHash(); draw();
+        const c = root.querySelector('#cmp'); if (c) c.scrollIntoView({ block: 'start' });
+      },
+    });
+  }
 }
 
 // A brench JSON file from disk (brench run -o json, the JSON download, brench vs
@@ -184,7 +209,7 @@ async function fetchRun(id) {
   if (!r.ok) throw new Error(r.status === 404 ? 'that run no longer exists' : `server answered ${r.status}`);
   return r.json();
 }
-async function openRun(id) {
+export async function openRun(id) {
   try { onOpen(await fetchRun(id)); } catch (e) { toast(`Could not open the run: ${e.message}`, true); }
 }
 async function del(id) {
@@ -251,7 +276,7 @@ async function compare() {
       <ul>${[...warn, noise].map((w) => html`<li>${w}</li>`)}</ul></div></div>
     ${comparable ? '' : trusted('<details class="cmp-anyway"><summary class="btn btn-sm">Show deltas anyway</summary>')}
     <div class="tbl-scroll"><table class="tbl tbl-stack">
-      <thead><tr><th scope="col">Metric</th><th scope="col" class="r">A · ${a.name || a.id.slice(0, 8)}</th><th scope="col" class="r">B · ${b.name || b.id.slice(0, 8)}</th><th scope="col" class="r">Change</th><th scope="col" class="r">%</th></tr></thead>
+      <thead><tr><th scope="col">Metric</th><th scope="col" class="r">A · ${a.name || shortRunId(a.id)}</th><th scope="col" class="r">B · ${b.name || shortRunId(b.id)}</th><th scope="col" class="r">Change</th><th scope="col" class="r">%</th></tr></thead>
       <tbody>${metrics.map(([n, u, x, y, wu]) => html`<tr><td class="stk-head">${n} <span class="muted">${u}</span></td><td class="num r" data-label="A">${fmt(u, x)}</td><td class="num r" data-label="B">${fmt(u, y)}</td>${deltaCell(x, y, wu, u, comparable)}</tr>`)}</tbody>
     </table></div>
     ${a.series.length && b.series.length ? html`<div class="chart-grid2" style="margin-top:var(--s-5)">

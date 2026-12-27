@@ -1,6 +1,6 @@
 # FAQ and troubleshooting
 
-Answers to the questions people ask first, and fixes for the errors they hit first.
+Answers to the questions people ask first, and fixes for the errors they hit first. Every error message, one by one: [Troubleshooting](troubleshooting.md).
 
 ## "private/internal IP addresses are blocked"
 
@@ -42,7 +42,7 @@ Shared CI runners are noisy: other jobs share the CPU, and runner hardware varie
 
 ## Why do my numbers differ from wrk, hey or oha?
 
-Usually because the tools measure different things:
+Usually because the tools measure different things (flag-by-flag tables: [oha, hey, wrk](from-oha-hey-wrk.md), [k6](from-k6.md), [vegeta](from-vegeta.md), [Locust and Artillery](from-locust-artillery.md)):
 
 - **Load model.** `wrk`, `hey` and `oha` (by default) use a closed loop. With `--rate`, brench uses an open model and measures latency from when each request was due. Against a server that ever stalls, brench's p99 will be higher, and closer to what users see. Compare closed with closed: `brench -c 50` against `oha -c 50`.
 - **Coordinated omission correction.** `wrk2` and `oha --latency-correction` correct from the schedule too, so they should broadly agree with a brench fixed-rate run.

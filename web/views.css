@@ -220,7 +220,11 @@
 .help-btn:hover, .help-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-subtle); }
 .check.has-help { padding-right: 28px; }
 .check.has-help > .help-btn { top: 50%; transform: translateY(-50%); }
-.help-demo { position: static; display: inline-grid; vertical-align: -4px; cursor: default; }
+/* The sample (?) in the first-run guide is a picture, not a control. It must stay
+   positioned: its hit-area ::after (inset -6px) would otherwise size itself to the
+   guide step and sit over the preset buttons, eating every click (S16 W1). */
+.help-demo { position: relative; display: inline-grid; vertical-align: -4px; cursor: default; pointer-events: none; }
+.help-demo::after { content: none; }
 .help-pop {
   position: absolute; z-index: var(--z-pop); top: calc(100% + 4px); left: 0; right: 0;
   display: grid; gap: var(--s-1);
@@ -323,3 +327,63 @@ html.dark .trust-list .is-good::marker { color: var(--d-ok); }
 .llm-per > select { flex: none; width: auto; }
 .llm-new form { max-width: 980px; }
 @media (max-width: 520px) { .llm-new .grid2 { grid-template-columns: 1fr; } }
+
+/* ---------- History: Trends ---------- */
+.trend-controls { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-4); align-items: end; margin-bottom: var(--s-4); }
+.trend-target { flex: 1 1 320px; }
+.trend-target select { width: 100%; text-overflow: ellipsis; }
+.trend-last select { width: auto; }
+.trend-reading { margin-bottom: var(--s-4); }
+.trend-reading .hint { margin-top: var(--s-1); }
+.trend-chart { width: 100%; overflow: hidden; }
+.trend-svg { display: block; max-width: 100%; height: auto; font-family: var(--font-sans); }
+.trend-svg .tg { stroke: var(--grid); stroke-width: 1; }
+.trend-svg .tl { fill: var(--ink-subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
+.trend-svg .tline { fill: none; stroke: var(--ink); stroke-width: 1.75; stroke-linejoin: round; }
+.trend-svg .thit { fill: transparent; }
+.trend-svg .tdot { fill: var(--surface); stroke: var(--ink); stroke-width: 2; }
+.trend-svg .tslow { fill: var(--fail); stroke: var(--fail); }
+.trend-svg .tother { fill: var(--surface); stroke: var(--ink-subtle); stroke-dasharray: 2 2; }
+.trend-svg .tmark { fill: var(--fail); }
+.trend-svg .tpt { cursor: pointer; outline: none; }
+.trend-svg .tpt:hover .tdot, .trend-svg .tpt:focus-visible .tdot { stroke-width: 3; }
+.trend-svg .tpt:focus-visible .thit { fill: none; stroke: var(--focus); stroke-width: 2; }
+.trend-svg .tpt.picked .tdot { stroke: var(--accent); stroke-width: 3; }
+.trend-legend { margin: var(--s-2) 0 var(--s-4); align-items: center; }
+.tkey { display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: middle; }
+.tkey-slow { border-radius: 50%; background: var(--fail); }
+.tkey-other { border: 1.5px dashed var(--ink-subtle); }
+.trend-pick { display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--t-12); min-height: 28px; cursor: pointer; }
+.trend-cmp-hint { margin-top: var(--s-3); }
+.trend-cmp { margin-top: var(--s-4); }
+.trend-sel > td { background: var(--accent-subtle); }
+
+/* ---------- S16: local targets, live controls, footer help, update banner ---------- */
+.results { scroll-margin-top: 72px; }
+.local-box { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-3); background: var(--surface-sunk); font-size: var(--t-13); }
+.local-box.is-ok { border-color: color-mix(in oklch, var(--pass) 45%, var(--line)); background: var(--pass-subtle); }
+.local-box .hint { max-width: 60ch; }
+.cmd-line { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.cmd-line code { font: 500 var(--t-12)/1.5 var(--font-mono); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); padding: 4px var(--s-2); overflow-wrap: anywhere; }
+.btn.is-copied { color: var(--pass); border-color: color-mix(in oklch, var(--pass) 50%, var(--line)); }
+.live-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
+.live-ctl[hidden] { display: none; }
+.ctl-rate { display: inline-flex; align-items: center; gap: var(--s-1); }
+.ctl-rate-f { display: inline-flex; align-items: baseline; gap: var(--s-1); }
+.ctl-rate-f input { width: 7ch; font: 500 var(--t-13)/1 var(--font-mono); text-align: right; }
+.ctl-note { flex-basis: 100%; margin: 0; }
+.ctl-note.is-bad { color: var(--fail); }
+.foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-4); }
+.foot-links a, .foot-links .linkish { color: var(--ink-muted); font-size: var(--t-12); }
+.foot-links a:hover, .foot-links .linkish:hover { color: var(--accent); }
+.foot-links kbd { font-size: var(--t-11); }
+.foot-note { flex-basis: 100%; margin: 0; }
+.foot-note:empty { display: none; }
+.update-banner { max-width: 1480px; margin: var(--s-3) auto 0; padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4); display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  border: 1px solid color-mix(in oklch, var(--accent) 40%, var(--line)); background: var(--accent-subtle); border-radius: var(--r-3); font-size: var(--t-13); }
+.update-banner p { margin: 0; }
+@media (max-width: 1520px) { .update-banner { margin-left: var(--s-5); margin-right: var(--s-5); } }
+.pal-group { font-size: var(--t-11); color: var(--ink-subtle); margin-right: var(--s-1); align-self: center; }
+.nines-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 1280px) { .nines-row { grid-template-columns: minmax(0, 1fr); } }
+.local-box code, .foot-links kbd { white-space: nowrap; }

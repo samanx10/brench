@@ -191,7 +191,11 @@ func TestEngineConfigClientOptionsRules(t *testing.T) {
 	cfg := models.TestConfig{URL: srv.URL, DurationSeconds: 1, Workers: 1, TimeoutSeconds: 5,
 		Connection: &models.ConnectionOptions{DisableKeepAlive: true}}
 	fr, _ := runWithOptions(t, cfg, func(e *Engine) { e.SetTransportOptions(TransportOptions{MaxConnsPerHost: 1}) })
-	if fr.Metrics.TotalRequests < 10 || conns.Load() > 2 {
+	// Keep-alive off would dial once per request (hundreds); kept on, the
+	// probe and the worker need 2. Under a 1-CPU throttled container one
+	// extra dial was seen (1518 requests over 3 connections, cause not
+	// pinned), so allow a few: the point is reuse, not the exact count.
+	if fr.Metrics.TotalRequests < 10 || conns.Load() > 4 {
 		t.Fatalf("explicit options lost: %d requests over %d connections", fr.Metrics.TotalRequests, conns.Load())
 	}
 

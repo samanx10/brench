@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,10 @@ type HAROptions struct {
 	// the 3xx step: the replay client follows the redirect itself, so
 	// keeping both would send the follow-up twice.
 	KeepRedirects bool
+	// NoChecks leaves out the status check each step gets by default: the
+	// status the recording got (the final one, after folded redirects), so
+	// a replay that drifts from the recording shows up as failed checks.
+	NoChecks bool
 }
 
 // HARResult is a HAR import: the config, what was left out and the values
@@ -38,6 +43,12 @@ type HARResult struct {
 	Skipped      []Skipped
 	Correlations []Correlation
 	Notes        []string
+	// Checked is how many steps check the recorded status.
+	Checked int
+	// Suggestions name values in the requests that look made by the server
+	// (ids, tokens) but that no recorded response holds, so they were not
+	// chained: each says where it is and what to do.
+	Suggestions []string
 }
 
 // Skipped is a request or operation an import left out, with the reason.
@@ -198,6 +209,14 @@ func ImportHARWith(data []byte, o HAROptions) (HARResult, error) {
 		if o.Weighted && (len(res.Correlations) > 0 || jar) {
 			res.Notes = append(res.Notes, "weighted mode picks steps at random: a chained value is the one the producing step last returned to that virtual user, and a step picked before that step has run waits (a ready step runs instead; the report counts it as skipped, not failed); cookies come from the jar, and values a step uses up (a spent CSRF token, a deleted item) can still fail when picked again: sequence mode replays a session in order")
 		}
+	}
+	for _, st := range cfg.Scenario.Steps {
+		if len(st.Check) > 0 {
+			res.Checked++
+		}
+	}
+	if !o.NoCorrelate {
+		res.Suggestions = unchainedValues(cfg.Scenario.Steps)
 	}
 	res.Config = cfg
 	return res, nil
@@ -378,6 +397,9 @@ func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skip
 			name += " -> " + s.redirect
 		}
 		st.Name = uniqueName(names, name)
+		if !o.NoChecks && s.resp != nil && s.resp.Status >= 200 && s.resp.Status < 600 {
+			st.Check = []models.Check{{Status: models.Text(strconv.Itoa(s.resp.Status))}}
+		}
 		if o.Weighted {
 			st.Weight = s.count
 		} else if !o.NoThinkTime && i+1 < len(steps) && s.haveTimestamp && steps[i+1].haveTimestamp {

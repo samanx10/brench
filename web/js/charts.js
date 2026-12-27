@@ -1,6 +1,7 @@
 // Hand-rolled canvas charts: per-second time series, request scatter, latency histogram.
 // Colours come from CSS custom properties at draw time, so theme changes just redraw.
 import { cssVar, fmtMs, fmtAxisMs, fmtRate, fmtInt, escapeHtml, statusClass, statusLabel, isNum } from './util.js';
+import { nines, ninesSteps, NINES_LABELS, heatBins, heatAlpha } from './nines.js';
 
 const registry = new Set();
 export function redrawAll() { registry.forEach((c) => c.draw()); }
@@ -315,5 +316,125 @@ export class HistChart extends Base {
     const { X, i0, i1, lo } = this.geom; let hit = null;
     for (let i = i0; i <= i1; i++) { const left = i === 0 ? lo : this.buckets[i - 1].leMs; if (mx >= X(left) && mx <= X(this.buckets[i].leMs)) hit = i; }
     this.hi = hit; if (hit == null) this.tip.hidden = true; this.draw();
+  }
+}
+
+/**
+ * Latency by percentile (Gil Tene's "nines" plot) from histogram buckets: x is the
+ * number of nines (90%, 99%, 99.9% … get equal room), y is latency. opts.markers:
+ * exact percentiles [{ f, v, label }] drawn as dots on the line.
+ */
+export class NinesChart extends Base {
+  constructor(canvas, opts = {}) { super(canvas, opts.label); this.opts = opts; this.model = null; }
+  update(buckets, opts) { this.model = ninesSteps(buckets); if (opts) Object.assign(this.opts, opts); this.draw(); }
+  draw() {
+    const c = this.setup(); const m = this.model; const o = this.opts;
+    if (!m) return;
+    const P = { l: 52, r: 28, t: 18, b: 22 };
+    const pw = this.W - P.l - P.r, ph = this.H - P.t - P.b;
+    const X = (x) => P.l + (Math.min(x, m.xMax) / m.xMax) * pw;
+    let Y, yt;
+    if (m.log) {
+      const l0 = Math.floor(Math.log10(m.lo)), l1 = Math.ceil(Math.log10(m.hi));
+      Y = (v) => P.t + ph - ((Math.log10(Math.max(v, 1e-3)) - l0) / Math.max(1, l1 - l0)) * ph;
+      yt = []; for (let e = l0; e <= l1; e++) yt.push({ v: Math.pow(10, e), y: Y(Math.pow(10, e)) });
+    } else {
+      const A = axis(m.hi, 4);
+      Y = (v) => P.t + ph - (v / A.max) * ph;
+      yt = A.ticks.map((v) => ({ v, y: Y(v) }));
+    }
+    const xt = []; for (let k = 0; k <= m.xMax; k++) xt.push({ v: k, x: X(k) });
+    this.frame(c, P, yt, (v) => (v >= 1000 ? `${fmtAxisMs(v / 1000)}s` : `${fmtAxisMs(v)}ms`), xt, (k) => NINES_LABELS[k] || '');
+    // vertical grid at each nine, so the eye reads columns
+    c.strokeStyle = cssVar('--grid');
+    xt.slice(1).forEach(({ x }) => { c.beginPath(); c.moveTo(Math.round(x) + 0.5, P.t); c.lineTo(Math.round(x) + 0.5, P.t + ph); c.stroke(); });
+    c.strokeStyle = col('--accent'); c.lineWidth = 2; c.lineJoin = 'round';
+    c.beginPath();
+    m.steps.forEach((s, i) => {
+      const y = Y(s.y);
+      if (i === 0) c.moveTo(X(s.x0), y); else c.lineTo(X(s.x0), y);
+      c.lineTo(X(s.x1), y);
+    });
+    c.stroke(); c.lineWidth = 1;
+    this.geom = { X, Y };
+    // exact percentiles, only where this many requests can resolve them (p99.9 needs 1,000)
+    const lastN = m.steps.length ? m.steps[m.steps.length - 1].x1 : 0;
+    const marks = (o.markers || []).filter((k) => isNum(k.v) && k.v > 0 && nines(k.f, m.n) <= Math.min(m.xMax, lastN) + 1e-9);
+    c.textAlign = 'left';
+    const dots = marks.map((k) => ({ k, x: X(nines(k.f, m.n)), y: Y(k.v) }));
+    dots.forEach(({ k, x, y }) => { c.fillStyle = col(k.color || '--ink'); c.beginPath(); c.arc(x, y, 3.5, 0, Math.PI * 2); c.fill(); });
+    // Labels: the line rises to the right, so first try above-left of the dot, then
+    // above-right, then further up; a spot is taken only if its box stays inside the plot
+    // and clear of every label and dot already placed. Each sits on a surface-coloured
+    // box so no line runs through it.
+    const boxes = dots.map(({ x, y }) => ({ x0: x - 5, x1: x + 5, y0: y - 5, y1: y + 5 }));
+    const clear = (b) => b.x0 >= P.l && b.x1 <= this.W - 2 && b.y0 >= 0 && b.y1 <= P.t + ph && !boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+    dots.forEach(({ k, x, y }) => {
+      const t = `${k.label} ${fmtMs(k.v)}`; const w = c.measureText(t).width;
+      const spots = [];
+      for (let up = 16; up <= 72; up += 14) spots.push([x - 6 - w, y - up], [x + 6, y - up]);
+      spots.push([x + 8, y + 14], [x - 8 - w, y + 14]);
+      let at = null;
+      for (const [tx, ty] of spots) { const b = { x0: tx - 2, x1: tx + w + 2, y0: ty - 7, y1: ty + 7 }; if (clear(b)) { at = [tx, ty, b]; break; } }
+      if (!at) return; // no room: the dot and the percentile table still carry the value
+      boxes.push(at[2]);
+      c.fillStyle = col('--surface'); c.fillRect(at[2].x0, at[2].y0, at[2].x1 - at[2].x0, 14);
+      c.fillStyle = col(k.color || '--ink'); c.fillText(t, at[0], at[1]);
+    });
+    if (this.hoverX != null) {
+      const xn = Math.max(0, Math.min(m.xMax, ((this.hoverX - P.l) / pw) * m.xMax));
+      const s = m.steps.find((q) => xn >= q.x0 && xn <= q.x1) || m.steps[m.steps.length - 1];
+      const pct = (1 - Math.pow(10, -xn)) * 100;
+      const px = X(xn);
+      c.strokeStyle = cssVar('--line-strong'); c.beginPath(); c.moveTo(Math.round(px) + 0.5, P.t); c.lineTo(Math.round(px) + 0.5, P.t + ph); c.stroke();
+      this.showTip(`<div><b>p${escapeHtml(pct >= 99.99 ? pct.toFixed(3) : pct >= 99 ? pct.toFixed(2) : pct.toFixed(1))}</b></div><div>at or below ${escapeHtml(fmtMs(s.y))}\u202Fms</div><div class="muted">histogram bucket bound</div>`, px, Y(s.y));
+    }
+  }
+  hover(e) {
+    if (!this.model) return;
+    const r = this.canvas.getBoundingClientRect();
+    this.hoverX = e.clientX - r.left; this.draw();
+  }
+}
+
+/** Latency heatmap from sampled requests: seconds across, log latency bands up. */
+export class HeatChart extends Base {
+  constructor(canvas, opts = {}) { super(canvas, opts.label); this.opts = opts; this.bins = null; }
+  update(samples, opts) { if (opts) Object.assign(this.opts, opts); this.bins = heatBins(samples, this.opts.xMax); this.draw(); }
+  draw() {
+    const c = this.setup(); const h = this.bins;
+    if (!h) return;
+    const P = { l: 52, r: 12, t: 8, b: 22 };
+    const pw = this.W - P.l - P.r, ph = this.H - P.t - P.b;
+    const cw = pw / h.cols, rh = ph / h.rows;
+    const yOf = (e) => P.t + ph - (e - h.e0) / (h.e1 - h.e0) * ph;
+    const yt = []; for (let e = h.e0; e <= h.e1; e++) yt.push({ v: Math.pow(10, e), y: yOf(e) });
+    const X = (t) => P.l + (t / (h.cols * h.colSec)) * pw;
+    const xt = secondTicks(h.cols * h.colSec, pw, X);
+    this.frame(c, P, yt, (v) => (v >= 1000 ? `${v / 1000}s` : `${v}ms`), xt, (v) => `${v}s`);
+    c.fillStyle = col('--accent');
+    for (let i = 0; i < h.cols; i++) {
+      for (let r = 0; r < h.rows; r++) {
+        const n = h.cells[i * h.rows + r];
+        if (!n) continue;
+        c.globalAlpha = heatAlpha(n, h.max);
+        c.fillRect(P.l + i * cw + 0.25, P.t + ph - (r + 1) * rh + 0.25, Math.max(1, cw - 0.5), Math.max(1, rh - 0.5));
+      }
+    }
+    c.globalAlpha = 1;
+    this.geom = { cw, rh, P, ph };
+    if (this.hc) {
+      const { i, r } = this.hc; const n = h.cells[i * h.rows + r];
+      const a = Math.pow(10, h.e0 + r / h.perDecade), b = Math.pow(10, h.e0 + (r + 1) / h.perDecade);
+      c.strokeStyle = cssVar('--ink'); c.strokeRect(P.l + i * cw + 0.5, P.t + ph - (r + 1) * rh + 0.5, cw - 1, rh - 1);
+      this.showTip(`<div><b>${escapeHtml(fmtInt(n))}</b> sampled</div><div>${escapeHtml(fmtMs(a))}–${escapeHtml(fmtMs(b))}\u202Fms</div><div class="muted">${h.colSec === 1 ? `second ${i}` : `${i * h.colSec}–${(i + 1) * h.colSec}\u202Fs`}</div>`, P.l + (i + 1) * cw, P.t + ph - (r + 0.5) * rh);
+    }
+  }
+  hover(e) {
+    if (!this.geom || !this.bins) return;
+    const r = this.canvas.getBoundingClientRect(); const { cw, rh, P, ph } = this.geom;
+    const i = Math.floor((e.clientX - r.left - P.l) / cw), row = Math.floor((P.t + ph - (e.clientY - r.top)) / rh);
+    const ok = i >= 0 && i < this.bins.cols && row >= 0 && row < this.bins.rows && this.bins.cells[i * this.bins.rows + row] > 0;
+    this.hc = ok ? { i, r: row } : null; if (!ok) this.tip.hidden = true; this.draw();
   }
 }

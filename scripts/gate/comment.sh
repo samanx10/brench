@@ -18,7 +18,7 @@ marker="${MARKER:-<!-- brench-gate -->}"
 export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 author="${COMMENT_AUTHOR:-github-actions[bot]}"
 
-if ! head -n 1 "$BODY_FILE" | grep -qF "$marker"; then
+if ! grep -qF "$marker" < <(head -n 1 "$BODY_FILE"); then
   # Keep the marker even if the body came from somewhere else.
   tmp=$(mktemp)
   { echo "$marker"; cat "$BODY_FILE"; } >"$tmp"

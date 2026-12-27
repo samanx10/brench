@@ -29,18 +29,6 @@ type resultView struct {
 	Insights *insights.Report `json:"insights,omitempty"`
 }
 
-// withInsights adds the reading to a finished result (a running one has no
-// final numbers to read).
-func withInsights(fr models.FinalResult) resultView {
-	v := resultView{FinalResult: fr}
-	switch fr.Test.Status {
-	case models.StatusCompleted, models.StatusFailed, models.StatusCancelled:
-		rep := insights.Analyze(fr)
-		v.Insights = &rep
-	}
-	return v
-}
-
 func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use POST with a result JSON body"})

@@ -1,0 +1,30 @@
+meta {
+  name: Get user
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/users/:id
+  body: none
+  auth: inherit
+}
+
+params:query {
+  fields: name,email
+  ~debug: true
+}
+
+params:path {
+  id: 42
+}
+
+headers {
+  X-Session: {{sid}}
+  X-Trace: {{$randomUUID}}
+}
+
+script:post-response {
+  bru.setVar("email", res.body.email);
+  console.log(res.body);
+}

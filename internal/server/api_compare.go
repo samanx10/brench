@@ -104,7 +104,7 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := "cmp-" + generateID()
-	runner, err := compare.New(id, cfg, s.limits)
+	runner, err := compare.New(id, cfg, s.runLimits())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

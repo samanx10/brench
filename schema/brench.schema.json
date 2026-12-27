@@ -1,0 +1,2964 @@
+{
+  "$id": "https://raw.githubusercontent.com/samanx10/brench/main/schema/brench.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "A brench run config (brench run -f FILE). Every field: https://github.com/samanx10/brench/blob/main/docs/guide/config.md",
+  "properties": {
+    "$schema": {
+      "description": "The JSON Schema an editor checks this file against. brench ignores it.",
+      "format": "uri",
+      "type": "string"
+    },
+    "abortAfterSeconds": {
+      "type": "integer"
+    },
+    "abortOnFail": {
+      "type": "boolean"
+    },
+    "allowPrivate": {
+      "description": "Allow loopback and private targets for this config, like --allow-private. Only for servers you own.",
+      "type": "boolean"
+    },
+    "arrival": {
+      "type": "string"
+    },
+    "arrivalSeed": {
+      "type": "integer"
+    },
+    "assertions": {
+      "additionalProperties": false,
+      "description": "Pass/fail gates for CI (exit 1 when missed).",
+      "properties": {
+        "maxAvgMs": {
+          "type": "number"
+        },
+        "maxErrorRate": {
+          "type": "number"
+        },
+        "maxP95Ms": {
+          "type": "number"
+        },
+        "maxP999Ms": {
+          "type": "number"
+        },
+        "maxP99Ms": {
+          "type": "number"
+        },
+        "minRps": {
+          "type": "number"
+        },
+        "minSuccessRate": {
+          "type": "number"
+        },
+        "requireStatus": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[0-9]+$": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "baseUrl": {
+      "description": "Joined in front of every url without a scheme (url: /health). An absolute http(s) or ws(s) URL; may use ${env:NAME}, never {{ }}.",
+      "type": "string"
+    },
+    "benchmarks": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A benchmark: any top-level key (and environments of its own), laid over the file's top level.",
+        "properties": {
+          "abortAfterSeconds": {
+            "type": "integer"
+          },
+          "abortOnFail": {
+            "type": "boolean"
+          },
+          "allowPrivate": {
+            "description": "Allow loopback and private targets for this config, like --allow-private. Only for servers you own.",
+            "type": "boolean"
+          },
+          "arrival": {
+            "type": "string"
+          },
+          "arrivalSeed": {
+            "type": "integer"
+          },
+          "assertions": {
+            "additionalProperties": false,
+            "description": "Pass/fail gates for CI (exit 1 when missed).",
+            "properties": {
+              "maxAvgMs": {
+                "type": "number"
+              },
+              "maxErrorRate": {
+                "type": "number"
+              },
+              "maxP95Ms": {
+                "type": "number"
+              },
+              "maxP999Ms": {
+                "type": "number"
+              },
+              "maxP99Ms": {
+                "type": "number"
+              },
+              "minRps": {
+                "type": "number"
+              },
+              "minSuccessRate": {
+                "type": "number"
+              },
+              "requireStatus": {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^[0-9]+$": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "baseUrl": {
+            "description": "Joined in front of every url without a scheme (url: /health). An absolute http(s) or ws(s) URL; may use ${env:NAME}, never {{ }}.",
+            "type": "string"
+          },
+          "body": {
+            "description": "Request body (at most MAX_BODY_BYTES, 1 MiB by default). Templates allowed.",
+            "type": "string"
+          },
+          "check": {
+            "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+              "properties": {
+                "contains": {
+                  "description": "Text the body must contain.",
+                  "type": "string"
+                },
+                "equals": {
+                  "description": "text, a number, true/false or a list of numbers",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                },
+                "exists": {
+                  "type": "boolean"
+                },
+                "gt": {
+                  "type": "number"
+                },
+                "gte": {
+                  "type": "number"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "json": {
+                  "description": "A JSON path in the body; with equals, its value.",
+                  "type": "string"
+                },
+                "lt": {
+                  "type": "number"
+                },
+                "lte": {
+                  "type": "number"
+                },
+                "matches": {
+                  "type": "string"
+                },
+                "maxMs": {
+                  "description": "The request must finish within this many milliseconds.",
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "notContains": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "Expected status: 200, 2xx, 200,201 or 200-299.",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "connection": {
+            "additionalProperties": false,
+            "description": "Connection options: proxy, resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive.",
+            "properties": {
+              "connectTimeoutMs": {
+                "type": "integer"
+              },
+              "connectTo": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "disableKeepAlive": {
+                "type": "boolean"
+              },
+              "maxConns": {
+                "type": "integer"
+              },
+              "proxy": {
+                "type": "string"
+              },
+              "resolve": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "data": {
+            "additionalProperties": false,
+            "description": "Test data: rows from a CSV, TSV, JSON or text file (or inline) for {{.Data.COLUMN}}.",
+            "properties": {
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "file": {
+                "description": "CSV (header row), TSV, JSON array of objects or text file (column line). Relative to this file.",
+                "type": "string"
+              },
+              "format": {
+                "enum": [
+                  "csv",
+                  "tsv",
+                  "json",
+                  "text"
+                ],
+                "type": "string"
+              },
+              "mode": {
+                "description": "sequential (default), random, unique (each row once, then the run ends) or per-worker.",
+                "enum": [
+                  "sequential",
+                  "random",
+                  "unique",
+                  "per-worker"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "onEnd": {
+                "enum": [
+                  "wrap",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              "public": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rowCount": {
+                "type": "integer"
+              },
+              "rows": {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "duration": {
+            "description": "How long to measure, as a duration: 30s, 2m, 1m30s or seconds. The same as durationSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "durationSeconds": {
+            "description": "Measured window in seconds (default 10, at most MAX_DURATION_SECONDS).",
+            "type": "integer"
+          },
+          "environments": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "An environment: any top-level key, overriding the file's value when picked with -e NAME.",
+              "properties": {
+                "abortAfterSeconds": {
+                  "type": "integer"
+                },
+                "abortOnFail": {
+                  "type": "boolean"
+                },
+                "allowPrivate": {
+                  "description": "Allow loopback and private targets for this config, like --allow-private. Only for servers you own.",
+                  "type": "boolean"
+                },
+                "arrival": {
+                  "type": "string"
+                },
+                "arrivalSeed": {
+                  "type": "integer"
+                },
+                "assertions": {
+                  "additionalProperties": false,
+                  "description": "Pass/fail gates for CI (exit 1 when missed).",
+                  "properties": {
+                    "maxAvgMs": {
+                      "type": "number"
+                    },
+                    "maxErrorRate": {
+                      "type": "number"
+                    },
+                    "maxP95Ms": {
+                      "type": "number"
+                    },
+                    "maxP999Ms": {
+                      "type": "number"
+                    },
+                    "maxP99Ms": {
+                      "type": "number"
+                    },
+                    "minRps": {
+                      "type": "number"
+                    },
+                    "minSuccessRate": {
+                      "type": "number"
+                    },
+                    "requireStatus": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[0-9]+$": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "baseUrl": {
+                  "description": "Joined in front of every url without a scheme (url: /health). An absolute http(s) or ws(s) URL; may use ${env:NAME}, never {{ }}.",
+                  "type": "string"
+                },
+                "body": {
+                  "description": "Request body (at most MAX_BODY_BYTES, 1 MiB by default). Templates allowed.",
+                  "type": "string"
+                },
+                "check": {
+                  "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+                    "properties": {
+                      "contains": {
+                        "description": "Text the body must contain.",
+                        "type": "string"
+                      },
+                      "equals": {
+                        "description": "text, a number, true/false or a list of numbers",
+                        "items": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "array"
+                        ]
+                      },
+                      "exists": {
+                        "type": "boolean"
+                      },
+                      "gt": {
+                        "type": "number"
+                      },
+                      "gte": {
+                        "type": "number"
+                      },
+                      "header": {
+                        "type": "string"
+                      },
+                      "json": {
+                        "description": "A JSON path in the body; with equals, its value.",
+                        "type": "string"
+                      },
+                      "lt": {
+                        "type": "number"
+                      },
+                      "lte": {
+                        "type": "number"
+                      },
+                      "matches": {
+                        "type": "string"
+                      },
+                      "maxMs": {
+                        "description": "The request must finish within this many milliseconds.",
+                        "type": "number"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "notContains": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "description": "Expected status: 200, 2xx, 200,201 or 200-299.",
+                        "items": {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "array"
+                        ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "connection": {
+                  "additionalProperties": false,
+                  "description": "Connection options: proxy, resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive.",
+                  "properties": {
+                    "connectTimeoutMs": {
+                      "type": "integer"
+                    },
+                    "connectTo": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "disableKeepAlive": {
+                      "type": "boolean"
+                    },
+                    "maxConns": {
+                      "type": "integer"
+                    },
+                    "proxy": {
+                      "type": "string"
+                    },
+                    "resolve": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "data": {
+                  "additionalProperties": false,
+                  "description": "Test data: rows from a CSV, TSV, JSON or text file (or inline) for {{.Data.COLUMN}}.",
+                  "properties": {
+                    "columns": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "file": {
+                      "description": "CSV (header row), TSV, JSON array of objects or text file (column line). Relative to this file.",
+                      "type": "string"
+                    },
+                    "format": {
+                      "enum": [
+                        "csv",
+                        "tsv",
+                        "json",
+                        "text"
+                      ],
+                      "type": "string"
+                    },
+                    "mode": {
+                      "description": "sequential (default), random, unique (each row once, then the run ends) or per-worker.",
+                      "enum": [
+                        "sequential",
+                        "random",
+                        "unique",
+                        "per-worker"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "onEnd": {
+                      "enum": [
+                        "wrap",
+                        "stop"
+                      ],
+                      "type": "string"
+                    },
+                    "public": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "rowCount": {
+                      "type": "integer"
+                    },
+                    "rows": {
+                      "items": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "duration": {
+                  "description": "How long to measure, as a duration: 30s, 2m, 1m30s or seconds. The same as durationSeconds.",
+                  "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "durationSeconds": {
+                  "description": "Measured window in seconds (default 10, at most MAX_DURATION_SECONDS).",
+                  "type": "integer"
+                },
+                "executor": {
+                  "description": "closed or constant-rate. Default: constant-rate when requestsPerSecond is above 0, else closed.",
+                  "enum": [
+                    "",
+                    "closed",
+                    "constant-rate"
+                  ],
+                  "type": "string"
+                },
+                "grpc": {
+                  "additionalProperties": false,
+                  "description": "gRPC options (protocol: grpc).",
+                  "properties": {
+                    "connections": {
+                      "type": "integer"
+                    },
+                    "data": {
+                      "type": "string"
+                    },
+                    "importPaths": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "insecure": {
+                      "type": "boolean"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "plaintext": {
+                      "type": "boolean"
+                    },
+                    "protoFiles": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "protoset": {
+                      "type": "string"
+                    },
+                    "streamMessages": {
+                      "type": "integer"
+                    },
+                    "streamRate": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "headers": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Request headers, name to value. ${env:NAME} keeps secrets out of the file.",
+                  "type": "object"
+                },
+                "http": {
+                  "additionalProperties": false,
+                  "description": "HTTP protocol options.",
+                  "properties": {
+                    "version": {
+                      "description": "auto (default), 1.1 or 2.",
+                      "enum": [
+                        "",
+                        "auto",
+                        "1.1",
+                        "2"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "maxDialsPerSec": {
+                  "description": "New connections per second (0 = the platform default, -1 = no limit).",
+                  "type": "integer"
+                },
+                "maxInFlight": {
+                  "description": "Constant rate: most requests open at once; arrivals over it are counted as dropped.",
+                  "type": "integer"
+                },
+                "method": {
+                  "description": "HTTP method (default GET).",
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "HEAD",
+                    "OPTIONS",
+                    "get",
+                    "post",
+                    "put",
+                    "patch",
+                    "delete",
+                    "head",
+                    "options"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Label for history and reports.",
+                  "type": "string"
+                },
+                "protocol": {
+                  "description": "http (default), websocket or grpc.",
+                  "enum": [
+                    "",
+                    "http",
+                    "websocket",
+                    "grpc"
+                  ],
+                  "type": "string"
+                },
+                "rampUp": {
+                  "description": "Closed: start workers gradually; constant rate: ramp the rate from 0. A duration: 10s. The same as rampUpSeconds.",
+                  "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "rampUpSeconds": {
+                  "description": "Closed: start workers gradually. Constant rate: ramp the rate up from 0.",
+                  "type": "integer"
+                },
+                "requestsPerSecond": {
+                  "description": "Target rate. Above 0 selects the constant-rate executor unless executor says otherwise.",
+                  "type": "integer"
+                },
+                "scenario": {
+                  "additionalProperties": false,
+                  "description": "Several steps instead of one url.",
+                  "properties": {
+                    "cookies": {
+                      "description": "Give each virtual user a cookie jar.",
+                      "type": "boolean"
+                    },
+                    "mode": {
+                      "description": "weighted (default: each iteration picks one step by weight) or sequence (every step in order).",
+                      "enum": [
+                        "weighted",
+                        "sequence"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "steps": {
+                      "description": "The steps of the scenario.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "The steps of the scenario.",
+                        "properties": {
+                          "body": {
+                            "type": "string"
+                          },
+                          "check": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "contains": {
+                                  "type": "string"
+                                },
+                                "equals": {
+                                  "description": "text, a number, true/false or a list of numbers",
+                                  "items": {
+                                    "type": [
+                                      "string",
+                                      "number",
+                                      "boolean"
+                                    ]
+                                  },
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "array"
+                                  ]
+                                },
+                                "exists": {
+                                  "type": "boolean"
+                                },
+                                "gt": {
+                                  "type": "number"
+                                },
+                                "gte": {
+                                  "type": "number"
+                                },
+                                "header": {
+                                  "type": "string"
+                                },
+                                "json": {
+                                  "type": "string"
+                                },
+                                "lt": {
+                                  "type": "number"
+                                },
+                                "lte": {
+                                  "type": "number"
+                                },
+                                "matches": {
+                                  "type": "string"
+                                },
+                                "maxMs": {
+                                  "type": "number"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "notContains": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "description": "text, a number, true/false or a list of numbers",
+                                  "items": {
+                                    "type": [
+                                      "string",
+                                      "number",
+                                      "boolean"
+                                    ]
+                                  },
+                                  "type": [
+                                    "string",
+                                    "number",
+                                    "boolean",
+                                    "array"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "data": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "columns": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "file": {
+                                "type": "string"
+                              },
+                              "format": {
+                                "enum": [
+                                  "csv",
+                                  "tsv",
+                                  "json",
+                                  "text"
+                                ],
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "sequential",
+                                  "random",
+                                  "unique",
+                                  "per-worker"
+                                ],
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "onEnd": {
+                                "enum": [
+                                  "wrap",
+                                  "stop"
+                                ],
+                                "type": "string"
+                              },
+                              "public": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "rowCount": {
+                                "type": "integer"
+                              },
+                              "rows": {
+                                "items": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "extract": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "description": "Values for later steps as {{.Vars.NAME}}: a JSON path (data.token), header:NAME, cookie:NAME or regex:PATTERN.",
+                            "type": "object"
+                          },
+                          "extractor": {
+                            "type": "string"
+                          },
+                          "headers": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "method": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "needsCookies": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "once": {
+                            "type": "boolean"
+                          },
+                          "thinkTimeMs": {
+                            "description": "Pause after this step, in milliseconds (sequence mode).",
+                            "type": "integer"
+                          },
+                          "url": {
+                            "description": "The step's URL, or a path joined to baseUrl.",
+                            "type": "string"
+                          },
+                          "weight": {
+                            "description": "Weighted mode: relative weight (default 1).",
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "slo": {
+                  "description": "Service-level checks for the finished run, e.g. \"p99<200ms,error-rate<1%,rps>1000\". A miss exits 1.",
+                  "type": "string"
+                },
+                "stages": {
+                  "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+                    "properties": {
+                      "durationSeconds": {
+                        "type": "integer"
+                      },
+                      "rate": {
+                        "type": "integer"
+                      },
+                      "workers": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "timeout": {
+                  "description": "Whole-request timeout, a duration: 5s (1s to 60s). The same as timeoutSeconds.",
+                  "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "timeoutSeconds": {
+                  "description": "Per-request timeout in seconds, 1 to 60 (default 10).",
+                  "type": "integer"
+                },
+                "tls": {
+                  "additionalProperties": false,
+                  "description": "Client TLS: insecure, sni, minVersion, caFile, caPem, certFile, keyFile.",
+                  "properties": {
+                    "caFile": {
+                      "type": "string"
+                    },
+                    "caPem": {
+                      "type": "string"
+                    },
+                    "certFile": {
+                      "type": "string"
+                    },
+                    "insecure": {
+                      "type": "boolean"
+                    },
+                    "keyFile": {
+                      "type": "string"
+                    },
+                    "minVersion": {
+                      "enum": [
+                        "",
+                        "1.0",
+                        "1.1",
+                        "1.2",
+                        "1.3"
+                      ],
+                      "type": "string"
+                    },
+                    "sni": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "trace": {
+                  "type": "boolean"
+                },
+                "traceUrl": {
+                  "type": "string"
+                },
+                "url": {
+                  "description": "The target: https://host/path (or a path joined to baseUrl). Not needed when scenario is set. Templates allowed after the host.",
+                  "type": "string"
+                },
+                "vars": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+                  "type": "object"
+                },
+                "warmup": {
+                  "description": "Load before the measured window, left out of every number: 5s. The same as warmupSeconds.",
+                  "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "warmupSeconds": {
+                  "description": "Seconds of load before the measured window, left out of every number.",
+                  "type": "integer"
+                },
+                "websocket": {
+                  "additionalProperties": false,
+                  "description": "WebSocket options (protocol: websocket).",
+                  "properties": {
+                    "binary": {
+                      "type": "boolean"
+                    },
+                    "expect": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "enum": [
+                        "echo",
+                        "connect",
+                        "subscribe"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "workers": {
+                  "description": "Closed loop: connections. Constant rate: the default maxInFlight (default 10).",
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "description": "Named overlays picked with -e NAME (brench run -e staging). Each one overrides top-level keys; mappings such as headers and vars merge key by key.",
+            "type": "object"
+          },
+          "executor": {
+            "description": "closed or constant-rate. Default: constant-rate when requestsPerSecond is above 0, else closed.",
+            "enum": [
+              "",
+              "closed",
+              "constant-rate"
+            ],
+            "type": "string"
+          },
+          "grpc": {
+            "additionalProperties": false,
+            "description": "gRPC options (protocol: grpc).",
+            "properties": {
+              "connections": {
+                "type": "integer"
+              },
+              "data": {
+                "type": "string"
+              },
+              "importPaths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "insecure": {
+                "type": "boolean"
+              },
+              "method": {
+                "type": "string"
+              },
+              "plaintext": {
+                "type": "boolean"
+              },
+              "protoFiles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "protoset": {
+                "type": "string"
+              },
+              "streamMessages": {
+                "type": "integer"
+              },
+              "streamRate": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Request headers, name to value. ${env:NAME} keeps secrets out of the file.",
+            "type": "object"
+          },
+          "http": {
+            "additionalProperties": false,
+            "description": "HTTP protocol options.",
+            "properties": {
+              "version": {
+                "description": "auto (default), 1.1 or 2.",
+                "enum": [
+                  "",
+                  "auto",
+                  "1.1",
+                  "2"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "maxDialsPerSec": {
+            "description": "New connections per second (0 = the platform default, -1 = no limit).",
+            "type": "integer"
+          },
+          "maxInFlight": {
+            "description": "Constant rate: most requests open at once; arrivals over it are counted as dropped.",
+            "type": "integer"
+          },
+          "method": {
+            "description": "HTTP method (default GET).",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "HEAD",
+              "OPTIONS",
+              "get",
+              "post",
+              "put",
+              "patch",
+              "delete",
+              "head",
+              "options"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Label for history and reports.",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "http (default), websocket or grpc.",
+            "enum": [
+              "",
+              "http",
+              "websocket",
+              "grpc"
+            ],
+            "type": "string"
+          },
+          "rampUp": {
+            "description": "Closed: start workers gradually; constant rate: ramp the rate from 0. A duration: 10s. The same as rampUpSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "rampUpSeconds": {
+            "description": "Closed: start workers gradually. Constant rate: ramp the rate up from 0.",
+            "type": "integer"
+          },
+          "requestsPerSecond": {
+            "description": "Target rate. Above 0 selects the constant-rate executor unless executor says otherwise.",
+            "type": "integer"
+          },
+          "scenario": {
+            "additionalProperties": false,
+            "description": "Several steps instead of one url.",
+            "properties": {
+              "cookies": {
+                "description": "Give each virtual user a cookie jar.",
+                "type": "boolean"
+              },
+              "mode": {
+                "description": "weighted (default: each iteration picks one step by weight) or sequence (every step in order).",
+                "enum": [
+                  "weighted",
+                  "sequence"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "steps": {
+                "description": "The steps of the scenario.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "The steps of the scenario.",
+                  "properties": {
+                    "body": {
+                      "type": "string"
+                    },
+                    "check": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "contains": {
+                            "type": "string"
+                          },
+                          "equals": {
+                            "description": "text, a number, true/false or a list of numbers",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            },
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "array"
+                            ]
+                          },
+                          "exists": {
+                            "type": "boolean"
+                          },
+                          "gt": {
+                            "type": "number"
+                          },
+                          "gte": {
+                            "type": "number"
+                          },
+                          "header": {
+                            "type": "string"
+                          },
+                          "json": {
+                            "type": "string"
+                          },
+                          "lt": {
+                            "type": "number"
+                          },
+                          "lte": {
+                            "type": "number"
+                          },
+                          "matches": {
+                            "type": "string"
+                          },
+                          "maxMs": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "notContains": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "text, a number, true/false or a list of numbers",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            },
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "array"
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "file": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "enum": [
+                            "csv",
+                            "tsv",
+                            "json",
+                            "text"
+                          ],
+                          "type": "string"
+                        },
+                        "mode": {
+                          "enum": [
+                            "sequential",
+                            "random",
+                            "unique",
+                            "per-worker"
+                          ],
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "onEnd": {
+                          "enum": [
+                            "wrap",
+                            "stop"
+                          ],
+                          "type": "string"
+                        },
+                        "public": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "rowCount": {
+                          "type": "integer"
+                        },
+                        "rows": {
+                          "items": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "extract": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Values for later steps as {{.Vars.NAME}}: a JSON path (data.token), header:NAME, cookie:NAME or regex:PATTERN.",
+                      "type": "object"
+                    },
+                    "extractor": {
+                      "type": "string"
+                    },
+                    "headers": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "needsCookies": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "once": {
+                      "type": "boolean"
+                    },
+                    "thinkTimeMs": {
+                      "description": "Pause after this step, in milliseconds (sequence mode).",
+                      "type": "integer"
+                    },
+                    "url": {
+                      "description": "The step's URL, or a path joined to baseUrl.",
+                      "type": "string"
+                    },
+                    "weight": {
+                      "description": "Weighted mode: relative weight (default 1).",
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "slo": {
+            "description": "Service-level checks for the finished run, e.g. \"p99<200ms,error-rate<1%,rps>1000\". A miss exits 1.",
+            "type": "string"
+          },
+          "stages": {
+            "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+            "items": {
+              "additionalProperties": false,
+              "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+              "properties": {
+                "durationSeconds": {
+                  "type": "integer"
+                },
+                "rate": {
+                  "type": "integer"
+                },
+                "workers": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "timeout": {
+            "description": "Whole-request timeout, a duration: 5s (1s to 60s). The same as timeoutSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "timeoutSeconds": {
+            "description": "Per-request timeout in seconds, 1 to 60 (default 10).",
+            "type": "integer"
+          },
+          "tls": {
+            "additionalProperties": false,
+            "description": "Client TLS: insecure, sni, minVersion, caFile, caPem, certFile, keyFile.",
+            "properties": {
+              "caFile": {
+                "type": "string"
+              },
+              "caPem": {
+                "type": "string"
+              },
+              "certFile": {
+                "type": "string"
+              },
+              "insecure": {
+                "type": "boolean"
+              },
+              "keyFile": {
+                "type": "string"
+              },
+              "minVersion": {
+                "enum": [
+                  "",
+                  "1.0",
+                  "1.1",
+                  "1.2",
+                  "1.3"
+                ],
+                "type": "string"
+              },
+              "sni": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "trace": {
+            "type": "boolean"
+          },
+          "traceUrl": {
+            "type": "string"
+          },
+          "url": {
+            "description": "The target: https://host/path (or a path joined to baseUrl). Not needed when scenario is set. Templates allowed after the host.",
+            "type": "string"
+          },
+          "vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+            "type": "object"
+          },
+          "warmup": {
+            "description": "Load before the measured window, left out of every number: 5s. The same as warmupSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "warmupSeconds": {
+            "description": "Seconds of load before the measured window, left out of every number.",
+            "type": "integer"
+          },
+          "websocket": {
+            "additionalProperties": false,
+            "description": "WebSocket options (protocol: websocket).",
+            "properties": {
+              "binary": {
+                "type": "boolean"
+              },
+              "expect": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "echo",
+                  "connect",
+                  "subscribe"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "workers": {
+            "description": "Closed loop: connections. Constant rate: the default maxInFlight (default 10).",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Named runs of this project file: brench run NAME (or brench NAME), brench ls lists them. The top-level keys are their defaults.",
+      "type": "object"
+    },
+    "body": {
+      "description": "Request body (at most MAX_BODY_BYTES, 1 MiB by default). Templates allowed.",
+      "type": "string"
+    },
+    "check": {
+      "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+        "properties": {
+          "contains": {
+            "description": "Text the body must contain.",
+            "type": "string"
+          },
+          "equals": {
+            "description": "text, a number, true/false or a list of numbers",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ]
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "gt": {
+            "type": "number"
+          },
+          "gte": {
+            "type": "number"
+          },
+          "header": {
+            "type": "string"
+          },
+          "json": {
+            "description": "A JSON path in the body; with equals, its value.",
+            "type": "string"
+          },
+          "lt": {
+            "type": "number"
+          },
+          "lte": {
+            "type": "number"
+          },
+          "matches": {
+            "type": "string"
+          },
+          "maxMs": {
+            "description": "The request must finish within this many milliseconds.",
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notContains": {
+            "type": "string"
+          },
+          "status": {
+            "description": "Expected status: 200, 2xx, 200,201 or 200-299.",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "connection": {
+      "additionalProperties": false,
+      "description": "Connection options: proxy, resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive.",
+      "properties": {
+        "connectTimeoutMs": {
+          "type": "integer"
+        },
+        "connectTo": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "disableKeepAlive": {
+          "type": "boolean"
+        },
+        "maxConns": {
+          "type": "integer"
+        },
+        "proxy": {
+          "type": "string"
+        },
+        "resolve": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "data": {
+      "additionalProperties": false,
+      "description": "Test data: rows from a CSV, TSV, JSON or text file (or inline) for {{.Data.COLUMN}}.",
+      "properties": {
+        "columns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "CSV (header row), TSV, JSON array of objects or text file (column line). Relative to this file.",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "csv",
+            "tsv",
+            "json",
+            "text"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "description": "sequential (default), random, unique (each row once, then the run ends) or per-worker.",
+          "enum": [
+            "sequential",
+            "random",
+            "unique",
+            "per-worker"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "onEnd": {
+          "enum": [
+            "wrap",
+            "stop"
+          ],
+          "type": "string"
+        },
+        "public": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "duration": {
+      "description": "How long to measure, as a duration: 30s, 2m, 1m30s or seconds. The same as durationSeconds.",
+      "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "durationSeconds": {
+      "description": "Measured window in seconds (default 10, at most MAX_DURATION_SECONDS).",
+      "type": "integer"
+    },
+    "environments": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "An environment: any top-level key, overriding the file's value when picked with -e NAME.",
+        "properties": {
+          "abortAfterSeconds": {
+            "type": "integer"
+          },
+          "abortOnFail": {
+            "type": "boolean"
+          },
+          "allowPrivate": {
+            "description": "Allow loopback and private targets for this config, like --allow-private. Only for servers you own.",
+            "type": "boolean"
+          },
+          "arrival": {
+            "type": "string"
+          },
+          "arrivalSeed": {
+            "type": "integer"
+          },
+          "assertions": {
+            "additionalProperties": false,
+            "description": "Pass/fail gates for CI (exit 1 when missed).",
+            "properties": {
+              "maxAvgMs": {
+                "type": "number"
+              },
+              "maxErrorRate": {
+                "type": "number"
+              },
+              "maxP95Ms": {
+                "type": "number"
+              },
+              "maxP999Ms": {
+                "type": "number"
+              },
+              "maxP99Ms": {
+                "type": "number"
+              },
+              "minRps": {
+                "type": "number"
+              },
+              "minSuccessRate": {
+                "type": "number"
+              },
+              "requireStatus": {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^[0-9]+$": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "baseUrl": {
+            "description": "Joined in front of every url without a scheme (url: /health). An absolute http(s) or ws(s) URL; may use ${env:NAME}, never {{ }}.",
+            "type": "string"
+          },
+          "body": {
+            "description": "Request body (at most MAX_BODY_BYTES, 1 MiB by default). Templates allowed.",
+            "type": "string"
+          },
+          "check": {
+            "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Response checks on every request, counted per check. A failed check is not a failed request.",
+              "properties": {
+                "contains": {
+                  "description": "Text the body must contain.",
+                  "type": "string"
+                },
+                "equals": {
+                  "description": "text, a number, true/false or a list of numbers",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                },
+                "exists": {
+                  "type": "boolean"
+                },
+                "gt": {
+                  "type": "number"
+                },
+                "gte": {
+                  "type": "number"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "json": {
+                  "description": "A JSON path in the body; with equals, its value.",
+                  "type": "string"
+                },
+                "lt": {
+                  "type": "number"
+                },
+                "lte": {
+                  "type": "number"
+                },
+                "matches": {
+                  "type": "string"
+                },
+                "maxMs": {
+                  "description": "The request must finish within this many milliseconds.",
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "notContains": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "Expected status: 200, 2xx, 200,201 or 200-299.",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "connection": {
+            "additionalProperties": false,
+            "description": "Connection options: proxy, resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive.",
+            "properties": {
+              "connectTimeoutMs": {
+                "type": "integer"
+              },
+              "connectTo": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "disableKeepAlive": {
+                "type": "boolean"
+              },
+              "maxConns": {
+                "type": "integer"
+              },
+              "proxy": {
+                "type": "string"
+              },
+              "resolve": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "data": {
+            "additionalProperties": false,
+            "description": "Test data: rows from a CSV, TSV, JSON or text file (or inline) for {{.Data.COLUMN}}.",
+            "properties": {
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "file": {
+                "description": "CSV (header row), TSV, JSON array of objects or text file (column line). Relative to this file.",
+                "type": "string"
+              },
+              "format": {
+                "enum": [
+                  "csv",
+                  "tsv",
+                  "json",
+                  "text"
+                ],
+                "type": "string"
+              },
+              "mode": {
+                "description": "sequential (default), random, unique (each row once, then the run ends) or per-worker.",
+                "enum": [
+                  "sequential",
+                  "random",
+                  "unique",
+                  "per-worker"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "onEnd": {
+                "enum": [
+                  "wrap",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              "public": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rowCount": {
+                "type": "integer"
+              },
+              "rows": {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "duration": {
+            "description": "How long to measure, as a duration: 30s, 2m, 1m30s or seconds. The same as durationSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "durationSeconds": {
+            "description": "Measured window in seconds (default 10, at most MAX_DURATION_SECONDS).",
+            "type": "integer"
+          },
+          "executor": {
+            "description": "closed or constant-rate. Default: constant-rate when requestsPerSecond is above 0, else closed.",
+            "enum": [
+              "",
+              "closed",
+              "constant-rate"
+            ],
+            "type": "string"
+          },
+          "grpc": {
+            "additionalProperties": false,
+            "description": "gRPC options (protocol: grpc).",
+            "properties": {
+              "connections": {
+                "type": "integer"
+              },
+              "data": {
+                "type": "string"
+              },
+              "importPaths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "insecure": {
+                "type": "boolean"
+              },
+              "method": {
+                "type": "string"
+              },
+              "plaintext": {
+                "type": "boolean"
+              },
+              "protoFiles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "protoset": {
+                "type": "string"
+              },
+              "streamMessages": {
+                "type": "integer"
+              },
+              "streamRate": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Request headers, name to value. ${env:NAME} keeps secrets out of the file.",
+            "type": "object"
+          },
+          "http": {
+            "additionalProperties": false,
+            "description": "HTTP protocol options.",
+            "properties": {
+              "version": {
+                "description": "auto (default), 1.1 or 2.",
+                "enum": [
+                  "",
+                  "auto",
+                  "1.1",
+                  "2"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "maxDialsPerSec": {
+            "description": "New connections per second (0 = the platform default, -1 = no limit).",
+            "type": "integer"
+          },
+          "maxInFlight": {
+            "description": "Constant rate: most requests open at once; arrivals over it are counted as dropped.",
+            "type": "integer"
+          },
+          "method": {
+            "description": "HTTP method (default GET).",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "HEAD",
+              "OPTIONS",
+              "get",
+              "post",
+              "put",
+              "patch",
+              "delete",
+              "head",
+              "options"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Label for history and reports.",
+            "type": "string"
+          },
+          "protocol": {
+            "description": "http (default), websocket or grpc.",
+            "enum": [
+              "",
+              "http",
+              "websocket",
+              "grpc"
+            ],
+            "type": "string"
+          },
+          "rampUp": {
+            "description": "Closed: start workers gradually; constant rate: ramp the rate from 0. A duration: 10s. The same as rampUpSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "rampUpSeconds": {
+            "description": "Closed: start workers gradually. Constant rate: ramp the rate up from 0.",
+            "type": "integer"
+          },
+          "requestsPerSecond": {
+            "description": "Target rate. Above 0 selects the constant-rate executor unless executor says otherwise.",
+            "type": "integer"
+          },
+          "scenario": {
+            "additionalProperties": false,
+            "description": "Several steps instead of one url.",
+            "properties": {
+              "cookies": {
+                "description": "Give each virtual user a cookie jar.",
+                "type": "boolean"
+              },
+              "mode": {
+                "description": "weighted (default: each iteration picks one step by weight) or sequence (every step in order).",
+                "enum": [
+                  "weighted",
+                  "sequence"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "steps": {
+                "description": "The steps of the scenario.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "The steps of the scenario.",
+                  "properties": {
+                    "body": {
+                      "type": "string"
+                    },
+                    "check": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "contains": {
+                            "type": "string"
+                          },
+                          "equals": {
+                            "description": "text, a number, true/false or a list of numbers",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            },
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "array"
+                            ]
+                          },
+                          "exists": {
+                            "type": "boolean"
+                          },
+                          "gt": {
+                            "type": "number"
+                          },
+                          "gte": {
+                            "type": "number"
+                          },
+                          "header": {
+                            "type": "string"
+                          },
+                          "json": {
+                            "type": "string"
+                          },
+                          "lt": {
+                            "type": "number"
+                          },
+                          "lte": {
+                            "type": "number"
+                          },
+                          "matches": {
+                            "type": "string"
+                          },
+                          "maxMs": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "notContains": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "text, a number, true/false or a list of numbers",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            },
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "array"
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "file": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "enum": [
+                            "csv",
+                            "tsv",
+                            "json",
+                            "text"
+                          ],
+                          "type": "string"
+                        },
+                        "mode": {
+                          "enum": [
+                            "sequential",
+                            "random",
+                            "unique",
+                            "per-worker"
+                          ],
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "onEnd": {
+                          "enum": [
+                            "wrap",
+                            "stop"
+                          ],
+                          "type": "string"
+                        },
+                        "public": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "rowCount": {
+                          "type": "integer"
+                        },
+                        "rows": {
+                          "items": {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "extract": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Values for later steps as {{.Vars.NAME}}: a JSON path (data.token), header:NAME, cookie:NAME or regex:PATTERN.",
+                      "type": "object"
+                    },
+                    "extractor": {
+                      "type": "string"
+                    },
+                    "headers": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "needsCookies": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "once": {
+                      "type": "boolean"
+                    },
+                    "thinkTimeMs": {
+                      "description": "Pause after this step, in milliseconds (sequence mode).",
+                      "type": "integer"
+                    },
+                    "url": {
+                      "description": "The step's URL, or a path joined to baseUrl.",
+                      "type": "string"
+                    },
+                    "weight": {
+                      "description": "Weighted mode: relative weight (default 1).",
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "slo": {
+            "description": "Service-level checks for the finished run, e.g. \"p99<200ms,error-rate<1%,rps>1000\". A miss exits 1.",
+            "type": "string"
+          },
+          "stages": {
+            "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+            "items": {
+              "additionalProperties": false,
+              "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+              "properties": {
+                "durationSeconds": {
+                  "type": "integer"
+                },
+                "rate": {
+                  "type": "integer"
+                },
+                "workers": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "timeout": {
+            "description": "Whole-request timeout, a duration: 5s (1s to 60s). The same as timeoutSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "timeoutSeconds": {
+            "description": "Per-request timeout in seconds, 1 to 60 (default 10).",
+            "type": "integer"
+          },
+          "tls": {
+            "additionalProperties": false,
+            "description": "Client TLS: insecure, sni, minVersion, caFile, caPem, certFile, keyFile.",
+            "properties": {
+              "caFile": {
+                "type": "string"
+              },
+              "caPem": {
+                "type": "string"
+              },
+              "certFile": {
+                "type": "string"
+              },
+              "insecure": {
+                "type": "boolean"
+              },
+              "keyFile": {
+                "type": "string"
+              },
+              "minVersion": {
+                "enum": [
+                  "",
+                  "1.0",
+                  "1.1",
+                  "1.2",
+                  "1.3"
+                ],
+                "type": "string"
+              },
+              "sni": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "trace": {
+            "type": "boolean"
+          },
+          "traceUrl": {
+            "type": "string"
+          },
+          "url": {
+            "description": "The target: https://host/path (or a path joined to baseUrl). Not needed when scenario is set. Templates allowed after the host.",
+            "type": "string"
+          },
+          "vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+            "type": "object"
+          },
+          "warmup": {
+            "description": "Load before the measured window, left out of every number: 5s. The same as warmupSeconds.",
+            "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "warmupSeconds": {
+            "description": "Seconds of load before the measured window, left out of every number.",
+            "type": "integer"
+          },
+          "websocket": {
+            "additionalProperties": false,
+            "description": "WebSocket options (protocol: websocket).",
+            "properties": {
+              "binary": {
+                "type": "boolean"
+              },
+              "expect": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "echo",
+                  "connect",
+                  "subscribe"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "workers": {
+            "description": "Closed loop: connections. Constant rate: the default maxInFlight (default 10).",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Named overlays picked with -e NAME (brench run -e staging). Each one overrides top-level keys; mappings such as headers and vars merge key by key.",
+      "type": "object"
+    },
+    "executor": {
+      "description": "closed or constant-rate. Default: constant-rate when requestsPerSecond is above 0, else closed.",
+      "enum": [
+        "",
+        "closed",
+        "constant-rate"
+      ],
+      "type": "string"
+    },
+    "grpc": {
+      "additionalProperties": false,
+      "description": "gRPC options (protocol: grpc).",
+      "properties": {
+        "connections": {
+          "type": "integer"
+        },
+        "data": {
+          "type": "string"
+        },
+        "importPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "insecure": {
+          "type": "boolean"
+        },
+        "method": {
+          "type": "string"
+        },
+        "plaintext": {
+          "type": "boolean"
+        },
+        "protoFiles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "protoset": {
+          "type": "string"
+        },
+        "streamMessages": {
+          "type": "integer"
+        },
+        "streamRate": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "headers": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Request headers, name to value. ${env:NAME} keeps secrets out of the file.",
+      "type": "object"
+    },
+    "http": {
+      "additionalProperties": false,
+      "description": "HTTP protocol options.",
+      "properties": {
+        "version": {
+          "description": "auto (default), 1.1 or 2.",
+          "enum": [
+            "",
+            "auto",
+            "1.1",
+            "2"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "maxDialsPerSec": {
+      "description": "New connections per second (0 = the platform default, -1 = no limit).",
+      "type": "integer"
+    },
+    "maxInFlight": {
+      "description": "Constant rate: most requests open at once; arrivals over it are counted as dropped.",
+      "type": "integer"
+    },
+    "method": {
+      "description": "HTTP method (default GET).",
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "HEAD",
+        "OPTIONS",
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "head",
+        "options"
+      ],
+      "type": "string"
+    },
+    "name": {
+      "description": "Label for history and reports.",
+      "type": "string"
+    },
+    "protocol": {
+      "description": "http (default), websocket or grpc.",
+      "enum": [
+        "",
+        "http",
+        "websocket",
+        "grpc"
+      ],
+      "type": "string"
+    },
+    "rampUp": {
+      "description": "Closed: start workers gradually; constant rate: ramp the rate from 0. A duration: 10s. The same as rampUpSeconds.",
+      "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "rampUpSeconds": {
+      "description": "Closed: start workers gradually. Constant rate: ramp the rate up from 0.",
+      "type": "integer"
+    },
+    "requestsPerSecond": {
+      "description": "Target rate. Above 0 selects the constant-rate executor unless executor says otherwise.",
+      "type": "integer"
+    },
+    "scenario": {
+      "additionalProperties": false,
+      "description": "Several steps instead of one url.",
+      "properties": {
+        "cookies": {
+          "description": "Give each virtual user a cookie jar.",
+          "type": "boolean"
+        },
+        "mode": {
+          "description": "weighted (default: each iteration picks one step by weight) or sequence (every step in order).",
+          "enum": [
+            "weighted",
+            "sequence"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "description": "The steps of the scenario.",
+          "items": {
+            "additionalProperties": false,
+            "description": "The steps of the scenario.",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "check": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "contains": {
+                      "type": "string"
+                    },
+                    "equals": {
+                      "description": "text, a number, true/false or a list of numbers",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "array"
+                      ]
+                    },
+                    "exists": {
+                      "type": "boolean"
+                    },
+                    "gt": {
+                      "type": "number"
+                    },
+                    "gte": {
+                      "type": "number"
+                    },
+                    "header": {
+                      "type": "string"
+                    },
+                    "json": {
+                      "type": "string"
+                    },
+                    "lt": {
+                      "type": "number"
+                    },
+                    "lte": {
+                      "type": "number"
+                    },
+                    "matches": {
+                      "type": "string"
+                    },
+                    "maxMs": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "notContains": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "text, a number, true/false or a list of numbers",
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "array"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "data": {
+                "additionalProperties": false,
+                "properties": {
+                  "columns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "enum": [
+                      "csv",
+                      "tsv",
+                      "json",
+                      "text"
+                    ],
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "sequential",
+                      "random",
+                      "unique",
+                      "per-worker"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "onEnd": {
+                    "enum": [
+                      "wrap",
+                      "stop"
+                    ],
+                    "type": "string"
+                  },
+                  "public": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rowCount": {
+                    "type": "integer"
+                  },
+                  "rows": {
+                    "items": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "extract": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Values for later steps as {{.Vars.NAME}}: a JSON path (data.token), header:NAME, cookie:NAME or regex:PATTERN.",
+                "type": "object"
+              },
+              "extractor": {
+                "type": "string"
+              },
+              "headers": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "method": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needsCookies": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "once": {
+                "type": "boolean"
+              },
+              "thinkTimeMs": {
+                "description": "Pause after this step, in milliseconds (sequence mode).",
+                "type": "integer"
+              },
+              "url": {
+                "description": "The step's URL, or a path joined to baseUrl.",
+                "type": "string"
+              },
+              "weight": {
+                "description": "Weighted mode: relative weight (default 1).",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "slo": {
+      "description": "Service-level checks for the finished run, e.g. \"p99<200ms,error-rate<1%,rps>1000\". A miss exits 1.",
+      "type": "string"
+    },
+    "stages": {
+      "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+      "items": {
+        "additionalProperties": false,
+        "description": "Load over time: a list of {durationSeconds, rate} (constant rate) or {durationSeconds, workers} (closed loop).",
+        "properties": {
+          "durationSeconds": {
+            "type": "integer"
+          },
+          "rate": {
+            "type": "integer"
+          },
+          "workers": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "timeout": {
+      "description": "Whole-request timeout, a duration: 5s (1s to 60s). The same as timeoutSeconds.",
+      "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "timeoutSeconds": {
+      "description": "Per-request timeout in seconds, 1 to 60 (default 10).",
+      "type": "integer"
+    },
+    "tls": {
+      "additionalProperties": false,
+      "description": "Client TLS: insecure, sni, minVersion, caFile, caPem, certFile, keyFile.",
+      "properties": {
+        "caFile": {
+          "type": "string"
+        },
+        "caPem": {
+          "type": "string"
+        },
+        "certFile": {
+          "type": "string"
+        },
+        "insecure": {
+          "type": "boolean"
+        },
+        "keyFile": {
+          "type": "string"
+        },
+        "minVersion": {
+          "enum": [
+            "",
+            "1.0",
+            "1.1",
+            "1.2",
+            "1.3"
+          ],
+          "type": "string"
+        },
+        "sni": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "trace": {
+      "type": "boolean"
+    },
+    "traceUrl": {
+      "type": "string"
+    },
+    "url": {
+      "description": "The target: https://host/path (or a path joined to baseUrl). Not needed when scenario is set. Templates allowed after the host.",
+      "type": "string"
+    },
+    "vars": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+      "type": "object"
+    },
+    "warmup": {
+      "description": "Load before the measured window, left out of every number: 5s. The same as warmupSeconds.",
+      "pattern": "^\\s*[0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h)?([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*\\s*$",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "warmupSeconds": {
+      "description": "Seconds of load before the measured window, left out of every number.",
+      "type": "integer"
+    },
+    "websocket": {
+      "additionalProperties": false,
+      "description": "WebSocket options (protocol: websocket).",
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "expect": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "echo",
+            "connect",
+            "subscribe"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "workers": {
+      "description": "Closed loop: connections. Constant rate: the default maxInFlight (default 10).",
+      "type": "integer"
+    }
+  },
+  "title": "brench config",
+  "type": "object"
+}

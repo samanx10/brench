@@ -27,12 +27,25 @@ const (
 	// TailRatioWarning: service-time p99 this many times its p50 is a stall.
 	// Below it, down to loadtest's stall ratio (5x), the tail is info.
 	TailRatioWarning = 10.0
+	// StallMinMs: a tail warning ("the target stalled") needs a p99 of at
+	// least this; below it a big p99/p50 ratio on sub-millisecond numbers
+	// stays the info "tail" finding.
+	StallMinMs = 20.0
 
 	// OmissionGapMinMs and OmissionGapRatio: corrected p99 minus service
 	// p99 is significant when over 1 ms and over 10% of service p99 (the
 	// engine's omission verdict uses the same test).
 	OmissionGapMinMs = 1.0
 	OmissionGapRatio = 0.10
+
+	// QueueDelayMinMs: a request that started less than this after its
+	// slot (and under a tenth of the interval between requests) was late
+	// by timer and scheduler jitter, not by waiting for a free sender.
+	// Windows timers alone are 0.3-0.6 ms late (brench doctor).
+	QueueDelayMinMs = 2.0
+	// JitterGapMs: a gap from late starts under this is timer jitter: an
+	// info finding, not a warning.
+	JitterGapMs = 5.0
 
 	// RateMissRatio: a constant-rate run that achieved less than this share
 	// of its target rate (ramp accounted for) missed it; under
@@ -91,7 +104,8 @@ type rule func(*ctx) []Finding
 var rules = []rule{
 	ruleStatus, ruleErrors, ruleTimeouts, ruleAssertions, ruleSLO, ruleRateMissed, ruleOmission,
 	ruleTail, ruleSaturation, ruleChurn, ruleWarmup, ruleSamples, ruleShortRun, ruleClosedLoop,
-	ruleClientCPU, ruleInsecureTLS, ruleWorkers, ruleBaseline,
+	ruleClientCPU, ruleInsecureTLS, ruleWorkers, ruleBaseline, ruleTrend,
+	ruleTailCause, ruleLittle, ruleCapacity,
 }
 
 // ruleWorkers reads a run with worker stages (--stages 30s:10w,...): did
@@ -279,6 +293,24 @@ func (c *ctx) firstFailure(skipTimeouts bool) (t float64, what string, ok bool) 
 	return best, what, true
 }
 
+// failuresClustered reports whether the failures sit in part of the run:
+// at least 3 one-second windows, and failures missing from a third or more
+// of those that sent requests. Failures in nearly every window (a flaky
+// endpoint) have no moment worth pointing the logs at.
+func (c *ctx) failuresClustered() bool {
+	var with, failing int
+	for _, iv := range c.r.Intervals {
+		if iv.Requests == 0 {
+			continue
+		}
+		with++
+		if iv.Failed > 0 {
+			failing++
+		}
+	}
+	return with >= 3 && failing*3 <= with*2
+}
+
 func nextForFailure(f failClass, firstAt string) string {
 	switch {
 	case f.code == 429:
@@ -297,6 +329,8 @@ func nextForFailure(f failClass, firstAt string) string {
 		return "Check the target is listening on that address; if it fails only under load, lower -c or set --max-dials-per-sec 200 so its accept queue does not overflow."
 	case name == "connection reset" || strings.Contains(name, "closed by server"):
 		return "The target dropped connections: check its connection limit and keep-alive timeout, and its logs for crashes or restarts" + firstAt + "."
+	case strings.Contains(name, "HTTP response to HTTPS client"):
+		return "The server speaks plain HTTP on that port: use http:// instead of https://."
 	case name == "TLS failure":
 		return "Check the certificate and host name; brench verifies certificates."
 	case name == "DNS failure":
@@ -354,6 +388,11 @@ func ruleErrors(c *ctx) []Finding {
 		firstAt = fmt.Sprintf(" around %.1f s into the run", t)
 		if t < 0.05 {
 			firstAt = " from the start of the run"
+		}
+		if !c.failuresClustered() {
+			// a moment to look at only helps when failures started
+			// somewhere; 10% random 500s have no such moment
+			firstAt = ""
 		}
 	}
 	switch {
@@ -429,8 +468,12 @@ func ruleSLO(c *ctx) []Finding {
 	if n > 1 {
 		t = fmt.Sprintf("SLO missed (%d of %d checks): %s", n, len(s.Checks), missed[0])
 	}
+	detail := "Missed: " + strings.Join(missed, "; ") + ". brench run exits 1 on a miss, so CI fails on it."
+	if a := c.r.Aborted; a != nil {
+		detail = a.Reason + " " + detail
+	}
 	return one(Finding{ID: "slo", Severity: Critical, score: float64(n), Title: t,
-		Detail: "Missed: " + strings.Join(missed, "; ") + ". brench run exits 1 on a miss, so CI fails on it.",
+		Detail: detail,
 		Next:   "Look at the findings below for why, or change the objective in --slo if it was set wrong."})
 }
 
@@ -510,7 +553,7 @@ func ruleOmission(c *ctx) []Finding {
 		return nil
 	}
 	ratio := lat / st.P99
-	if om.MaxQueueDelayMs >= gap/2 || c.dropped() > 0 {
+	if Queued(om, gap, c.r.TargetRPS) || c.dropped() > 0 {
 		return one(Finding{ID: "queueing", Severity: Warning, score: ratio,
 			Title: fmt.Sprintf("Requests queued: users waited p99 %s, the target answered in %s", fmtMs(lat), fmtMs(st.P99)),
 			Detail: fmt.Sprintf("Measured from when each request was due, p99 is %s; from the actual send it is %s. The %s difference "+
@@ -518,6 +561,17 @@ func ruleOmission(c *ctx) []Finding {
 				fmtMs(lat), fmtMs(st.P99), fmtMs(gap), fmtMs(om.MaxQueueDelayMs)),
 			Next: fmt.Sprintf("Lower --rate until the two p99s meet: that is what the target sustains at this latency (try --rate %d).",
 				niceRate(c.r.Throughput*0.7))})
+	}
+	if gap < JitterGapMs {
+		f := Finding{ID: "timer-jitter", Severity: Info, score: ratio,
+			Title: fmt.Sprintf("Timer jitter: p99 %s from the schedule vs %s service time", fmtMs(lat), fmtMs(st.P99)),
+			Detail: fmt.Sprintf("No request waited for a free sender: the %s gap is the load generator starting requests a little late "+
+				"(timers and scheduler), not queueing at the target. At this size it does not change what the target did.", fmtMs(gap)),
+			Next: "Nothing to change at the target. Read service time for the target; close busy programs here for tighter timing."}
+		if om.LateStartsPct > 0 {
+			f.Detail = fmt.Sprintf("%s of requests started more than 1 ms late. ", fmtPct(om.LateStartsPct)) + f.Detail
+		}
+		return one(f)
 	}
 	f := Finding{ID: "client-bottleneck", Severity: Warning, Trust: TrustMedium, score: ratio,
 		Title:  fmt.Sprintf("brench started requests late: p99 %s from the schedule vs %s service time", fmtMs(lat), fmtMs(st.P99)),
@@ -556,6 +610,9 @@ func ruleTail(c *ctx) []Finding {
 			"p99 point to garbage collection, a cron job or a cache refresh; one long spike to a stalled dependency.", fmtMs(st.P99)),
 		Next: "Profile or trace the target during a rerun and line its logs up with the per-second p99."}
 	switch {
+	case st.P99 < StallMinMs:
+		// 11 ms against a 0.3 ms p50 is a big ratio but not an alarm: the
+		// slow requests were still quick. Keep it as the info finding.
 	case ratio >= TailRatioWarning && c.open:
 		// requests went out on schedule, so the tail is the target's
 		f.ID, f.Severity = "stall", Warning
@@ -607,7 +664,9 @@ func periodicSpikes(iv []models.IntervalStat) int {
 func ruleSaturation(c *ctx) []Finding {
 	iv := c.r.Intervals
 	n := len(iv)
-	if n < SaturationMinIntervals || c.total == 0 {
+	// A load changed while the run went (live controls) makes the first and
+	// last thirds different loads: comparing them says nothing.
+	if n < SaturationMinIntervals || c.total == 0 || len(c.r.Segments) > 0 {
 		return nil
 	}
 	k := n / 3
@@ -720,7 +779,7 @@ func ruleSamples(c *ctx) []Finding {
 	switch {
 	case c.count < MinSamplesP99:
 		return one(Finding{ID: "few-samples", Severity: Warning, Trust: TrustLow,
-			Title:  fmt.Sprintf("Only %s requests: p99 is just the slowest one", fmtInt(c.count)),
+			Title:  fmt.Sprintf("Only %s: p99 is just the slowest one", requestsText(c.count)),
 			Detail: "A percentile needs many samples: p99 needs 100+ to differ from the maximum, p99.9 needs 1,000+.",
 			Next:   "Collect at least 1,000 requests: run longer (-d 30s) or faster."})
 	case c.count < MinSamplesP999:
@@ -737,10 +796,16 @@ func ruleShortRun(c *ctx) []Finding {
 	if d <= 0 || d >= ShortRunSec || c.total == 0 || c.r.Test.Status == models.StatusCancelled {
 		return nil
 	}
+	next := "For numbers to act on, measure at least 30 s: -d 30s."
+	if planned := float64(c.cfg.DurationSeconds); planned > 0 && d < 0.9*planned && c.r.Test.Status == models.StatusCompleted {
+		// it ended before its time was up: a request count (-n) or its
+		// data ran out, so a longer -d would change nothing
+		next = "For numbers to act on, measure at least 30 s: send more requests (a larger -n), or measure by time with -d 30s instead of -n."
+	}
 	return one(Finding{ID: "short-run", Severity: Info, Trust: TrustMedium,
-		Title:  "Short run: " + fmtSec(math.Round(d*10)/10) + " measured",
+		Title:  "Short run: " + shortRunSec(d) + " measured",
 		Detail: "Over a few seconds one pause or hiccup moves the numbers a lot.",
-		Next:   "For numbers to act on, measure at least 30 s: -d 30s."})
+		Next:   next})
 }
 
 func ruleClosedLoop(c *ctx) []Finding {
@@ -807,4 +872,46 @@ func when(t float64) string {
 		return "right at the start of the run"
 	}
 	return fmt.Sprintf("%.1f s into the run", t)
+}
+
+// shortRunSec prints a short run's length: tenths, or hundredths under a
+// second, so a 50-request run is "0.01 s", never "0 s".
+func shortRunSec(d float64) string {
+	if d < 0.995 {
+		return strconv.FormatFloat(math.Max(math.Round(d*100)/100, 0.01), 'f', 2, 64) + " s"
+	}
+	return fmtSec(math.Round(d*10) / 10)
+}
+
+// Queued reports whether a constant-rate run's gap between p99 from the
+// schedule and service-time p99 (gapMs) came from requests waiting for a
+// free sender, rather than from the load generator starting them late.
+// Dropped requests always mean queueing. Otherwise the engine's verdict
+// decides when it saw no backlog; else the longest wait must explain half
+// the gap and be more than jitter: over QueueDelayMinMs and over a tenth of
+// the interval between requests at rate (a 1 ms late start at 20 req/s,
+// one request every 50 ms, is not a queue).
+func Queued(om *models.OmissionReport, gapMs, rate float64) bool {
+	if om == nil {
+		return false
+	}
+	if om.DroppedIterations > 0 {
+		return true
+	}
+	if strings.Contains(om.Verdict, loadtest.NoBacklogPhrase) {
+		return false
+	}
+	floor := QueueDelayMinMs
+	if rate > 0 {
+		floor = max(floor, 100/rate) // a tenth of 1000/rate ms
+	}
+	return om.MaxQueueDelayMs >= gapMs/2 && om.MaxQueueDelayMs >= floor
+}
+
+// requestsText is "1 request" or "50 requests".
+func requestsText(n int64) string {
+	if n == 1 {
+		return "1 request"
+	}
+	return fmtInt(n) + " requests"
 }

@@ -32,6 +32,8 @@ const (
 
 func (s *Server) uiRoutes() {
 	s.mux.HandleFunc("/api/capabilities", s.handleCapabilities)
+	s.mux.HandleFunc("/api/local-targets", s.handleLocalTargets)
+	s.mux.HandleFunc("/api/version/check", s.handleVersionCheck)
 	s.mux.HandleFunc("/api/insights", s.bigPost(s.handleInsights))
 	s.mux.HandleFunc("/api/csv", s.bigPost(s.handlePostCSV))
 	s.mux.HandleFunc("/api/report.html", s.bigPost(s.handlePostReport))
@@ -103,12 +105,13 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET"})
 		return
 	}
-	l := s.limits
+	l := s.runLimits()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":      buildinfo.Current().Version,
 		"share":        true,
 		"features":     []string{"share", "demo", "grpc-discovery", "profiles", "compare", "llm", "insights", "slo", "stages", "export"},
 		"allowPrivate": l.AllowPrivate,
+		"localTargets": s.localTargetsState(r),
 		"demo": map[string]any{
 			"path": demoPath,
 			// url is where brench's own engine reaches the demo (loopback, or

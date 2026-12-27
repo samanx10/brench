@@ -2,6 +2,7 @@ package loadtest
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -88,6 +89,60 @@ func urlPartAfter(prefix string) urlPart {
 		return partQuery
 	}
 	return partPath
+}
+
+// errURLSubTemplate: a URL template that defines or calls a named template.
+// The call's output would skip the escaping above (the rewrite sees only
+// the URL's own actions), and no URL needs one.
+var errURLSubTemplate = errors.New("{{define}}, {{template}} and {{block}} cannot be used in a URL (their output would not be escaped): write the actions in the URL itself, with raw where a value already is URL text")
+
+// checkURLTemplate refuses what a URL template cannot do: choose the
+// scheme, host or port (brench checks the target before the run and every
+// request goes to that host), or use named templates. Text that does not
+// parse as a template is sent as written, as compileTemplate does.
+func checkURLTemplate(raw string) error {
+	i := strings.Index(raw, "{{")
+	if i < 0 {
+		return nil
+	}
+	if urlPartAfter(raw[:i]) == partPrefix {
+		return fmt.Errorf("URL %q: the scheme, host and port cannot come from a template: brench checks the target before the run. Write them out and put templates after the host, for example https://api.example.com/users/{{.Data.id}}; to send a host name to other addresses use --connect-to or --resolve (connection.connectTo, connection.resolve)", raw)
+	}
+	if t := compileTemplate("url", raw); t != nil && usesSubTemplates(t) {
+		return fmt.Errorf("URL %q: %w", raw, errURLSubTemplate)
+	}
+	return nil
+}
+
+// usesSubTemplates reports whether t defines a named template or calls one.
+func usesSubTemplates(t *template.Template) bool {
+	if len(t.Templates()) > 1 || (len(t.Templates()) == 1 && t.Templates()[0] != t) {
+		return true
+	}
+	var walk func(n parse.Node) bool
+	walk = func(n parse.Node) bool {
+		switch n := n.(type) {
+		case *parse.TemplateNode:
+			return true
+		case *parse.ListNode:
+			if n == nil {
+				return false
+			}
+			for _, c := range n.Nodes {
+				if walk(c) {
+					return true
+				}
+			}
+		case *parse.IfNode:
+			return walk(n.List) || walk(n.ElseList)
+		case *parse.WithNode:
+			return walk(n.List) || walk(n.ElseList)
+		case *parse.RangeNode:
+			return walk(n.List) || walk(n.ElseList)
+		}
+		return false
+	}
+	return t.Tree != nil && walk(t.Root)
 }
 
 // escapeURLTemplate rewrites t's printing actions to escape their value for

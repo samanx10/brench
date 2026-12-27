@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -18,10 +19,24 @@ func runVerdict(r models.FinalResult) string {
 	if r.Test.Status == models.StatusFailed || m.TotalRequests == 0 {
 		return ""
 	}
+	if everyRequestFailed(r) {
+		return failVerdict(r)
+	}
 	errPct := 100 * float64(m.FailedRequests) / float64(m.TotalRequests)
 	if errPct >= 5 {
-		return fmt.Sprintf("%.1f%% of requests failed (mostly %s): fix that before reading the latency", errPct, topFailure(r))
+		top := topFailure(r)
+		return fmt.Sprintf("%.1f%% of requests failed (mostly %s: %s); fix that before reading the latency", errPct, top, failureHint(r, top))
 	}
+	if v := failVerdict(r); v != "" {
+		// checks failed on every response: say so first, then the latency
+		return v + "; " + latencyVerdict(r)
+	}
+	return latencyVerdict(r)
+}
+
+// latencyVerdict is runVerdict's reading of the latency.
+func latencyVerdict(r models.FinalResult) string {
+	m := r.Metrics
 	lat := r.Latency
 	var v string
 	om, st := r.Omission, r.ServiceTime
@@ -29,7 +44,7 @@ func runVerdict(r models.FinalResult) string {
 	case om != nil && om.Corrected && st != nil && st.P99 > 0:
 		gap := lat.P99 - st.P99
 		switch {
-		case gap >= 1 && lat.P99 >= 2*st.P99 && om.MaxQueueDelayMs >= gap/2:
+		case gap >= 1 && lat.P99 >= 2*st.P99 && insights.Queued(om, gap, r.TargetRPS):
 			v = fmt.Sprintf("p99 is %s because requests queued; service time p99 is %s", fmtMs(lat.P99), fmtMs(st.P99))
 		case gap >= 1 && lat.P99 >= 2*st.P99:
 			v = fmt.Sprintf("p99 is %s from the scheduled send vs %s service time: requests started late (check the load generator's CPU)", fmtMs(lat.P99), fmtMs(st.P99))
@@ -39,6 +54,9 @@ func runVerdict(r models.FinalResult) string {
 			if r.Phases != nil && r.Phases.TTFB.Count > 0 && 2*r.Phases.TTFB.P99 < st.P99 {
 				v = fmt.Sprintf("p99 is %s, but time to first byte p99 is only %s: the slow time was in the load generator (check its CPU), not the target",
 					fmtMs(lat.P99), fmtMs(r.Phases.TTFB.P99))
+			} else if st.P99 < insights.StallMinMs {
+				v = fmt.Sprintf("p99 is %s with a slow tail: service time p99 is %.0fx its p50 (%s), still quick",
+					fmtMs(lat.P99), st.P99/st.P50, fmtMs(st.P50))
 			} else {
 				v = fmt.Sprintf("p99 is %s because the target stalled: service time p99 is %.0fx its p50 (%s)",
 					fmtMs(lat.P99), st.P99/st.P50, fmtMs(st.P50))
@@ -53,8 +71,11 @@ func runVerdict(r models.FinalResult) string {
 			v += fmt.Sprintf("; %s scheduled requests never went out (raise --max-in-flight)", fmtInt(dropped))
 		}
 	case effectiveExecutor(r.Test.Config) == models.ExecutorClosed:
-		v = fmt.Sprintf("p99 is %s at %s req/s with %s connections; a closed loop hides queueing, --rate N shows it",
-			fmtMs(lat.P99), fmtRate(r.Throughput), fmtInt(int64(r.Test.Config.Workers)))
+		// The rate to paste is the one the Coordinated omission section
+		// suggests: about 70% of what this run reached.
+		rate := fmt.Sprint(insights.NiceRate(max(r.Throughput*0.7, 1)))
+		v = fmt.Sprintf("p99 is %s at %s req/s with %s connections; a closed loop hides queueing, --rate %s shows it",
+			fmtMs(lat.P99), fmtRate(r.Throughput), fmtInt(int64(r.Test.Config.Workers)), rate)
 	default:
 		v = fmt.Sprintf("p99 is %s at %s req/s", fmtMs(lat.P99), fmtRate(r.Throughput))
 	}

@@ -110,7 +110,7 @@ While the run is going, an interactive terminal shows a live dashboard on stderr
 
 `brench <URL>` is a shortcut for `brench run <URL>`. Flags and the URL can come in any order.
 
-Already have a curl command? Put brench flags before `--` and paste it after: `brench curl -c 20 -d 10s -- curl https://api.example.com/items -H 'Accept: application/json'`. A browser HAR recording or an OpenAPI spec becomes a config file with `brench import har` or `brench import openapi`. See [Import from curl, HAR and OpenAPI](import.md).
+Already have a curl command? Put brench flags before `--` and paste it after: `brench curl -c 20 -d 10s -- curl https://api.example.com/items -H 'Accept: application/json'`. A browser HAR recording or an OpenAPI spec becomes a config file with `brench import har` or `brench import openapi`. See [Import from curl, HAR, OpenAPI and MCP servers](import.md).
 
 ## Try it on your own machine
 
@@ -121,6 +121,15 @@ brench http://127.0.0.1:3000/health --allow-private -c 20 -d 5s
 ```
 
 Without the flag, brench exits with code 2 and prints your command again with `--allow-private` added, ready to copy.
+
+Before any load, brench opens one connection to the target. If nothing is listening (the server is not started, or the port is wrong) it says so in about a second and exits 3 instead of running the whole `-d`:
+
+```text
+brench: cannot connect to 127.0.0.1:3000: connection refused (nothing is listening on that port)
+Is the server running, and on port 3000? Nothing was sent. (--no-preflight skips this check)
+```
+
+A run where every request fails (a `401` because the token is missing, `https://` against a plain-HTTP server) finishes, says why in its Verdict line ("every request failed (HTTP 401): check the auth header") and exits 1, so a script never mistakes it for a pass. A typo in a template, such as `{{.Data.nmae}}` for a column called `name`, stops the run before it starts with `did you mean {{.Data.name}}?`.
 
 The repository has a small test server you can practise on. It listens on `127.0.0.1:18090`:
 
@@ -155,36 +164,38 @@ Run both against the stalling route and compare the p99 lines. The first run rep
 
 ## Reading the report
 
-The report is printed when the run ends. Sections with no data are left out. This one is a real run from the [case study](../case-studies/p99-your-load-tester-is-hiding.md): 1,000 requests per second against a server that stalls for 500 ms every 2 seconds, on a Windows laptop (abridged):
+The report is printed when the run ends. Sections with no data are left out. This one is a real run of the second command above (`scripts/target` on port 20382 here): 1,000 requests per second against a server that stalls for 500 ms every 2 seconds, with `--warmup 2s -d 20s`, on a Windows laptop (abridged: the Distribution, Responses and later sections are left out):
 
 ```text
-  brench  open model, 1000 req/s  GET http://127.0.0.1:18230/stall?every=2&for=500
+  brench  GET http://127.0.0.1:20382/stall?every=2&for=500
           fixed rate 1,000 req/s (open model) · max 1,000 in flight
           20 s measured · 2 s warmup not counted
 
   Result    completed
-  Requests  20,000 in 20 s  ·  1,000.0 req/s
+  Requests  20,000 in 20 s  ·  1,000 req/s
   Success   100.00%  ·  no failures
+  Verdict   p99 is 489 ms because the target stalled: service time p99 is 1681x
+            its p50 (0.290 ms)
 
   Latency                            from each request's scheduled send time
-    p50        10.9 ms   half of requests were faster than this
-    p90         345 ms   9 in 10 were faster
-    p95         439 ms   19 in 20 were faster
-    p99         511 ms   99 in 100 were faster: the slow end people notice
-    p99.9       599 ms   999 in 1,000 were faster
-    max         628 ms   the single slowest request
-    mean       83.9 ms   ± 143 ms · averages hide the slow tail
-    service     507 ms   p99 from actual send; the gap above is queueing
+    p50       0.864 ms   half of requests were faster than this
+    p90         308 ms   9 in 10 were faster
+    p95         409 ms   19 in 20 were faster
+    p99         489 ms   99 in 100 were faster: the slow end people notice
+    p99.9       508 ms   999 in 1,000 were faster
+    max         521 ms   the single slowest request
+    mean       67.5 ms   ± 132 ms · averages hide the slow tail
+    service     487 ms   p99 from actual send; the gap above is queueing
 
   Per second                                           one column per second
-    req/s   ████████████████████  min 1,000.0 · max 1,000.0
-    p99     ▆▇▆▇▇▇▆██▇▆▇▆▇▆▇▆▇▇▇  min 471 ms · max 618 ms
+    req/s   ████████████████████  min 1,000 · max 1,000
+    p99     ▄█▄█▄█▄█▄█▄█▄█▄█▄█▄█  min 189 ms · max 510 ms
 
   Where the time went        p50 / p99, for requests that paid for the phase
-    Connect     1.92 ms / 22.4 ms         ×102  TCP connection setup
-    TTFB        6.12 ms / 504 ms       ×20,000  server work + network
-    Transfer       0 ms / 74.0 ms      ×20,000  reading the response body
-    102 new connections; 99.5% of requests reused one
+    Connect     1.15 ms / 32.7 ms         ×203  TCP connection setup
+    TTFB       0.257 ms / 487 ms       ×20,000  server work + network
+    Transfer   0.009 ms / 0.096 ms     ×20,000  reading the response body
+    203 new connections; 99.0% of requests reused one
 ```
 
 Read it top to bottom:
@@ -192,14 +203,15 @@ Read it top to bottom:
 - **Header.** What was tested, the load model, how long was measured, and how much warmup was left out.
 - **Requests.** How many requests finished in the measured window, and the achieved throughput.
 - **Success.** The share of responses with a 2xx or 3xx status.
-- **Latency.** Percentiles from every request, measured from the time each request was due. p99 = 511 ms means 99 of 100 requests were faster than 511 ms.
-- **service.** p99 measured from the actual send. When it is much lower than p99 above, requests waited in line before they could be sent. Here both are about 510 ms: the stalled requests were already sent, so the server held them, and service time includes the stall.
+- **Verdict.** The one-line reading of the run. When every request failed it names the cause and what to check instead, and the run exits 1.
+- **Latency.** Percentiles from every request, measured from the time each request was due. p99 = 489 ms means 99 of 100 requests were faster than 489 ms.
+- **service.** p99 measured from the actual send. When it is much lower than p99 above, requests waited in line before they could be sent. Here both are about 490 ms: the stalled requests were already sent, so the server held them, and service time includes the stall.
 - **Per second.** Independent one-second windows, not a running average, so a collapse shows when it happens.
 - **Where the time went.** DNS, connect, TLS, time to first byte and transfer, and how often a connection was reused.
 
-The same server measured with 10 closed-loop connections reports p99 = 22.5 ms: those clients wait out each stall instead of sending, so the stall is sampled a few times instead of hundreds. That gap is what [coordinated omission](concepts.md#coordinated-omission) means. When the schedule wanted to send while `--max-in-flight` requests were open, a **Dropped** line counts those requests; they are never silently skipped.
+In the [case study](../case-studies/p99-your-load-tester-is-hiding.md) the same server measured with 10 closed-loop connections reported p99 = 22.5 ms: those clients wait out each stall instead of sending, so the stall is sampled a few times instead of hundreds. That gap is what [coordinated omission](concepts.md#coordinated-omission) means. When the schedule wanted to send while `--max-in-flight` requests were open, a **Dropped** line counts those requests; they are never silently skipped.
 
-The full report also has a latency histogram, a coordinated-omission section, per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
+The full report also has a latency distribution, a coordinated-omission section, per-step numbers for scenarios, status codes and errors, assertions and the environment. Colours appear only on a terminal. `--no-color` or `NO_COLOR=1` turns them off. Green is used only for assertions that passed.
 
 ## Save the report
 
@@ -223,7 +235,7 @@ Use `-` as the path to write to stdout. The human report then moves to stderr, s
 - [Concepts](concepts.md): percentiles, coordinated omission and open versus closed load, explained from zero.
 - [CLI reference](cli.md): every command and flag.
 - [Config files](config.md): put a run in YAML, add assertions and multi-step scenarios.
-- [Import from curl, HAR and OpenAPI](import.md): start from a curl command, a browser recording or an API spec.
+- [Import from curl, HAR, OpenAPI and MCP servers](import.md): start from a curl command, a browser recording or an API spec.
 - [Web UI](web-ui.md): `brench serve` for a local dashboard.
 - [Compare two targets](compare.md): `brench vs A B` with a statistical verdict.
 - [CI and load gates](ci.md): fail a pull request on a real regression, not on noise.

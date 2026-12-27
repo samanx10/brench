@@ -31,6 +31,9 @@ type plan struct {
 	// deferring: weighted mode where some step needs a value another step
 	// extracts (preparedStep.needs); picks of such a step wait for it.
 	deferring bool
+	// once lists the steps that run once per virtual user, before the
+	// others (Step.Once), in step order. Weighted picks leave them out.
+	once []int
 
 	data    *dataSource   // the run's test data (TestConfig.Data); nil without
 	sources []*dataSource // every data source: data first, then the steps' own
@@ -45,7 +48,10 @@ type preparedStep struct {
 	url     string
 	urlTmpl *template.Template // non-nil when the URL contains {{ }}
 	host    string             // Host header override, "" for the URL's host
-	header  http.Header        // shared by every request of this step; never mutated
+	// hostTmpl: a Host header with {{ }}, rendered per request (it names
+	// the virtual host only; connections still go to the URL's host)
+	hostTmpl *template.Template
+	header   http.Header // shared by every request of this step; never mutated
 	// headerTmpls holds header values that contain {{ }}; they are rendered
 	// per request into a copy of header.
 	headerTmpls map[string]*template.Template
@@ -53,6 +59,7 @@ type preparedStep struct {
 	bodyTmpl    *template.Template
 	weight      int
 	thinkTime   time.Duration // pause after the step in sequence mode
+	once        bool          // Step.Once: set-up, run once per virtual user
 
 	extract   []extractor // compiled extract rules, exposed as {{.Vars.<name>}}
 	extractor string      // legacy single dot path, exposed as {{.Prev.<path>}}
@@ -74,7 +81,7 @@ type preparedStep struct {
 func (st *preparedStep) needsBody() bool { return st.bodyNeed }
 
 func (st *preparedStep) templated() bool {
-	return st.urlTmpl != nil || st.bodyTmpl != nil || len(st.headerTmpls) > 0
+	return st.urlTmpl != nil || st.bodyTmpl != nil || len(st.headerTmpls) > 0 || st.hostTmpl != nil
 }
 
 // templateFuncs are the only functions templates can call: no I/O. The
@@ -226,6 +233,9 @@ func newPlanData(cfg models.TestConfig, sets DataSets) (*plan, error) {
 	if err := p.prepareChecks(cfg); err != nil {
 		return nil, err
 	}
+	if err := p.checkTemplateRefs(); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -344,6 +354,10 @@ func newPlanSteps(cfg models.TestConfig) (*plan, error) {
 		}
 		st.bodyNeed = st.bodyNeed || st.extractor != ""
 		st.thinkTime = time.Duration(s.ThinkTimeMs) * time.Millisecond
+		if s.Once {
+			st.once = true
+			p.once = append(p.once, i)
+		}
 		if len(s.NeedsCookies) > 0 && !p.sequence {
 			if !p.cookies {
 				return nil, fmt.Errorf("scenario step %d: needsCookies needs the cookie jar: add cookies: true to the scenario", i)
@@ -355,8 +369,13 @@ func newPlanSteps(cfg models.TestConfig) (*plan, error) {
 			}
 			p.deferring = p.deferring || len(st.needCookies) > 0
 		}
-		p.totalWeight += st.weight
+		if !st.once {
+			p.totalWeight += st.weight
+		}
 		p.steps = append(p.steps, st)
+	}
+	if p.totalWeight == 0 {
+		return nil, fmt.Errorf("every scenario step has once: true: leave at least one step without it (once steps only set up a virtual user)")
 	}
 	if !p.sequence {
 		p.linkNeeds()
@@ -396,7 +415,7 @@ func (p *plan) linkNeeds() {
 
 func (st *preparedStep) templates() []*template.Template {
 	var ts []*template.Template
-	for _, t := range []*template.Template{st.urlTmpl, st.bodyTmpl} {
+	for _, t := range []*template.Template{st.urlTmpl, st.bodyTmpl, st.hostTmpl} {
 		if t != nil {
 			ts = append(ts, t)
 		}
@@ -489,7 +508,7 @@ func (p *plan) pickReady(rng *rand.Rand, picked int, vars map[string]any, cookie
 	}
 	total := 0
 	for i := range p.steps {
-		if p.ready(i, vars, cookies) {
+		if !p.steps[i].once && p.ready(i, vars, cookies) {
 			total += p.steps[i].weight
 		}
 	}
@@ -498,7 +517,7 @@ func (p *plan) pickReady(rng *rand.Rand, picked int, vars map[string]any, cookie
 	}
 	r := rng.IntN(total)
 	for i := range p.steps {
-		if !p.ready(i, vars, cookies) {
+		if p.steps[i].once || !p.ready(i, vars, cookies) {
 			continue
 		}
 		r -= p.steps[i].weight
@@ -514,7 +533,13 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 	if st.method == "" {
 		st.method = http.MethodGet
 	}
-	st.urlTmpl = compileTemplate("url", rawURL)
+	var err error
+	if st.urlTmpl, err = compileChecked("the URL", rawURL); err != nil {
+		return st, err
+	}
+	if st.urlTmpl != nil && usesSubTemplates(st.urlTmpl) {
+		return st, errURLSubTemplate
+	}
 	escapeURLTemplate(st.urlTmpl) // values are escaped for the path or query they stand in
 	if st.urlTmpl == nil {
 		if _, err := url.Parse(rawURL); err != nil {
@@ -526,11 +551,15 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 			if strings.TrimSpace(k) == "" {
 				continue
 			}
+			t, err := compileChecked("header "+http.CanonicalHeaderKey(k), v)
+			if err != nil {
+				return st, err
+			}
 			if strings.EqualFold(k, "Host") {
-				st.host = v
+				st.host, st.hostTmpl = v, t
 				continue
 			}
-			if t := compileTemplate("header", v); t != nil {
+			if t != nil {
 				if st.headerTmpls == nil {
 					st.headerTmpls = make(map[string]*template.Template)
 				}
@@ -559,9 +588,11 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 	}
 	if body != "" {
 		st.body = []byte(body)
-		st.bodyTmpl = compileTemplate("body", body)
+		if st.bodyTmpl, err = compileChecked("the body", body); err != nil {
+			return st, err
+		}
 		if st.header.Get("Content-Type") == "" && st.headerTmpls["Content-Type"] == nil {
-			st.header.Set("Content-Type", "application/json")
+			st.header.Set("Content-Type", SniffContentType(body))
 		}
 	}
 	st.name = name
@@ -569,6 +600,31 @@ func prepareStep(method, rawURL string, base, extra map[string]string, body, nam
 		st.name = st.method + " " + displayPath(rawURL)
 	}
 	return st, nil
+}
+
+// StepNames is the name of every scenario step of cfg as the report shows
+// it: the step's name, or "METHOD path" (nil without a scenario).
+func StepNames(cfg models.TestConfig) []string {
+	if cfg.Scenario == nil || len(cfg.Scenario.Steps) == 0 {
+		return nil
+	}
+	out := make([]string, len(cfg.Scenario.Steps))
+	for i, s := range cfg.Scenario.Steps {
+		if s.Name != "" {
+			out[i] = s.Name
+			continue
+		}
+		method := strings.ToUpper(s.Method)
+		if method == "" {
+			method = http.MethodGet
+		}
+		u := s.URL
+		if u == "" {
+			u = cfg.URL
+		}
+		out[i] = method + " " + displayPath(u)
+	}
+	return out
 }
 
 // displayPath is the path part of a URL for default step names.
@@ -599,13 +655,18 @@ func (p *plan) pick(rng *rand.Rand) int {
 		return 0
 	}
 	r := rng.IntN(p.totalWeight)
+	last := 0
 	for i := range p.steps {
+		if p.steps[i].once {
+			continue
+		}
+		last = i
 		r -= p.steps[i].weight
 		if r < 0 {
 			return i
 		}
 	}
-	return len(p.steps) - 1
+	return last
 }
 
 // stepNames lists step names for per-step stats; nil for single-URL runs.

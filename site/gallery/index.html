@@ -10,13 +10,21 @@
 <meta property="og:description" content="Real brench runs, rendered from their JSON. Same server, same stall: closed loop says p99 3.60 ms, fixed rate says 483 ms.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://samanx10.github.io/brench/og.png">
+<meta property="og:url" content="https://samanx10.github.io/brench/gallery/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="../favicon.svg">
+<link rel="canonical" href="https://samanx10.github.io/brench/gallery/">
+<meta name="theme-color" content="#f8f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0e13" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="manifest" href="../site.webmanifest">
 <script>try{var t=localStorage.getItem('brench-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="stylesheet" href="../assets/base.css">
 <link rel="stylesheet" href="gallery.css">
 <script src="../assets/site.js" defer></script>
 <script src="gallery.js" defer></script>
+<script src="../assets/search.js" defer data-root="../"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -196,6 +204,32 @@ assertions:
 </div>
 </main>
 
-<footer class="site-footer"><div class="wrap">MIT licence · <a href="https://github.com/samanx10/brench">GitHub</a> · <a href="../docs/index.html">Docs</a> · <a href="../gallery/index.html">Gallery</a></div></footer>
+<!-- sitegen:footer -->
+<footer class="site-footer site-footer-cols"><div class="wrap">
+<div class="footer-brand"><a class="brand" href="../index.html"><img src="../favicon.svg" alt="" width="20" height="20"> brench</a>
+<p>Honest load tests for HTTP, WebSocket and gRPC from one Go binary. Free and MIT licensed: no accounts, no cookies, no tracking.</p>
+<p>Only test systems you own or have permission to test.</p></div>
+<nav class="footer-col" aria-label="Product"><p class="label">Product</p><ul>
+<li><a href="../docs/index.html">Docs</a></li>
+<li><a href="../docs/case-studies/index.html">Case studies</a></li>
+<li><a href="../gallery/index.html">Gallery</a></li>
+<li><a href="../changelog.html">Changelog</a></li>
+<li><a href="../roadmap.html">Roadmap</a></li>
+</ul></nav>
+<nav class="footer-col" aria-label="Project"><p class="label">Project</p><ul>
+<li><a href="https://github.com/samanx10/brench">GitHub</a></li>
+<li><a href="https://github.com/samanx10/brench/issues/new/choose">Report a problem</a></li>
+<li><a href="../badges.html">README badges</a></li>
+<li><a href="../security.html">Security</a></li>
+<li><a href="../license.html">Licence</a></li>
+</ul></nav>
+<nav class="footer-col" aria-label="Site"><p class="label">Site</p><ul>
+<li><a href="../privacy.html">Privacy</a></li>
+<li><a href="../accessibility.html">Accessibility</a></li>
+<li><a href="../changelog.xml">Changelog feed (Atom)</a></li>
+<li><a href="../llms.txt">llms.txt</a></li>
+</ul></nav>
+</div></footer>
+<!-- /sitegen:footer -->
 </body>
 </html>

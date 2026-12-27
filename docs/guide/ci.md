@@ -6,11 +6,20 @@ Put a load test in CI in a few lines, and fail the build only for a reason you c
 
 | You want to fail when ... | Use | Notes |
 |---|---|---|
-| a hard limit is missed ("p99 under 250 ms, under 1% errors") | `--slo 'p99<250ms,error-rate<1%'` | Simplest. Leave headroom: shared CI machines are noisy. |
+| a hard limit is missed ("p99 under 250 ms, under 1% errors") | `--slo 'p99<250ms,error-rate<1%'` | Simplest. Leave headroom: shared CI machines are noisy. Add `--abort-on-fail` to stop a long run as soon as a check has clearly failed; narrow a check with `p99{step=login}<500ms` or `error-rate{status=5xx}<0.1%`. |
 | this run is worse than the last good run | `brench run --baseline base.json --fail-on-regression p99:10%` | One run per job; the baseline is a file you keep (artifact, cache or committed). Medium confidence at best. |
 | a pull request made it slower, beyond doubt | `brench gate --baseline-target URL` (interleaved) | Measures the base and the PR build in alternating rounds, so runner drift cancels. The strongest test. |
+| a Go handler misses its objective in the unit tests | `brenchtest.Run` + `AssertP99Below` / `RequireSLO` in `go test` | No service to start: the handler runs on an `httptest` server. See the [Go library](go-library.md). |
 
-All three can be combined, and all three work with the GitHub Action, a plain workflow, GitLab or anything that runs a binary.
+All three can be combined, and all three work with the GitHub Action, a plain workflow, GitLab or anything that runs a binary. Copy-paste setups for Make, Task, just, npm, a git hook, docker compose, GitLab, CircleCI and Jenkins are in [brench in your project](in-your-project.md).
+
+## Start with brench init ci
+
+```bash
+brench init ci github        # or gitlab, circleci, jenkins
+```
+
+writes a ready CI file for your project: it starts your service (replace the `TODO` line, or pass `--start "make run &"`), waits until it answers, runs `brench run` on `brench.yaml` (or the URL you give) with `--slo` and keeps the reports, JUnit included. `--gate` writes the GitHub pull-request gate described [below](#the-action-in-gate-mode). The sections below explain each piece; see [brench init ci](cli.md#ci-files-brench-init-ci) for the flags.
 
 ## GitHub Action
 
@@ -54,14 +63,14 @@ Command-mode inputs (the gate inputs are [below](#the-action-in-gate-mode)):
 | `token` | `github.token` | Only for the API call that finds the newest release (rate limit). |
 | `go-version`, `setup-go` | empty, `true` | Go for building from source; set `setup-go: "false"` if the job already set up Go. |
 
-Outputs: `exit-code`, `report-md`, `report-json`, `report-html`, `mode`, `version` (the downloaded release), and from `run`/`ws`/`grpc`/`curl`: `p50_ms`, `p95_ms`, `p99_ms`, `rps`, `error_rate` (percent), `slo_pass` (`true`, `false` or empty), `checks_pass_rate` (percent of `--check` evaluations that passed, empty without checks) and `baseline_regressed`. Use them in later steps, for example `${{ steps.load.outputs.p99_ms }}`. `.github/workflows/action-test.yml` is a working example against brench's own test server.
+Outputs: `exit-code`, `report-md`, `report-json`, `report-html`, `mode`, `version` (the downloaded release), and from `run`/`ws`/`grpc`/`curl`: `p50_ms`, `p95_ms`, `p99_ms`, `rps`, `error_rate` (percent), `slo_pass` (`true`, `false` or empty), `slo_aborted` (`true` when `--abort-on-fail` stopped the run, else empty), `checks_pass_rate` (percent of `--check` evaluations that passed, empty without checks) and `baseline_regressed`. Use them in later steps, for example `${{ steps.load.outputs.p99_ms }}`. `.github/workflows/action-test.yml` is a working example against brench's own test server.
 
 ## Automatic CI output
 
 Inside GitHub Actions, `brench run`, `brench vs` and `brench gate` do this on their own, with or without the action:
 
 - **Job summary.** The Markdown summary is appended to `$GITHUB_STEP_SUMMARY`. Not twice: when `--md` already points there, or stdout is redirected there (`--md - >> "$GITHUB_STEP_SUMMARY"`), brench leaves it alone. `--github-summary FILE` sends the summary to FILE instead, in any CI or locally.
-- **Step outputs.** Key results go to `$GITHUB_OUTPUT`: `p50_ms`, `p95_ms`, `p99_ms`, `rps`, `error_rate` (percent of requests that failed), `requests`, `slo_pass`, `checks_pass_rate` (with `--check`), `baseline_regressed` and `baseline_p99_change` (with `--baseline`), `result` (`pass` or `fail`) and `exit_code` for run; `gate_status` (`pass`, `fail`, `noisy`), `regressed`, `noisy` and `exit_code` for gate; `vs_winner` (`a`, `b` or `none`) and `vs_verdict` for vs. Give the step an `id` to read them.
+- **Step outputs.** Key results go to `$GITHUB_OUTPUT`: `p50_ms`, `p95_ms`, `p99_ms`, `rps`, `error_rate` (percent of requests that failed), `requests`, `slo_pass`, `slo_aborted` (with `--abort-on-fail`), `checks_pass_rate` (with `--check`), `baseline_regressed` and `baseline_p99_change` (with `--baseline`), `result` (`pass` or `fail`) and `exit_code` for run; `gate_status` (`pass`, `fail`, `noisy`), `regressed`, `noisy` and `exit_code` for gate; `vs_winner` (`a`, `b` or `none`) and `vs_verdict` for vs. Give the step an `id` to read them.
 - **Annotations.** `::error` lines for each missed SLO check, failed assertion, baseline regression and gate regression, `::warning` for critical findings of the insights engine (for example most requests failed) and a too-noisy gate, `::notice` for the vs verdict. They are printed on stderr, so `-o json > out.json` stays clean, and they only appear when `GITHUB_ACTIONS=true`.
 - **Off switch.** `--no-ci-output` (run, vs, gate) or `BRENCH_CI_OUTPUT=off` in the environment turns all of it off.
 
@@ -156,6 +165,37 @@ The comparison is the additive `baseline` block of the JSON report ([schema](../
   ```
 
 - **Committed file.** Check `bench/base.json` into the repository and refresh it on purpose (`--save-baseline bench/base.json` locally or in a release job). Reviewable, never expires, but recorded on one machine: compare on similar hardware.
+
+## Trends across CI runs
+
+A baseline answers "is this build slower than that one?". A history answers "has it been getting slower?" ([Trends](trends.md)). `brench run --history FILE` adds each run to a history file (the format `brench serve` keeps, redacted the same way, written under the same lock) and reads it first, so a run that continues a worsening streak gets a `trend` finding in its report, job summary and annotations. `brench history trend --history FILE --latest -o md` writes the trend of the target just run as Markdown, and `brench report result.json --html report.html --history FILE` adds the finding to a report made later. Keep the file between workflow runs with the Actions cache: a new key per run (the cache is immutable), restored by prefix.
+
+```yaml
+      - uses: actions/cache/restore@v6
+        with:
+          path: bench-history.json
+          key: brench-history-${{ github.run_id }}
+          restore-keys: brench-history-
+      - run: brench run -f bench.yaml --allow-private --history bench-history.json
+      - run: brench history trend --history bench-history.json --latest -o md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main'      # only the default branch adds to the history
+        with:
+          path: bench-history.json
+          key: brench-history-${{ github.run_id }}
+```
+
+With the action, the `history` input does both steps in the middle: it adds `--history FILE` to `run`, `ws`, `grpc` and `curl`, and appends the trend of the target the step just ran (`--latest`) to the job summary, unless the run failed.
+
+```yaml
+      - uses: samanx10/brench@main
+        with:
+          args: run http://127.0.0.1:8080/health -c 10 -d 10s
+          allow-private: "true"
+          history: bench-history.json
+```
+
+Only runs with the same load shape are compared, so keep the load flags fixed; a changed load starts a new series (the old runs stay listed). Runs on shared runners are noisy: each step is tested over per-second windows (runs of 5 s or more), and a slowdown on one runner type is medium confidence. To gate a pull request, use `--baseline` or `brench gate`; the trend is for watching the default branch over weeks. Without a cache, `brench history trend --dir results/` reads a folder of saved `-o json` results (for example downloaded artifacts).
 
 ## GitLab CI
 

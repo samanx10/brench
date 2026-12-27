@@ -1,0 +1,5 @@
+Contact: https://github.com/samanx10/brench/security/advisories/new
+Expires: 2027-12-27T00:00:00Z
+Policy: https://github.com/samanx10/brench/blob/main/SECURITY.md
+Preferred-Languages: en
+Canonical: https://samanx10.github.io/.well-known/security.txt

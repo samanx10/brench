@@ -5,8 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -288,8 +290,10 @@ func TestInstallSh(t *testing.T) {
 		}
 	})
 	t.Run("bad tags and missing releases", func(t *testing.T) {
-		if out, err := run("v0.2.1", nil, "--version", "v1/../../x", "--dry-run"); err == nil || !strings.Contains(out, "not a release tag") {
-			t.Errorf("want a tag refusal, got err=%v:\n%s", err, out)
+		for _, tag := range []string{"v1/../../x", "v0.2.1\n", "v0.2.1 x"} {
+			if out, err := run("v0.2.1", nil, "--version", tag, "--dry-run"); err == nil || !strings.Contains(out, "not a release tag") {
+				t.Errorf("%q: want a tag refusal, got err=%v:\n%s", tag, err, out)
+			}
 		}
 		if out, err := run("v9.9.9", nil, "--version", "v9.9.9"); err == nil || !strings.Contains(out, "download failed") {
 			t.Errorf("want a download failure, got err=%v:\n%s", err, out)
@@ -301,6 +305,110 @@ func TestInstallSh(t *testing.T) {
 			t.Errorf("want no-release error, got err=%v:\n%s", err, out)
 		}
 	})
+}
+
+// toolDir is a directory of links to the tools install.sh uses, with only
+// the downloader dl (curl or wget), so the script takes that path whatever
+// else is installed. It skips when a tool is missing.
+func toolDir(t *testing.T, dl string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", dl, "tar", "gzip", "awk", "sed", "grep", "head", "cat", "mkdir", "cp", "chmod", "mv", "rm",
+		"mktemp", "uname", "id", "dirname", "sha256sum", "shasum", "openssl", "ssl_client"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			switch tool {
+			case "sha256sum", "shasum", "openssl", "gzip", "ssl_client":
+				// one checksum tool is enough; busybox tar has gzip built in;
+				// busybox wget runs ssl_client (from PATH) for https
+				continue
+			}
+			t.Skipf("%s not on PATH", tool)
+		}
+		if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// A redirect from the https release to plain http is refused with curl and
+// with wget (GNU and busybox): nothing from the http answer is installed,
+// and an https-to-https redirect (GitHub's own, to its download host) still
+// works. Run with the fake release behind TLS, trusted through the CA file
+// each tool reads (WGETRC for GNU wget, SSL_CERT_FILE for curl and busybox).
+func TestInstallShRefusesHTTPRedirects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is for Linux and macOS (TestInstallPs1 covers Windows)")
+	}
+	needTools(t, "sh", "tar", "go")
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skipf("no release build for %s", runtime.GOARCH)
+	}
+	script, err := filepath.Abs("scripts/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := "brench_0.3.0_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"
+	plain := &fakeRelease{}
+	plain.add(t, "v0.3.0", archive, tarGz(t, buildStub(t, "v0.3.0 (over http)", "brench")))
+	plainURL := newLocalServer(t, plain)
+	good := &fakeRelease{}
+	good.add(t, "v0.3.0", archive, tarGz(t, buildStub(t, "v0.3.0", "brench")))
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/downgrade/"): // to plain http
+			http.Redirect(w, r, plainURL+"/download/"+strings.TrimPrefix(r.URL.Path, "/downgrade/"), http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/moved/"): // to https, like GitHub's download host
+			http.Redirect(w, r, "/download/"+strings.TrimPrefix(r.URL.Path, "/moved/"), http.StatusFound)
+		default:
+			good.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(tlsSrv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	var pemBuf bytes.Buffer
+	_ = pem.Encode(&pemBuf, &pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw})
+	if err := os.WriteFile(ca, pemBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wgetrc := filepath.Join(t.TempDir(), "wgetrc")
+	if err := os.WriteFile(wgetrc, []byte("ca_certificate = "+ca+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dl := range []string{"curl", "wget"} {
+		t.Run(dl, func(t *testing.T) {
+			if _, err := exec.LookPath(dl); err != nil {
+				t.Skipf("%s not on PATH", dl)
+			}
+			tools := toolDir(t, dl)
+			dir := filepath.Join(t.TempDir(), "bin")
+			run := func(path string) (string, error) {
+				cmd := exec.Command(filepath.Join(tools, "sh"), script, "--dir", dir, "--version", "v0.3.0")
+				cmd.Env = []string{"PATH=" + tools, "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(),
+					"BRENCH_DOWNLOAD_URL=" + tlsSrv.URL + path + "v0.3.0", "WGETRC=" + wgetrc, "SSL_CERT_FILE=" + ca, "CURL_CA_BUNDLE=" + ca}
+				b, err := cmd.CombinedOutput()
+				return string(b), err
+			}
+			out, err := run("/downgrade/")
+			if err == nil || strings.Contains(out, "installed") {
+				t.Fatalf("an https to http redirect was followed: err=%v\n%s", err, out)
+			}
+			if dl == "wget" && !strings.Contains(out, "redirected to plain http") {
+				t.Errorf("wget: the refusal does not say why:\n%s", out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "brench")); err == nil {
+				t.Fatal("brench was installed from the http answer")
+			}
+			out, err = run("/moved/")
+			if err != nil || !strings.Contains(out, "checksum ok") {
+				t.Fatalf("an https to https redirect: err=%v\n%s", err, out)
+			}
+			if b, err := exec.Command(filepath.Join(dir, "brench"), "version").Output(); err != nil || strings.TrimSpace(string(b)) != "brench v0.3.0 (stub)" {
+				t.Fatalf("installed brench says %q (%v)", b, err)
+			}
+		})
+	}
 }
 
 func TestInstallPs1(t *testing.T) {
@@ -390,6 +498,47 @@ func TestInstallPs1(t *testing.T) {
 			t.Fatalf("PATH changed without consent: %s", got)
 		}
 	})
+	// CI runs these tests from PowerShell 7, whose PSModulePath powershell.exe
+	// (5.1) inherits: 5.1 then finds PS7's Core-only Microsoft.PowerShell.Utility
+	// first, cannot load it, and Get-FileHash is "not recognized". A Core-only
+	// stand-in module reproduces that without PS7 installed.
+	t.Run("PS7 PSModulePath does not break 5.1", func(t *testing.T) {
+		mods := t.TempDir()
+		util := filepath.Join(mods, "Microsoft.PowerShell.Utility")
+		if err := os.MkdirAll(util, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := "@{ ModuleVersion='7.0.0.0'; PowerShellVersion='7.0'; CompatiblePSEditions=@('Core'); FunctionsToExport=@(); CmdletsToExport=@('Get-FileHash') }\n"
+		if err := os.WriteFile(filepath.Join(util, "Microsoft.PowerShell.Utility.psd1"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// The stand-in breaks Get-FileHash only when no other Utility command
+		// ran first, so also check the script source: no command that 5.1
+		// provides from a script module (loaded by autoload, not the snap-in).
+		src, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(src), "\n") {
+			code, _, _ := strings.Cut(line, "#")
+			for _, c := range []string{"Get-FileHash", "Expand-Archive", "Compress-Archive", "Format-Hex", "New-Guid", "Import-PowerShellDataFile", "ConvertFrom-SddlString"} {
+				if strings.Contains(code, c) {
+					t.Errorf("install.ps1 uses %s, which does not autoload in 5.1 under PS7's PSModulePath: %s", c, strings.TrimSpace(line))
+				}
+			}
+		}
+		psmp := mods + `;C:\Program Files\PowerShell\7\Modules;` + os.Getenv("PSModulePath")
+		out, err := run("v0.2.0", []string{"PSModulePath=" + psmp}, "-NoPath")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(out, "checksum ok") {
+			t.Errorf("output:\n%s", out)
+		}
+		if got := installed(); got != "brench v0.2.0 (stub)" {
+			t.Fatalf("installed brench says %q", got)
+		}
+	})
 	t.Run("AddToPath keeps the raw entries", func(t *testing.T) {
 		out, err := run("v0.2.1", nil, "-Version", "0.2.1", "-AddToPath")
 		if err != nil {
@@ -426,9 +575,119 @@ func TestInstallPs1(t *testing.T) {
 		}
 	})
 	t.Run("bad tag", func(t *testing.T) {
-		out, err := run("v0.2.1", nil, "-Version", `v1\..\x`, "-DryRun")
-		if err == nil || !strings.Contains(out, "not a release tag") {
-			t.Fatalf("want a tag refusal, got err=%v:\n%s", err, out)
+		// a trailing newline too: .NET's $ matches before one
+		for _, tag := range []string{`v1\..\x`, "v0.2.1\n"} {
+			out, err := run("v0.2.1", nil, "-Version", tag, "-DryRun")
+			if err == nil || !strings.Contains(out, "not a release tag") {
+				t.Fatalf("%q: want a tag refusal, got err=%v:\n%s", tag, err, out)
+			}
 		}
 	})
+}
+
+// install.ps1 refuses a redirect from the https release to plain http, for
+// the downloads and the release API (Windows PowerShell 5.1's
+// Invoke-WebRequest and Invoke-RestMethod follow one), and still follows
+// https-to-https redirects (GitHub's own, to its download host). The fake
+// release is behind TLS; the script runs inside a PowerShell whose
+// certificate callback trusts that one certificate (by thumbprint), so
+// nothing is added to the Windows certificate store. The PATH key is a
+// scratch name that does not exist, and -NoPath: the user's PATH is never
+// read or written.
+func TestInstallPs1RefusesHTTPRedirects(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("install.ps1 targets Windows")
+	}
+	needTools(t, "powershell", "go")
+	script, err := filepath.Abs(`scripts\install.ps1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := "brench_0.3.0_windows_" + runtime.GOARCH + ".zip"
+	plain := &fakeRelease{latest: "v0.3.0"}
+	plain.add(t, "v0.3.0", archive, zipOf(t, buildStub(t, "v0.3.0 (over http)", "brench.exe")))
+	plainURL := newLocalServer(t, plain)
+	good := &fakeRelease{latest: "v0.3.0"}
+	good.add(t, "v0.3.0", archive, zipOf(t, buildStub(t, "v0.3.0", "brench.exe")))
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/downgrade-api":
+			http.Redirect(w, r, plainURL+"/api/latest", http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/downgrade/"): // to plain http
+			http.Redirect(w, r, plainURL+"/download/"+strings.TrimPrefix(r.URL.Path, "/downgrade/"), http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/moved/"): // to https, a relative Location
+			http.Redirect(w, r, "/download/"+strings.TrimPrefix(r.URL.Path, "/moved/"), http.StatusFound)
+		case r.URL.Path == "/moved-api":
+			http.Redirect(w, r, "/api/latest", http.StatusMovedPermanently)
+		default:
+			good.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(tlsSrv.Close)
+	thumb := strings.ToUpper(hex.EncodeToString(sha1Sum(tlsSrv.Certificate().Raw)))
+	trust := `Add-Type -TypeDefinition @"
+using System.Net.Security; using System.Security.Cryptography.X509Certificates;
+public static class BrenchTestTrust {
+  public static string Thumb;
+  public static bool Check(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return c != null && new X509Certificate2(c).Thumbprint == Thumb; }
+}
+"@
+[BrenchTestTrust]::Thumb = '` + thumb + `'
+[Net.ServicePointManager]::ServerCertificateValidationCallback = [BrenchTestTrust].GetMethod('Check').CreateDelegate([System.Net.Security.RemoteCertificateValidationCallback])
+`
+	envKey := fmt.Sprintf(`Software\brench-install-test-none-%d`, os.Getpid()) // never created
+	dir := filepath.Join(t.TempDir(), "brench")
+	run := func(api, download, version string) (string, error) {
+		args := ""
+		if version != "" {
+			args = " -Version '" + version + "'"
+		}
+		cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+			trust+"& '"+script+"' -Dir '"+dir+"' -NoPath"+args)
+		cmd.Env = append(os.Environ(),
+			"BRENCH_API_URL="+tlsSrv.URL+api,
+			"BRENCH_DOWNLOAD_URL="+tlsSrv.URL+download,
+			"BRENCH_ALLOW_HTTP=",
+			"BRENCH_TEST_ENV_KEY="+envKey,
+			"BRENCH_VERSION=",
+			"BRENCH_ADD_TO_PATH=",
+		)
+		b, err := cmd.CombinedOutput()
+		return string(b), err
+	}
+	exe := filepath.Join(dir, "brench.exe")
+	installed := func() string {
+		b, err := exec.Command(exe, "version").Output()
+		if err != nil {
+			return "missing"
+		}
+		return strings.TrimSpace(string(b))
+	}
+
+	out, err := run("/api/latest", "/downgrade/v0.3.0", "v0.3.0")
+	if err == nil || !strings.Contains(out, "redirected to plain http") {
+		t.Fatalf("an https to http redirect of the download was followed: err=%v\n%s", err, out)
+	}
+	if got := installed(); got != "missing" {
+		t.Fatalf("brench was installed from the http answer: %q", got)
+	}
+	out, err = run("/downgrade-api", "/download/v0.3.0", "")
+	if err == nil || !strings.Contains(out, "redirected to plain http") {
+		t.Fatalf("an https to http redirect of the release API was followed: err=%v\n%s", err, out)
+	}
+	if got := installed(); got != "missing" {
+		t.Fatalf("brench was installed after the API's http answer: %q", got)
+	}
+	out, err = run("/moved-api", "/moved/v0.3.0", "")
+	if err != nil || !strings.Contains(out, "checksum ok") {
+		t.Fatalf("https to https redirects: err=%v\n%s", err, out)
+	}
+	if got := installed(); got != "brench v0.3.0 (stub)" {
+		t.Fatalf("installed brench says %q", got)
+	}
+}
+
+func sha1Sum(b []byte) []byte {
+	s := sha1.Sum(b)
+	return s[:]
 }

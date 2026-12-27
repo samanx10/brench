@@ -97,3 +97,48 @@ func TestConfigFillsProtocolPayloads(t *testing.T) {
 		t.Fatal("no placeholder, Uses must be false")
 	}
 }
+
+func TestStringDefaults(t *testing.T) {
+	look := FromEnv(env(map[string]string{"SET": "v", "EMPTY": ""}))
+	for in, want := range map[string]string{
+		"${env:SET:-d}":               "v",
+		"${env:NOPE:-d}":              "d",
+		"${env:EMPTY:-d}":             "d",
+		"${env:NOPE:-}":               "",
+		"http://${env:NOPE:-a:8080}/": "http://a:8080/",
+		"${env:NOPE:-x-y}z":           "x-yz",
+		"$${env:NOPE:-d}":             "${env:NOPE:-d}",
+		"${env:SET:?needed}":          "v",
+	} {
+		got, err := String(in, look)
+		if err != nil || got != want {
+			t.Errorf("String(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"${env:NOPE}":              "or give a default: ${env:NOPE:-value}",
+		"${env:NOPE:?set a token}": "${env:NOPE}: NOPE is not set: set a token",
+		"${env:NOPE:?}":            "NOPE is not set: it must be set",
+		"${env:bad name:-x}":       `"bad name" is not a valid`,
+	} {
+		_, err := String(in, look)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("String(%q) error %v, want %q", in, err, want)
+		}
+	}
+	// A default never hides a refusal: the allowlist still decides.
+	allow := Allowlist([]string{"SET"}, env(map[string]string{"HOME": "/h"}), "brench serve --env-allow")
+	if _, err := String("${env:HOME:-x}", allow); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("allowlist refusal replaced by the default: %v", err)
+	}
+	if v, err := String("${env:SET:-x}", allow); err != nil || v != "x" {
+		t.Fatalf("allowed but unset: %q %v", v, err)
+	}
+}
+
+func TestNames(t *testing.T) {
+	got := strings.Join(Names("${env:A} $${env:B} ${env:C:-x} ${env:A} ${env:bad name}"), ",")
+	if got != "A,C" {
+		t.Fatalf("Names = %s", got)
+	}
+}

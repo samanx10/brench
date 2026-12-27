@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -39,6 +41,9 @@ func TestRunVerdict(t *testing.T) {
 	small := fixtureClosedScenario()
 	small.Latency.Count = 50
 
+	slowClosed := fixtureClosedScenario()
+	slowClosed.Throughput = 1.5
+
 	cases := []struct {
 		name string
 		r    models.FinalResult
@@ -51,8 +56,9 @@ func TestRunVerdict(t *testing.T) {
 		{"client slow", clientSlow, []string{"load generator"}, []string{"kept up", "target stalled"}},
 		{"jitter", jitter, []string{"started late", "load generator"}, []string{"because requests queued"}},
 		{"behind", behind, []string{"fell behind the schedule (700.0 of 1,000 req/s)"}, nil},
-		{"failing", failing, []string{"9.0% of requests failed (mostly HTTP 503)", "before reading the latency"}, []string{"p99 is"}},
-		{"closed", fixtureClosedScenario(), []string{"with 20 connections", "closed loop hides queueing"}, nil},
+		{"failing", failing, []string{"9.0% of requests failed (mostly HTTP 503: check the target's logs)", "before reading the latency"}, []string{"p99 is"}},
+		{"closed", fixtureClosedScenario(), []string{"with 20 connections", "closed loop hides queueing, --rate " + fmt.Sprint(insights.NiceRate(fixtureClosedScenario().Throughput*0.7)) + " shows it"}, []string{"--rate N"}},
+		{"closed, too slow for a rate", slowClosed, []string{"--rate 1 shows it"}, []string{"--rate N"}},
 		{"small", small, []string{"under 100 requests, so p99 is the max"}, nil},
 	}
 	for _, c := range cases {

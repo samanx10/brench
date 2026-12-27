@@ -1,0 +1,117 @@
+brench quickstart
+
+  Started a demo server at http://127.0.0.1:61972 (only this machine can reach it).
+  It answers at once, but pauses for 200 ms every 2 s, like a garbage-collection pause.
+
+  Now: 200 requests per second on a fixed schedule for 5 s, whether or not earlier ones came back.
+  Same as:
+    brench "http://127.0.0.1:61972/stall?every=2&for=200" --rate 200 -d 5 --allow-private
+
+brench: quickstart
+  fixed rate 200 req/s (open model) · max 1,000 in flight · measuring 5 s
+  Ctrl-C to stop
+
+  brench  quickstart  GET http://127.0.0.1:61972/stall?every=2&for=200
+          fixed rate 200 req/s (open model) · max 1,000 in flight
+          5 s measured
+
+  Result    completed
+  Requests  1,000 in 5 s  ·  200.0 req/s
+  Success   100.00%  ·  no failures
+  Verdict   p99 is 184 ms because the target stalled: service time p99 is 613x
+            its p50 (0.299 ms)
+
+  Latency                            from each request's scheduled send time
+    p50       0.858 ms   half of requests were faster than this
+    p90        34.0 ms   9 in 10 were faster
+    p95         119 ms   19 in 20 were faster
+    p99         184 ms   99 in 100 were faster: the slow end people notice
+    p99.9       200 ms   999 in 1,000 were faster
+    max         203 ms   the single slowest request
+    mean       13.3 ms   ± 38.6 ms · averages hide the slow tail
+    service     183 ms   p99 from actual send; the gap above is queueing
+
+  Distribution                            requests that took up to each time
+     ≤ 0.273 ms  ██                             3.6%  36
+     ≤ 0.563 ms  █████████████████             23.4%  234
+      ≤ 1.16 ms  ████████████████████████████  37.2%  372
+      ≤ 2.40 ms  ███████████                   15.4%  154
+      ≤ 4.95 ms  █████                          7.6%  76
+      ≤ 10.2 ms  █                              1.2%  12
+      ≤ 21.1 ms  █                              0.8%  8
+      ≤ 43.5 ms  █                              1.1%  11
+      ≤ 89.8 ms  ██                             2.9%  29
+       ≤ 203 ms  █████                          6.8%  68
+
+  Per second                                           one column per second
+    req/s   █████  min 200.0 · max 200.0
+    p99     █▂█▂█  min 5.58 ms · max 190 ms
+
+  Where the time went        p50 / p99, for requests that paid for the phase
+    Connect    0.589 ms / 1.35 ms          ×40  TCP connection setup
+    TTFB       0.256 ms / 183 ms        ×1,000  server work + network
+    Transfer   0.017 ms / 0.418 ms      ×1,000  reading the response body
+    40 new connections; 96.0% of requests reused one
+    Slowest 1%  194 ms vs 0.829 ms typical: server wait +192 ms
+
+  Responses                                          status codes and errors
+    200            1,000  100.00%  success
+
+  Coordinated omission                            queueing the server caused
+    Service time p99 (send to response) = 183 ms. Measured from when each
+    request was due, people waited p99 = 184 ms.
+    1.02 ms of that p99 was waiting in line behind slow requests.
+    19.9% of requests started late · longest wait to start 12.6 ms
+    p99 from the intended send time (184 ms) is within 10% of service time
+    (183 ms): requests went out on schedule, so the slow responses are in
+    service time itself. Service p99 is 613x its p50 (0.299 ms): the target
+    stalled, and requests likely queued inside it. A closed-loop tool sends
+    fewer requests while the target is slow, so it samples the slow stretch
+    less often and would typically report a lower p99 than either number.
+
+  What this means                                  trust: medium (short run)
+    ! The target stalled: service time p99 is 613x its p50 (183 ms vs
+      0.299 ms)
+    · Where the p99 went: server wait, 99% of the slowest 1%'s extra 193 ms
+    · Short run: 5 s measured
+    Next: Profile or trace the target during a rerun and line its logs up
+          with the per-second p99.
+
+  brench v0.0.0-20261227145554-111575562cae · go1.27.5 · windows/amd64 · 8 CPUs, GOMAXPROCS 8 · brench CPU 2% · run cli-1798389940386281600
+
+
+What these numbers mean
+
+  p50          0.858 ms  half of the 1,000 requests finished faster than this: the typical request.
+  p99          184 ms    99 in 100 finished faster; 1 in 100 waited longer. This is the
+                         slow end users notice: one page load makes dozens of requests.
+  req/s        200.0     requests completed per second (throughput). brench aimed for 200.
+  service p99  183 ms    the same p99 timed from when each request was actually sent.
+
+Why p99 is not p50
+
+  The demo server pauses 200 ms every 2 s. brench kept sending 200 requests per second
+  on schedule and timed each one from when it was due, so every request that arrived
+  during a pause counts its wait. That is why p99 is 184 ms while p50 is 0.858 ms.
+
+  Coordinated omission is the mistake this avoids. A tool that waits for each answer
+  before sending the next request stops sending while the server is paused, so the
+  requests real users would have sent during the pause are never measured, and p99
+  looks far better than what users get.
+  See it for yourself: brench quickstart --both
+
+Can you trust this result?
+
+  [ok] 1,000 requests: enough for p99 (p99.9 wants 10,000 or more).
+  [ok] no failed requests.
+  [ok] every scheduled request was sent; none were dropped.
+  [! ] the server ran on this machine, so it shared CPUs with brench. Fine for learning; for real numbers run brench on a different machine than the server.
+  [! ] 5 s is short. Real tests run 30 s to a few minutes, with --warmup 5s, and more than once.
+
+Next steps
+
+  brench init                          answer a few questions, get a config for your service
+  brench doctor https://your.service   check this machine and the target first
+  brench https://your.service --rate 50 -d 30s
+      the same test on your own service (add --allow-private for localhost)
+  brench help glossary                 p50, p99, open and closed load in one page

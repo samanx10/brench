@@ -51,7 +51,7 @@ func Render(src string, opt Options) *Doc {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\t", "    ")
 	r := &renderer{opt: opt, ids: map[string]int{}}
-	blocks := parseBlocks(strings.Split(src, "\n"))
+	blocks := parseBlocks(stripComments(strings.Split(src, "\n")))
 	d := &Doc{}
 	// Title and lede.
 	start := 0
@@ -111,6 +111,53 @@ var (
 	reDelim   = regexp.MustCompile(`^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$`)
 	reAlert   = regexp.MustCompile(`^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ ]*$`)
 )
+
+// stripComments removes HTML comments (<!-- ... -->, on one line) outside
+// fenced code blocks and code spans, so notes for maintainers in the
+// Markdown never reach a page. A line that held only a comment is dropped.
+func stripComments(lines []string) []string {
+	out := lines[:0:0]
+	fence := ""
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(t, fence) {
+				fence = ""
+			}
+			out = append(out, line)
+			continue
+		}
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fence = t[:3]
+			out = append(out, line)
+			continue
+		}
+		if !strings.Contains(line, "<!--") {
+			out = append(out, line)
+			continue
+		}
+		var b strings.Builder
+		inCode := false
+		for i := 0; i < len(line); i++ {
+			if line[i] == '`' {
+				inCode = !inCode
+			}
+			if !inCode && strings.HasPrefix(line[i:], "<!--") {
+				if end := strings.Index(line[i+4:], "-->"); end >= 0 {
+					i += 4 + end + 2
+					continue
+				}
+			}
+			b.WriteByte(line[i])
+		}
+		kept := strings.TrimRight(b.String(), " ")
+		if isBlank(kept) {
+			continue
+		}
+		out = append(out, kept)
+	}
+	return out
+}
 
 func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
 

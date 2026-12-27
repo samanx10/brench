@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/tui"
@@ -22,6 +23,7 @@ type progress struct {
 	started  time.Time
 	warmup   float64
 	duration float64
+	count    int64 // -n N: the run ends after N requests (duration is only a cap)
 	cfg      models.TestConfig
 	stream   *models.StreamStats // a gRPC stream's kind, for the start line's words
 	caps     tui.Caps            // terminal size for the in-place line
@@ -65,7 +67,15 @@ func (p *progress) start() {
 		return
 	}
 	r := models.FinalResult{Test: models.Test{Config: p.cfg}, Stream: p.stream}
-	parts := append(loadParts(r), "measuring "+fmtSeconds(p.duration), "Ctrl-C to stop")
+	measure := "measuring " + fmtSeconds(p.duration)
+	if p.count > 0 {
+		measure = fmt.Sprintf("%s %s (at most %s)", fmtInt(p.count), plural(int(min(p.count, 2)), "request", "requests"), fmtSeconds(p.duration))
+	}
+	parts := append(loadParts(r), measure)
+	if p.cfg.AbortOnFail && p.cfg.SLO != "" {
+		parts = append(parts, "stops early on a failed SLO after "+fmtSeconds(loadtest.AbortAfter(p.cfg).Seconds()))
+	}
+	parts = append(parts, "Ctrl-C to stop")
 	fmt.Fprintf(p.w, "brench: %s\n", runLabel(r))
 	width := textWidth
 	if w := p.width(); w > 0 && w-2 < width {
@@ -105,6 +115,10 @@ func (p *progress) update(snap models.MetricsSnapshot) {
 		clock = fmt.Sprintf("%.0f/%.0fs", measured, p.duration)
 		if p.duration > 0 {
 			frac = measured / p.duration
+		}
+		if p.count > 0 {
+			clock = fmt.Sprintf("%s/%s", fmtInt(snap.TotalRequests), fmtInt(p.count))
+			frac = float64(snap.TotalRequests) / float64(p.count)
 		}
 	}
 

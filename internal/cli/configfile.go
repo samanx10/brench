@@ -37,63 +37,121 @@ func LoadConfigFile(path string) (models.TestConfig, error) {
 // (tls.caFile, grpc.protoset, data.file, ...) are made relative to the
 // config file's directory (resolveConfigPaths).
 func LoadConfigFileEnv(path string, getenv func(string) string) (models.TestConfig, error) {
-	cfg, err := decodeConfigFile(path)
+	return loadConfigFile(path, loadOptions{getenv: getenv})
+}
+
+func loadConfigFile(path string, o loadOptions) (models.TestConfig, error) {
+	data, err := readConfigFile(path)
+	if err != nil {
+		return models.TestConfig{}, err
+	}
+	return loadConfigData(path, data, isJSONConfig(path, data), filepath.Dir(path), o)
+}
+
+// stdinName names a config read with -f - in messages.
+const stdinName = "<stdin>"
+
+// LoadConfigReader is LoadConfigFileEnv for a config read from r (brench run
+// -f -): JSON when it starts with {, YAML otherwise. Relative paths in it are
+// relative to the current directory.
+func LoadConfigReader(r io.Reader, getenv func(string) string) (models.TestConfig, error) {
+	return loadConfigReader(r, loadOptions{getenv: getenv})
+}
+
+func loadConfigReader(r io.Reader, o loadOptions) (models.TestConfig, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxConfigBytes+1))
+	if err != nil {
+		return models.TestConfig{}, fmt.Errorf("cannot read the config from stdin: %w", err)
+	}
+	if len(data) > maxConfigBytes {
+		return models.TestConfig{}, fmt.Errorf("the config on stdin is over %d MiB: pass a file with -f FILE", maxConfigBytes>>20)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return models.TestConfig{}, fmt.Errorf("-f - reads the config from stdin, but stdin was empty: pipe one in (cat brench.yaml | brench run -f -)")
+	}
+	return loadConfigData(stdinName, data, isJSONConfig("", data), ".", o)
+}
+
+// maxConfigBytes bounds a config read from stdin.
+const maxConfigBytes = 16 << 20
+
+// isJSONConfig: a .json file, or (with no extension to go by) text that
+// starts with {.
+func isJSONConfig(path string, data []byte) bool {
+	if path != "" {
+		return strings.EqualFold(filepath.Ext(path), ".json")
+	}
+	t := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	return len(t) > 0 && t[0] == '{'
+}
+
+func readConfigFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("config file %s not found: check the path (examples/ has sample configs)", path)
+		}
+		return nil, fmt.Errorf("cannot read config file %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// loadConfigData decodes, expands and resolves a config. name is the file
+// (or stdinName) for messages, dir the directory relative paths start from.
+func loadConfigData(name string, data []byte, isJSON bool, dir string, o loadOptions) (models.TestConfig, error) {
+	if o.getenv == nil {
+		o.getenv = func(string) string { return "" }
+	}
+	doc, err := decodeDoc(name, data, isJSON)
+	if err != nil {
+		return models.TestConfig{}, err
+	}
+	if len(doc.Benchmarks) > 0 {
+		// a project file reaches here only from stdin: names need a file
+		return models.TestConfig{}, fmt.Errorf("config %s holds benchmarks: save it as brench.yaml and run one by name (brench run NAME)", name)
+	}
+	if o.info != nil {
+		o.info.path, o.info.env, o.info.envs = name, o.env, doc.envNames()
+	}
+	if o.env != "" {
+		if doc, err = withEnvironment(name, data, doc, o.env); err != nil {
+			return models.TestConfig{}, err
+		}
+	}
+	cfg, err := resolveDoc(name, doc, o)
 	if err != nil {
 		return cfg, err
 	}
-	if err := expandConfigEnv(&cfg, getenv); err != nil {
-		return cfg, fmt.Errorf("config file %s: %w", path, err)
-	}
-	resolveConfigPaths(&cfg, filepath.Dir(path))
+	resolveConfigPaths(&cfg, dir)
 	return cfg, nil
 }
 
-// expandConfigEnv fills ${env:NAME} placeholders in every url, header value
-// and body of cfg from getenv.
-func expandConfigEnv(cfg *models.TestConfig, getenv func(string) string) error {
-	return envexpand.Config(cfg, envexpand.FromEnv(getenv))
+// configNames are the files brench run looks for in the current directory
+// when it is given neither a URL nor -f (brench init writes the first).
+var configNames = []string{"brench.yaml", "brench.yml", "brench.json"}
+
+// findConfig returns the first of configNames in dir ("" if none) and the
+// others that are there too.
+func findConfig(dir string) (string, []string) {
+	var found []string
+	for _, n := range configNames {
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && st.Mode().IsRegular() {
+			found = append(found, n)
+		}
+	}
+	if len(found) == 0 {
+		return "", nil
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	return found[0], found[1:]
 }
 
 // expandEnv replaces ${env:NAME} in s with getenv(NAME); $${env: stays as
 // the literal ${env:.
 func expandEnv(s string, getenv func(string) string) (string, error) {
 	return envexpand.String(s, envexpand.FromEnv(getenv))
-}
-
-func decodeConfigFile(path string) (models.TestConfig, error) {
-	var cfg models.TestConfig
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return cfg, fmt.Errorf("config file %s not found: check the path (examples/ has sample configs)", path)
-		}
-		return cfg, fmt.Errorf("cannot read config file %s: %w", path, err)
-	}
-	if strings.EqualFold(filepath.Ext(path), ".json") {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&cfg); err != nil {
-			return cfg, fmt.Errorf("config file %s: %s", path, explainJSONError(err, data))
-		}
-		if dec.More() {
-			return cfg, fmt.Errorf("config file %s: %s", path, errMultiDoc)
-		}
-		return cfg, nil
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
-		if errors.Is(err, io.EOF) {
-			return cfg, nil // an empty file is an empty config
-		}
-		return cfg, fmt.Errorf("config file %s: %s", path, explainYAMLError(err))
-	}
-	// A second document would be ignored, unknown fields and all.
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return cfg, fmt.Errorf("config file %s: %s", path, errMultiDoc)
-	}
-	return cfg, nil
 }
 
 const errMultiDoc = "the file holds more than one document (a second JSON object or a YAML ---): keep one config per file, the rest would be ignored"
@@ -106,7 +164,7 @@ var configFields = func() []string {
 		for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
 			t = t.Elem()
 		}
-		if t.Kind() != reflect.Struct || t.PkgPath() != reflect.TypeOf(models.TestConfig{}).PkgPath() {
+		if t.Kind() != reflect.Struct || t.PkgPath() != reflect.TypeOf(models.TestConfig{}).PkgPath() && t.PkgPath() != reflect.TypeOf(configDoc{}).PkgPath() {
 			return
 		}
 		for i := range t.NumField() {
@@ -118,7 +176,7 @@ var configFields = func() []string {
 			walk(f.Type)
 		}
 	}
-	walk(reflect.TypeOf(models.TestConfig{}))
+	walk(reflect.TypeOf(configDoc{}))
 	out := make([]string, 0, len(seen))
 	for n := range seen {
 		out = append(out, n)

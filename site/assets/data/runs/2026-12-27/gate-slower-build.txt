@@ -1,0 +1,43 @@
+brench gate: interleaved, baseline http://127.0.0.1:20701/sleep?ms=5 vs current http://127.0.0.1:20701/sleep?ms=8
+  8 rounds x 3s per side, about 48s
+brench gate: round 1/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.02 ms, p99 8.91 ms, p99.9 16.7 ms, 100.00% ok
+brench gate: round 1/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 8.81 ms, p99 9.69 ms, p99.9 11.5 ms, 100.00% ok
+brench gate: round 2/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 9.10 ms, p99 46.8 ms, p99.9 56.7 ms, 100.00% ok
+brench gate: round 2/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.11 ms, p99 9.48 ms, p99.9 14.7 ms, 100.00% ok
+brench gate: round 3/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.89 ms, p99 7.05 ms, p99.9 8.30 ms, 100.00% ok
+brench gate: round 3/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 8.98 ms, p99 10.1 ms, p99.9 10.6 ms, 100.00% ok
+brench gate: round 4/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 9.03 ms, p99 10.2 ms, p99.9 14.7 ms, 100.00% ok
+brench gate: round 4/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.00 ms, p99 7.70 ms, p99.9 10.2 ms, 100.00% ok
+brench gate: round 5/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.92 ms, p99 6.82 ms, p99.9 7.47 ms, 100.00% ok
+brench gate: round 5/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 9.07 ms, p99 29.1 ms, p99.9 39.1 ms, 100.00% ok
+brench gate: round 6/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 9.07 ms, p99 10.8 ms, p99.9 12.5 ms, 100.00% ok
+brench gate: round 6/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 6.10 ms, p99 6.94 ms, p99.9 10.9 ms, 100.00% ok
+brench gate: round 7/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.98 ms, p99 6.92 ms, p99.9 9.29 ms, 100.00% ok
+brench gate: round 7/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 10.3 ms, p99 12.3 ms, p99.9 14.8 ms, 100.00% ok
+brench gate: round 8/8 current  brench: current completed, 300 requests in 3 s, 100.0 req/s, p50 9.00 ms, p99 9.97 ms, p99.9 14.3 ms, 100.00% ok
+brench gate: round 8/8 baseline brench: baseline completed, 300 requests in 3 s, 100.0 req/s, p50 5.94 ms, p99 6.70 ms, p99.9 10.1 ms, 100.00% ok
+brench gate  FAIL
+  baseline http://127.0.0.1:20701/sleep?ms=5
+  current  http://127.0.0.1:20701/sleep?ms=8
+  interleaved · 8 paired rounds · max regression 10% · alpha 0.05
+
+  metric         baseline      current    ratio       95% CI     p*  result
+  p50             5.99 ms      9.05 ms    1.51x  1.49x-1.53x  0.023  REGRESSION
+  p95             6.59 ms      9.66 ms    1.47x  1.45x-1.72x  0.008  not gated
+  p99                7 ms      10.5 ms    1.52x  1.38x-4.26x  0.008  not gated
+  throughput  100.0 req/s  100.0 req/s    1.00x  1.00x-1.00x  1.000  unchanged
+  errorRate         0.00%        0.00% +0.00 pp            -  1.000  unchanged
+  * p is Holm-adjusted across the 3 gated metrics
+    (p50, throughput, errorRate); not-gated rows show their own p
+    and cannot fail the gate (gate on them with --metrics).
+
+  Regression: p50 +51.0% (1.51x, 95% CI 1.49x-1.53x, adjusted p=0.023).
+  warning: p95 would fail on its own but is not gated: p95 +47.4% (1.47x, 95% CI 1.45x-1.72x, p=0.008). Tail percentiles scatter more than p50, so they are reported only; gate on it with --metrics p50,throughput,errorRate,p95
+  warning: p99 would fail on its own but is not gated: p99 +52.3% (1.52x, 95% CI 1.38x-4.26x, p=0.008). Tail percentiles scatter more than p50, so they are reported only; gate on it with --metrics p50,throughput,errorRate,p99
+  noise: p50 varies 5.4% (limit 20%)
+
+  baseline/current are medians of per-round values; ratio = median of the
+  per-round ratios current/baseline. A gated metric regresses only if its
+  adjusted paired Wilcoxon signed-rank p < alpha and the change exceeds the
+  threshold (error rate: percentage points).
+exit=1

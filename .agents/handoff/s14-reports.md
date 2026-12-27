@@ -46,7 +46,7 @@ Status: **done.** 2026-12-26. Windows 11, Go 1.27.5, node 22. Local commits only
 
 ## Screenshots
 
-`C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s14-reports\shots\`: `compare-menu-1440-light.png`, `compare-menu-375-dark.png`, `compare-report-1440-light.png`, `compare-report-375-dark.png`, `dist-agents-1440-light.png`, `dist-agents-375-dark.png`, `run-setup-cpu-1440-light.png`, `run-setup-cpu-1440-dark.png`, `llm-menu-375-light.png`. 0 console errors; no horizontal overflow at 375 (scrollWidth 360) or 1440.
+`~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s14-reports\shots\`: `compare-menu-1440-light.png`, `compare-menu-375-dark.png`, `compare-report-1440-light.png`, `compare-report-375-dark.png`, `dist-agents-1440-light.png`, `dist-agents-375-dark.png`, `run-setup-cpu-1440-light.png`, `run-setup-cpu-1440-dark.png`, `llm-menu-375-light.png`. 0 console errors; no horizontal overflow at 375 (scrollWidth 360) or 1440.
 
 ## Files outside usual ownership
 

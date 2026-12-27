@@ -48,7 +48,7 @@ func (e *Engine) openWindowBound() int64 {
 	if e.config.Executor == models.ExecutorConstantRate {
 		// Read the slot counter before the senders: a sender publishes its
 		// lower bound before claiming, so nothing slips between the two reads.
-		bound = e.windowOf(e.runStart.Add(e.sched.at(e.nextSlot.Load())))
+		bound = e.windowOf(e.runStart.Add(e.schedule().at(e.nextSlot.Load())))
 	}
 	for _, s := range e.senders {
 		bound = min(bound, s.sec.Load())

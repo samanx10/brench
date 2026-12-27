@@ -33,6 +33,10 @@ type requestRecord struct {
 	// plan's checks checkBase, checkBase+1, ...; nil without checks.
 	checks    []bool
 	checkBase int
+	// trace: the request's trace ids (TestConfig.Trace), nil without.
+	trace *traceIDs
+	// st: the response's Server-Timing entries, empty without the header.
+	st []stEntry
 }
 
 func (r *requestRecord) ok() bool { return r.errCat == "" && (r.proto || isSuccess(r.status)) }
@@ -68,6 +72,8 @@ type shard struct {
 	maxQueueDelay time.Duration
 	steps         []stepAcc  // per scenario step, nil for single-URL runs
 	checks        []checkAcc // per check of the plan (plan.checks), nil without
+	exemplars     exemplarAcc
+	serverTiming  *serverTimingAcc // nil until a response carries the header
 
 	rng     *rand.Rand // reservoir keys; used under mu
 	samples sampleReservoir
@@ -169,6 +175,9 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 	sh.latency.Record(corrected)
 	sh.service.Record(service)
 	sh.phases.record(&rec.phases)
+	if rec.phases.conn != connNone {
+		sh.phases.tail.record(corrected, queue, &rec.phases, ok)
+	}
 	if ok {
 		sh.ok++
 	} else {
@@ -217,6 +226,15 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 				sh.checks[k].fail++
 			}
 		}
+	}
+	if rec.trace != nil {
+		sh.exemplars.record(rec, corrected, offset, ok)
+	}
+	if len(rec.st) > 0 {
+		if sh.serverTiming == nil {
+			sh.serverTiming = newServerTimingAcc()
+		}
+		sh.serverTiming.record(rec.st)
 	}
 	r.recordWindow(sh, offset, corrected, ok)
 	if key := sh.rng.Uint64(); sh.samples.wants(key) {
@@ -356,6 +374,8 @@ type totals struct {
 	steps         []stepAcc
 	checks        []checkAcc
 	samples       []models.Sample
+	exemplars     exemplarAcc
+	serverTiming  *serverTimingAcc
 }
 
 func (r *recorder) totals() *totals {
@@ -379,6 +399,13 @@ func (r *recorder) totals() *totals {
 		for i := range sh.checks {
 			t.checks[i].pass += sh.checks[i].pass
 			t.checks[i].fail += sh.checks[i].fail
+		}
+		t.exemplars.merge(&sh.exemplars)
+		if sh.serverTiming != nil {
+			if t.serverTiming == nil {
+				t.serverTiming = newServerTimingAcc()
+			}
+			t.serverTiming.merge(sh.serverTiming)
 		}
 		cp := sampleReservoir{k: sh.samples.k, heap: append([]sampleItem(nil), sh.samples.heap...)}
 		reservoirs = append(reservoirs, &cp)

@@ -2,7 +2,7 @@
 
 Status: done
 
-Branch `s5/ci` (worktree `C:\Users\Admin\dev\brench-wt\s5-ci`), cut from dbc9a15 (same tree as `main` d2457da). Local commits only, not pushed.
+Branch `s5/ci` (worktree `~\dev\brench-wt\s5-ci`), cut from dbc9a15 (same tree as `main` d2457da). Local commits only, not pushed.
 
 ## What failed on GitHub (first push of main, d2457da)
 

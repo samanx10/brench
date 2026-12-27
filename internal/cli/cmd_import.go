@@ -23,6 +23,7 @@ const curlHelp = `Usage:
   brench curl [run flags] -- curl <curl args...>
   brench curl <curl args...>
   brench curl [run flags] -- '<pasted curl command>'
+  brench curl 'curl <url> ...' [run flags]   a pasted command first, flags after
   brench curl -                        read the curl command from stdin
 
 Benchmarks the request a curl command describes, with every brench run flag.
@@ -58,9 +59,14 @@ Examples:
 const importHelp = `Usage:
   brench import har <file.har> [flags]
   brench import openapi <spec.yaml|spec.json> [flags]
+  brench import http <requests.http> [--env NAME] [flags]
+  brench import postman <collection.json> [-e environment.json] [flags]
+  brench import bruno <collection-folder> [--env NAME] [flags]
+  brench import mcp <URL> [flags]
 
-Turns a browser recording or an API description into a brench config file
-(YAML on stdout, or -o PATH). Run the result with brench run -f PATH.
+Turns a browser recording, an API description or the requests you already
+keep (REST Client / JetBrains .http files, Postman, Bruno) into a brench
+config file (YAML on stdout, or -o PATH). Run it with brench run -f PATH.
 Secrets (Authorization, Cookie, API-key and token headers, token-like query
 and body fields) become ${env:NAME} placeholders that brench fills in from
 the environment when it loads the file.
@@ -86,6 +92,8 @@ the browser made before the next request as thinkTimeMs.
       --keep-redirects        keep a recorded 3xx and the request that followed it
                               as two steps; by default they are one step (named
                               "GET /a -> /b"), since brench follows redirects itself
+      --no-checks             no status checks; by default each step checks that
+                              it gets the status the recording got
       --no-correlate          send recorded values as they are; by default a value
                               a response produced (JSON field, header, Set-Cookie,
                               hidden input) and a later request sent back becomes
@@ -117,7 +125,34 @@ host are fetched too).
   x-www-form-urlencoded, multipart and XML.
   Operations that still cannot be filled are skipped and listed.
 
+http, postman, bruno: one request gives a plain config, several a sequence
+scenario in file order (--weighted: a mix, weight 1 each). {{variables}} are
+filled in from the file and the chosen environment; a value one request's
+response sets (client.global.set, pm.environment.set, vars:post-response) and
+a later one uses becomes an extract rule and {{.Vars.NAME}}; a status the
+script asserts becomes a check. Scripts brench cannot read are listed as
+"not imported", never dropped silently. The host must be written out or come
+from a variable with a value: a request whose host stays a variable is skipped.
+      --show-secrets          keep secret-looking values written in the file
+      --weighted              a weighted mix instead of a sequence
+  http (VS Code REST Client and JetBrains HTTP Client: .http, .rest):
+      --env NAME              environment from http-client.env.json and
+                              http-client.private.env.json next to the file, or
+                              REST Client's environments in .vscode/settings.json
+      --env-file FILE         public environment file to use instead
+      --private-env-file FILE private environment file; its values are never
+                              written out, they become ${env:NAME} placeholders
+  postman (collection v2.0/v2.1):
+  -e, --environment FILE      exported Postman environment; secret values
+                              become ${env:NAME} placeholders
+      --folder NAME           import only this folder (Users or Users/Admin)
+  bruno (a collection folder with bruno.json and .bru files):
+      --env NAME              environment from environments/NAME.bru
+      --folder NAME           import only this folder
+
 Examples:
+  brench import http api.http --env dev -o api.yaml
+  brench import postman shop.json -e staging.json -o shop.yaml
   brench import har checkout.har --include-host api.example.com -o checkout.yaml
   brench import openapi openapi.yaml --base-url https://staging.example.com -o api.yaml
   brench run -f api.yaml -c 20 -d 30s
@@ -130,9 +165,14 @@ func (a *App) curl(args []string) int {
 		return ExitOK
 	}
 	var runArgs, curlArgs []string
-	switch i := indexOf(args, "--"); {
+	switch i, q := indexOf(args, "--"), quotedCurl(args); {
 	case i >= 0:
 		runArgs, curlArgs = args[:i], args[i+1:]
+	case q >= 0:
+		// brench curl 'curl https://... -H ...' -n 5: the quoted string is
+		// the whole curl command, and every other word is a brench flag
+		curlArgs = []string{args[q]}
+		runArgs = append(append([]string(nil), args[:q]...), args[q+1:]...)
 	default:
 		if j := indexFunc(args, importer.IsCurlWord); j >= 0 {
 			runArgs, curlArgs = args[:j], args[j:]
@@ -242,9 +282,15 @@ func (a *App) printImported(cfg models.TestConfig, header string, show bool, out
 // comment header and tells the user how to run it and which environment
 // variables (names) it needs. note goes to stderr when not empty.
 func (a *App) writeImported(cfg models.TestConfig, header, out string, names []string, note string) int {
-	run := "brench run -f FILE"
+	return a.writeImportedRun(cfg, header, out, names, note, "")
+}
+
+// writeImportedRun is writeImported with extra flags (" --allow-private")
+// on the command it suggests.
+func (a *App) writeImportedRun(cfg models.TestConfig, header, out string, names []string, note, extra string) int {
+	run := "brench run -f FILE" + extra
 	if out != "" && out != "-" {
-		run = "brench run -f " + filepath.ToSlash(out)
+		run = "brench run -f " + filepath.ToSlash(out) + extra
 	}
 	h := header + "\nRun it: " + run + " (flags such as -c, -d and --rate override the file)."
 	if len(names) > 0 {
@@ -255,6 +301,7 @@ func (a *App) writeImported(cfg models.TestConfig, header, out string, names []s
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitRunFailed
 	}
+	data = append([]byte(schemaModeline), data...) // editor autocomplete (brench help schema)
 	if out == "" || out == "-" {
 		if _, err := a.stdout.Write(data); err != nil {
 			return ExitRunFailed
@@ -331,19 +378,36 @@ func (p paramFlag) Set(v string) error {
 	return nil
 }
 
-// importCmd is `brench import har|openapi`.
+// importFormats are the formats brench import reads.
+var importFormats = []string{"har", "openapi", "http", "postman", "bruno", "mcp"}
+
+// importCmd is `brench import har|openapi|http|postman|bruno|mcp`.
 func (a *App) importCmd(args []string) int {
 	if len(args) == 0 || isHelpArg(args[0]) {
-		a.showHelp(importHelp)
+		a.showHelp(importHelpText())
 		return ExitOK
 	}
 	kind := args[0]
+	switch kind {
+	case "rest", "jetbrains", "vscode":
+		kind = "http"
+	case "bru":
+		kind = "bruno"
+	}
+	if kind == "http" || kind == "postman" || kind == "bruno" {
+		return a.importAPI(kind, args[1:])
+	}
+	if kind == "mcp" {
+		return a.importMCP(args[1:])
+	}
 	if kind != "har" && kind != "openapi" {
 		msg := fmt.Sprintf("brench import: unknown format %q", kind)
-		if s := flagx.Suggest(kind, []string{"har", "openapi"}); len(s) > 0 {
+		if s := flagx.Suggest(kind, importFormats); len(s) > 0 {
 			msg += fmt.Sprintf(" (did you mean 'brench import %s'?)", s[0])
 		} else if kind == "swagger" || kind == "oas" {
 			msg += " (did you mean 'brench import openapi'?)"
+		} else if kind == "insomnia" || kind == "k6" {
+			msg += " (brench imports har, openapi, http, postman and bruno; export to OpenAPI or HAR, or see docs/guide/import.md)"
 		}
 		// one write per line, so the terminal wrapper can wrap it on words
 		fmt.Fprintln(a.stderr, msg)
@@ -360,7 +424,7 @@ func (a *App) importCmd(args []string) int {
 		maxSteps                        int
 		weighted, keepBrowser, noDedupe bool
 		noThink, noCorrelate            bool
-		keepRedirects                   bool
+		keepRedirects, noChecks         bool
 		excludeStatic                   = true
 		hosts, methods                  listFlag
 		baseURL                         string
@@ -383,6 +447,7 @@ func (a *App) importCmd(args []string) int {
 		fs.BoolVar(&noThink, "no-think-time", false, "")
 		fs.BoolVar(&noCorrelate, "no-correlate", false, "")
 		fs.BoolVar(&keepRedirects, "keep-redirects", false, "")
+		fs.BoolVar(&noChecks, "no-checks", false, "")
 	} else {
 		fs.Var(&methods, "methods", "")
 		fs.StringVar(&baseURL, "base-url", "", "")
@@ -444,6 +509,7 @@ func (a *App) importCmd(args []string) int {
 		skipped []importer.Skipped
 		env     []string
 		corr    []importer.Correlation
+		harRes  importer.HARResult
 	)
 	base := filepath.Base(file)
 	if remote {
@@ -454,9 +520,10 @@ func (a *App) importCmd(args []string) int {
 		res, err = importer.ImportHARWith(data, importer.HAROptions{
 			Weighted: weighted, IncludeHosts: hosts, KeepStatic: !excludeStatic, NoDedupe: noDedupe,
 			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser, NoCorrelate: noCorrelate,
-			KeepRedirects: keepRedirects,
+			KeepRedirects: keepRedirects, NoChecks: noChecks,
 		})
 		cfg, skipped, corr = res.Config, res.Skipped, res.Correlations
+		harRes = res
 		for _, n := range res.Notes {
 			fmt.Fprintf(a.stderr, "note: %s\n", n)
 		}
@@ -501,6 +568,12 @@ func (a *App) importCmd(args []string) int {
 		}
 		header += "\n"
 	}
+	if kind == "har" && err == nil {
+		a.harSummary(cfg, harRes)
+		if harRes.Checked > 0 {
+			header += "\nEach step checks the status the recording got (--no-checks leaves them out); a replay that drifts from the recording shows as failed checks."
+		}
+	}
 	if kind == "openapi" {
 		// Example values in a spec are not secrets, and the placeholders for
 		// its security schemes are final, so no redaction pass here.
@@ -511,6 +584,42 @@ func (a *App) importCmd(args []string) int {
 		return a.writeImported(cfg, header, out, env, note)
 	}
 	return a.printImported(cfg, header, showSecrets, out)
+}
+
+// harSummary sums up what correlation did, so the user can check it before
+// trusting the replay (the correlated lines above list each value): how many
+// values and cookies are chained, the status checks, and values that look
+// made by the server but could not be chained.
+func (a *App) harSummary(cfg models.TestConfig, res importer.HARResult) {
+	if cfg.Scenario == nil {
+		return
+	}
+	vars, cookies := 0, 0
+	from := map[int]bool{}
+	for _, c := range res.Correlations {
+		if c.Var == "" {
+			cookies++
+			continue
+		}
+		vars++
+		from[c.From] = true
+	}
+	var parts []string
+	if vars > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s chained from %d %s", vars, plural(vars, "value", "values"), len(from), plural(len(from), "response", "responses")))
+	}
+	if cookies > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s in the cookie jar", cookies, plural(cookies, "cookie", "cookies")))
+	}
+	if res.Checked > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d steps check the recorded status (--no-checks leaves them out)", res.Checked, len(cfg.Scenario.Steps)))
+	}
+	if len(parts) > 0 {
+		fmt.Fprintf(a.stderr, "summary: %s; try it once with brench run -f FILE -n 1 -c 1 and read the checks\n", strings.Join(parts, ", "))
+	}
+	for _, s := range res.Suggestions {
+		fmt.Fprintf(a.stderr, "suggestion: %s\n", s)
+	}
 }
 
 func isURLArg(s string) bool {
@@ -578,4 +687,19 @@ func refFetcher(allowPrivate bool) func(string) ([]byte, error) {
 		}
 		return b, err
 	}
+}
+
+// quotedCurl is the index of an argument that holds a whole curl command in
+// one string ("curl https://... -H ..."), or -1.
+func quotedCurl(args []string) int {
+	if indexFunc(args, importer.IsCurlWord) >= 0 {
+		return -1 // curl given as words: a later "curl ..." string is a value
+	}
+	for i, a := range args {
+		t := strings.TrimSpace(a)
+		if w, _, ok := strings.Cut(t, " "); ok && importer.IsCurlWord(w) && strings.ContainsAny(t, " \t") {
+			return i
+		}
+	}
+	return -1
 }

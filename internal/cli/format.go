@@ -52,6 +52,10 @@ func fmtRate(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "-"
 	}
+	if v >= 999.95 {
+		// "46,658.0 req/s": the tenth adds nothing at thousands
+		return fmtInt(int64(math.Round(v)))
+	}
 	whole := int64(v)
 	frac := int64(math.Round((v - float64(whole)) * 10))
 	if frac == 10 {

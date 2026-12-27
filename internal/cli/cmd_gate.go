@@ -87,10 +87,15 @@ Gate flags:
                               (also BRENCH_CI_OUTPUT=off)
 
 Every other flag is a run flag (see 'brench help run'); each of the N runs
-uses the same configuration. Output flags of 'run' (--junit) are not used.
+uses the same configuration. Refused: run's report and export flags (-o,
+--html, --csv, --junit, --share, --share-dir, --slo, --fail-on-regression,
+--history, --prometheus, --otlp, --influx, --metrics-*), -n, --stages and
+--live.
 
 Exit codes: 0 no regression (or too noisy without --fail-on-noise),
-1 regression (or too noisy with --fail-on-noise), 2 usage error, 3 a run failed.
+1 regression (or too noisy with --fail-on-noise), 2 usage error, 3 a run failed
+or a target could not be reached (the connect check before the first run; nothing
+was sent; --no-preflight skips it).
 
 Examples:
   brench gate --baseline-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private -c 10 -d 5s
@@ -129,6 +134,16 @@ var gateValueFlags = map[string]bool{
 	"baseline-target": true, "current-target": true, "rounds": true, "max-noise": true, "metrics": true,
 	"github-summary": true,
 }
+
+// gateRefusedFlags are the run flags gate refuses: they shape or write one
+// run's report (gate writes its own --json/--md), upload or export it, or
+// drive the live view gate does not show. Completion and the man pages
+// leave them out of gate (cmd_completion.go), so the list is kept here.
+var gateRefusedFlags = append(withoutFlag(runOnlyFlags, "no-preflight"),
+	"junit", "share", "share-dir", "live", "no-live", "no-keys",
+	"prometheus", "prometheus-public", "otlp", "influx", "metrics-buckets", "metrics-header", "metrics-interval", "metrics-label", "metrics-linger")
+
+const gateRefusedWhy = "is a brench run flag gate does not use; gate judges a regression with --max-regression and --metrics and writes its report with --json, --md and --github-summary"
 
 // gateFlagNames are every flag gate parses itself, for "did you mean".
 func gateFlagNames() []string {
@@ -462,12 +477,13 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 		fmt.Fprintf(a.stderr, "brench: %v\nRun 'brench help gate' for usage.\n", err)
 		return nil, ExitUsage
 	}
-	if opts.jsonOut != "" || opts.junitOut != "" || opts.mdOut != "" {
-		fmt.Fprintln(a.stderr, "note: run output flags are ignored by gate; use the gate --json/--md")
-	}
-	if err := opts.rejectFlags(runOnlyFlags, "is a brench run flag; gate judges a regression with --max-regression and --metrics"); err != nil {
+	if err := opts.rejectFlags(gateRefusedFlags, gateRefusedWhy); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return nil, ExitUsage
+	}
+	opts.stdin = a.stdin
+	if found := opts.discoverConfig(); found != "" {
+		a.printWrapped(a.stderr, "note: "+found)
 	}
 	cfg, limits, notes, err := opts.testConfig(a.getenv)
 	if err != nil {
@@ -485,6 +501,9 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 	}
 	for _, n := range notes {
 		fmt.Fprintf(a.stderr, "note: %s\n", n)
+	}
+	if !a.preflightCheck(opts, limits.AllowPrivate, cfg) {
+		return nil, ExitRunFailed
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
@@ -521,7 +540,7 @@ func (a *App) gateRuns(g gateOptions) ([]models.FinalResult, int) {
 			return nil, ExitRunFailed
 		}
 		if !opts.quiet {
-			fmt.Fprintf(a.stderr, "brench gate: run %d/%d  %s\n", i, g.runs, quietLine(res))
+			fmt.Fprintf(a.stderr, "brench gate: run %d/%d  %s\n", i, g.runs, gateProgress(res))
 		}
 		out = append(out, res)
 	}
@@ -546,10 +565,7 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	if g.currentTarget != "" {
 		opts.url = g.currentTarget
 	}
-	if opts.jsonOut != "" || opts.junitOut != "" || opts.mdOut != "" {
-		fmt.Fprintln(a.stderr, "note: run output flags are ignored by gate; use the gate --json/--md")
-	}
-	if err := opts.rejectFlags(runOnlyFlags, "is a brench run flag; gate judges a regression with --max-regression and --metrics"); err != nil {
+	if err := opts.rejectFlags(gateRefusedFlags, gateRefusedWhy); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
@@ -593,6 +609,9 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	for _, n := range notes {
 		fmt.Fprintf(a.stderr, "note: %s\n", n)
 	}
+	if !a.preflightCheck(opts, limits.AllowPrivate, sideConfig(base, cfg.TargetA), sideConfig(base, cfg.TargetB)) {
+		return ExitRunFailed
+	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	sig := make(chan os.Signal, 2)
@@ -616,7 +635,7 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 			if side == "b" {
 				label = cfg.LabelB
 			}
-			fmt.Fprintf(a.stderr, "brench gate: round %d/%d %-8s %s\n", round, cfg.Rounds, label, quietLine(fr))
+			fmt.Fprintf(a.stderr, "brench gate: round %d/%d  %-8s  %s\n", round, cfg.Rounds, label, gateProgress(fr))
 		}
 	})
 	if !opts.quiet {
@@ -652,4 +671,32 @@ func (a *App) gateInterleaved(g gateOptions, human io.Writer) int {
 	mu.Unlock()
 	rep := gate.EvaluatePaired(bs, cs, g.opts)
 	return a.gateReport(g, rep, human)
+}
+
+// gateProgress is one run or round of a gate in a line: "25,812 req/s
+// p50 0.336 ms  p99 0.910 ms  0 errors". The gate's own prefix names the
+// round; quietLine's "brench: <label> completed, ..." would repeat it.
+func gateProgress(r models.FinalResult) string {
+	w := wordsOf(r)
+	parts := []string{
+		fmt.Sprintf("%s %s", fmtRate(r.Throughput), w.Rate),
+		"p50 " + fmtMs(r.Latency.P50),
+		"p99 " + fmtMs(r.Latency.P99),
+		fmtInt(r.Metrics.FailedRequests) + " " + plural(int(min(r.Metrics.FailedRequests, 2)), "error", "errors"),
+	}
+	if v := failVerdict(r); v != "" {
+		parts = append(parts, "FAILED: "+v)
+	}
+	return strings.Join(parts, "  ")
+}
+
+// withoutFlag is names without one flag.
+func withoutFlag(names []string, drop string) []string {
+	var out []string
+	for _, n := range names {
+		if n != drop {
+			out = append(out, n)
+		}
+	}
+	return out
 }

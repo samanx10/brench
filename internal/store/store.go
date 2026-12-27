@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
@@ -41,6 +43,10 @@ type FileStore struct {
 	// one clock tick (about 15 ms on Windows) with the same size looked
 	// unchanged, and the next save erased the other writer's run.
 	fileSum [sha256.Size]byte
+	// fileMod and fileSize are the file's stat as this store last read or
+	// wrote it: a reader re-reads the file when they change (refresh).
+	fileMod  time.Time
+	fileSize int64
 }
 
 // NewFileStore creates or loads existing file. path may be empty for in-memory only.
@@ -118,6 +124,7 @@ func (s *FileStore) pruneLocked() {
 }
 
 func (s *FileStore) Get(id string) (models.FinalResult, bool) {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r, ok := s.runs[id]
@@ -125,6 +132,7 @@ func (s *FileStore) Get(id string) (models.FinalResult, bool) {
 }
 
 func (s *FileStore) List(limit, offset int) ([]models.FinalResult, int, error) {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	all := make([]models.FinalResult, 0, len(s.runs))
@@ -164,6 +172,7 @@ func (s *FileStore) Delete(id string) error {
 }
 
 func (s *FileStore) Count() int {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.runs)
@@ -188,9 +197,14 @@ func (s *FileStore) persistLocked() error {
 	defer lockFile(s.path + ".lock")()
 	// The file is read under the lock (the bytes this store then replaces),
 	// and parsed only when another writer changed it.
-	if data, err := os.ReadFile(s.path); err == nil && sha256.Sum256(data) != s.fileSum {
+	cur, rerr := readFile(s.path)
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		// Writing now would replace runs this store could not read.
+		return fmt.Errorf("reading the history before saving: %w", rerr)
+	}
+	if rerr == nil && sha256.Sum256(cur) != s.fileSum {
 		other := &FileStore{path: s.path, runs: make(map[string]models.FinalResult)}
-		if err := other.decode(data); err == nil {
+		if err := other.decode(cur); err == nil {
 			for id, r := range other.runs {
 				if _, have := s.runs[id]; !have && !s.deleted[id] {
 					s.runs[id] = r
@@ -229,7 +243,53 @@ func (s *FileStore) persistLocked() error {
 		return werr
 	}
 	s.fileSum = sha256.Sum256(data)
+	s.noteStat()
 	return nil
+}
+
+// noteStat records the file's current stat. Caller holds mu.
+func (s *FileStore) noteStat() {
+	if st, err := os.Stat(s.path); err == nil {
+		s.fileMod, s.fileSize = st.ModTime(), st.Size()
+	}
+}
+
+// refresh re-reads the file when another process changed it since this
+// store last read or wrote it (brench run adds runs to the history a running
+// brench serve shows; brench history rm removes them). The file is the
+// truth: every run this store saved was written to it before Save returned,
+// so a run missing from the file was removed or pruned by another writer.
+func (s *FileStore) refresh() {
+	if s.path == "" {
+		return
+	}
+	st, err := os.Stat(s.path)
+	s.mu.RLock()
+	same := err == nil && st.ModTime().Equal(s.fileMod) && st.Size() == s.fileSize
+	s.mu.RUnlock()
+	if err != nil || same {
+		return
+	}
+	data, err := readFile(s.path)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fileMod, s.fileSize = st.ModTime(), st.Size()
+	sum := sha256.Sum256(data)
+	if sum == s.fileSum {
+		return
+	}
+	fresh := &FileStore{path: s.path, runs: make(map[string]models.FinalResult)}
+	if err := fresh.decode(data); err != nil {
+		return
+	}
+	for id := range s.deleted {
+		delete(fresh.runs, id)
+	}
+	s.runs = fresh.runs
+	s.fileSum = sum
 }
 
 // Lock file timing: a writer waits up to lockWait for another process's
@@ -239,31 +299,103 @@ const (
 	lockStale = 15 * time.Second
 )
 
+// createLock creates the lock file exclusively; tests replace it to inject
+// the errors Windows returns while another process's lock is being deleted.
+var createLock = func(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+}
+
 // lockFile takes an exclusive lock file shared by every process that
 // writes the same history (brench serve and brench mcp), and returns its
 // release. When the lock cannot be taken (a read-only directory, or
 // another writer holding it past lockWait) it returns a no-op and the
 // write goes ahead as before: a save is never lost to the lock.
 func lockFile(path string) func() {
-	deadline := time.Now().Add(lockWait)
+	start := time.Now()
+	deadline := start.Add(lockWait)
+	backoff := time.Millisecond
 	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := createLock(path)
 		if err == nil {
 			_ = f.Close()
 			return func() { _ = os.Remove(path) }
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		switch {
+		case errors.Is(err, fs.ErrExist):
+			if fi, e := os.Stat(path); e == nil && time.Since(fi.ModTime()) > lockStale {
+				_ = os.Remove(path)
+				continue
+			}
+		case lockBusy(path, err, time.Since(start)):
+			// Windows: another writer's lock is being deleted (or a
+			// scanner has it open). The lock is still taken: wait for it
+			// like for an existing one instead of writing unlocked.
+		default:
+			// The lock cannot be created at all (a read-only directory):
+			// waiting will not change that.
+			slog.Debug("history lock file unavailable; saving without it", "lock", path, "err", err)
 			return func() {}
-		}
-		if fi, e := os.Stat(path); e == nil && time.Since(fi.ModTime()) > lockStale {
-			_ = os.Remove(path)
-			continue
 		}
 		if time.Now().After(deadline) {
-			slog.Warn("history file is locked by another brench process; saving anyway", "lock", path)
+			slog.Warn("history file is locked by another brench process; saving anyway", "lock", path, "err", err)
 			return func() {}
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(backoff)
+		backoff = min(2*backoff, 50*time.Millisecond)
+	}
+}
+
+// lockGOOS is runtime.GOOS; tests set it to run the Windows rules anywhere.
+var lockGOOS = runtime.GOOS
+
+// errSharingViolation is Windows' ERROR_SHARING_VIOLATION.
+const errSharingViolation = syscall.Errno(32)
+
+// deniedGrace is how long Access denied with no lock file visible counts as
+// "being deleted" before it counts as a directory brench cannot write.
+const deniedGrace = 250 * time.Millisecond
+
+// lockBusy reports whether err from creating the lock file means another
+// process still holds it; waited is how long this save has tried. On
+// Windows, creating a file that is pending deletion (the other writer just
+// released it while something still had it open) fails with Access denied,
+// and an open handle can give a sharing violation. A pending file can
+// already be gone from the directory (seen in TestSeparateProcessesKeepEveryRun),
+// so Access denied with no lock file visible counts as a deletion in
+// progress for deniedGrace, then as a directory that is not writable.
+func lockBusy(path string, err error, waited time.Duration) bool {
+	if lockGOOS != "windows" {
+		return false
+	}
+	if errors.Is(err, errSharingViolation) {
+		return true
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return false
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
+		return true
+	}
+	return waited < deniedGrace
+}
+
+// osReadFile is os.ReadFile; tests replace it to inject Windows errors.
+var osReadFile = os.ReadFile
+
+// readFile reads a history file, retrying briefly on Windows while another
+// process replaces it or a scanner holds it (Access denied, sharing
+// violation). Before, a failed read under the lock skipped the merge and the
+// save erased the other writer's new runs.
+func readFile(path string) ([]byte, error) {
+	backoff := time.Millisecond
+	for end := time.Now().Add(time.Second); ; {
+		data, err := osReadFile(path)
+		transient := errors.Is(err, fs.ErrPermission) || errors.Is(err, errSharingViolation)
+		if err == nil || lockGOOS != "windows" || !transient || time.Now().After(end) {
+			return data, err
+		}
+		time.Sleep(backoff)
+		backoff = min(2*backoff, 50*time.Millisecond)
 	}
 }
 
@@ -282,11 +414,12 @@ func renameRetry(from, to string) error {
 }
 
 func (s *FileStore) load() error {
-	data, err := os.ReadFile(s.path)
+	data, err := readFile(s.path)
 	if err != nil {
 		return err
 	}
 	s.fileSum = sha256.Sum256(data)
+	s.noteStat()
 	return s.decode(data)
 }
 
@@ -341,3 +474,18 @@ func upgrade(r models.FinalResult) models.FinalResult {
 
 // Ensure implements Store.
 var _ Store = (*FileStore)(nil)
+
+// All returns every run of s, newest first (List pages 200 at a time).
+func All(s Store) []models.FinalResult {
+	var out []models.FinalResult
+	for off := 0; ; off += 200 {
+		page, total, err := s.List(200, off)
+		if err != nil || len(page) == 0 {
+			return out
+		}
+		out = append(out, page...)
+		if off+len(page) >= total {
+			return out
+		}
+	}
+}

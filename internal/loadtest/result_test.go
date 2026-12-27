@@ -91,7 +91,7 @@ func TestOmissionVerdicts(t *testing.T) {
 	if o.HiddenP99Ms < 494 || o.LateStartsPct != 50 || o.MaxQueueDelayMs != 495 {
 		t.Fatalf("%+v", o)
 	}
-	if !strings.Contains(o.Verdict, "500.0 ms") || !strings.Contains(o.Verdict, "100x") {
+	if !strings.Contains(o.Verdict, "500 ms") || !strings.Contains(o.Verdict, "100x") {
 		t.Fatalf("verdict %q", o.Verdict)
 	}
 	if strings.Contains(o.Verdict, "would have reported") || !strings.Contains(o.Verdict, "typically report a lower p99") {

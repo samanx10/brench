@@ -194,6 +194,44 @@ they exist in the code; until then they live here. Dates are targets, not promis
      fix, exact owner steps and a local release dry run.
    - [ ] Open: see "Sprint 14 remaining" in `.agents/board.md`.
 
+12. **Sprint 15** (integrated on branch `sprint15`, not yet released): trends,
+   engine, safety, CI.
+   - [x] Trends: `brench history trend`, `run --history`, `report
+     --history`, web History > Trends, `/api/trends`, the `trend` finding
+     and the action's `history` input.
+   - [x] Engine: dial phases and new-connection counts follow the
+     connection (net/http counts match the server); faster install.ps1.
+   - [x] Safety: URL templates that pick the host or define sub-templates
+     refused, gate refuses ignored flags, agent reports validated, install
+     scripts refuse redirects to http.
+   - [x] CI: failing tests as annotations (`scripts/citest`), a shared-runner
+     stress script, the Windows history lock race fixed.
+   - [ ] Open: see "Sprint 15 remaining" in `.agents/board.md`.
+
+13. **Sprint 16** (integrated on branch `sprint16`, not yet released): a
+   developer's daily loop.
+   - [x] Dev loop: one run history by default, `brench last`, `again`,
+     `diff`, `history list|show|rm`, `--watch`, `--exec`, named benchmarks
+     (`brench NAME`, `brench ls`), `--open`.
+   - [x] Config: `./brench.yaml` discovery, environments, `baseUrl`, `vars`,
+     duration strings, `--env-file`, `validate`, a JSON Schema, `--dry-run`,
+     `--once` and `probe`.
+   - [x] Imports: `.http` files, Postman, Bruno, MCP servers; HAR checks;
+     request items and `--print-curl`; `init` templates and CI files.
+   - [x] Go library: `bench` and `bench/brenchtest`.
+   - [x] Statistics and control: SLO filters per step and status,
+     `--abort-on-fail`, `vs --until-confident`, live load controls.
+   - [x] Tracing: `--trace` exemplars, Server-Timing, Poisson and burst
+     arrivals, once steps per virtual user.
+   - [x] Insights: `brench find`, tail cause, Little's law, capacity, LLM
+     goodput.
+   - [x] Errors: connect check and early stop (exit 3), all-failed exit 1,
+     template typos before the run, Content-Type sniffing.
+   - [x] Web UI, docs and site: local targets from the page, percentile and
+     heatmap charts, form in the address; troubleshooting, migration guides,
+     recipes; site search, changelog, legal pages, feed, social cards.
+   - [ ] Open: see "Sprint 16 remaining" in `.agents/board.md`.
+
 ## Later
 
 - **`brench cloud`.** Short-lived spot instances in your own AWS account as

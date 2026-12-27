@@ -1,0 +1,96 @@
+{
+  "info": {
+    "_postman_id": "00000000-0000-0000-0000-000000000000",
+    "name": "Shop API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+  "variable": [
+    {"key": "baseUrl", "value": "https://shop.example.com/api"},
+    {"key": "pageSize", "value": "20"}
+  ],
+  "event": [{"listen": "prerequest", "script": {"type": "text/javascript", "exec": ["console.log('every request')"]}}],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Log in",
+          "event": [{"listen": "test", "script": {"exec": [
+            "pm.test(\"ok\", function () {",
+            "    pm.response.to.have.status(200);",
+            "});",
+            "var jsonData = pm.response.json();",
+            "pm.environment.set(\"accessToken\", jsonData.access_token);",
+            "pm.collectionVariables.set(\"userId\", pm.response.json().user.id);",
+            "pm.expect(jsonData.user.name).to.eql(\"demo\");"
+          ]}}],
+          "request": {
+            "auth": {"type": "noauth"},
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\"username\": \"{{username}}\", \"password\": \"{{password}}\"}"},
+            "url": {"raw": "{{baseUrl}}/login", "host": ["{{baseUrl}}"], "path": ["login"]}
+          }
+        }
+      ]
+    },
+    {
+      "name": "Products",
+      "item": [
+        {
+          "name": "List products",
+          "request": {
+            "method": "GET",
+            "header": [{"key": "X-Debug", "value": "1", "disabled": true}],
+            "url": {
+              "raw": "{{baseUrl}}/products?page=1&size={{pageSize}}&draft=true",
+              "host": ["{{baseUrl}}"], "path": ["products"],
+              "query": [
+                {"key": "page", "value": "1"},
+                {"key": "size", "value": "{{pageSize}}"},
+                {"key": "draft", "value": "true", "disabled": true}
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get product",
+          "request": {
+            "method": "GET",
+            "url": {"raw": "{{baseUrl}}/users/:userId/products/{{$randomInt}}", "host": ["{{baseUrl}}"], "path": ["users", ":userId", "products", "{{$randomInt}}"],
+              "variable": [{"key": "userId", "value": "{{userId}}"}]}
+          }
+        },
+        {
+          "name": "Search (form)",
+          "request": {
+            "method": "POST",
+            "body": {"mode": "urlencoded", "urlencoded": [{"key": "q", "value": "blue shoes"}, {"key": "owner", "value": "{{userId}}"}]},
+            "url": "{{baseUrl}}/search"
+          }
+        },
+        {
+          "name": "Partner feed",
+          "request": {
+            "auth": {"type": "apikey", "apikey": [{"key": "key", "value": "X-Partner-Key"}, {"key": "value", "value": "{{partnerKey}}"}, {"key": "in", "value": "header"}]},
+            "method": "GET",
+            "url": "https://partner.example.com/feed"
+          }
+        },
+        {
+          "name": "Signed",
+          "request": {
+            "auth": {"type": "awsv4", "awsv4": []},
+            "method": "GET",
+            "url": "https://aws.example.com/x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Upload",
+      "request": {"method": "POST", "body": {"mode": "file", "file": {"src": "a.png"}}, "url": "{{baseUrl}}/upload"}
+    }
+  ]
+}

@@ -24,6 +24,27 @@ An LLM server behaves very differently with 1 user and with 16. `--concurrency 1
 
 The terminal report shows, for each level, TTFT p50 and p99, ITL p50 and p99, and tokens per second. The verdict points out the **knee**: the level after which throughput stops growing, for example "throughput stops scaling after concurrency 8". Past the knee, more users only make everyone wait longer.
 
+## Goodput: the throughput that meets your SLO
+
+Throughput tables flatter LLM servers: the level with the most tokens/s is often the one where users wait half a second for the first token. `--slo` counts a request as **good** only when it finished and met every check, and reports good requests per second per level:
+
+```bash
+brench llm --base-url http://127.0.0.1:8000/v1 --model qwen --allow-private -c 1,2,4,8 -n 24 --slo 'ttft<300ms,itl<30ms'
+```
+
+```text
+Goodput  SLO ttft<300ms,itl<30ms, met by a level when 99% of its requests are good
+ conc     good  good %    good/s  good tok/s  meets SLO
+    1       24    100%      2.37        75.8  yes
+    2       24    100%      4.86       155.6  yes
+    4       24    100%      9.62       307.7  yes
+    8        4  16.67%      1.61        51.5  no
+```
+
+and the verdict ends with "Goodput (ttft<300ms,itl<30ms for 99% of requests): the highest concurrency meeting it is 4 (9.62 good req/s). At 8 only 16.67% were good." (`scripts/fakellm --ttft 100ms --itl 10ms --tokens 32 --slots 4`: concurrency 8 still made the most tokens/s, 309, but most of its users waited over 500 ms for the first token.)
+
+Checks are judged per request: `ttft` its time to the first token, `itl` (alias `tpot`) its **mean** gap between tokens (a one-chunk answer has no gap and meets any `itl` check), `e2e` its whole stream. Units ns, us, ms (default) or s; operators `<` and `<=`. A level meets the SLO when at least `--slo-attainment` (default 99%) of its requests are good. JSON adds `good`, `goodPct`, `goodPerSec`, `goodTokensPerSec` and `meetsSlo` to each level and a `goodput` summary; the CSV gets five more columns; the HTML report a Good column. The MCP tool `benchmark_llm` takes `slo` and `sloAttainment`.
+
 ## Flags
 
 ```text
@@ -46,6 +67,8 @@ brench llm --base-url URL --model NAME [flags]
 | `--api-key-env NAME` | | Read the API key from environment variable NAME. |
 | `--no-usage` | | Do not ask for `stream_options.include_usage`, for servers that reject it. |
 | `--allow-private` | | Allow a server on loopback or a private network. |
+| `--slo LIST` | | Per-request goodput checks, for example `ttft<500ms,itl<50ms` (see Goodput above). |
+| `--slo-attainment P` | 99% | Share of good requests a level needs to meet the SLO (1-100). |
 | `-o, --output F` | text | Print one format to stdout (`json`, `md`, `html`, `csv`, `text`), or write a file whose extension names it (`.json`, `.md`, `.html`, `.csv`). |
 | `--json PATH` | | Full result as JSON. `-` writes to stdout. |
 | `--md PATH` | | Markdown summary. `-` writes to stdout. |
@@ -54,7 +77,7 @@ brench llm --base-url URL --model NAME [flags]
 | `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` into DIR. See [Share](share.md). |
 | `--name S` | | A label stored with the result. |
 
-Written outputs show the endpoint without its login or secret query values (`--base-url http://user:pass@host/v1?api_key=...` is written as `http://host/v1?api_key=[redacted]`).
+The terminal and written outputs show the endpoint without its login or secret query values (`--base-url http://user:pass@host/v1?api_key=...` is shown as `http://redacted@host/v1?api_key=redacted`).
 
 Without `--prompt` or `--prompt-file`, brench uses the medium built-in prompt (or the one named by `--prompt-set`). Prompt length changes TTFT a lot, so keep it the same when you compare servers.
 

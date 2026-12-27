@@ -28,6 +28,8 @@ Every `brench run` flag works and forms the **shared base config**: executor, ra
 | `--label-a S`, `--label-b S` | A, B | Names for the two sides in every report. |
 | `--alpha X` | 0.05 | Significance level. A difference needs a p-value below this. |
 | `--min-change X` | 5% | Smallest change in the median ratio that counts: `0.05` or `5%`. |
+| `--until-confident` | off | Stop as soon as the answer is clear (see [below](#stop-when-the-answer-is-clear)). |
+| `--max-rounds N` | 30 | Most rounds per side with `--until-confident`. |
 | `--json PATH` | | Comparison as JSON. `-` writes to stdout. |
 | `--md PATH` | | Markdown summary for a pull request. `-` writes to stdout. |
 | `--html PATH` | | Self-contained HTML report: verdict, every metric with its 95% CI and p, the rounds as a chart and a table, the setup. |
@@ -36,10 +38,39 @@ Every `brench run` flag works and forms the **shared base config**: executor, ra
 | `--share-dir DIR` | | Poster, social card, badge, HTML report, Markdown and JSON in DIR. See [Share](share.md). |
 | `-q, --quiet` | | Print only the verdict line. |
 
-With the defaults a comparison takes about 2 × 6 × 10 s = 2 minutes, plus warmup.
+With the defaults a comparison takes about 2 × 6 × 10 s = 2 minutes, plus warmup. With `--until-confident` the start line says "at most" and the time it gives is the most it can take (2 × `--max-rounds` × `--round`).
 
 > [!NOTE]
 > With 3 rounds per side the smallest possible p-value is 0.1, so nothing can reach alpha 0.05. Use at least 4 rounds; the default 6 gives a smallest p of about 0.002.
+
+## Stop when the answer is clear
+
+How many rounds is enough? Too few and a real difference stays "not significant"; too many and a clear win costs minutes. `--until-confident` picks for you:
+
+```bash
+brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
+  --rate 500 --round 5s --until-confident
+```
+
+It runs `--rounds` rounds per side (6 by default), then takes a **look**: it tests p99 and stops when
+
+- **the difference is clear**: p99 is significant (same rule as below) at this look's alpha, or
+- **there is no difference worth calling**: the confidence interval of the p99 ratio lies within `--min-change` either way ("no difference larger than 5%"), or
+- it reached `--max-rounds` (30 by default) without either.
+
+Otherwise it runs another `--rounds` rounds and looks again. Each look prints one line, for example `look 2 of 5 after 12 rounds: p99 p = 0.31, needs p < 0.011; next look at 18 rounds`, and the verdict ends with why it stopped:
+
+```text
+fast is 4.8x faster than slow at p99 (95% CI 3.6x–6.0x, p = 0.0020).
+Stopped after 12 rounds per side (look 2 of 5): the p99 difference was clear
+(p = 0.0020, below this look's alpha 0.011).
+```
+
+**Why each look gets a smaller alpha.** Testing after every batch and stopping at the first p < 0.05 calls noise a difference far more often than 5% of the time: every look is another chance. In brench's simulation of identical sides with 5 looks, that "peeking" named a winner in 9.4% of comparisons. `--until-confident` gives each look only a share of `--alpha` (Lan-DeMets alpha spending, Pocock type: alpha × ln(1 + (e − 1) t), where t is the share of `--max-rounds` done); the shares add up to `--alpha`, so the false-positive rate stays at most alpha (2.4% in the same simulation). With the defaults the five looks test at 0.015, 0.011, 0.0093, 0.0078 and 0.0068. O'Brien-Fleming spending, the other common choice, spends almost nothing at the first look (about 0.00001), which Mann–Whitney over 6 rounds a side can never reach (its smallest p is 0.0022), so the first looks could never stop.
+
+The winner is decided by p99 alone, the metric the looks test. Other metrics keep their own significance in the table; the verdict mentions a throughput or p50 difference p99 does not share. `--json` adds a `sequential` block (looks taken, the schedule, the alpha used and the reason, see the [report schema](../report-schema.md#comparison-brench-vs)). `-q` prints only the verdict.
+
+`brench gate` keeps a fixed `--rounds`: a CI gate should take the same time on every run.
 
 ## Reading the verdict
 
@@ -68,12 +99,13 @@ Each side's headline numbers come from **merging the histograms of all its round
 | Field | Meaning |
 |---|---|
 | `schemaVersion`, `id`, `name`, `createdAt`, `status` | Identity and lifecycle, as for a run. |
-| `config` | `base` (the shared run config), `targetA`, `targetB`, `labelA`, `labelB`, `rounds`, `roundSeconds`, `alpha`, `minChange`. |
+| `config` | `base` (the shared run config), `targetA`, `targetB`, `labelA`, `labelB`, `rounds`, `roundSeconds`, `alpha`, `minChange`, and with `--until-confident` `untilConfident` and `maxRounds`. |
 | `a`, `b` | Each side: `label`, `target`, `result` (a full run report with all rounds merged) and `rounds` (per-round `index`, `startedAt`, `throughput`, `errorRate`, `latency`). |
 | `metrics` | One entry per metric: `name`, `unit`, `lowerIsBetter`, `a`, `b`, `ratio` (B / A), `ciLow`, `ciHigh`, `p`, `significant`, `better`, and the per-round values `roundsA`, `roundsB`. |
 | `verdict` | The one-sentence verdict. |
 | `winner` | `"a"`, `"b"`, or `""` for no significant difference. |
 | `environment` | brench and Go version, OS, architecture and CPUs. |
+| `sequential` | `--until-confident` only: `looks`, `looksPlanned`, `roundsUsed`, `maxRounds`, `batch`, `schedule` (rounds and alpha of every look), `nominalAlpha` (the alpha the last look used), `stopped` (`difference`, `equivalent`, `max-rounds` or `interrupted`) and `reason`. |
 
 ```bash
 brench vs "$A" "$B" --json - | jq '.metrics[] | select(.name=="p99") | {ratio, ciLow, ciHigh, p, significant}'

@@ -1,6 +1,6 @@
 # Handoff: s3-launch
 
-Branch `s3/launch`, worktree `C:\Users\Admin\dev\brench-wt\s3-launch`, cut from `8f86f80`. Docs, examples and README only; **no Go code changed**. Commits are listed in `git log 8f86f80..s3/launch`.
+Branch `s3/launch`, worktree `~\dev\brench-wt\s3-launch`, cut from `8f86f80`. Docs, examples and README only; **no Go code changed**. Commits are listed in `git log 8f86f80..s3/launch`.
 
 ## What landed
 

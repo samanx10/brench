@@ -37,6 +37,10 @@ type runArgs struct {
 	MaxInFlight       int                 `json:"maxInFlight"`
 	MaxDialsPerSec    int                 `json:"maxDialsPerSec"`
 	WarmupSeconds     int                 `json:"warmupSeconds"`
+	Arrival           string              `json:"arrival"`
+	ArrivalSeed       uint64              `json:"arrivalSeed"`
+	Trace             bool                `json:"trace"`
+	TraceURL          string              `json:"traceUrl"`
 	Assertions        *models.Assertions  `json:"assertions"`
 	Scenario          *models.Scenario    `json:"scenario"`
 	Data              *models.DataSource  `json:"data"`
@@ -78,6 +82,7 @@ func (a runArgs) config() models.TestConfig {
 		RampUpSeconds: a.RampUpSeconds, TimeoutSeconds: a.TimeoutSeconds, Executor: a.Executor,
 		MaxInFlight: a.MaxInFlight, MaxDialsPerSec: a.MaxDialsPerSec, WarmupSeconds: a.WarmupSeconds, Assertions: a.Assertions, Scenario: a.Scenario,
 		HTTP: a.HTTP, Data: a.Data, Check: a.Check,
+		Arrival: a.Arrival, ArrivalSeed: a.ArrivalSeed, Trace: a.Trace, TraceURL: a.TraceURL,
 	}
 	if t := a.TLS; t != nil {
 		c.TLS = &models.TLSOptions{Insecure: t.Insecure, SNI: t.SNI, MinVersion: t.MinVersion, CAPEM: t.CAPEM}
@@ -195,6 +200,7 @@ wait:
 	}
 
 	sum := summarize(res, a.IncludeHistogram, a.IncludeIntervals)
+	sum.Findings = ExplainWith(res, s.history()).Findings
 	if a.Save == nil || *a.Save {
 		if err := s.withStore(func(st *store.FileStore) error { return st.Save(res) }); err != nil {
 			sum.Notes = append(sum.Notes, "could not save to history: "+err.Error())

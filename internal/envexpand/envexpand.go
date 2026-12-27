@@ -5,6 +5,7 @@
 package envexpand
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -17,13 +18,26 @@ import (
 // it cannot be used.
 type Lookup func(name string) (string, error)
 
+// ErrUnset marks a lookup error for a variable that is unset or empty: a
+// placeholder with a default (${env:NAME:-default}) then uses the default.
+// Other lookup errors (an allowlist refusal) stay errors.
+var ErrUnset = errors.New("environment variable not set")
+
+type unsetError struct{ name string }
+
+func (e unsetError) Error() string {
+	return fmt.Sprintf("${env:%s} is used but the environment variable %s is not set (or is empty): set it before running (or give a default: ${env:%s:-value})", e.name, e.name, e.name)
+}
+
+func (e unsetError) Is(target error) bool { return target == ErrUnset }
+
 // FromEnv looks names up with getenv; unset or empty is an error, so a
 // missing secret fails before any load is sent.
 func FromEnv(getenv func(string) string) Lookup {
 	return func(name string) (string, error) {
 		v := getenv(name)
 		if v == "" {
-			return "", fmt.Errorf("${env:%s} is used but the environment variable %s is not set (or is empty): set it before running", name, name)
+			return "", unsetError{name}
 		}
 		return v, nil
 	}
@@ -88,7 +102,9 @@ func Has(s string) bool {
 }
 
 // String replaces ${env:NAME} in s with lookup(NAME); $${env: stays as the
-// literal ${env:.
+// literal ${env:. ${env:NAME:-default} gives default when NAME is unset or
+// empty, and ${env:NAME:?message} fails with message (as in a POSIX shell).
+// A default or message ends at the first }.
 func String(s string, lookup Lookup) (string, error) {
 	const open = "${env:"
 	if !strings.Contains(s, open) {
@@ -112,15 +128,63 @@ func String(s string, lookup Lookup) (string, error) {
 		if end < 0 {
 			return "", fmt.Errorf("unterminated ${env: placeholder: write ${env:NAME}")
 		}
-		n := rest[:end]
+		n, op, arg := splitPlaceholder(rest[:end])
 		if !ValidName(n) {
-			return "", fmt.Errorf("${env:%s}: %q is not a valid environment variable name", n, n)
+			return "", fmt.Errorf("${env:%s}: %q is not a valid environment variable name (a default is written ${env:NAME:-default})", rest[:end], n)
 		}
 		v, err := lookup(n)
-		if err != nil {
+		switch {
+		case err == nil:
+		case errors.Is(err, ErrUnset) && op == ":-":
+			v = arg
+		case errors.Is(err, ErrUnset) && op == ":?":
+			if arg == "" {
+				arg = "it must be set"
+			}
+			return "", fmt.Errorf("${env:%s}: %s is not set: %s", n, n, arg)
+		default:
 			return "", err
 		}
 		b.WriteString(v)
+		s = rest[end+1:]
+	}
+}
+
+// splitPlaceholder splits the inside of ${env:...} into the name, the
+// operator (":-", ":?" or "") and its argument.
+func splitPlaceholder(s string) (name, op, arg string) {
+	for _, o := range []string{":-", ":?"} {
+		if n, a, ok := strings.Cut(s, o); ok {
+			return n, o, a
+		}
+	}
+	return s, "", ""
+}
+
+// Names lists the variables s reads, in order, once each (escaped $${env:
+// excluded).
+func Names(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for {
+		i := strings.Index(s, "${env:")
+		if i < 0 {
+			return out
+		}
+		if i > 0 && s[i-1] == '$' {
+			s = s[i+6:]
+			continue
+		}
+		rest := s[i+6:]
+		end := strings.IndexByte(rest, '}')
+		if end < 0 {
+			return out
+		}
+		n, _, _ := splitPlaceholder(rest[:end])
+		if ValidName(n) && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
 		s = rest[end+1:]
 	}
 }

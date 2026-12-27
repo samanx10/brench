@@ -16,7 +16,7 @@ It is a stdio server: JSON-RPC 2.0, one message per line, protocol revision `202
 | Flag | Default | What it does |
 |---|---|---|
 | `--allow-private` | off (env `ALLOW_PRIVATE`) | First of the two keys for `localhost`, `10.x`, `192.168.x`, link-local and other private targets. The second key is `"allowPrivate": true` on the call. Both are needed, so a model cannot reach your internal network unless you started the server that way. |
-| `--store-path P` | env `STORE_PATH`, else `<user config dir>/brench/runs.json` | Run history. Point `brench serve --store-path` at the same file to see agent runs in the web UI. |
+| `--store-path P` | env `STORE_PATH`, else the run history `brench run` and `brench serve` share (`<user config dir>/brench/runs.json`, or `data/runs.json` when it exists in the current folder) | Run history. `brench serve` shows it by default. |
 | `--report-dir D` | `<dir of store>/reports` | Where `run_benchmark` writes the full JSON report. `--report-dir ""` turns it off. |
 | `--max-duration N` | 300 | Longest single benchmark (seconds), on top of `MAX_DURATION_SECONDS`. Keeps one tool call from tying a session up for an hour. |
 | `--log-level L` | warn | Logs on stderr. |

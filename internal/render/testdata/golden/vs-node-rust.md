@@ -2,7 +2,7 @@
 
 **Rust is 2.6× faster at p99** (95% CI 2.5×–2.8× · p = 0.0022)
 
-In short: Rust is 14.5 ms faster at p99 (62% lower), very confident.
+In short: Rust is 13.5 ms faster at p99 (60% lower), very confident.
 
 Rust had the lower p99 in 6 of 6 paired rounds.
 

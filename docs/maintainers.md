@@ -123,6 +123,26 @@ and anchors) but skips the deploy with the warning "GitHub Pages is not
 enabled". The first run on `main` (d2457da) failed at `actions/configure-pages`
 for this reason.
 
+#### Root files for the site: robots.txt and security.txt (owner decision)
+
+A project site has no root of its own, so `robots.txt` and
+`/.well-known/security.txt` cannot be served from `site/`: crawlers and
+security researchers look only at `https://samanx10.github.io/robots.txt` and
+`https://samanx10.github.io/.well-known/security.txt`. Ready-to-paste copies
+are in `site/.well-known-suggested/`. Pick one:
+
+- **User-site repo:** create (or open) `samanx10/samanx10.github.io`, add
+  `robots.txt` at its root and `security.txt` under `.well-known/`, and
+  enable Pages for it. Its `robots.txt` names the brench sitemap.
+- **Custom domain:** point a domain at the Pages site, then move both files
+  into `site/` (`site/robots.txt`, `site/.well-known/security.txt`) and update
+  `siteURL` in `scripts/sitegen/main.go`.
+
+Either way, renew the `Expires:` line of `security.txt` before it passes
+(RFC 9116 requires it). Until then, submit
+`https://samanx10.github.io/brench/sitemap.xml` in Google Search Console if
+you want the docs indexed sooner.
+
 ### 2. Homebrew tap and Scoop bucket
 
 `.goreleaser.yaml` publishes a Homebrew cask and a Scoop manifest to two
@@ -301,3 +321,32 @@ re-run overwrites them.
   not by adding it to `-short`.
 - golangci-lint is pinned in `ci.yml` (`version: v2.16.0`); `make lint` uses
   whatever is installed locally.
+- Every `go test` step runs through `go run ./scripts/citest <go test
+  arguments>`: it runs `go test -json`, prints what plain `go test` prints
+  (package lines and the output of failing tests) and ends with a list of the
+  failing tests. On Actions each failing test is also an annotation (`::error`,
+  `::warning` in the timing jobs) with its name and first 20 lines of output.
+  Annotations can be read without signing in, where job logs cannot:
+  `curl -s https://api.github.com/repos/samanx10/brench/commits/<sha>/check-runs`
+  lists the jobs, and `.../check-runs/<id>/annotations` shows each failure.
+
+### Reproducing a CI-only failure
+
+`scripts/ci-stress.sh` runs the suite the way a slow shared runner does: each
+round copies the tracked files (uncommitted edits included) into a fresh
+`golang:<go.mod version>` container with `--cpus=N` and runs
+`go test -short -cpu 1,2 -count=5 ./...`, with the host module cache mounted
+read only and `GOPROXY=off`. It needs Docker and bash (Git Bash on Windows).
+
+```bash
+scripts/ci-stress.sh                     # --cpus=1 and --cpus=2, -short, -count=5
+scripts/ci-stress.sh -c 2 -n 3 -f        # full suite (timing tests too)
+scripts/ci-stress.sh -c 1 -n 20 -p ./internal/loadtest -r 'TestEngineRecordsClientCPU'
+```
+
+Logs land in `ci-stress-out/` (git-ignored, or `$CI_STRESS_OUT`); failing
+tests are listed at the end and the exit status is 1. For the Windows runner,
+run the suite from PowerShell (the job's default shell) with the CPUs kept
+busy by another process, `GOMAXPROCS=1`, and `TEMP`/`TMP` set to an 8.3 short
+path (the runner's is `C:\Users\RUNNER~1\AppData\Local\Temp`), in a clone
+made after `git config --global core.autocrlf false` as the job does.

@@ -1,0 +1,2 @@
+GET https://api.example.com/me
+Authorization: Bearer literal-token-123456

@@ -23,6 +23,12 @@ type ReportOptions struct {
 	// instead of being cut at the edge by the terminal. 0: unknown, nothing
 	// changes.
 	Width int
+	// History holds earlier runs (brench run --history) so the findings can
+	// include the trend finding. nil: none.
+	History []models.FinalResult
+	// StoppedEarly names why brench stopped the run itself (every request
+	// failed to connect at the start); "" when it did not.
+	StoppedEarly string
 }
 
 const (
@@ -59,18 +65,22 @@ func renderReport(w io.Writer, r models.FinalResult, o ReportOptions, tw int) {
 		_, many := recordWords(wordsOf(r))
 		p.histogram(r.Histogram, many)
 		p.intervals(r.Intervals, wordsOf(r))
+		p.segments(r)
 		p.phases(r.Phases)
+		p.serverTiming(r)
 		p.stream(r.Stream)
 		p.steps(r.Steps)
 		p.checks(r.Checks)
 	}
 	p.data(r.Data)
 	p.responses(r)
+	p.traces(r)
 	p.omission(r)
 	p.assertions(r.Assertions)
 	p.slo(r.SLO)
+	p.aborted(r.Aborted)
 	p.baseline(r.Baseline)
-	p.meaning(r)
+	p.meaning(r, o.History)
 	p.footer(r)
 }
 
@@ -160,7 +170,15 @@ func loadParts(r models.FinalResult) []string {
 		if target == 0 {
 			target = float64(cfg.RequestsPerSecond)
 		}
-		parts = append(parts, fmt.Sprintf("fixed rate %s %s (open model)", fmtInt(int64(target)), rate))
+		if len(r.Segments) > 0 {
+			// live controls: the rate moved; the target is the schedule's average
+			parts = append(parts, fmt.Sprintf("rate changed live from %s, %s %s on average (open model)", fmtInt(int64(cfg.RequestsPerSecond)), fmtInt(int64(target)), rate))
+		} else {
+			parts = append(parts, fmt.Sprintf("fixed rate %s %s (open model)", fmtInt(int64(target)), rate))
+		}
+		if a := arrivalText(cfg); a != "" {
+			parts = append(parts, a)
+		}
 		if cfg.MaxInFlight > 0 {
 			parts = append(parts, fmt.Sprintf("max %s in flight", fmtInt(int64(cfg.MaxInFlight))))
 		} else if cfg.Workers > 0 {
@@ -171,13 +189,17 @@ func loadParts(r models.FinalResult) []string {
 			parts = append(parts, fmt.Sprintf("up to %s connections in stages %s (closed loop)", fmtInt(int64(cfg.Workers)), stagesText(cfg.Stages)))
 			break
 		}
-		parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
+		if len(r.Segments) > 0 {
+			parts = append(parts, fmt.Sprintf("%s connections, changed live (closed loop)", fmtInt(int64(cfg.Workers))))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
+		}
 		if cfg.RequestsPerSecond > 0 {
 			parts = append(parts, fmt.Sprintf("throttled to %s %s", fmtInt(int64(cfg.RequestsPerSecond)), rate))
 		}
 	}
 	if r.DurationSec > 0 {
-		parts = append(parts, fmtSeconds(round2(r.DurationSec))+" measured")
+		parts = append(parts, measuredText(r.DurationSec)+" measured")
 	}
 	warm := r.WarmupSec
 	if warm == 0 {
@@ -207,19 +229,27 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 			msg += ": " + r.Test.Error
 		}
 		status = p.s.red(msg)
+	case r.Aborted != nil:
+		status = p.s.red("stopped early by --abort-on-fail") + ": numbers cover the part that ran"
+	case o.StoppedEarly != "":
+		status = p.s.yellow("stopped early") + ": " + o.StoppedEarly
 	case o.Interrupted:
 		// yellow for the word only: long yellow text is faint on light terminals
 		status = p.s.yellow("cancelled (Ctrl-C)") + ": numbers cover the part that ran"
+	case status == models.StatusCancelled && stopControl(r) != "":
+		status = p.s.yellow("stopped early ("+stopControl(r)+")") + ": numbers cover the part that ran"
 	case status == models.StatusCancelled:
 		status = p.s.yellow("cancelled")
 	case status == "":
 		status = "unknown"
+	case resultFailed(r):
+		status += "  " + p.s.dim("·") + "  " + p.s.red("result failed (exit code 1)")
 	}
 	p.line("%s%s", label("Result"), status)
 
 	w := wordsOf(r)
 	p.line("%s%s in %s  %s  %s %s", label(w.Title()), p.s.bold(fmtInt(m.TotalRequests)),
-		fmtSeconds(round2(r.DurationSec)), p.s.dim("·"), p.s.bold(fmtRate(r.Throughput)), w.Rate)
+		measuredText(r.DurationSec), p.s.dim("·"), p.s.bold(fmtRate(r.Throughput)), w.Rate)
 
 	if m.TotalRequests > 0 {
 		failed := m.FailedRequests
@@ -230,6 +260,9 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 		extra := "no failures"
 		if failed > 0 {
 			extra = p.s.red(fmtInt(failed) + " failed")
+		}
+		if n := checksFailing(r); n > 0 {
+			extra += "  " + p.s.dim("·") + "  " + p.s.red(fmt.Sprintf("%d of %d checks failing", n, len(r.Checks)))
 		}
 		p.line("%s%s  %s  %s", label("Success"), rate, p.s.dim("·"), extra)
 	}
@@ -449,6 +482,16 @@ func (p *printer) phases(ph *models.PhaseStats) {
 	row("TTFB", ph.TTFB, "server work + network")
 	row("Transfer", ph.Transfer, "reading the response body")
 	p.line("  %s", p.s.dim(fmt.Sprintf("%s new connections; %.1f%% of requests reused one", fmtInt(ph.NewConns), ph.ConnReusePct)))
+	if line := insights.TailLine(ph.Tail); line != "" {
+		// where the slowest 1% spent their extra time (insights tail-cause)
+		for i, l := range wrapKeep(line, p.tw-14) {
+			if i == 0 {
+				p.line("  %s%s", padRight("Slowest 1%", 12), l)
+			} else {
+				p.line("  %s%s", padRight("", 12), l)
+			}
+		}
+	}
 }
 
 // stream prints the gRPC streaming rows.
@@ -644,17 +687,27 @@ func (p *printer) omission(r models.FinalResult) {
 		p.section("Coordinated omission", "why these numbers can look too good")
 		// one paragraph: the engine's verdict carries the p99 it is about;
 		// without one (older results) the general explanation stands in
-		if om != nil && om.Verdict != "" {
+		switch {
+		case om != nil && strings.HasPrefix(om.Verdict, "Closed-loop run: p99 ") && r.Latency.P99 > 0:
+			// the engine names its own service-time quantile; say the p99
+			// the Latency section printed, so one report has one p99
+			p.prose(w.Say(fmt.Sprintf("Closed-loop run: p99 %s is service time only. When the target slowed down, the workers "+
+				"sent less, so any queueing users would feel is hidden. Set a rate to measure from the intended send time.", fmtMs(r.Latency.P99))), nil)
+		case om != nil && om.Verdict != "":
 			p.prose(w.Say(om.Verdict), nil)
-		} else {
+		default:
 			p.prose(w.Say("This was a closed-loop run: each connection waited for its response before sending the next request. When the server slows down, brench slows down with it, so queueing never shows up in the latency above."), nil)
 		}
-		next := "To see what users would wait, rerun at a fixed rate: --rate N"
-		if !w.Gap && r.Throughput >= 2 && r.Metrics.FailedRequests*10 < r.Metrics.TotalRequests {
+		next := fmt.Sprintf("To see what users would wait, rerun at a fixed rate with --rate (%s per second)", w.Many)
+		switch {
+		case w.Gap:
+		case r.Metrics.FailedRequests*10 >= r.Metrics.TotalRequests && r.Metrics.TotalRequests > 0:
+			next = "Fix the failures first; then rerun at a fixed rate with --rate to see what users would wait"
+		case r.Throughput > 0:
 			// a concrete rate a beginner can paste, below what this run
 			// reached; not when most of it failed (fix that first)
 			next = fmt.Sprintf("To see what users would wait, rerun at a fixed rate: --rate %d (about 70%% of the %s %s reached)",
-				insights.NiceRate(r.Throughput*0.7), fmtInt(int64(r.Throughput+0.5)), w.Rate)
+				insights.NiceRate(max(r.Throughput*0.7, 1)), fmtInt(int64(r.Throughput+0.5)), w.Rate)
 		}
 		p.prose(next, p.s.bold)
 	}
@@ -700,6 +753,20 @@ func (p *printer) slo(r *models.SLOResult) {
 	}
 }
 
+// aborted says why --abort-on-fail stopped the run.
+func (p *printer) aborted(a *models.AbortInfo) {
+	if a == nil {
+		return
+	}
+	for i, l := range wrapText(a.Reason, p.tw-4) {
+		if i == 0 {
+			p.line("  %s %s", p.s.red("■"), l)
+			continue
+		}
+		p.line("    %s", l)
+	}
+}
+
 func (p *printer) footer(r models.FinalResult) {
 	p.blank()
 	var parts []string
@@ -734,14 +801,17 @@ func (p *printer) footer(r models.FinalResult) {
 
 // quietLine is the one-line summary for --quiet, JUnit system-out and logs.
 func quietLine(r models.FinalResult) string {
-	status := r.Test.Status
+	status := quietStatus(r)
 	if status == "" {
 		status = "unknown"
+	}
+	if r.Aborted != nil {
+		status = "aborted at " + fmtSeconds(r.Aborted.AtSeconds) + " by --abort-on-fail"
 	}
 	w := wordsOf(r)
 	parts := []string{
 		fmt.Sprintf("%s %s", runLabel(r), status),
-		fmt.Sprintf("%s %s in %s", fmtInt(r.Metrics.TotalRequests), w.Many, fmtSeconds(round2(r.DurationSec))),
+		fmt.Sprintf("%s %s in %s", fmtInt(r.Metrics.TotalRequests), manyOrOne(r.Metrics.TotalRequests, w.One, w.Many), measuredText(r.DurationSec)),
 		fmt.Sprintf("%s %s", fmtRate(r.Throughput), w.Rate),
 		fmt.Sprintf("p50 %s", fmtMs(r.Latency.P50)),
 		fmt.Sprintf("p99 %s", fmtMs(r.Latency.P99)),
@@ -750,6 +820,9 @@ func quietLine(r models.FinalResult) string {
 		parts = append(parts, "p99.9 "+fmtMs(r.Latency.P999))
 	}
 	parts = append(parts, fmt.Sprintf("%s ok", fmtPct(r.SuccessRate)))
+	if len(r.Checks) > 0 {
+		parts = append(parts, fmt.Sprintf("checks %d/%d passed", len(r.Checks)-checksFailing(r), len(r.Checks)))
+	}
 	if r.Assertions != nil {
 		if r.Assertions.Passed {
 			parts = append(parts, "assertions passed")
@@ -763,6 +836,9 @@ func quietLine(r models.FinalResult) string {
 		} else {
 			parts = append(parts, fmt.Sprintf("SLO MISSED (%s)", strings.Join(sloMisses(r.SLO), "; ")))
 		}
+	}
+	if v := failVerdict(r); v != "" {
+		parts = append(parts, v)
 	}
 	return "brench: " + strings.Join(parts, ", ")
 }
@@ -784,4 +860,59 @@ func cpuText(pct float64) string {
 		return "<1%"
 	}
 	return fmt.Sprintf("%.0f%%", pct)
+}
+
+// stopControl names who stopped the run through the live controls ("q",
+// "API"), or "" when nobody did.
+func stopControl(r models.FinalResult) string {
+	if n := len(r.Controls); n > 0 && r.Controls[n-1].Action == "stop" {
+		if r.Controls[n-1].Source == "keys" {
+			return "q"
+		}
+		return "API"
+	}
+	return ""
+}
+
+// segments prints the run split at its live load changes (brench run keys,
+// the serve API): the whole-run numbers above mix loads.
+func (p *printer) segments(r models.FinalResult) {
+	if len(r.Segments) == 0 {
+		return
+	}
+	p.section("Load changes", "each load on its own")
+	n := changeCount(r.Controls)
+	p.prose(fmt.Sprintf("The load was changed %d %s while the run was measured, so the numbers above mix loads. Below, each load on its own; the second a change happened in belongs to neither side.", n, plural(n, "time", "times")), nil)
+	p.blank()
+	p.line("  %s %s %s %s %s %s %s", padRight("seconds", 9), padRight("load", 13), padLeft("req/s", 9), padLeft("errors", 7), padLeft("p50", 9), padLeft("p95", 9), padLeft("p99", 9))
+	for _, g := range r.Segments {
+		span := fmt.Sprintf("%d-%d", g.FromSec, g.ToSec)
+		if g.Windows == 0 {
+			p.line("  %s %s %s", padRight(span, 9), padRight(g.Label, 13), p.s.dim("changed again within a second: not measured"))
+			continue
+		}
+		p50, p95, p99 := "-", "-", "-"
+		if g.Latency != nil {
+			p50, p95, p99 = fmtMs(g.Latency.P50), fmtMs(g.Latency.P95), fmtMs(g.Latency.P99)
+		}
+		errs := fmtPct(g.ErrorRate)
+		if g.Failed > 0 {
+			errs = p.s.red(errs)
+		}
+		p.line("  %s %s %s %s %s %s %s", padRight(span, 9), padRight(g.Label, 13), padLeft(fmtRate(g.Throughput), 9), padLeft(errs, 7), padLeft(p50, 9), padLeft(p95, 9), padLeft(p99, 9))
+		if g.Dropped > 0 {
+			p.line("  %s %s", padRight("", 9), p.s.yellow(fmt.Sprintf("%s arrivals dropped: the senders could not keep up with this rate", fmtInt(g.Dropped))))
+		}
+	}
+}
+
+// changeCount is how many load changes (not stops) controls holds.
+func changeCount(cs []models.ControlEvent) int {
+	n := 0
+	for _, c := range cs {
+		if c.Action != "stop" {
+			n++
+		}
+	}
+	return n
 }

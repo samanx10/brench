@@ -1,10 +1,11 @@
 /* brench site — shared layout, tokens and components.
  *
- * Same "bench instrument" identity as the app (web/style.css): warm paper or
- * graphite surfaces, hairline rules, engraved small-caps labels, tabular mono
- * readouts, one cobalt accent. Token names and values match web/style.css so
- * the site and the app read as one product. System fonts only, no external
- * requests.
+ * Same "bench instrument" identity as the app (web/style.css): hairline
+ * rules, engraved small-caps labels, tabular mono readouts, one cobalt accent,
+ * with token names that match web/style.css. The surfaces (--bg, --surface,
+ * --line, --grid) follow the landing page (assets/home.css): blue-white paper
+ * in light, ink-navy in dark, so moving between the two feels like one site.
+ * System fonts only, no external requests.
  *
  * Theme: light by default; dark with html[data-theme="dark"], or by the OS
  * preference when the user has not picked light explicitly.
@@ -12,12 +13,12 @@
 
 :root {
   color-scheme: light;
-  --bg: oklch(0.972 0.006 85);
-  --surface: oklch(0.993 0.003 85);
-  --surface-sunk: oklch(0.951 0.008 85);
-  --line: oklch(0.885 0.010 85);
-  --line-strong: oklch(0.78 0.012 85);
-  --grid: oklch(0.925 0.008 85);
+  --bg: #f8faff;
+  --surface: #ffffff;
+  --surface-sunk: #f1f4fa;
+  --line: #e3e7ef;
+  --line-strong: #c9cfdc;
+  --grid: #eceff5;
   --ink: oklch(0.23 0.014 260);
   --ink-muted: oklch(0.43 0.014 260);
   --ink-subtle: oklch(0.52 0.012 260);
@@ -64,12 +65,12 @@
 
 html[data-theme="dark"] {
   color-scheme: dark;
-  --bg: oklch(0.165 0.010 260);
-  --surface: oklch(0.205 0.011 260);
-  --surface-sunk: oklch(0.180 0.010 260);
-  --line: oklch(0.30 0.012 260);
-  --line-strong: oklch(0.40 0.014 260);
-  --grid: oklch(0.255 0.011 260);
+  --bg: #0b0d14;
+  --surface: #11141e;
+  --surface-sunk: #0e1119;
+  --line: #222838;
+  --line-strong: #343c50;
+  --grid: #191e2b;
   --ink: oklch(0.94 0.006 85);
   --ink-muted: oklch(0.77 0.010 260);
   --ink-subtle: oklch(0.68 0.012 260);
@@ -99,12 +100,12 @@ html[data-theme="dark"] {
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: oklch(0.165 0.010 260);
-    --surface: oklch(0.205 0.011 260);
-    --surface-sunk: oklch(0.180 0.010 260);
-    --line: oklch(0.30 0.012 260);
-    --line-strong: oklch(0.40 0.014 260);
-    --grid: oklch(0.255 0.011 260);
+    --bg: #0b0d14;
+    --surface: #11141e;
+    --surface-sunk: #0e1119;
+    --line: #222838;
+    --line-strong: #343c50;
+    --grid: #191e2b;
     --ink: oklch(0.94 0.006 85);
     --ink-muted: oklch(0.77 0.010 260);
     --ink-subtle: oklch(0.68 0.012 260);
@@ -199,7 +200,7 @@ pre .p, pre .prompt { color: var(--ink-subtle); user-select: none; }
   position: absolute; top: var(--s-2); right: var(--s-2);
   appearance: none; border: 1px solid var(--line-strong); background: var(--surface);
   color: var(--ink-muted); border-radius: var(--r-2); cursor: pointer;
-  font: 500 var(--t-12)/1 var(--font-sans); min-height: 28px; padding: 0 var(--s-3);
+  font: 500 var(--t-12)/1 var(--font-sans); min-height: 28px; min-width: 6.6em; padding: 0 var(--s-3);
   transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .copy-btn:hover { color: var(--ink); border-color: var(--ink-subtle); }
@@ -248,7 +249,7 @@ td code, th code { white-space: nowrap; }
 /* ---------- header ---------- */
 .site-header {
   position: sticky; top: 0; z-index: var(--z-sticky);
-  background: color-mix(in oklch, var(--bg) 92%, transparent);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: saturate(1.2) blur(6px); -webkit-backdrop-filter: saturate(1.2) blur(6px);
   border-bottom: var(--hair);
 }
@@ -325,4 +326,111 @@ td code, th code { white-space: nowrap; }
 @media (max-width: 600px) {
   .code-wrap > pre { padding-top: 44px; padding-right: var(--s-4); }
   .code-wrap > pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+
+/* ---------- footer columns, search dialog, share menu ----------
+ * Shared by every page: the footer is written by scripts/sitegen (chrome.go)
+ * into generated pages and between <!-- sitegen:footer --> markers in
+ * hand-written ones. Tokens from the Sprint 16 direction ("The Hidden Tail")
+ * are read with fallbacks so this block works before and after they land. */
+.site-footer.site-footer-cols .wrap {
+  display: grid; align-items: start; gap: var(--s-8) var(--s-6);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.site-footer-cols .footer-brand { grid-column: 1 / -1; max-width: 46ch; }
+.site-footer-cols .footer-brand p { margin: var(--s-3) 0 0; line-height: 1.55; }
+.site-footer-cols .footer-brand .brand { font-size: var(--t-16); }
+.site-footer.site-footer-cols nav { display: block; }
+.site-footer-cols .footer-col ul { list-style: none; margin: 0; padding: 0; }
+.site-footer-cols .footer-col li { margin: 0; }
+.site-footer-cols .footer-col li + li { margin-top: var(--s-1); }
+.site-footer-cols .footer-col a {
+  display: inline-block; padding: 4px 0; min-height: 24px;
+  color: var(--ink-muted); text-decoration: none; font-size: var(--t-14);
+}
+.site-footer-cols .footer-col a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.18em; }
+.site-footer-cols .footer-col .label { margin: 0 0 var(--s-2); }
+@media (min-width: 760px) {
+  .site-footer.site-footer-cols .wrap { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); }
+  .site-footer-cols .footer-brand { grid-column: auto; }
+}
+
+/* search: a button in the header opens a dialog (assets/search.js) */
+.search-btn {
+  appearance: none; display: inline-flex; align-items: center; gap: var(--s-2);
+  min-height: 36px; padding: 0 var(--s-2) 0 var(--s-3); border-radius: var(--r-2);
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-muted);
+  font: 500 var(--t-13)/1 var(--font-sans); cursor: pointer;
+  transition: border-color var(--d-ui, 180ms) var(--ease-out), color var(--d-ui, 180ms) var(--ease-out);
+}
+.search-btn svg { width: 15px; height: 15px; flex: none; }
+.search-btn kbd { font-size: var(--t-11); color: var(--ink-subtle); }
+@media (hover: hover) { .search-btn:hover { border-color: var(--line-strong); color: var(--ink); } }
+.search-btn:active { transform: scale(0.98); }
+@media (max-width: 640px) {
+  .search-btn { width: 36px; padding: 0; justify-content: center; border-color: transparent; background: transparent; }
+  .search-btn .search-btn-label, .search-btn kbd { display: none; }
+}
+.search-dialog {
+  width: min(640px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 96px));
+  margin: 72px auto auto; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-3);
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop); overflow: hidden;
+}
+.search-dialog[open] { display: flex; flex-direction: column; animation: search-in var(--d-state, 280ms) var(--ease-out); }
+.search-dialog::backdrop { background: oklch(0.2 0.02 260 / 0.35); }
+@keyframes search-in { from { opacity: 0; transform: translateY(-6px) scale(0.99); } }
+.search-field { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-4); border-bottom: var(--hair); }
+.search-field svg { width: 18px; height: 18px; color: var(--ink-subtle); flex: none; }
+.search-field input {
+  flex: 1; min-width: 0; min-height: 52px; border: 0; background: none; outline: none;
+  font-size: var(--t-16); color: var(--ink);
+}
+.search-field input::placeholder { color: var(--ink-subtle); }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-status:empty { display: none; }
+.search-status + .search-results { padding-top: 0; }
+.search-close {
+  appearance: none; border: 1px solid var(--line); background: var(--surface-sunk); color: var(--ink-muted);
+  border-radius: var(--r-1); font: 500 var(--t-11)/1 var(--font-mono); padding: 5px 6px; cursor: pointer;
+}
+.search-results { list-style: none; margin: 0; padding: var(--s-2); overflow-y: auto; overscroll-behavior: contain; }
+.search-results li { margin: 0; }
+.search-results a {
+  display: block; padding: var(--s-2) var(--s-3); border-radius: var(--r-2);
+  color: var(--ink); text-decoration: none;
+}
+.search-results a[aria-selected="true"] { background: var(--accent-subtle); box-shadow: inset 2px 0 0 var(--accent); }
+.search-hit-title { display: block; font-weight: 600; font-size: var(--t-14); }
+.search-hit-page { display: block; font-size: var(--t-12); color: var(--ink-muted); }
+.search-hit-text { display: block; font-size: var(--t-13); color: var(--ink-muted); line-height: 1.45; margin-top: 2px; }
+.search-results mark { background: none; color: var(--accent); font-weight: 600; }
+.search-status { margin: 0; padding: var(--s-5) var(--s-4); color: var(--ink-muted); font-size: var(--t-14); }
+.search-foot {
+  display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); padding: var(--s-2) var(--s-4);
+  border-top: var(--hair); background: var(--surface-sunk); color: var(--ink-subtle); font-size: var(--t-12);
+}
+@media (max-width: 640px) { .search-dialog { margin-top: 12px; max-height: calc(100vh - 24px); } .search-foot { display: none; } }
+
+/* share: Web Share where the browser has it, else a small menu (assets/share.js) */
+.share { position: relative; display: inline-block; }
+.share-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-pop); min-width: 210px;
+  margin: 0; padding: var(--s-1); list-style: none;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop);
+  transform-origin: top right; animation: share-in var(--d-ui, 180ms) var(--ease-out);
+}
+@keyframes share-in { from { opacity: 0; transform: scale(0.96); } }
+.share-menu li { margin: 0; }
+.share-menu a, .share-menu button {
+  display: flex; width: 100%; align-items: center; gap: var(--s-2); min-height: 36px; padding: 0 var(--s-3);
+  border: 0; border-radius: var(--r-2); background: none; color: var(--ink); text-decoration: none;
+  font: 500 var(--t-14)/1.2 var(--font-sans); text-align: left; cursor: pointer;
+}
+.share-menu a:hover, .share-menu button:hover, .share-menu a:focus-visible, .share-menu button:focus-visible { background: var(--surface-sunk); }
+.share-menu svg { width: 16px; height: 16px; flex: none; color: var(--ink-muted); }
+.share-menu [data-state="copied"] { color: var(--pass); }
+.share-menu [data-state="copied"] svg { color: var(--pass); }
+
+@media print {
+  .search-btn, .search-dialog, .share, .share-btn { display: none !important; }
 }

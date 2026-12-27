@@ -42,6 +42,9 @@ func checkTarget(raw string, allowPrivate bool) error {
 	if strings.TrimSpace(raw) == "" {
 		return errors.New("URL is required: give the full address, for example https://example.com/health")
 	}
+	if err := checkURLTemplate(raw); err != nil {
+		return err
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		var ue *url.Error
@@ -142,6 +145,19 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	if maxIF := maxInFlightLimit(limits); c.MaxInFlight < 0 || c.MaxInFlight > maxIF {
 		return fmt.Errorf("maxInFlight is %d but must be between 0 and %d (--max-in-flight, maxInFlight in a config file; 0 = workers, or 1000)", c.MaxInFlight, maxIF)
 	}
+	if c.Arrival != "" {
+		if _, err := ParseArrival(c.Arrival); err != nil {
+			return fmt.Errorf("%v (--arrival, arrival in a config file)", err)
+		}
+		if a, _ := ParseArrival(c.Arrival); a != "" && !constantRate {
+			return fmt.Errorf("arrival %s shapes a fixed-rate schedule: add --rate N (requestsPerSecond in a config file), or drop --arrival", a)
+		}
+	}
+	if c.Trace || c.TraceURL != "" {
+		if err := validateTraceURL(c.TraceURL); err != nil {
+			return err
+		}
+	}
 	if c.MaxDialsPerSec < -1 {
 		return fmt.Errorf("maxDialsPerSec is %d: use 0 for the default pacing, -1 for no limit or a positive number of new connections per second (--max-dials-per-sec, maxDialsPerSec in a config file)", c.MaxDialsPerSec)
 	}
@@ -164,9 +180,18 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 		return err
 	}
 	if strings.TrimSpace(c.SLO) != "" {
-		if _, err := slo.Parse(c.SLO); err != nil {
+		checks, err := slo.Parse(c.SLO)
+		if err != nil {
 			return fmt.Errorf("slo: %v (--slo, slo in a config file)", err)
 		}
+		if err := checkSLOSteps(checks, c); err != nil {
+			return err
+		}
+	} else if c.AbortOnFail {
+		return errors.New("--abort-on-fail stops a run on a failed SLO check: give the checks with --slo (or slo: in the config)")
+	}
+	if c.AbortAfterSeconds < 0 {
+		return fmt.Errorf("abortAfterSeconds is %d: it must be 0 (the default, 10s) or more (--abort-after)", c.AbortAfterSeconds)
 	}
 	if c.DurationSeconds < 1 || c.DurationSeconds > limits.MaxDurationSeconds {
 		return fmt.Errorf("duration is %ds but must be between 1 and %d seconds (--duration/-d, durationSeconds in a config file); MAX_DURATION_SECONDS raises the cap", c.DurationSeconds, limits.MaxDurationSeconds)
@@ -217,6 +242,15 @@ func validateScenarioShape(sc *models.Scenario) error {
 	default:
 		return fmt.Errorf("unknown scenario mode %q: use %q (pick one step per iteration by weight) or %q (run every step in order)", sc.Mode, models.ScenarioWeighted, models.ScenarioSequence)
 	}
+	once := 0
+	for _, st := range sc.Steps {
+		if st.Once {
+			once++
+		}
+	}
+	if once > 0 && once == len(sc.Steps) {
+		return errors.New("every scenario step has once: true: leave at least one step without it (once steps only set up each virtual user)")
+	}
 	for i, st := range sc.Steps {
 		if st.ThinkTimeMs < 0 || st.ThinkTimeMs > 60_000 {
 			return fmt.Errorf("scenario.steps[%d]: thinkTimeMs is %d but must be between 0 and 60000", i, st.ThinkTimeMs)
@@ -264,6 +298,12 @@ func normalizeConfig(c models.TestConfig, limits models.Limits) models.TestConfi
 		if c.MaxInFlight <= 0 {
 			c.MaxInFlight = 1000
 		}
+	}
+	if a, err := ParseArrival(c.Arrival); err == nil {
+		c.Arrival = a
+	}
+	if c.TraceURL != "" {
+		c.Trace = true
 	}
 	if c.Scenario != nil {
 		sc := *c.Scenario // never mutate the caller's scenario
@@ -330,4 +370,32 @@ func isPrivateIP(ip net.IP) bool {
 		return true
 	}
 	return false
+}
+
+// checkSLOSteps refuses a step filter that names no step of the scenario (or
+// a run without one): a typo would otherwise only show up as "not measured"
+// after the whole run.
+func checkSLOSteps(checks []slo.Check, c models.TestConfig) error {
+	var names []string
+	if c.Scenario != nil {
+		names = StepNames(c)
+	}
+	for _, ch := range checks {
+		if ch.Step == "" {
+			continue
+		}
+		if len(names) == 0 {
+			return fmt.Errorf("slo: %s: step= needs a scenario with steps (-f with a scenario)", ch)
+		}
+		found := 0
+		for _, n := range names {
+			if n == ch.Step || strings.EqualFold(n, ch.Step) {
+				found++
+			}
+		}
+		if found == 0 {
+			return fmt.Errorf("slo: %s: no step named %q (steps: %s)", ch, ch.Step, strings.Join(names, ", "))
+		}
+	}
+	return nil
 }

@@ -77,6 +77,10 @@ func (s *Server) registerAll() {
 			"rampUpSeconds":     integer("Closed: start workers gradually. Constant-rate: ramp the rate from 0.", 0, l.MaxDurationSeconds),
 			"timeoutSeconds":    integer(fmt.Sprintf("Per-request timeout (default %d).", max(1, l.DefaultTimeoutSeconds)), 1, 300),
 			"executor":          map[string]any{"type": "string", "enum": []string{"closed", "constant-rate"}, "description": "Override the load model. Empty picks constant-rate when requestsPerSecond > 0."},
+			"arrival":           str("Constant-rate only: how arrivals are spaced. \"uniform\" (default, evenly), \"poisson\" (random gaps at the same average rate: many independent users) or \"burst:N\" (N at once). Latency still counts from each scheduled send."),
+			"arrivalSeed":       integer("Seed of a poisson arrival process: the same seed repeats the same arrivals (default: random, recorded in the result's config).", 0, 0),
+			"trace":             boolean("Send a W3C traceparent header with every request and return the trace ids of the slowest and failed requests (exemplars in the full report)."),
+			"traceUrl":          str("Link template for exemplar trace ids, {trace_id} replaced, e.g. https://jaeger.example.com/trace/{trace_id}. Implies trace."),
 			"assertions":        assertionsSchema(),
 			"scenario": map[string]any{
 				"type":        "object",
@@ -174,7 +178,10 @@ func (s *Server) registerAll() {
 			"warmupSeconds":     integer("Warmup before each round.", 0, l.MaxDurationSeconds),
 			"alpha":             number("Significance level (default 0.05)."),
 			"minChange":         number("Smallest ratio change that counts, e.g. 0.05 = 5% (default)."),
-			"allowPrivate":      allowPrivateProp,
+			"untilConfident": boolean("Run `rounds` at a time and stop as soon as p99 clearly differs or is within minChange either way, " +
+				"up to maxRounds; each look tests at its share of alpha, so stopping early does not raise the false-positive rate."),
+			"maxRounds":    integer("Most rounds per side with untilConfident (default 30).", 2, 100),
+			"allowPrivate": allowPrivateProp,
 		}, "targetA", "targetB"),
 		Annotations: map[string]any{"title": "Compare two targets", "readOnlyHint": false, "openWorldHint": true},
 		run:         s.compareTargets,
@@ -195,6 +202,8 @@ func (s *Server) registerAll() {
 			"requestsPerLevel": integer("Alternative to duration: requests per level.", 0, 0),
 			"timeoutSeconds":   integer("Per-request timeout.", 1, 600),
 			"temperature":      number("Sampling temperature (default 0)."),
+			"slo":              str("Per-request goodput SLO, e.g. ttft<500ms,itl<50ms (ttft, itl = mean gap between tokens, e2e). Each level then reports good requests/s and the result names the highest concurrency meeting it."),
+			"sloAttainment":    number("Percent of requests that must be good for a level to meet the SLO (default 99)."),
 			"allowPrivate":     allowPrivateProp,
 		}, "baseUrl", "model"),
 		Annotations: map[string]any{"title": "Benchmark an LLM endpoint", "readOnlyHint": false, "openWorldHint": true},
@@ -278,7 +287,7 @@ func (s *Server) explainResult(_ context.Context, _ *callContext, raw json.RawMe
 	if err != nil {
 		return toolResult{}, err
 	}
-	ex := Explain(r)
+	ex := ExplainWith(r, s.history())
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\nTrust: %s", ex.Headline, ex.Verdict, ex.Trust)
 	if ex.TrustWhy != "" {
@@ -384,6 +393,7 @@ func (s *Server) getRun(_ context.Context, _ *callContext, raw json.RawMessage) 
 		r = s.opts.Redact(r)
 	}
 	sum := summarize(r, false, false)
+	sum.Findings = ExplainWith(r, s.history()).Findings
 	if a.Full {
 		b, _ := json.Marshal(r)
 		return toolResult{Structured: r, Text: string(b)}, nil
@@ -411,6 +421,8 @@ func (s *Server) compareTargets(ctx context.Context, _ *callContext, raw json.Ra
 		WarmupSeconds     int               `json:"warmupSeconds"`
 		Alpha             float64           `json:"alpha"`
 		MinChange         float64           `json:"minChange"`
+		UntilConfident    bool              `json:"untilConfident"`
+		MaxRounds         int               `json:"maxRounds"`
 		AllowPrivate      bool              `json:"allowPrivate"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
@@ -429,8 +441,19 @@ func (s *Server) compareTargets(ctx context.Context, _ *callContext, raw json.Ra
 	if a.RoundSeconds <= 0 {
 		a.RoundSeconds = 10
 	}
-	if budget := 2 * a.Rounds * (a.RoundSeconds + a.WarmupSeconds); budget > limits.MaxDurationSeconds {
-		return toolResult{}, argErrorf("this comparison would run %ds (2 x %d rounds x %ds); the MCP limit is %ds", budget, a.Rounds, a.RoundSeconds+a.WarmupSeconds, limits.MaxDurationSeconds)
+	planned := a.Rounds
+	if a.UntilConfident {
+		if a.MaxRounds <= 0 {
+			a.MaxRounds = max(30, a.Rounds)
+		}
+		planned = a.MaxRounds
+	}
+	if budget := 2 * planned * (a.RoundSeconds + a.WarmupSeconds); budget > limits.MaxDurationSeconds {
+		verb := "would"
+		if a.UntilConfident {
+			verb = "could"
+		}
+		return toolResult{}, argErrorf("this comparison %s run %ds (2 x %d rounds x %ds); the MCP limit is %ds", verb, budget, planned, a.RoundSeconds+a.WarmupSeconds, limits.MaxDurationSeconds)
 	}
 	base := models.TestConfig{Method: a.Method, Headers: a.Headers, Body: a.Body, Workers: a.Workers,
 		RequestsPerSecond: a.RequestsPerSecond, WarmupSeconds: a.WarmupSeconds, DurationSeconds: a.RoundSeconds}
@@ -442,7 +465,8 @@ func (s *Server) compareTargets(ctx context.Context, _ *callContext, raw json.Ra
 		s.opts.Prepare(&base)
 	}
 	cfg := models.VsConfig{Base: base, TargetA: a.TargetA, TargetB: a.TargetB, LabelA: orDefault(a.LabelA, "A"), LabelB: orDefault(a.LabelB, "B"),
-		Rounds: a.Rounds, RoundSeconds: a.RoundSeconds, Alpha: a.Alpha, MinChange: a.MinChange}
+		Rounds: a.Rounds, RoundSeconds: a.RoundSeconds, Alpha: a.Alpha, MinChange: a.MinChange,
+		UntilConfident: a.UntilConfident, MaxRounds: a.MaxRounds}
 	cmp, err := s.opts.Comparer.Compare(ctx, cfg, limits)
 	if err != nil {
 		return toolResult{}, s.privateHint(err, a.AllowPrivate)

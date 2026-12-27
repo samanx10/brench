@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/stats"
 )
 
 // Comparison thresholds.
@@ -44,6 +45,13 @@ func ReadComparison(c models.Comparison) VsReading {
 	m, ok := headline(c.Metrics)
 	if !ok || n < 3 || failedSide(c) {
 		return out
+	}
+	// The amounts come from the medians of the per-round values, like the
+	// ratio and the test behind "better": the merged values can disagree
+	// with both when one round had a spike (merged fast p99 132 ms against
+	// slow 54 ms, while fast won 5 of 6 rounds).
+	if len(m.RoundsA) > 0 && len(m.RoundsB) > 0 {
+		m.A, m.B = stats.Median(m.RoundsA), stats.Median(m.RoundsB)
 	}
 	unit := m.Unit
 	if unit == "req/s" || unit == "" {

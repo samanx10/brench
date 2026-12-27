@@ -35,7 +35,7 @@ Status: **done.** Branch `s13/safety` in `../brench-wt/s13-safety`, cut from `sp
 ## Evidence
 
 - Windows 11, Go 1.27.5. `gofmt -l` clean, `go vet ./...` clean, golangci-lint (cli, loadtest, store, mcp, server): 0 issues. `go run ./scripts/sitegen -check`: 53 pages up to date, links ok. mangen not needed (no flag help changed).
-- Browser pass (Playwright, serve on 127.0.0.1:19620): Advanced > Proxy field at 1440 and 375 (no horizontal overflow, scrollWidth 360 at 375), summary "via proxy.example:3128", Copy CLI shows `--proxy`, 0 console errors. Screenshots: `C:\Users\Admin\AppData\Local\Temp\claude\s\191997941827\scratchpad\s13-safety\proxy-1440.png`, `proxy-375.png`.
+- Browser pass (Playwright, serve on 127.0.0.1:19620): Advanced > Proxy field at 1440 and 375 (no horizontal overflow, scrollWidth 360 at 375), summary "via proxy.example:3128", Copy CLI shows `--proxy`, 0 console errors. Screenshots: `~\AppData\Local\Temp\claude\s\191997941827\scratchpad\s13-safety\proxy-1440.png`, `proxy-375.png`.
 - Full `go test ./... -count=1` on `f603a16`: 27 packages ok, 2 failed (`TestAgentRefusesUnsafeClientOptions` in dist and `TestAPIClientOptionsRules` in server still expected a proxy URL to be refused). Updated them to expect `env` refused (`test:` commit after `f603a16`); then `internal/server` and `internal/dist` full package runs: ok. I did not run a second full suite (one full run per the sprint rules).
 
 ## Notes

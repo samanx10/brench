@@ -131,7 +131,9 @@ func TestEngineStopIsCancelled(t *testing.T) {
 	if fr.Test.Status != models.StatusCancelled {
 		t.Fatalf("status %q, want cancelled", fr.Test.Status)
 	}
-	if fr.DurationSec <= 0 || fr.DurationSec > 1 {
+	// About 0.3 s ran; the bound shows the window ends at Stop, not at the
+	// 30 s duration, with room for a sleep that overshoots on a busy runner.
+	if fr.DurationSec <= 0 || fr.DurationSec > 5 {
 		t.Fatalf("durationSec %v, want the ~0.3 s that ran", fr.DurationSec)
 	}
 	if fr.Metrics.TotalRequests == 0 {

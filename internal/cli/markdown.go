@@ -8,14 +8,20 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/slo"
 )
 
 // WriteMarkdown writes a GitHub-flavoured Markdown summary of a run, sized for
 // a pull-request comment or $GITHUB_STEP_SUMMARY: headline numbers in one
 // table, the coordinated-omission note, assertions, and details folded away.
 func WriteMarkdown(w io.Writer, r models.FinalResult) error {
+	return writeMarkdown(w, r, nil)
+}
+
+// writeMarkdown is WriteMarkdown with earlier runs for the trend finding.
+func writeMarkdown(w io.Writer, r models.FinalResult, history []models.FinalResult) error {
 	var b strings.Builder
-	md := &mdWriter{b: &b}
+	md := &mdWriter{b: &b, history: history}
 	md.title(r)
 	md.summaryTable(r)
 	md.findings(r)
@@ -23,6 +29,7 @@ func WriteMarkdown(w io.Writer, r models.FinalResult) error {
 	md.assertions(r.Assertions)
 	md.slo(r.SLO)
 	md.baseline(r.Baseline)
+	md.segments(r)
 	md.histogram(r.Histogram)
 	md.responses(r)
 	md.phases(r.Phases)
@@ -35,7 +42,10 @@ func WriteMarkdown(w io.Writer, r models.FinalResult) error {
 	return err
 }
 
-type mdWriter struct{ b *strings.Builder }
+type mdWriter struct {
+	b       *strings.Builder
+	history []models.FinalResult // brench run --history: the trend finding
+}
 
 func (m *mdWriter) p(format string, args ...any) { fmt.Fprintf(m.b, format+"\n", args...) }
 
@@ -58,6 +68,8 @@ func (m *mdWriter) title(r models.FinalResult) {
 	switch {
 	case r.Test.Status == models.StatusFailed:
 		badge = " ❌ run failed"
+	case r.Aborted != nil:
+		badge = " ❌ SLO missed, stopped early"
 	case r.Assertions != nil && !r.Assertions.Passed:
 		badge = " ❌ assertions failed"
 	case r.SLO != nil && !r.SLO.Pass:
@@ -89,6 +101,11 @@ func (m *mdWriter) title(r models.FinalResult) {
 	if r.Test.Status == models.StatusFailed && r.Test.Error != "" {
 		m.p("")
 		m.p("**Error:** %s", code(r.Test.Error))
+	}
+	if a := r.Aborted; a != nil {
+		m.p("")
+		m.p("> [!CAUTION]")
+		m.p("> %s", a.Reason)
 	}
 	m.p("")
 }
@@ -175,7 +192,7 @@ func (m *mdWriter) slo(r *models.SLOResult) {
 		if !c.Measured {
 			actual = "not measured"
 		}
-		m.p("| `%s %s %s%s` | %s | %s |", c.Metric, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit, actual, res)
+		m.p("| `%s %s %s%s` | %s | %s |", slo.Label(c.Metric, c.Step, c.Status), c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit, actual, res)
 	}
 	m.p("")
 }
@@ -337,6 +354,32 @@ func (m *mdWriter) stream(st *models.StreamStats) {
 	for _, r := range rows {
 		l := r[1].(*models.LatencyStats)
 		m.p("| %s | %s | %s | %s |", r[0], fmtMs(l.P50), fmtMs(l.P99), fmtInt(l.Count))
+	}
+	m.p("")
+}
+
+// segments is the run split at its live load changes; open, because the
+// summary table above mixes loads.
+func (m *mdWriter) segments(r models.FinalResult) {
+	if len(r.Segments) == 0 {
+		return
+	}
+	n := changeCount(r.Controls)
+	m.p("**Load changed %d %s during the run**: the numbers above mix loads. Each load on its own (the second a change happened in is left out):", n, plural(n, "time", "times"))
+	m.p("")
+	m.p("| Seconds | Load | req/s | Errors | p50 | p95 | p99 |")
+	m.p("|---|---|---:|---:|---:|---:|---:|")
+	for _, g := range r.Segments {
+		span := fmt.Sprintf("%d-%d", g.FromSec, g.ToSec)
+		if g.Windows == 0 {
+			m.p("| %s | %s | - | - | - | - | - |", span, cell(g.Label))
+			continue
+		}
+		p50, p95, p99 := "-", "-", "-"
+		if g.Latency != nil {
+			p50, p95, p99 = fmtMs(g.Latency.P50), fmtMs(g.Latency.P95), fmtMs(g.Latency.P99)
+		}
+		m.p("| %s | %s | %s | %s | %s | %s | %s |", span, cell(g.Label), fmtRate(g.Throughput), fmtPct(g.ErrorRate), p50, p95, p99)
 	}
 	m.p("")
 }

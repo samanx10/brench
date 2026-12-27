@@ -1,6 +1,6 @@
 # s3-harden handoff
 
-Branch `s3/harden` (worktree `C:\Users\Admin\dev\brench-wt\s3-harden`), base `8f86f80`. 18 local commits, nothing pushed. Windows 11, go1.27.3, no gcc, so **`-race` was not run**. Stopped early on request: the items under "Left" are not finished.
+Branch `s3/harden` (worktree `~\dev\brench-wt\s3-harden`), base `8f86f80`. 18 local commits, nothing pushed. Windows 11, go1.27.3, no gcc, so **`-race` was not run**. Stopped early on request: the items under "Left" are not finished.
 
 ## Landed (oldest first)
 

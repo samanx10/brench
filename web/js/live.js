@@ -1,5 +1,6 @@
 // Live run view: start/stop, WebSocket snapshots, per-second charts from `interval`.
-import { html, render, fmtLat, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon } from './util.js';
+import { html, render, fmtLat, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon, toast } from './util.js';
+import { localState, localMarkup, wireLocal } from './local.js';
 import { HINT, TILE } from './hints.js';
 import { perSecondMarkup, mountPerSecond, destroyCharts, readout, modeName, say } from './report.js';
 import { protoOf, grpcKind } from './proto.js';
@@ -62,6 +63,7 @@ export class LiveRun {
         <h2>${c.name || target}</h2>
         ${c.name ? html`<p class="target">${target}</p>` : ''}
         <div class="progress" id="lv-prog"><i></i></div>
+        <div class="live-ctl" id="lv-ctl" hidden></div>
         <p class="live-line is-wait" id="lv-line"><span class="ll-dot" aria-hidden="true"></span><span class="ll-text">${c.warmupSeconds ? 'The reading starts after the warmup.' : 'Reading the first second…'}</span></p>
         <p class="hint" id="lv-note">${c.warmupSeconds ? `${c.warmupSeconds}\u202Fs warmup first. ${HINT.warmup}` : 'Connecting…'}</p>
       </header>
@@ -95,6 +97,7 @@ export class LiveRun {
     if (!this.root.querySelector('#lv-prog')) { this.close(); return; }
     this.adoptKind(s);
     this.adoptTarget(s);
+    if (s.control && typeof s.control === 'object') this.controls(s.control);
     const c = this.cfg;
     const phase = s.phase || 'measure';
     if (phase !== this.phase) {
@@ -183,6 +186,121 @@ export class LiveRun {
     return iv;
   }
 
+  // ---------- live controls (feature-detected) ----------
+  // The server sends `control: { state, rate, segment, openModel, workers?, maxWorkers? }`
+  // in a snapshot when it can change a running run: POST /api/tests/{id}/control with
+  // {action: rate|workers|pause|resume|stop}.
+  // Without that field (an older server) nothing is drawn and Stop stays in the run bar.
+  controls(ctl) {
+    const box = this.root.querySelector('#lv-ctl');
+    if (!box) return;
+    const open = typeof ctl.openModel === 'boolean' ? ctl.openModel : this.executor === 'constant-rate';
+    const closedMax = !open && isNum(ctl.maxWorkers) && ctl.maxWorkers > 1 ? ctl.maxWorkers : 0;
+    if (!this.ctl) {
+      this.ctl = { pending: false };
+      box.hidden = false;
+      render(box, html`<span class="pill" id="lv-ctl-state" aria-live="polite">running</span>
+        ${open ? html`<div class="ctl-rate" role="group" aria-label="Rate">
+          <button class="btn btn-sm btn-icon" type="button" data-ctl="down" aria-label="Lower the rate by 10%">−</button>
+          <label class="ctl-rate-f"><span class="sr-only">Rate, ${this.words.rate}</span><input id="lv-ctl-rate" type="number" min="1" step="1" inputmode="numeric" value="${String(Math.round(ctl.rate || this.cfg.requestsPerSecond || 1))}"><span class="hint">${this.words.rate}</span></label>
+          <button class="btn btn-sm btn-icon" type="button" data-ctl="up" aria-label="Raise the rate by 10%">+</button>
+          <button class="btn btn-sm" type="button" data-ctl="set">Set rate</button>
+        </div>` : ''}
+        ${closedMax ? html`<div class="ctl-rate" role="group" aria-label="Workers">
+          <button class="btn btn-sm btn-icon" type="button" data-ctl="wdown" aria-label="One worker fewer">−</button>
+          <label class="ctl-rate-f"><span class="sr-only">Active workers, 1 to ${String(closedMax)}</span><input id="lv-ctl-workers" type="number" min="1" max="${String(closedMax)}" step="1" inputmode="numeric" value="${String(ctl.workers || closedMax)}"><span class="hint">of ${String(closedMax)} workers</span></label>
+          <button class="btn btn-sm btn-icon" type="button" data-ctl="wup" aria-label="One worker more">+</button>
+          <button class="btn btn-sm" type="button" data-ctl="wset">Set workers</button>
+        </div>` : ''}
+        <button class="btn btn-sm" type="button" data-ctl="pause" id="lv-ctl-pause">Pause</button>
+        <button class="btn btn-sm btn-stop" type="button" data-ctl="stop">${icon('stop')}Stop</button>
+        <p class="hint ctl-note" id="lv-ctl-note">${open ? 'Change the rate while it runs: each change starts a new segment, reported on its own.' : closedMax ? 'Change how many workers send while it runs (up to the run\'s workers): each change starts a new segment.' : 'Pause or stop while it runs. A concurrency run has no rate to change.'}</p>`);
+      const input = box.querySelector('#lv-ctl-rate');
+      const winput = box.querySelector('#lv-ctl-workers');
+      const workers = (n) => Math.max(1, Math.min(closedMax, Math.round(Number(n) || 1)));
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ctl]');
+        if (!b || this.ctl.pending) return;
+        const act = b.dataset.ctl;
+        if (act === 'down' || act === 'up') {
+          const cur = Number(input.value) || this.ctl.rate || 1;
+          input.value = String(stepRate(cur, act === 'up' ? 1 : -1));
+          this.sendControl({ action: 'rate', rate: Number(input.value) });
+        } else if (act === 'set') this.sendControl({ action: 'rate', rate: Number(input.value) });
+        else if (act === 'wdown' || act === 'wup') {
+          winput.value = String(workers(Number(winput.value) + (act === 'wup' ? 1 : -1)));
+          this.sendControl({ action: 'workers', workers: Number(winput.value) });
+        } else if (act === 'wset') this.sendControl({ action: 'workers', workers: workers(winput.value) });
+        else if (act === 'pause') this.sendControl({ action: this.ctl.state === 'paused' ? 'resume' : 'pause' });
+        else if (act === 'stop') this.sendControl({ action: 'stop' });
+      });
+      if (input) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.sendControl({ action: 'rate', rate: Number(input.value) }); } });
+      if (winput) winput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.sendControl({ action: 'workers', workers: workers(winput.value) }); } });
+    }
+    this.showControl(ctl);
+  }
+
+  showControl(ctl) {
+    if (!ctl || !this.ctl) return;
+    const box = this.root.querySelector('#lv-ctl');
+    if (!box) return;
+    const st = ['running', 'paused', 'stopping'].includes(ctl.state) ? ctl.state : 'running';
+    const changed = st !== this.ctl.state;
+    this.ctl.state = st;
+    const pill = box.querySelector('#lv-ctl-state');
+    pill.textContent = st === 'running' && ctl.segment > 0 ? `running · segment ${fmtInt(ctl.segment + 1)}` : st;
+    pill.className = `pill${st === 'paused' ? ' pill-warn' : st === 'stopping' ? ' pill-fail' : ''}`;
+    const pause = box.querySelector('#lv-ctl-pause');
+    pause.textContent = st === 'paused' ? 'Resume' : 'Pause';
+    box.querySelectorAll('[data-ctl]').forEach((b) => { b.disabled = st === 'stopping'; });
+    const input = box.querySelector('#lv-ctl-rate');
+    if (isNum(ctl.rate) && ctl.rate > 0) {
+      if (this.ctl.rate !== ctl.rate) {
+        this.ctl.rate = ctl.rate;
+        this.cfg = { ...this.cfg, requestsPerSecond: ctl.rate };
+        if (input && document.activeElement !== input) input.value = String(Math.round(ctl.rate));
+      }
+    }
+    const winput = box.querySelector('#lv-ctl-workers');
+    if (winput && isNum(ctl.workers) && ctl.workers > 0 && document.activeElement !== winput) winput.value = String(ctl.workers);
+    const phasePill = this.root.querySelector('#lv-phase');
+    if (phasePill && this.phase !== 'warmup' && changed) phasePill.textContent = st === 'paused' ? 'paused' : st === 'stopping' ? 'stopping' : 'measuring';
+    if (changed && st === 'paused') this.announce('Run paused. No requests are sent until you resume.');
+  }
+
+  async sendControl(body) {
+    if (!this.id || this.done) return;
+    if (body.action === 'rate' && !(body.rate >= 1)) { this.ctlNote('Type a rate of 1 or more.', true); return; }
+    this.ctl.pending = true;
+    this.root.querySelectorAll('#lv-ctl [data-ctl]').forEach((b) => { b.disabled = true; });
+    try {
+      const r = await fetch(`/api/tests/${encodeURIComponent(this.id)}/control`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 404) this.ctlNote(d.error || 'This run is no longer running, so it cannot be changed.', true);
+      else if (r.status === 409) this.ctlNote(d.error || (body.action === 'rate' || body.action === 'workers' ? 'The load of this run cannot change now (it is warming up, has finished, or has a fixed load).' : 'That does not apply to this run now.'), true);
+      else if (!r.ok) this.ctlNote(d.error || `The server answered ${r.status}.`, true);
+      else {
+        this.showControl(d);
+        const msg = body.action === 'rate' ? `Rate set to ${fmtRate(d.rate)} ${this.words.rate}.` : body.action === 'workers' ? `${fmtInt(d.workers || body.workers)} workers sending.` : body.action === 'pause' ? 'Paused: nothing is sent until you resume. Paused time is left out of the rate.'
+          : body.action === 'resume' ? 'Resumed.' : 'Stopping: the report follows in a moment.';
+        this.ctlNote(msg);
+        this.announce(msg);
+      }
+    } catch {
+      this.ctlNote('Could not reach the brench server.', true);
+    } finally {
+      this.ctl.pending = false;
+      const stopping = this.ctl.state === 'stopping';
+      this.root.querySelectorAll('#lv-ctl [data-ctl]').forEach((b) => { b.disabled = stopping; });
+    }
+  }
+
+  ctlNote(text, bad = false) {
+    const n = this.root.querySelector('#lv-ctl-note');
+    if (n) { n.textContent = text; n.classList.toggle('is-bad', bad); }
+    if (bad) toast(text, true);
+  }
+
   final(result) {
     if (this.done) return;
     this.done = true;
@@ -227,6 +345,12 @@ export class LiveRun {
   }
 }
 
+/** stepRate(cur, dir): the rate one +/- press moves to: 10% (at least 1), never below 1. */
+export function stepRate(cur, dir) {
+  const c = Math.max(1, Math.round(Number(cur) || 1));
+  return dir > 0 ? Math.max(c + 1, Math.round(c * 1.1)) : Math.max(1, Math.min(c - 1, Math.round(c * 0.9)));
+}
+
 // The live line's tone as a class suffix; anything unknown reads as neutral.
 export const liveTone = (t) => (['ok', 'info', 'warn', 'bad'].includes(t) ? t : 'info');
 
@@ -269,17 +393,32 @@ export function rateNote(cur, target) {
 // it, and offer a way back instead of a dead end.
 export function errorFix(msg) {
   const m = String(msg || '');
-  if (/private|loopback/i.test(m)) return 'brench serve was started without --allow-private. If you own this target, stop the server and start it again with brench serve --allow-private.';
+  if (/private|loopback/i.test(m)) return 'brench serve blocks local and private addresses until you allow them. If you own this target, allow local targets below, or start the server again with brench serve --allow-private.';
   if (/409|already running|active/i.test(m)) return 'Only one run goes at a time. Wait for it to finish, or stop it first.';
   if (/429|too many/i.test(m)) return 'At most 10 runs start per minute. Wait a moment and press Start again.';
   if (/could not reach|failed to fetch|network/i.test(m)) return 'The brench server is not answering. Check the terminal where brench serve runs.';
   return '';
 }
-export function errorView(root, title, msg) {
+export function errorView(root, title, msg, { onRetry } = {}) {
   destroyCharts();
   const fix = errorFix(msg);
-  render(root, html`<section class="panel stack" style="gap:var(--s-3)"><div class="banner banner-warn" role="alert">${icon('alert')}<div><p><strong>${title}</strong></p><p>${msg}</p>${fix ? html`<p style="margin-top:var(--s-2)"><strong>What to do:</strong> ${fix}</p>` : ''}</div></div>
+  render(root, html`<section class="panel stack" style="gap:var(--s-3)"><div class="banner banner-warn" role="alert" tabindex="-1" id="err-alert">${icon('alert')}<div><p><strong>${title}</strong></p><p>${msg}</p>${fix ? html`<p style="margin-top:var(--s-2)"><strong>What to do:</strong> ${fix}</p>` : ''}</div></div>
+    <div data-slot="local"></div>
     <div class="row row-wrap"><button class="btn" type="button" data-err="edit">Edit the setup</button><button class="btn btn-ghost" type="button" data-err="back">Back to the first-run guide</button></div></section>`);
+  if (/private|loopback/i.test(String(msg || ''))) {
+    localState().then((st) => {
+      const slot = root.querySelector('[data-slot="local"]');
+      if (!slot || !st) return;
+      render(slot, localMarkup(st, 'This target is on your machine or private network.'));
+      wireLocal(slot, st, () => {
+        const al = root.querySelector('#err-alert'); if (al) al.remove();
+        render(slot, html`<div class="local-box is-ok"><p><strong>Local targets are allowed</strong> until brench serve stops.</p>${onRetry ? html`<div class="row"><button class="btn btn-primary" type="button" data-err="retry">${icon('play')}Start run again</button></div>` : ''}</div>`);
+        const again = slot.querySelector('[data-err="retry"]');
+        if (again) { again.addEventListener('click', () => onRetry()); again.focus(); }
+        document.dispatchEvent(new CustomEvent('brench:local-targets'));
+      });
+    });
+  }
   const back = root.querySelector('[data-err="back"]');
   back.addEventListener('click', () => renderEmpty(root));
   root.querySelector('[data-err="edit"]').addEventListener('click', () => {

@@ -31,6 +31,21 @@ type rateSchedule struct {
 	// shareIdx+shareOf, shareIdx+2*shareOf, ... so the agents' slots
 	// together are exactly the full schedule.
 	shareIdx, shareOf int64
+	// tails are live rate changes (Engine.Control): from tails[i].start on,
+	// slots are due at a constant tails[i].rate (0: paused). Each tail
+	// starts at the fractional slot count the schedule had reached at that
+	// moment, so no slot due before a change moves.
+	tails []rateTail
+	// arr spaces the slots (arrival.go): uniform unless TestConfig.Arrival
+	// says poisson or burst.
+	arr arrival
+}
+
+// rateTail is one live rate change.
+type rateTail struct {
+	start  time.Duration // from the run start
+	before float64       // slots due before start (fractional)
+	rate   float64       // slots per second from start on; 0 = paused
 }
 
 func newRateSchedule(rps int, ramp time.Duration) rateSchedule {
@@ -79,13 +94,30 @@ func (s rateSchedule) share() float64 {
 
 // fullAt is when slot k of the full schedule (no limit, no share) is due.
 func (s rateSchedule) fullAt(k int64) time.Duration {
+	return s.atPos(s.arr.pos(k))
+}
+
+// atPos is when the arrival at position fk of slot space is due: the
+// inverse of the cumulative rate N(t), live changes (tails) included.
+func (s rateSchedule) atPos(fk float64) time.Duration {
+	if n := len(s.tails); n > 0 && fk >= s.tails[0].before {
+		for i := n - 1; i >= 0; i-- {
+			t := s.tails[i]
+			if fk < t.before {
+				continue
+			}
+			if t.rate <= 0 {
+				return math.MaxInt64 // paused: not due until a later change
+			}
+			return t.start + time.Duration((fk-t.before)/t.rate*1e9)
+		}
+	}
 	if len(s.segs) > 0 {
-		return s.stagedAt(k)
+		return s.stagedAt(fk)
 	}
 	if s.rate <= 0 {
 		return math.MaxInt64
 	}
-	fk := float64(k)
 	if s.ramp > 0 && fk < s.rampSlots {
 		return time.Duration(math.Sqrt(2*s.ramp.Seconds()*fk/s.rate) * 1e9)
 	}
@@ -99,7 +131,9 @@ func (s rateSchedule) fullCountBefore(t time.Duration) int64 {
 		return 0
 	}
 	var n float64
-	if len(s.segs) > 0 {
+	if len(s.tails) > 0 && t > s.tails[0].start {
+		n = s.countF(t)
+	} else if len(s.segs) > 0 {
 		n = s.stagedCount(t)
 	} else if s.ramp > 0 && t < s.ramp {
 		sec := t.Seconds()
@@ -108,7 +142,7 @@ func (s rateSchedule) fullCountBefore(t time.Duration) int64 {
 		n = s.rampSlots + (t-s.ramp).Seconds()*s.rate
 	}
 	// Start from the closed form and correct for float rounding at the edges.
-	k := int64(math.Ceil(n))
+	k := s.arr.countBelow(n)
 	for k > 0 && s.fullAt(k-1) >= t {
 		k--
 	}
@@ -116,6 +150,48 @@ func (s rateSchedule) fullCountBefore(t time.Duration) int64 {
 		k++
 	}
 	return k
+}
+
+// countF is the fractional number of slots due by t (continuous in t),
+// live changes included.
+func (s rateSchedule) countF(t time.Duration) float64 {
+	if t <= 0 {
+		return 0
+	}
+	for i := len(s.tails) - 1; i >= 0; i-- {
+		if tl := s.tails[i]; t >= tl.start {
+			return tl.before + (t-tl.start).Seconds()*tl.rate
+		}
+	}
+	switch {
+	case s.rate <= 0:
+		return 0
+	case len(s.segs) > 0:
+		return s.stagedCount(t)
+	case s.ramp > 0 && t < s.ramp:
+		sec := t.Seconds()
+		return s.rate * sec * sec / (2 * s.ramp.Seconds())
+	}
+	return s.rampSlots + (t-s.ramp).Seconds()*s.rate
+}
+
+// withRate returns s with the rate set to rate (slots per second, 0 to
+// pause) from t on. Slots due before t keep their times.
+func (s rateSchedule) withRate(t time.Duration, rate float64) rateSchedule {
+	tails := make([]rateTail, len(s.tails), len(s.tails)+1)
+	copy(tails, s.tails)
+	s.tails = append(tails, rateTail{start: t, before: s.countF(t), rate: rate})
+	return s
+}
+
+// rateAt is the rate a live change set for t, if any.
+func (s rateSchedule) rateAt(t time.Duration) (float64, bool) {
+	for i := len(s.tails) - 1; i >= 0; i-- {
+		if t >= s.tails[i].start {
+			return s.tails[i].rate, true
+		}
+	}
+	return 0, false
 }
 
 // CountDuration is how long the measured window of a constant-rate run of
@@ -128,6 +204,7 @@ func CountDuration(cfg models.TestConfig, n int64) time.Duration {
 	if len(cfg.Stages) > 0 {
 		s = newStagedSchedule(cfg.Stages)
 	}
+	s.arr = newArrival(cfg.Arrival, arrivalSeed(cfg.ArrivalSeed, false, 0))
 	warm := time.Duration(cfg.WarmupSeconds) * time.Second
 	first := s.fullCountBefore(warm)
 	end := s.fullAt(first + n)

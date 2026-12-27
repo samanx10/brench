@@ -1,0 +1,48 @@
+name: Shop API
+scenario:
+  mode: sequence
+  steps:
+    - name: Auth / Log in
+      method: POST
+      url: https://staging.shop.example.com/api/login
+      headers:
+        Content-Type: application/json
+      body: '{"username": "demo", "password": "${env:PASSWORD}"}'
+      extract:
+        accessToken: access_token
+        userId: user.id
+      check:
+        - status: "200"
+    - name: Products / List products
+      method: GET
+      url: https://staging.shop.example.com/api/products?page=1&size=20
+      headers:
+        Authorization: Bearer {{.Vars.accessToken}}
+    - name: Products / Get product
+      method: GET
+      url: https://staging.shop.example.com/api/users/{{.Vars.userId}}/products/{{randInt 0 1001}}
+      headers:
+        Authorization: Bearer {{.Vars.accessToken}}
+    - name: Products / Search (form)
+      method: POST
+      url: https://staging.shop.example.com/api/search
+      headers:
+        Authorization: Bearer {{.Vars.accessToken}}
+        Content-Type: application/x-www-form-urlencoded
+      body: q=blue+shoes&owner={{queryescape .Vars.userId}}
+    - name: Products / Partner feed
+      method: GET
+      url: https://partner.example.com/feed
+      headers:
+        X-Partner-Key: ${env:X_PARTNER_KEY}
+    - name: Products / Signed
+      method: GET
+      url: https://aws.example.com/x
+# env: PASSWORD, X_PARTNER_KEY
+# skipped request 7 (Upload): a binary file body: the collection does not hold the file; use brench run --body-file
+# chained accessToken = access_token of step 1 -> step 2 header Authorization, step 3 header Authorization, step 4 header Authorization
+# chained userId = user.id of step 1 -> step 3 URL, step 4 body
+# note: secret environment values are never written out: they became ${env:NAME} placeholders
+# not imported: collection: the pre-request script (1 line) was not imported; scripts do not run in brench
+# not imported: Auth / Log in: 1 test script line was not imported (brench reads pm.environment.set(NAME, pm.response.json().PATH) and status checks): pm.expect(jsonData.user.name).to.eql("demo");
+# not imported: Products / Signed: auth type awsv4 was not imported (brench turns bearer, basic, API key and OAuth 2.0 tokens into headers); add the header yourself
