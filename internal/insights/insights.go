@@ -220,7 +220,7 @@ func AnalyzeWith(r models.FinalResult, x Extra) Report {
 // ruleOrder breaks ties between findings of the same severity and score.
 var ruleOrder = []string{
 	"no-requests", "run-failed", "errors", "timeouts", "assertions", "slo", "baseline", "trend", "partial", "rate-missed",
-	"client-bottleneck", "littles-law", "queueing", "stall", "saturation", "workers", "tail", "tail-cause", "capacity", "connection-churn",
+	"client-bottleneck", "littles-law", "queueing", "stall", "target-queue", "saturation", "workers", "tail", "tail-cause", "capacity", "connection-churn",
 	"few-samples", "timer-jitter", "warm-up", "short-run", "cancelled", "closed-loop", "insecure-tls", "healthy",
 }
 
@@ -304,6 +304,7 @@ type ctx struct {
 	errPct float64
 	count  int64 // records in the latency histogram
 	target float64
+	share  float64 // slotShare: requests per --rate unit
 }
 
 func newCtx(r models.FinalResult, x Extra) *ctx {
@@ -325,11 +326,82 @@ func newCtx(r models.FinalResult, x Extra) *ctx {
 		exec = models.ExecutorConstantRate
 	}
 	c.open = exec == models.ExecutorConstantRate
+	c.share = slotShare(r)
 	c.target = r.TargetRPS
 	if c.target == 0 && c.open {
 		c.target = float64(c.cfg.RequestsPerSecond)
 	}
 	return c
+}
+
+// RateThroughput is a run's throughput in the units of --rate: requests per
+// second for a plain run, but iterations per second for a sequence
+// scenario (--rate schedules iterations, and each sends every step), and
+// without once steps' set-ups (they take no slot). A --rate suggested from
+// a run must start from this, or a 3-step sequence suggests 3x the rate
+// it reached.
+func RateThroughput(r models.FinalResult) float64 {
+	return r.Throughput * slotShare(r)
+}
+
+// slotShare is the share of a run's requests that took a slot of --rate
+// (or, closed loop, started an iteration).
+func slotShare(r models.FinalResult) float64 {
+	sc := r.Test.Config.Scenario
+	total := r.Metrics.TotalRequests
+	if sc == nil || total <= 0 || len(r.Steps) != len(sc.Steps) {
+		return 1
+	}
+	var slotted int64
+	if sc.Mode == models.ScenarioSequence {
+		for i, st := range sc.Steps {
+			if !st.Once {
+				slotted = r.Steps[i].Requests // the first step of every iteration
+				break
+			}
+		}
+	} else {
+		slotted = total
+		for i, st := range sc.Steps {
+			if st.Once {
+				slotted -= r.Steps[i].Requests
+			}
+		}
+	}
+	if slotted <= 0 || slotted > total {
+		return 1
+	}
+	return float64(slotted) / float64(total)
+}
+
+// rateOf turns requests per second of this run into --rate units.
+func (c *ctx) rateOf(reqPerSec float64) float64 { return reqPerSec * c.share }
+
+// rateUnit names what --rate counts in this run.
+func (c *ctx) rateUnit() string { return RateUnit(c.r) }
+
+// RateUnit names what --rate counts in a run: "iterations/s" in a sequence
+// scenario of more than one step, else "req/s".
+func RateUnit(r models.FinalResult) string {
+	if countsIterations(r.Test.Config) {
+		return "iterations/s"
+	}
+	return "req/s"
+}
+
+// SlotNoun names what one slot of --rate sends in a run, plural: the
+// "scheduled requests" (or iterations, in a sequence scenario) that a full
+// sender pool drops.
+func SlotNoun(r models.FinalResult) string {
+	if countsIterations(r.Test.Config) {
+		return "iterations"
+	}
+	return "requests"
+}
+
+func countsIterations(cfg models.TestConfig) bool {
+	sc := cfg.Scenario
+	return sc != nil && sc.Mode == models.ScenarioSequence && len(sc.Steps) > 1
 }
 
 // senders is how many requests could be in flight at once.

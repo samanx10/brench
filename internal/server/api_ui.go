@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -102,25 +103,28 @@ func selfPeer(r *http.Request) bool {
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET"})
+		methodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	l := s.runLimits()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":      buildinfo.Current().Version,
 		"share":        true,
-		"features":     []string{"share", "demo", "grpc-discovery", "profiles", "compare", "llm", "insights", "slo", "stages", "export"},
+		"features":     []string{"share", "demo", "grpc-discovery", "profiles", "compare", "find", "llm", "insights", "slo", "stages", "export"},
 		"allowPrivate": l.AllowPrivate,
-		"localTargets": s.localTargetsState(r),
+		// allowLoopback: this machine's addresses are allowed (127.0.0.1,
+		// ::1, localhost), the rest of the private network may not be
+		"allowLoopback": l.AllowPrivate || l.AllowLoopback,
+		"localTargets":  s.localTargetsState(r),
 		"demo": map[string]any{
 			"path": demoPath,
 			// url is where brench's own engine reaches the demo (loopback, or
 			// the listener's own address): the browser's origin may be a
 			// name the demo does not answer for (--allowed-hosts, a proxy).
 			"url": s.demoTargetURL(),
-			// usable: the server allows private targets, so a run against its
-			// own loopback address is not refused.
-			"usable": l.AllowPrivate,
+			// usable: the server allows private targets (or loopback ones and
+			// the demo is on loopback), so a run against it is not refused.
+			"usable": l.AllowPrivate || (l.AllowLoopback && loopbackURL(s.demoTargetURL())),
 			"params": map[string]string{
 				"ms":     "added latency per request in ms (0-2000)",
 				"jitter": "extra random latency, 0 to this many ms (0-2000)",
@@ -203,6 +207,12 @@ func handleDemo(w http.ResponseWriter, r *http.Request) {
 }
 
 // demoTargetURL is the demo's URL on this server's listener ("" before Serve).
+// loopbackURL: raw's host is a loopback IP or a localhost name.
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" && loopbackHost(u.Hostname())
+}
+
 func (s *Server) demoTargetURL() string {
 	if v, ok := s.demoURL.Load().(string); ok {
 		return v

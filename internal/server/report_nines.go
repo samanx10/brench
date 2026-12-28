@@ -16,8 +16,10 @@ import (
 //     cumulative share on a "nines" x axis (0 = 0%, 1 = 90%, 2 = 99%, ...),
 //     so the tail gets as much room as the median.
 //   - Latency heatmap (Brendan Gregg): seconds across, log latency bands up,
-//     shade = how many sampled requests fell in the cell. It is drawn from
-//     the (up to 5,000) samples, so it shows shape, not totals.
+//     shade = how many requests fell in the cell. It is drawn from the
+//     engine's per-second band counts (intervals[].heat, every request) when
+//     the report has them, else from the (up to 5,000) samples, which show
+//     shape, not totals.
 //
 // web/js/charts.js draws the same two charts with the same constants; keep
 // them in step.
@@ -232,7 +234,69 @@ type rptHeat struct {
 	Cols, Rows int
 	L0, L1     float64 // log10 latency range of the rows
 	Counts     [][]int
-	Max, N     int // the fullest cell, and the samples plotted
+	Max, N     int  // the fullest cell, and the requests plotted
+	Exact      bool // from the per-second band counts: every request
+}
+
+// rptHeatFromIntervals builds the grid from the engine's per-second band
+// counts (IntervalStat.Heat, 4 bands per decade). nil when a window with
+// requests has none, or its counts do not add up to its requests (an
+// older report, a distributed second merged inexactly).
+func rptHeatFromIntervals(ivs []models.IntervalStat, xMax float64) *rptHeat {
+	lo, hi, total, tmax := math.MaxInt, math.MinInt, 0, xMax
+	for _, iv := range ivs {
+		tmax = math.Max(tmax, iv.T)
+		if iv.Requests <= 0 {
+			continue
+		}
+		var sum int64
+		for i, n := range iv.Heat {
+			if n > 0 {
+				lo, hi = min(lo, iv.HeatBand0+i), max(hi, iv.HeatBand0+i)
+				sum += n
+			}
+		}
+		if len(iv.Heat) == 0 || sum != iv.Requests {
+			return nil
+		}
+		total += int(sum)
+	}
+	if total == 0 {
+		return nil
+	}
+	const per = rptHeatRowsPerDecade
+	g := &rptHeat{N: total, BinSec: 1, Exact: true}
+	g.L0 = math.Floor(float64(lo) / per)
+	g.L1 = math.Ceil(float64(hi+1) / per)
+	if g.L1 <= g.L0 {
+		g.L1 = g.L0 + 1
+	}
+	if tmax > rptHeatMaxCols {
+		g.BinSec = math.Ceil(tmax / rptHeatMaxCols)
+	}
+	g.Cols = int(math.Max(1, math.Ceil(tmax/g.BinSec)))
+	g.Rows = int(math.Round((g.L1 - g.L0) * per))
+	g.Counts = make([][]int, g.Cols)
+	for i := range g.Counts {
+		g.Counts[i] = make([]int, g.Rows)
+	}
+	base := int(g.L0) * per
+	for _, iv := range ivs {
+		if iv.Requests <= 0 {
+			continue
+		}
+		w := math.Max(0, math.Ceil(iv.T-1e-9)-1) // the window: T is its end
+		c := min(int(w/g.BinSec), g.Cols-1)
+		for i, n := range iv.Heat {
+			if n <= 0 {
+				continue
+			}
+			rw := max(0, min(iv.HeatBand0+i-base, g.Rows-1))
+			g.Counts[c][rw] += int(n)
+			g.Max = max(g.Max, g.Counts[c][rw])
+		}
+	}
+	return g
 }
 
 // rptHeatGrid bins samples with a latency above 0: 1 s columns (merged so at
@@ -282,14 +346,19 @@ func rptHeatGrid(samples []models.Sample, xMax float64) *rptHeat {
 	return g
 }
 
-// rptHeatSVG draws the heatmap and returns how many samples it plotted; ""
-// and 0 when there are too few.
-func rptHeatSVG(samples []models.Sample, xMax float64) (template.HTML, int) {
-	g := rptHeatGrid(samples, xMax)
+// rptHeatSVG draws the heatmap, exact from the per-second counts when the
+// report has them, else from the samples, and returns how many requests it
+// plotted and whether that was every request; "" and 0 when there are too
+// few samples and no counts.
+func rptHeatSVG(ivs []models.IntervalStat, samples []models.Sample, xMax float64) (template.HTML, int, bool) {
+	g := rptHeatFromIntervals(ivs, xMax)
 	if g == nil {
-		return "", 0
+		g = rptHeatGrid(samples, xMax)
 	}
-	return rptBoth(func(z rptSize) template.HTML { return rptHeatSVGAt(z, g) }), g.N
+	if g == nil {
+		return "", 0, false
+	}
+	return rptBoth(func(z rptSize) template.HTML { return rptHeatSVGAt(z, g) }), g.N, g.Exact
 }
 
 func rptHeatSVGAt(z rptSize, g *rptHeat) template.HTML {
@@ -299,7 +368,11 @@ func rptHeatSVGAt(z rptSize, g *rptHeat) template.HTML {
 	pw, ph := w-l-r, h-t-b
 	cw, rh := pw/float64(g.Cols), ph/float64(g.Rows)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, `<svg viewBox="0 0 %.0f %.0f" role="img" aria-label="Latency heatmap from %s sampled requests: seconds on x, latency bands on a log scale on y, darker cells hold more requests" class="%s">`, w, h, rptFmtInt(int64(g.N)), z.Class)
+	what := "sampled requests"
+	if g.Exact {
+		what = "requests, every one"
+	}
+	fmt.Fprintf(&sb, `<svg viewBox="0 0 %.0f %.0f" role="img" aria-label="Latency heatmap from %s %s: seconds on x, latency bands on a log scale on y, darker cells hold more requests" class="%s">`, w, h, rptFmtInt(int64(g.N)), what, z.Class)
 	for e := g.L0; e <= g.L1; e++ {
 		y := t + ph - (e-g.L0)/(g.L1-g.L0)*ph
 		fmt.Fprintf(&sb, `<line x1="%s" x2="%s" y1="%s" y2="%s" class="grid"/><text x="%s" y="%s" class="ax" text-anchor="end">%s</text>`,

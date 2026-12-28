@@ -46,6 +46,10 @@ func TestSuggest(t *testing.T) {
 			t.Errorf("Suggest(%q) = %v, want %v", in, got, want)
 		}
 	}
+	// --agent is one letter off --agents, and only a prefix of the others.
+	if got := Suggest("agent", []string{"agent-cmd", "agent-fingerprint", "agents"}); !reflect.DeepEqual(got, []string{"agents"}) {
+		t.Errorf("Suggest(agent) = %v, want [agents]", got)
+	}
 	// Ties give both, best first.
 	if got := Suggest("roun", []string{"round", "rounds"}); !reflect.DeepEqual(got, []string{"round", "rounds"}) {
 		t.Errorf("tie: %v", got)
@@ -103,5 +107,16 @@ func TestExplain(t *testing.T) {
 	}
 	if got := (&UnknownFlagError{Name: "roun", Suggestions: []string{"round", "rounds"}}).Error(); got != "unknown flag --roun (did you mean --round or --rounds?)" {
 		t.Fatalf("two suggestions: %s", got)
+	}
+}
+
+// A flag known to another command is not suggested for itself: "unknown
+// flag --agents (did you mean --agents?)".
+func TestSuggestSkipsTheNameItself(t *testing.T) {
+	if got := Suggest("agents", []string{"agents", "agent-cmd", "rate"}); len(got) != 0 && got[0] == "agents" {
+		t.Fatalf("Suggest(agents) = %v", got)
+	}
+	if got := Unknown("agents", []string{"agents"}).Error(); got != "unknown flag --agents" {
+		t.Fatalf("Unknown = %q", got)
 	}
 }

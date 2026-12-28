@@ -210,7 +210,7 @@ func TestShareServerLimits(t *testing.T) {
 
 func TestShareServerSchemaCheck(t *testing.T) {
 	srv, _ := newTestShareServer(t, "", defaultShareMaxBody, 100)
-	for _, b := range []string{`not json`, `{"hello":"world"}`, `{"runs":[]}`, `{"levels":[]}`, `[1,2]`} {
+	for _, b := range []string{`not json`, `{"hello":"world"}`, `{"runs":[]}`, `{"levels":[]}`, `[1,2]`, `{"a":{},"b":{},"metrics":[]}`} {
 		if r, sr := postShare(t, srv.URL, []byte(b), ""); r.StatusCode != http.StatusBadRequest || sr.Error == "" {
 			t.Errorf("%s: %s %q", b, r.Status, sr.Error)
 		}

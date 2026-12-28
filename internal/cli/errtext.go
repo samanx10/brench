@@ -50,3 +50,13 @@ func joinHint(dir string) string {
 	}
 	return dir + "/out.json"
 }
+
+// readInputFile is os.ReadFile with a plain error for a directory: Windows
+// reports reading one as "Incorrect function.", Linux as "is a directory"
+// after the open succeeded.
+func readInputFile(path string) ([]byte, error) {
+	if isDir(path) {
+		return nil, fmt.Errorf("%s is a directory, not a file", path)
+	}
+	return os.ReadFile(path)
+}

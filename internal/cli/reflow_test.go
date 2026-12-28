@@ -120,3 +120,18 @@ func TestMsgWrapperLongTokenOwnLine(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", b.String(), want)
 	}
 }
+
+// Report prose (wrapText) and reflowed text never leave a unit at the
+// start of a line, away from its number: "(0.886" / "ms)" read as two facts.
+func TestWrapKeepsNumberWithUnit(t *testing.T) {
+	s := "Service p99 is 5x its p50 (0.886 ms); throughput 1,234 req/s, 12 iterations/s and 3.1 MiB."
+	for n := 12; n <= 40; n++ {
+		for _, l := range wrapText(s, n) {
+			for _, u := range []string{"ms)", "req/s,", "iterations/s", "MiB."} {
+				if strings.HasPrefix(l, u) {
+					t.Fatalf("width %d: line starts with its unit: %q", n, l)
+				}
+			}
+		}
+	}
+}

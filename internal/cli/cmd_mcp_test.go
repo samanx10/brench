@@ -89,7 +89,7 @@ func TestMCPBinaryOverPipes(t *testing.T) {
 	}
 	_, _ = stdin.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"))
 	tools := send(2, "tools/list", map[string]any{})["tools"].([]any)
-	if len(tools) != 7 {
+	if len(tools) != 8 {
 		t.Fatalf("tools/list: %d tools", len(tools))
 	}
 	start := time.Now()

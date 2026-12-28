@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestIntervalsConstantRateAreFlatAndComplete(t *testing.T) {
 			t.Fatalf("interval %d latency: %+v", i, iv)
 		}
 	}
-	if fr.Metrics.Interval == nil || *fr.Metrics.Interval != fr.Intervals[2] {
+	if fr.Metrics.Interval == nil || !reflect.DeepEqual(*fr.Metrics.Interval, fr.Intervals[2]) {
 		t.Fatalf("final snapshot interval %+v", fr.Metrics.Interval)
 	}
 }

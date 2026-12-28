@@ -20,8 +20,9 @@ It is a stdio server: JSON-RPC 2.0, one message per line, protocol revision `202
 | `--report-dir D` | `<dir of store>/reports` | Where `run_benchmark` writes the full JSON report. `--report-dir ""` turns it off. |
 | `--max-duration N` | 300 | Longest single benchmark (seconds), on top of `MAX_DURATION_SECONDS`. Keeps one tool call from tying a session up for an hour. |
 | `--log-level L` | warn | Logs on stderr. |
-| `--expand-env` | off | Fill `${env:NAME}` placeholders in `run_benchmark`'s `url`, `headers` and `body`, so an agent can use a token without seeing it. Needs `--env-allow`. |
+| `--expand-env` | off | Fill `${env:NAME}` placeholders in `run_benchmark`'s `url`, `headers` and `body`, so an agent can use a token without seeing it. Needs `--env-allow` and `--env-hosts`. |
 | `--env-allow LIST` | | The only variables `--expand-env` may read, such as `TOKEN,API_KEY`. A call naming another variable is refused without reading it; results, history and reports keep the placeholders. `compare_targets` refuses placeholders while this is on. |
+| `--env-hosts LIST` | | The only hosts a filled-in call may send requests to, such as `api.example.com,*.staging.example.com`. Needed by `--expand-env`. A call with a request to another host (any step, proxy, resolve, redirect) is refused before any variable is read. |
 
 The worker, rate and body limits come from the same environment variables as `brench serve` (`MAX_WORKERS`, `MAX_REQUESTS_PER_SECOND`, ...).
 
@@ -94,17 +95,20 @@ printf '%s\n' \
 
 | Tool | Blocks for | Returns |
 |---|---|---|
-| `run_benchmark` | warmup + duration | Summary: requests, failures, success %, throughput, latency p50/p90/p95/p99/p99.9/max in ms, service time (constant-rate), omission verdict, status codes, top errors, assertion results, findings, `reportPath`, `id`. Histogram and per-second intervals only if `includeHistogram` / `includeIntervals`. |
+| `run_benchmark` | warmup + duration | Summary: requests, failures, success %, throughput, latency p50/p90/p95/p99/p99.9/max in ms, service time (constant-rate), omission verdict, status codes, top errors, assertion results, `slo` (`{spec, pass, checks[]}`, one "ok: ..." or "miss: ..." line per check) and `aborted` when `abortOnFail` stopped it, findings, `reportPath`, `id`. Histogram and per-second intervals only if `includeHistogram` / `includeIntervals`. |
 | `explain_result` | instant | Plain-English reading of one report given by `id`, `path` or inline `report`, from `internal/insights` (the same findings the terminal, HTML and web reports show): headline, `verdict`, omission verdict, `trust` (`high`, `medium`, `low`) with `trustWhy`, `findings` as sentences ("critical: ...") and structured `insights` (`id`, `severity`, `title`, `detail`, `next`), suggested next steps, and `slo` when the run had one. Before Sprint 10 `trust` was `good`/`limited`/`poor` and there was a separate `warnings` list. |
 | `list_runs` | instant | Newest runs in history, one compact line each; filter with `target`. |
-| `get_run` | instant | The summary of one run, or the full report with `full: true`. |
+| `get_run` | instant | The summary of one run, or the full report with `full: true`. `id` is the full id or the short one `brench history list` prints. |
 | `compare_targets` | 2 × rounds × roundSeconds | `brench vs`: interleaved A/B rounds, per-metric statistics and a verdict such as "B is 2.9x faster at p99 (95% CI 2.7x–3.1x)". |
 | `benchmark_llm` | levels × duration | `brench llm`: TTFT, inter-token latency, end-to-end latency and tokens/s per concurrency level for an OpenAI-compatible endpoint. The API key comes from the brench process environment; never put it in a tool call. |
+| `find_rate` | (warmup + step) × steps | `brench find`: the highest fixed rate that meets `slo` (required), from `start` (default 50) up to `max`, within `precision`; `stepSeconds`, `warmupSeconds`, `maxSteps`, `maxInFlight` and run_benchmark's request fields (`method`, `headers`, `body`, `scenario`, `check`, `tls`, `http`, `connection`, ...). Returns the same JSON as `brench find -o json` (`status`, `sustainsRps`, `steps[]`, `verdict`, `caveats`, `capacity`), with one progress notification per step. |
 | `check_regression` | instant | `brench gate`: compares a current run with a baseline (ids or report paths) and says whether it regressed. |
 
-`compare_targets`, `benchmark_llm` and `check_regression` are backed by the same code as `brench vs`, `brench llm` and `brench gate`. Comparisons are saved to `compares.json` and LLM runs to `llm-runs.json` next to the run history, where `brench serve` finds them. `check_regression` compares runs that already exist (history ids or report paths); it does not start new runs.
+`compare_targets`, `find_rate`, `benchmark_llm` and `check_regression` are backed by the same code as `brench vs`, `brench find`, `brench llm` and `brench gate`. Comparisons are saved to `compares.json` and LLM runs to `llm-runs.json` next to the run history, where `brench serve` finds them. `check_regression` compares runs that already exist (history ids or report paths); it does not start new runs.
 
-`run_benchmark` takes the same fields as a brench JSON config (`url`, `method`, `headers`, `body`, `durationSeconds`, `warmupSeconds`, `workers`, `requestsPerSecond`, `maxInFlight`, `maxDialsPerSec`, `rampUpSeconds`, `timeoutSeconds`, `executor`, `assertions`, `scenario`), plus `allowPrivate`, `includeHistogram`, `includeIntervals` and `save`. Unknown fields are rejected so typos do not silently fall back to defaults. If the client sends a `progressToken`, the server sends `notifications/progress` once a second; `notifications/cancelled` stops the run and returns the numbers for the part that ran.
+`run_benchmark` takes the same fields as a brench JSON config (`url`, `method`, `headers`, `body`, `durationSeconds`, `warmupSeconds`, `workers`, `requestsPerSecond`, `maxInFlight`, `maxDialsPerSec`, `rampUpSeconds`, `timeoutSeconds`, `executor`, `assertions`, `scenario`, `slo`, `abortOnFail`), plus `abortAfterSeconds`, `allowPrivate`, `includeHistogram`, `includeIntervals` and `save`. Unknown fields are rejected so typos do not silently fall back to defaults. If the client sends a `progressToken`, the server sends `notifications/progress` once a second; `notifications/cancelled` stops the run and returns the numbers for the part that ran.
+
+`run_benchmark`, `find_rate`, `compare_targets` and `benchmark_llm` run one at a time: a load tool called while another runs returns a tool error ("run_benchmark is running: brench runs one load at a time ...") instead of measuring both loads on one machine. Call them one after another.
 
 Headers such as `Authorization` and request bodies are used for the run but never stored, written to the report or returned. Query strings are shown as `?…` in summaries.
 

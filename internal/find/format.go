@@ -17,17 +17,22 @@ func WriteText(w io.Writer, r Result, width int, steps bool) {
 		width = 80
 	}
 	fmt.Fprintf(w, "\nbrench find  %s\n", r.URL)
-	fmt.Fprintf(w, "SLO %s · %d s per step after %d s warmup\n", r.SLO, r.StepSeconds, r.WarmupSec)
-	fmt.Fprintf(w, "start %s req/s, max %s, stop within %.0f%%\n\n", fmtInt(r.Start), fmtInt(r.Max), 100*r.Precision)
+	fmt.Fprintf(w, "SLO %s · %d s per step after %d s warmup%s\n", r.SLO, r.StepSeconds, r.WarmupSec, fromAgents(r))
+	fmt.Fprintf(w, "start %s %s, max %s, stop within %.0f%%\n\n", fmtInt(r.Start), r.unit(), fmtInt(r.Max), 100*r.Precision)
 	if len(r.Steps) > 0 && steps {
 		fmt.Fprintln(w, StepHeader())
 		for _, s := range r.Steps {
 			fmt.Fprintln(w, StepLine(s))
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "  rate: requests per second sent on a fixed schedule; reached: the rate measured.")
+		if r.unit() == "req/s" {
+			fmt.Fprintln(w, "  rate: requests per second sent on a fixed schedule; reached: the rate measured.")
+		} else {
+			fmt.Fprintln(w, "  rate: iterations per second (each sends every step) on a fixed schedule;")
+			fmt.Fprintln(w, "  reached: the iterations per second measured.")
+		}
 		fmt.Fprintln(w, "  p50/p99 from each request's scheduled send time (queueing counts).")
-		fmt.Fprintln(w, "  in flight: reached x mean service time (Little's law).")
+		fmt.Fprintln(w, "  in flight: requests/s x mean service time (Little's law).")
 		fmt.Fprintln(w)
 	}
 	for _, l := range wrap("Verdict: "+r.Verdict, width-2) {
@@ -56,6 +61,13 @@ func StepLine(s Step) string {
 	res := "pass"
 	if !s.Pass {
 		res = "FAIL " + s.Why
+		if s.ClientLimited {
+			// the verdict blames brench for this step: so does its row
+			res = "FAIL, brench-limited: " + lowerFirst(s.Cause)
+		}
+	}
+	if s.Repeated {
+		res = "brench-limited, run again: " + lowerFirst(s.Cause)
 	}
 	cpu := "-"
 	if s.ClientCPUPct > 0 {
@@ -69,13 +81,19 @@ func StepLine(s Step) string {
 // capacity docs).
 func WriteMarkdown(w io.Writer, r Result) {
 	fmt.Fprintf(w, "### brench find: `%s`\n\n", md(r.URL))
-	fmt.Fprintf(w, "SLO `%s`, %d s per step after %d s warmup.\n\n", md(r.SLO), r.StepSeconds, r.WarmupSec)
-	fmt.Fprintln(w, "| Step | Rate | Reached req/s | p50 | p99 | Errors | In flight | brench CPU | Result |")
+	fmt.Fprintf(w, "SLO `%s`, %d s per step after %d s warmup%s.\n\n", md(r.SLO), r.StepSeconds, r.WarmupSec, fromAgents(r))
+	fmt.Fprintf(w, "| Step | Rate | Reached %s | p50 | p99 | Errors | In flight | brench CPU | Result |\n", r.unit())
 	fmt.Fprintln(w, "|---:|---:|---:|---:|---:|---:|---:|---:|---|")
 	for _, s := range r.Steps {
 		res := "pass"
 		if !s.Pass {
 			res = "**fail**: " + md(s.Why)
+			if s.ClientLimited {
+				res = "**fail**, brench-limited: " + md(lowerFirst(s.Cause))
+			}
+		}
+		if s.Repeated {
+			res = "brench-limited, run again: " + md(lowerFirst(s.Cause))
 		}
 		cpu := ""
 		if s.ClientCPUPct > 0 {
@@ -93,6 +111,17 @@ func WriteMarkdown(w io.Writer, r Result) {
 	if e := r.Environment; e != nil && e.BrenchVersion != "" {
 		fmt.Fprintf(w, "\n<sub>brench %s, %s, %s/%s, %d CPUs.</sub>\n", md(e.BrenchVersion), md(e.GoVersion), e.OS, e.Arch, e.CPUs)
 	}
+}
+
+// fromAgents is " · from 3 agents" for a distributed search, else "".
+func fromAgents(r Result) string {
+	if r.Agents <= 0 {
+		return ""
+	}
+	if r.Agents == 1 {
+		return " · from 1 agent"
+	}
+	return fmt.Sprintf(" · from %d agents", r.Agents)
 }
 
 // WriteJSON writes the result as indented JSON.

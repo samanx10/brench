@@ -182,14 +182,15 @@
 <p>A run where every request failed exits 1, and its verdict names the top cause and what to check. A budget is still worth setting in scripts and CI (<code>--slo 'error-rate&lt;1%'</code>): a run where <em>most</em> requests fail passes without one. The full table for every command is in the <a href="cli.html#exit-codes">CLI reference</a>.</p>
 <h2 id="before-the-run-the-target">Before the run: the target</h2>
 <h3 id="is-a-private-or-loopback-address">"is a private or loopback address"</h3>
-<pre><code class="language-text">brench: 127.0.0.1 is a private or loopback address: brench blocks private and loopback targets by default so it cannot be aimed at internal networks; if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve)
+<pre><code class="language-text">brench: 127.0.0.1 is a private or loopback address: brench blocks private and loopback targets by default so it cannot be aimed at internal networks; if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve); to allow only this machine, pass --allow-loopback (ALLOW_LOOPBACK=true)
 If the server is yours:
-  brench run http://127.0.0.1:20480/ -n 5 --allow-private</code></pre>
-<p>brench refuses loopback, private (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and link-local targets so it cannot be pointed at an internal network by mistake. If the server is yours, copy the command it prints, or set <code>ALLOW_PRIVATE=true</code> in the environment (works for <code>run</code> too). <code>brench serve</code> and <code>brench mcp</code> take <code>--allow-private</code> when they start; MCP calls also need <code>"allowPrivate": true</code>. Exit 2. The full list of blocked ranges is in the <a href="faq.html#privateinternal-ip-addresses-are-blocked">FAQ</a>.</p>
+  brench run http://127.0.0.1:20480/ -n 5 --allow-loopback</code></pre>
+<p>brench refuses loopback, private (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and link-local targets so it cannot be pointed at an internal network by mistake. If the server is yours, copy the command it prints (<code>--allow-loopback</code> for this machine, <code>--allow-private</code> otherwise), or set <code>ALLOW_PRIVATE=true</code> in the environment (works for <code>run</code> too). For a service on this machine, <code>--allow-loopback</code> (<code>ALLOW_LOOPBACK=true</code>) is the narrower switch: 127.0.0.1, <code>::1</code> and <code>localhost</code> only, the rest of the private network stays blocked. <code>brench serve</code> and <code>brench mcp</code> take <code>--allow-private</code> when they start; MCP calls also need <code>"allowPrivate": true</code>. Exit 2. The full list of blocked ranges is in the <a href="faq.html#privateinternal-ip-addresses-are-blocked">FAQ</a>.</p>
 <h3 id="unknown-command-for-a-host-name">"unknown command" for a host name</h3>
 <pre><code class="language-text">brench: unknown command "localhost:20480"
-To benchmark a URL, include the scheme: brench https://localhost:20480</code></pre>
-<p>A first argument without <code>://</code> is read as a command. Write the full URL. For a local dev server that is usually <code>http://</code>, not the <code>https://</code> the hint suggests. A port alone works as a shorthand: <code>brench :20480/</code> is <code>brench http://localhost:20480/</code>.</p>
+To benchmark a URL, include the scheme: brench http://localhost:20480
+On this machine, brench :20480 is short for http://localhost:20480</code></pre>
+<p>A first argument without <code>://</code> is read as a command. Write the full URL (<code>https://</code> if the server speaks TLS). A port alone works as a shorthand: <code>brench :20480/</code> is <code>brench http://localhost:20480/</code>.</p>
 <h3 id="url-scheme--is-not-supported">"URL scheme ... is not supported"</h3>
 <pre><code class="language-text">brench: URL scheme "htp" is not supported: brench tests HTTP servers, so use http:// or https://</code></pre>
 <p>A typo in the scheme. <code>brench ws</code> wants <code>ws://</code> or <code>wss://</code>:</p>
@@ -239,8 +240,8 @@ brench: input nope.json does not exist: check the path (relative paths start fro
 <h2 id="config-files">Config files</h2>
 <h3 id="unknown-field">"unknown field"</h3>
 <pre><code class="language-text">brench: config file typo.yaml: line 1: unknown field "worker" (did you mean "workers"?)
-brench: config file typo2.yaml: line 2: unknown field "duration" (did you mean "durationSeconds"?)</code></pre>
-<p>Configs are strict so a typo never falls back to a default silently. Field names are camelCase, and times end in their unit: <code>durationSeconds</code>, <code>timeoutSeconds</code>, <code>thinkTimeMs</code> (<a href="config.html#top-level-fields">all fields</a>).</p>
+brench: config file typo2.yaml: line 2: unknown field "rps" (did you mean "requestsPerSecond"?)</code></pre>
+<p>Configs are strict so a typo never falls back to a default silently. Field names are camelCase. Times either end in their unit (<code>durationSeconds</code>, <code>timeoutSeconds</code>, <code>thinkTimeMs</code>) or take a duration string (<code>duration: 30s</code>, <code>timeout: 5s</code>) (<a href="config.html#top-level-fields">all fields</a>).</p>
 <h3 id="not-valid-yaml">"not valid YAML"</h3>
 <pre><code class="language-text">brench: config file bad.yaml: not valid YAML: line 1: did not find expected ',' or ']'</code></pre>
 <p>A YAML syntax error at that line: often an unclosed <code>[</code>, <code>{</code> or quote, or a tab used for indentation. Quote values that contain <code>{{</code>, <code>:</code> or <code>#</code>.</p>
@@ -248,7 +249,7 @@ brench: config file typo2.yaml: line 2: unknown field "duration" (did you mean "
 <pre><code class="language-text">brench: config file ns.yaml: scenario.steps[0].url "/health" is a path: add baseUrl: https://your-host at the top of the file (or write the full URL)</code></pre>
 <p>A step URL that is only a path is joined to <code>baseUrl</code> when the file has one. Add <code>baseUrl: https://api.example.com</code> at the top (per environment if it differs: <code>environments: {staging: {baseUrl: ...}}</code>, picked with <code>-e staging</code>), or write every step's full URL (<a href="config.html#environments">Config files</a>).</p>
 <h3 id="the-environment-variable--is-not-set">"the environment variable ... is not set"</h3>
-<pre><code class="language-text">brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running</code></pre>
+<pre><code class="language-text">brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running (or give a default: ${env:API_TOKEN:-value})</code></pre>
 <p>The file uses <code>${env:API_TOKEN}</code>. Set the variable in the shell or in CI secrets, then run again. Nothing was sent. Write <code>$${env:NAME}</code> for the literal text.</p>
 <h3 id="already-exists-from-brench-init">"already exists" from brench init</h3>
 <pre><code class="language-text">brench init: brench.yaml already exists; pass --force to overwrite it, or -o another.yaml</code></pre>
@@ -271,7 +272,7 @@ brench: config file typo2.yaml: line 2: unknown field "duration" (did you mean "
 <tr><td><code>Reached 75.0 of the 500 req/s target (15%)</code> and <code>Requests queued</code></td><td>The target, or the in-flight cap, could not keep up with <code>--rate</code>.</td><td>The finding prints numbers to try: raise <code>--max-in-flight</code>, or lower <code>--rate</code> to what it sustains. With <code>--rate</code>, <code>-c N</code> also caps requests in flight at N.</td></tr>
 <tr><td><code>Dropped N scheduled requests</code></td><td>Requests fell due while <code>--max-in-flight</code> were already open.</td><td>The same as above; or treat it as the answer: at this rate the service falls behind (<a href="concepts.html#dropped-requests">Concepts</a>).</td></tr>
 <tr><td><code>Under 1,000 requests: p99.9 is close to the max</code></td><td>Too few requests for that percentile.</td><td>Run longer or faster before you quote p99.9.</td></tr>
-<tr><td><code>Slow tail: p99 is 10x p50</code></td><td>A few requests were much slower: GC pauses, locks, cold caches, or a noisy machine.</td><td>Run longer with <code>--warmup</code>, check <code>brench doctor</code>, and compare with <code>brench vs</code> before blaming the code.</td></tr>
+<tr><td><code>Slow tail: p99 is 10x p50</code> (<code>service time p99</code> in a fixed-rate run)</td><td>A few requests were much slower: GC pauses, locks, cold caches, or a noisy machine.</td><td>Run longer with <code>--warmup</code>, check <code>brench doctor</code>, and compare with <code>brench vs</code> before blaming the code.</td></tr>
 </tbody></table></div>
 <p>A request that was still in flight when the run ended is counted as <code>cut off at end of run</code>, never dropped silently.</p>
 <h3 id="slo-missed-and-regression">"SLO MISSED" and "REGRESSION"</h3>

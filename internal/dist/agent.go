@@ -217,7 +217,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 	}
 	eng.KeepWindowHistograms()
 	if m.Share != nil {
-		shareable := len(cfg.Stages) > 0 || fixedRate(cfg) && m.MaxRequests > 0
+		shareable := len(cfg.Stages) > 0 || fixedRate(cfg) && (m.MaxRequests > 0 || cfg.RampUpSeconds > 0)
 		if !shareable || m.Share.Of < 1 || m.Share.Index < 0 || m.Share.Index >= m.Share.Of {
 			return fail(fmt.Sprintf("agent refused the config: bad share %d of %d", m.Share.Index, m.Share.Of))
 		}
@@ -289,7 +289,7 @@ func runOne(ctx context.Context, c *conn, m Message, opts AgentOptions, msgs <-c
 }
 
 // agentCaps are the capabilities this agent announces in hello.
-var agentCaps = []string{CapProto, CapStages, CapConn, CapSeedCount, CapData, CapStageCap, CapProxy, CapLiveChecks, CapTrace, CapArrival, CapOnce}
+var agentCaps = []string{CapProto, CapStages, CapConn, CapSeedCount, CapData, CapStageCap, CapProxy, CapLiveChecks, CapTrace, CapArrival, CapOnce, CapRampShare}
 
 // progressTracker builds progress messages: cumulative counters plus what
 // the histograms and the published windows gained since the last message.

@@ -7,9 +7,11 @@ package envexpand
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/samanx10/brench/internal/models"
 )
@@ -334,4 +336,66 @@ func copyMap(m map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// Recorder is a Lookup that remembers the values it handed out, so text
+// that may quote the filled-in config (an error about it) can be shown with
+// the placeholders back in place of the values (Hide). brench serve and
+// brench mcp let a caller use a variable, not read it.
+type Recorder struct {
+	lookup Lookup
+	mu     sync.Mutex
+	names  map[string]string // value -> variable name
+}
+
+// Record wraps lookup; pass r.Lookup where a Lookup goes.
+func Record(lookup Lookup) *Recorder { return &Recorder{lookup: lookup, names: map[string]string{}} }
+
+// Lookup is the wrapped lookup, remembering each value it returns.
+func (r *Recorder) Lookup(name string) (string, error) {
+	v, err := r.lookup(name)
+	if err == nil && v != "" {
+		r.mu.Lock()
+		r.names[v] = name
+		r.mu.Unlock()
+	}
+	return v, err
+}
+
+// minHidden is the shortest value Hide replaces: a one- or two-character
+// value would turn every such letter of a message into a placeholder.
+const minHidden = 3
+
+// Hide replaces every value the lookup returned (longest first) with its
+// ${env:NAME} placeholder.
+func (r *Recorder) Hide(s string) string {
+	if r == nil {
+		return s
+	}
+	r.mu.Lock()
+	vals := make([]string, 0, len(r.names))
+	for v := range r.names {
+		if len(v) >= minHidden {
+			vals = append(vals, v)
+		}
+	}
+	names := maps.Clone(r.names)
+	r.mu.Unlock()
+	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
+	for _, v := range vals {
+		s = strings.ReplaceAll(s, v, "${env:"+names[v]+"}")
+	}
+	return s
+}
+
+// HideErr is Hide for an error: err itself when nothing was hidden (its
+// type kept for errors.As), else an error with the hidden text.
+func (r *Recorder) HideErr(err error) error {
+	if r == nil || err == nil {
+		return err
+	}
+	if h := r.Hide(err.Error()); h != err.Error() {
+		return errors.New(h)
+	}
+	return err
 }

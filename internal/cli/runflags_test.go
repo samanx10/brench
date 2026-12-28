@@ -521,3 +521,70 @@ func TestShortDurationClampsConfigRamp(t *testing.T) {
 		t.Fatalf("an explicit --ramp was changed to %d (validation refuses it later)", cfg.RampUpSeconds)
 	}
 }
+
+// -o is repeatable: every file is written, not just the last one given.
+// Two outputs to stdout stay refused.
+func TestRepeatedOutputWritesEveryFile(t *testing.T) {
+	o, err := parseRunArgs([]string{"https://api.example.com/", "-o", "r.json", "-o", "r.md", "--output", "r.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := o.outputTargets()
+	var formats []string
+	for _, x := range got {
+		formats = append(formats, x.format+":"+x.path)
+	}
+	if err != nil || strings.Join(formats, " ") != "json:r.json md:r.md html:r.html" {
+		t.Fatalf("targets %v, err %v", formats, err)
+	}
+	o, _ = parseRunArgs([]string{"https://api.example.com/", "-o", "json", "-o", "md"})
+	if _, err := o.outputTargets(); err == nil || !strings.Contains(err.Error(), "only one output can go to stdout") {
+		t.Fatalf("two -o formats to stdout: %v", err)
+	}
+	// one file named twice is written once; two formats into one file are refused
+	o, _ = parseRunArgs([]string{"https://api.example.com/", "-o", "r.json", "--json", "./r.json", "-o", "r.md"})
+	if got, err := o.outputTargets(); err != nil || len(got) != 2 {
+		t.Fatalf("same file twice: %v %v", got, err)
+	}
+	o, _ = parseRunArgs([]string{"https://api.example.com/", "--json", "out", "--md", "out"})
+	if _, err := o.outputTargets(); err == nil || !strings.Contains(err.Error(), "--json out and --md out write to the same file") {
+		t.Fatalf("two formats into one file: %v", err)
+	}
+	srv := target(t)
+	dir := t.TempDir()
+	j, m := filepath.Join(dir, "r.json"), filepath.Join(dir, "r.md")
+	a, _, errb, _ := testApp(t)
+	if code := a.Main([]string{srv.URL, "--allow-private", "--no-live", "-n", "5", "-c", "1", "-q", "-o", j, "-o", m}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	for _, p := range []string{j, m} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s not written: %v", p, err)
+		}
+	}
+}
+
+// The per-step table of a run without steps is refused before any load is
+// sent (exit 2), not after the whole run (it was exit 3 at the end).
+func TestStepsCSVRefusedBeforeASingleRequestRun(t *testing.T) {
+	srv := target(t)
+	for _, o := range []string{"csv:steps", "r.steps.csv"} {
+		a, _, errb, _ := testApp(t)
+		start := time.Now()
+		if code := a.Main([]string{srv.URL, "--allow-private", "--no-live", "-d", "30s", "-o", o}); code != ExitUsage {
+			t.Errorf("-o %s: exit %d, want %d: %s", o, code, ExitUsage, errb)
+		}
+		if time.Since(start) > 10*time.Second || !strings.Contains(errb.String(), "per-step table is for scenario runs") {
+			t.Errorf("-o %s: took %v: %s", o, time.Since(start), errb)
+		}
+	}
+}
+
+// -d 0 ran the default 10 s, and --body-limit without --once was ignored
+// while the whole load test ran.
+func TestZeroDurationAndStrayBodyLimit(t *testing.T) {
+	usage(t, "-d must be at least 1s", "https://api.example.com/", "-d", "0")
+	usage(t, "-d must be at least 1s", "https://api.example.com/", "-d", "0s")
+	usage(t, "--body-limit goes with --once", "https://api.example.com/", "--body-limit", "10")
+	usage(t, "--body-limit must be 0", "https://api.example.com/", "--once", "--body-limit", "-1")
+}

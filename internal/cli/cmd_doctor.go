@@ -43,9 +43,11 @@ contacted with --allow-private. Nothing is changed and nothing else is sent.
 Flags:
       --allow-private  let doctor connect to a private or loopback target
       --offline        do not connect to the target (only resolve it)
-      --json           print the checks as JSON (fields: schema, os, arch, checks
-                       [{name, status, finding, advice}], summary, verdict)
-      --no-color       accepted for consistency; doctor never prints ANSI colours
+      --json           print the checks as JSON (fields: schema, os, arch,
+                       checks [{name, status, finding, advice}], summary,
+                       verdict)
+      --no-color       accepted for consistency; doctor never prints ANSI
+                       colours
 
 Status: ok (fine), warn (fix it or the numbers may mislead), info (good to
 know), unknown (could not be checked here), fail (a benchmark would fail:
@@ -633,6 +635,18 @@ func checkPower(env doctorEnv) DoctorCheck {
 	return c
 }
 
+// pinApart is the doctor's advice to keep brench and a server on this
+// machine on separate CPUs, in the words of the OS it runs on.
+func pinApart(goos string) string {
+	switch goos {
+	case "linux":
+		return ", or pin them apart (taskset -c 0-3 server; taskset -c 4-7 brench ...)"
+	case "windows":
+		return ", or pin them apart (cmd: start /affinity 0F server.exe, then start /affinity F0 brench ...)"
+	}
+	return "" // macOS has no way to pin a process to CPUs
+}
+
 func checkTarget(env doctorEnv, raw string) DoctorCheck {
 	c := DoctorCheck{Name: "target"}
 	host, err := targetHost(raw)
@@ -660,7 +674,7 @@ func checkTarget(env doctorEnv, raw string) DoctorCheck {
 	switch {
 	case loop:
 		c.Status, c.Finding = docWarn, "the target is on this machine (loopback): brench and the server compete for the same CPUs"
-		c.Advice = "run the server on another machine, or pin them apart (Linux: taskset -c 0-3 server; taskset -c 4-7 brench ...); needs --allow-private"
+		c.Advice = "run the server on another machine" + pinApart(env.goos) + "; needs --allow-private"
 	case private:
 		c.Status, c.Finding = docInfo, "the target is on a private network"
 		c.Advice = "brench blocks private addresses unless you pass --allow-private; make sure you own or may test it"

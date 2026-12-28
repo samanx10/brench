@@ -9,6 +9,7 @@ complete -c brench -n '__fish_seen_subcommand_from run' -l agent-fingerprint
 complete -c brench -n '__fish_seen_subcommand_from run' -l agent-insecure
 complete -c brench -n '__fish_seen_subcommand_from run' -l agent-token
 complete -c brench -n '__fish_seen_subcommand_from run' -l agents
+complete -c brench -n '__fish_seen_subcommand_from run' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from run' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from run' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from run' -l baseline
@@ -122,10 +123,12 @@ complete -c brench -n '__fish_seen_subcommand_from agent' -l stdio
 complete -c brench -n '__fish_seen_subcommand_from agent' -l tls-cert
 complete -c brench -n '__fish_seen_subcommand_from agent' -l tls-key
 complete -c brench -n '__fish_seen_subcommand_from agent' -l token
+complete -c brench -n '__fish_seen_subcommand_from serve' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from serve' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from serve' -l allowed-hosts
 complete -c brench -n '__fish_seen_subcommand_from serve' -l cors
 complete -c brench -n '__fish_seen_subcommand_from serve' -l env-allow
+complete -c brench -n '__fish_seen_subcommand_from serve' -l env-hosts
 complete -c brench -n '__fish_seen_subcommand_from serve' -l expand-env
 complete -c brench -n '__fish_seen_subcommand_from serve' -l help
 complete -c brench -n '__fish_seen_subcommand_from serve' -l host
@@ -140,12 +143,14 @@ complete -c brench -n '__fish_seen_subcommand_from serve' -l shutdown-timeout
 complete -c brench -n '__fish_seen_subcommand_from serve' -l store-path
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l env-allow
+complete -c brench -n '__fish_seen_subcommand_from mcp' -l env-hosts
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l expand-env
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l help
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l log-level
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l max-duration
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l report-dir
 complete -c brench -n '__fish_seen_subcommand_from mcp' -l store-path
+complete -c brench -n '__fish_seen_subcommand_from gate' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from gate' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from gate' -l alpha
 complete -c brench -n '__fish_seen_subcommand_from gate' -l arrival
@@ -156,7 +161,6 @@ complete -c brench -n '__fish_seen_subcommand_from gate' -l basic-auth
 complete -c brench -n '__fish_seen_subcommand_from gate' -l bearer
 complete -c brench -n '__fish_seen_subcommand_from gate' -l body
 complete -c brench -n '__fish_seen_subcommand_from gate' -l body-file
-complete -c brench -n '__fish_seen_subcommand_from gate' -l body-limit
 complete -c brench -n '__fish_seen_subcommand_from gate' -l cacert
 complete -c brench -n '__fish_seen_subcommand_from gate' -l cert
 complete -c brench -n '__fish_seen_subcommand_from gate' -l check
@@ -169,9 +173,7 @@ complete -c brench -n '__fish_seen_subcommand_from gate' -l current
 complete -c brench -n '__fish_seen_subcommand_from gate' -l current-target
 complete -c brench -n '__fish_seen_subcommand_from gate' -l data
 complete -c brench -n '__fish_seen_subcommand_from gate' -l data-mode
-complete -c brench -n '__fish_seen_subcommand_from gate' -l debug
 complete -c brench -n '__fish_seen_subcommand_from gate' -l disable-keepalive
-complete -c brench -n '__fish_seen_subcommand_from gate' -l dry-run
 complete -c brench -n '__fish_seen_subcommand_from gate' -l duration
 complete -c brench -n '__fish_seen_subcommand_from gate' -l env
 complete -c brench -n '__fish_seen_subcommand_from gate' -l env-file
@@ -200,7 +202,6 @@ complete -c brench -n '__fish_seen_subcommand_from gate' -l name
 complete -c brench -n '__fish_seen_subcommand_from gate' -l no-ci-output
 complete -c brench -n '__fish_seen_subcommand_from gate' -l no-color
 complete -c brench -n '__fish_seen_subcommand_from gate' -l no-preflight
-complete -c brench -n '__fish_seen_subcommand_from gate' -l once
 complete -c brench -n '__fish_seen_subcommand_from gate' -l proxy
 complete -c brench -n '__fish_seen_subcommand_from gate' -l quiet
 complete -c brench -n '__fish_seen_subcommand_from gate' -l ramp
@@ -230,6 +231,12 @@ complete -c brench -n '__fish_seen_subcommand_from gate' -s q
 complete -c brench -n '__fish_seen_subcommand_from gate' -s r
 complete -c brench -n '__fish_seen_subcommand_from gate' -s u
 complete -c brench -n '__fish_seen_subcommand_from gate' -s x
+complete -c brench -n '__fish_seen_subcommand_from find' -l agent-cmd
+complete -c brench -n '__fish_seen_subcommand_from find' -l agent-fingerprint
+complete -c brench -n '__fish_seen_subcommand_from find' -l agent-insecure
+complete -c brench -n '__fish_seen_subcommand_from find' -l agent-token
+complete -c brench -n '__fish_seen_subcommand_from find' -l agents
+complete -c brench -n '__fish_seen_subcommand_from find' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from find' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from find' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from find' -l basic-auth
@@ -246,7 +253,6 @@ complete -c brench -n '__fish_seen_subcommand_from find' -l connect-to
 complete -c brench -n '__fish_seen_subcommand_from find' -l content-type
 complete -c brench -n '__fish_seen_subcommand_from find' -l data
 complete -c brench -n '__fish_seen_subcommand_from find' -l data-mode
-complete -c brench -n '__fish_seen_subcommand_from find' -l debug
 complete -c brench -n '__fish_seen_subcommand_from find' -l disable-keepalive
 complete -c brench -n '__fish_seen_subcommand_from find' -l env
 complete -c brench -n '__fish_seen_subcommand_from find' -l env-file
@@ -295,6 +301,7 @@ complete -c brench -n '__fish_seen_subcommand_from find' -s o
 complete -c brench -n '__fish_seen_subcommand_from find' -s q
 complete -c brench -n '__fish_seen_subcommand_from find' -s u
 complete -c brench -n '__fish_seen_subcommand_from find' -s x
+complete -c brench -n '__fish_seen_subcommand_from llm' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from llm' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from llm' -l api-key-env
 complete -c brench -n '__fish_seen_subcommand_from llm' -l base-url
@@ -369,6 +376,7 @@ complete -c brench -n '__fish_seen_subcommand_from share-server' -l rate
 complete -c brench -n '__fish_seen_subcommand_from share-server' -l theme
 complete -c brench -n '__fish_seen_subcommand_from share-server' -l token
 complete -c brench -n '__fish_seen_subcommand_from share-server' -l trusted-proxies
+complete -c brench -n '__fish_seen_subcommand_from vs' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from vs' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from vs' -l alpha
 complete -c brench -n '__fish_seen_subcommand_from vs' -l arrival
@@ -376,7 +384,6 @@ complete -c brench -n '__fish_seen_subcommand_from vs' -l basic-auth
 complete -c brench -n '__fish_seen_subcommand_from vs' -l bearer
 complete -c brench -n '__fish_seen_subcommand_from vs' -l body
 complete -c brench -n '__fish_seen_subcommand_from vs' -l body-file
-complete -c brench -n '__fish_seen_subcommand_from vs' -l body-limit
 complete -c brench -n '__fish_seen_subcommand_from vs' -l cacert
 complete -c brench -n '__fish_seen_subcommand_from vs' -l cert
 complete -c brench -n '__fish_seen_subcommand_from vs' -l check
@@ -388,9 +395,7 @@ complete -c brench -n '__fish_seen_subcommand_from vs' -l content-type
 complete -c brench -n '__fish_seen_subcommand_from vs' -l csv
 complete -c brench -n '__fish_seen_subcommand_from vs' -l data
 complete -c brench -n '__fish_seen_subcommand_from vs' -l data-mode
-complete -c brench -n '__fish_seen_subcommand_from vs' -l debug
 complete -c brench -n '__fish_seen_subcommand_from vs' -l disable-keepalive
-complete -c brench -n '__fish_seen_subcommand_from vs' -l dry-run
 complete -c brench -n '__fish_seen_subcommand_from vs' -l duration
 complete -c brench -n '__fish_seen_subcommand_from vs' -l env
 complete -c brench -n '__fish_seen_subcommand_from vs' -l env-file
@@ -426,7 +431,6 @@ complete -c brench -n '__fish_seen_subcommand_from vs' -l no-ci-output
 complete -c brench -n '__fish_seen_subcommand_from vs' -l no-color
 complete -c brench -n '__fish_seen_subcommand_from vs' -l no-live
 complete -c brench -n '__fish_seen_subcommand_from vs' -l no-preflight
-complete -c brench -n '__fish_seen_subcommand_from vs' -l once
 complete -c brench -n '__fish_seen_subcommand_from vs' -l output
 complete -c brench -n '__fish_seen_subcommand_from vs' -l proxy
 complete -c brench -n '__fish_seen_subcommand_from vs' -l quiet
@@ -486,6 +490,7 @@ complete -c brench -n '__fish_seen_subcommand_from last' -s o
 complete -c brench -n '__fish_seen_subcommand_from last' -s q
 complete -c brench -n '__fish_seen_subcommand_from again' -l abort-after
 complete -c brench -n '__fish_seen_subcommand_from again' -l abort-on-fail
+complete -c brench -n '__fish_seen_subcommand_from again' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from again' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from again' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from again' -l baseline
@@ -649,6 +654,7 @@ complete -c brench -n '__fish_seen_subcommand_from validate' -s o
 complete -c brench -n '__fish_seen_subcommand_from schema' -l help
 complete -c brench -n '__fish_seen_subcommand_from probe' -l abort-after
 complete -c brench -n '__fish_seen_subcommand_from probe' -l abort-on-fail
+complete -c brench -n '__fish_seen_subcommand_from probe' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from probe' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from probe' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from probe' -l baseline
@@ -777,6 +783,7 @@ complete -c brench -n '__fish_seen_subcommand_from demo' -s d
 complete -c brench -n '__fish_seen_subcommand_from demo' -s r
 complete -c brench -n '__fish_seen_subcommand_from curl' -l abort-after
 complete -c brench -n '__fish_seen_subcommand_from curl' -l abort-on-fail
+complete -c brench -n '__fish_seen_subcommand_from curl' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from curl' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from curl' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from curl' -l baseline
@@ -898,6 +905,9 @@ complete -c brench -n '__fish_seen_subcommand_from import' -l help
 complete -c brench -n '__fish_seen_subcommand_from import' -l include-destructive
 complete -c brench -n '__fish_seen_subcommand_from import' -l include-host
 complete -c brench -n '__fish_seen_subcommand_from import' -l keep-browser-headers
+complete -c brench -n '__fish_seen_subcommand_from import' -l keep-cached
+complete -c brench -n '__fish_seen_subcommand_from import' -l keep-failed
+complete -c brench -n '__fish_seen_subcommand_from import' -l keep-preflight
 complete -c brench -n '__fish_seen_subcommand_from import' -l keep-redirects
 complete -c brench -n '__fish_seen_subcommand_from import' -l max-steps
 complete -c brench -n '__fish_seen_subcommand_from import' -l methods
@@ -926,6 +936,7 @@ complete -c brench -n '__fish_seen_subcommand_from ws' -l agent-fingerprint
 complete -c brench -n '__fish_seen_subcommand_from ws' -l agent-insecure
 complete -c brench -n '__fish_seen_subcommand_from ws' -l agent-token
 complete -c brench -n '__fish_seen_subcommand_from ws' -l agents
+complete -c brench -n '__fish_seen_subcommand_from ws' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from ws' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from ws' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from ws' -l baseline
@@ -1043,6 +1054,7 @@ complete -c brench -n '__fish_seen_subcommand_from grpc' -l agent-fingerprint
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l agent-insecure
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l agent-token
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l agents
+complete -c brench -n '__fish_seen_subcommand_from grpc' -l allow-loopback
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l allow-private
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l arrival
 complete -c brench -n '__fish_seen_subcommand_from grpc' -l baseline

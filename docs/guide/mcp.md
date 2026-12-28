@@ -15,16 +15,23 @@ To load test **your own** MCP server instead (one that speaks Streamable HTTP), 
 | Tool | Does |
 |---|---|
 | `run_benchmark` | Run a benchmark from a config. Returns a summary and the report path. |
-| `compare_targets` | Run `brench vs` on two targets. Returns the verdict and per-metric ratios. `untilConfident: true` (with `maxRounds`) stops as soon as p99 is clear, like `brench vs --until-confident`. |
+| `compare_targets` | Run `brench vs` on two targets. Returns the verdict and per-metric ratios. `untilConfident: true` (with `maxRounds`) stops as soon as p99 is clear, like `brench vs --until-confident`. `rounds` (default 6) must be 3 or more without `untilConfident`, as in `brench vs`; fewer is refused before any load. |
+| `find_rate` | Run `brench find`: the highest fixed rate that meets an SLO (`slo` required; `start`, `max`, `stepSeconds`, `warmupSeconds`, `precision`, `maxSteps`, and the request fields of `run_benchmark`). Returns the same JSON as `brench find -o json` and one progress notification per step. |
 | `benchmark_llm` | Run `brench llm` against an OpenAI-compatible endpoint. |
 | `explain_result` | Read a report JSON and explain it in plain English: the same findings as the terminal, HTML and web reports (`internal/insights`: verdict, trust high/medium/low with why, ranked findings, next steps), the coordinated-omission verdict and the `slo` outcome. |
 | `list_runs` | List runs in the history store. |
 | `get_run` | Get one run from the store. |
 | `check_regression` | The CI gate's check on existing runs: compare a current run with a baseline (history ids or report paths). It does not start new runs. |
 
-Each tool enforces the same safety limits as the CLI. A private or loopback target needs **both** `brench mcp --allow-private` when the server starts **and** `"allowPrivate": true` in the tool call. Either one alone is refused, so an agent cannot quietly widen what you allowed.
+One load at a time: `run_benchmark`, `find_rate`, `compare_targets` and `benchmark_llm` share one slot, as runs do in `brench serve`, because two loads on one machine measure each other. A second load tool called while one runs (agents often call tools in parallel) returns a tool error naming the tool that is running; call it again when that one has returned. The other tools never wait.
+
+A call the client cancels (`notifications/cancelled`) stops its load and gets no response, as MCP 2025-06-18 asks of the receiver. What `run_benchmark` measured before the cancel is still saved to history (unless `save` is false, marked cancelled), so `list_runs` and `get_run` show it.
+
+Each tool enforces the same safety limits as the CLI. A private or loopback target needs **both** `brench mcp --allow-private` when the server starts **and** `"allowPrivate": true` in the tool call. Either one alone is refused, so an agent cannot quietly widen what you allowed. `ALLOW_LOOPBACK=true` in the server's environment (this machine only) is a server key too: a loopback target still needs `"allowPrivate": true` in the call, and other private addresses stay refused.
 
 `run_benchmark` also takes the client options brench serve's API takes: `tls` `{insecure, sni, minVersion, caPem}`, `http` `{version: "auto"|"1.1"|"2"}` and `connection` `{resolve, connectTo, connectTimeoutMs, maxConns, disableKeepAlive, proxy}`, with the same meaning as in a [config file](config.md#tls-and-connections). `proxy` takes a URL (not `env`); without `allowPrivate` brench resolves each target itself and gives the proxy only checked public IPs, and the proxy must be public. File paths (`caFile`, `certFile`, `keyFile`) are local-only: the call is refused with a message saying so, and a CA goes inline as `caPem` (at most 64 KiB). A `resolve` or `connectTo` entry that points at a private or loopback address needs the same two keys as a private target.
+
+`run_benchmark` judges a run like `brench run --slo` and `--abort-on-fail`: `slo` is the same list (`"p99<200ms,error-rate<1%"`, with `{step=...}` and `{status=...}` filters; see `brench help slo`), the result's `slo` says met or missed with one line per check, and a missed check is listed in the findings. `abortOnFail: true` stops the run as soon as a check has clearly failed, from `abortAfterSeconds` (default 10, 0 judges from the first second, and setting it implies `abortOnFail`) into the measured window; the result's `aborted` says when and why, and its numbers cover the part that ran. `abortOnFail` without `slo` is refused. The tool result is not an error when the SLO is missed: read `slo.pass`.
 
 ```json
 {"url": "https://staging.example.com/health", "durationSeconds": 30, "requestsPerSecond": 50,
@@ -32,7 +39,7 @@ Each tool enforces the same safety limits as the CLI. A private or loopback targ
  "connection": {"connectTimeoutMs": 2000, "maxConns": 32}}
 ```
 
-To let an agent use a token without seeing it, start the server with `brench mcp --expand-env --env-allow TOKEN` and have it send `"headers": {"Authorization": "Bearer ${env:TOKEN}"}` to `run_benchmark`. Only the listed variables are filled; any other name is refused without being read, and results keep the placeholder. Without `--expand-env` the text is sent as written. Details: [Import](import.md#brench-serve-and-brench-mcp).
+To let an agent use a token without seeing it, start the server with `brench mcp --expand-env --env-allow TOKEN --env-hosts api.example.com` and have it send `"headers": {"Authorization": "Bearer ${env:TOKEN}"}` to `run_benchmark` (or `find_rate`). Only the listed variables are filled, and only into calls whose every request goes to a listed host: a call naming another variable, or sending to another host (also through a scenario step, a proxy, `connection.resolve`/`connectTo` or a redirect), is refused without the value being read or sent. Results keep the placeholder. The agent never sees the value, but a listed host does: list only hosts you would give the token to yourself. Without `--expand-env` the text is sent as written. Details: [Import](import.md#brench-serve-and-brench-mcp).
 
 ## Setup
 

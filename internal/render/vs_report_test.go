@@ -32,8 +32,20 @@ func TestVsCSV(t *testing.T) {
 	if err != nil || len(rows) != 3 || len(rows[0]) != len(VsMetricsCSVHeader) {
 		t.Fatalf("metrics rows = %v %v", rows, err)
 	}
-	if strings.Join(rows[1], ",") != "p99,ms,true,9.25,5,0.54,0.5,0.6,0.01,true,b" || strings.Join(rows[2], ",") != "throughput,req/s,false,100.5,120,1.19,0,0,0.2,false," {
+	if strings.Join(rows[1], ",") != "p99,ms,true,9.25,5,0.5405,0.54,0.5,0.6,0.01,true,b" || strings.Join(rows[2], ",") != "throughput,req/s,false,100.5,120,1.194,1.19,0,0,0.2,false," {
 		t.Errorf("metrics rows: %v", rows[1:])
+	}
+	if got := strings.Join(rows[0][3:7], ","); got != "a,b,merged_ratio_b_over_a,median_round_ratio_b_over_a" {
+		t.Errorf("ratio columns: %s", got)
+	}
+	// A zero A has no ratio: the merged column is empty, not Inf.
+	z := models.Comparison{Metrics: []models.VsMetric{{Name: "errorRate", Unit: "%", A: 0, B: 2}}}
+	b.Reset()
+	if err := VsCSV(&b, z, CSVMetrics); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := csv.NewReader(&b).ReadAll(); len(rows) != 2 || rows[1][5] != "" {
+		t.Errorf("zero A: %v", rows)
 	}
 	b.Reset()
 	if err := VsCSV(&b, c, CSVRounds); err != nil {

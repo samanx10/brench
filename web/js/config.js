@@ -4,7 +4,10 @@ import { $, html, render, trusted, icon, toast, fmtInt, download, copyWithFeedba
 import { MODE_EXPLAIN, SCENARIO_EXPLAIN } from './hints.js';
 import { initHelp } from './help.js';
 import { capabilities, refreshCapabilities } from './share.js';
-import { localMarkup, wireLocal, localNote } from './local.js';
+import { localMarkup, wireLocal, localNote, isPrivateHost, privateFlag } from './local.js';
+
+export { isPrivateHost };
+import { deleteWithUndo, named, RESTORED } from './undo.js';
 import { parseDataRows, dataRowsText, parseChecks, checkLine, checkText } from './datachecks.js';
 import { wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, applyProto, protoError, markInvalid, protoCli, wsUrlError, grpcTargetError, protoOf } from './proto.js';
 
@@ -186,6 +189,23 @@ function syncMode() {
   summarize();
 }
 
+// Stop after N (brench run -n): a WebSocket subscribe run has nothing to
+// count. At a fixed rate the schedule sets the duration; in a closed loop
+// the duration is the most the run may last.
+const countable = () => !(protocol() === 'websocket' && $('rWsMode').value === 'subscribe');
+function countVal() {
+  const n = countable() ? numVal('requests', 0) : 0;
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+function syncCount() {
+  $('requests').closest('label').hidden = !countable();
+  const n = countVal();
+  const seq = $('scenarioOn').checked && protocol() === 'http' && scenarioMode() === 'sequence';
+  $('requestsHint').textContent = seq ? 'Iterations, then stop.' : 'Requests, then stop.';
+  const staged = executor() === 'constant-rate' && parseStages($('stages').value).stages.length > 0;
+  $('durationHint').textContent = !n || staged ? 'Measured window.' : executor() === 'constant-rate' ? 'Set by Stop after at this rate.' : 'At most this long.';
+}
+
 function targetText() {
   const url = $('url').value.trim();
   const pr = protocol();
@@ -195,6 +215,7 @@ function targetText() {
   return url ? `${$('method').value} ${url.replace(/^https?:\/\//, '')}` : '';
 }
 function summarize() {
+  syncCount();
   const sc = $('scenarioOn').checked && protocol() === 'http';
   $('sumTarget').textContent = targetText();
   const ex = executor();
@@ -203,8 +224,8 @@ function summarize() {
   $('sumLoad').textContent = stg.length
     ? `${stg.length} stage${stg.length === 1 ? '' : 's'} · peak ${fmtInt(Math.max(...stg.map((x) => x.rate)))}/s · ${stg.reduce((n, x) => n + x.durationSeconds, 0)}s`
     : ex === 'constant-rate'
-    ? `${fmtInt(numVal('rate'))}/s · ${numVal('duration')}s`
-    : `${fmtInt(numVal('workers'))} workers · ${numVal('duration')}s`;
+    ? `${fmtInt(numVal('rate'))}/s · ${countVal() ? `${fmtInt(countVal())} then stop` : `${numVal('duration')}s`}`
+    : `${fmtInt(numVal('workers'))} workers · ${countVal() ? `${fmtInt(countVal())} then stop` : `${numVal('duration')}s`}`;
   const n = $('steps').children.length;
   $('sumScenario').textContent = sc ? `${scenarioMode()} · ${n} step${n === 1 ? '' : 's'}` : 'off';
   const gates = GATE_IDS.filter((id) => $(id).value.trim() !== '').length + ($('slo').value.trim() ? 1 : 0);
@@ -308,13 +329,6 @@ function saveDraft() {
 
 // ---------- CLI equivalent of the form ----------
 const shq = (v) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
-export const isPrivateHost = (u) => {
-  try {
-    if (!/^[a-z]+:\/\//i.test(u)) u = `grpc://${u}`; // host:port
-    const h = new URL(u).hostname.replace(/^\[|\]$/g, '');
-    return h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === '::1' || /\.local$/.test(h);
-  } catch { return false; }
-};
 // ---------- stages: "30s:100,1m:100,30s:0" <-> [{ durationSeconds, rate }] ----------
 // The same syntax as brench run --stages: each stage moves the rate linearly
 // from the previous stage's rate (0 first) to its own over its duration.
@@ -366,7 +380,7 @@ export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   const urls = cfg.scenario ? cfg.scenario.steps.map((s) => s.url) : [cfg.url];
   if (needsFile(cfg)) {
     const why = cfg.scenario && cfg.assertions ? 'scenario and gates' : cfg.scenario ? 'multi-step scenario' : cfg.data ? 'inline test data (or save the rows as a CSV file and add --data FILE)' : checksWithoutFlag(cfg) ? 'checks with no --check form' : cfg.tls && cfg.tls.caPem && !cfg.assertions ? 'inline CA certificate' : 'allowed status codes';
-    return `brench run -f ${CONFIG_FILE}${urls.some(isPrivateHost) ? ' --allow-private' : ''}   # ${why}: save the setup with "Download config file"`;
+    return `brench run -f ${CONFIG_FILE}${privateFlag(urls) ? ` ${privateFlag(urls)}` : ''}   # ${why}: save the setup with "Download config file"`;
   }
   const pc = fromForm ? perConn() : 0;
   const proto = cfg.protocol === 'websocket' || cfg.protocol === 'grpc';
@@ -390,7 +404,11 @@ export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   // The flag has no "default" value: 0 there means no limit (the API's -1).
   if (cfg.maxDialsPerSec === -1) p.push('--max-dials-per-sec', 0);
   else if (cfg.maxDialsPerSec > 0) p.push('--max-dials-per-sec', cfg.maxDialsPerSec);
-  if (!staged) p.push('-d', `${cfg.durationSeconds}s`);
+  // -n N (a stored -n run keeps it in requests): at a fixed rate brench works
+  // out the length, and a closed loop's stored length is only the safety cap.
+  const n = cfg.requests > 0 ? cfg.requests : 0;
+  if (n) p.push('-n', n);
+  if (!staged && !(n && (cfg.executor === 'constant-rate' || cfg.durationSeconds >= 3600))) p.push('-d', `${cfg.durationSeconds}s`);
   if (cfg.warmupSeconds && !staged) p.push('--warmup', `${cfg.warmupSeconds}s`);
   if (cfg.rampUpSeconds && !staged) p.push('--ramp', `${cfg.rampUpSeconds}s`);
   if (cfg.timeoutSeconds && cfg.timeoutSeconds !== 10) p.push('--timeout', `${cfg.timeoutSeconds}s`);
@@ -404,7 +422,8 @@ export function cliCommand(cfg = collectConfig(), { fromForm = true } = {}) {
   if (slo) p.push('--slo', shq(slo));
   if (slo && cfg.abortOnFail) p.push(...(cfg.abortAfterSeconds ? ['--abort-after', `${cfg.abortAfterSeconds}s`] : ['--abort-on-fail']));
   const proxy = cfg.connection && cfg.connection.proxy;
-  if (urls.some(isPrivateHost) || (proxy && isPrivateHost(/:\/\//.test(proxy) ? proxy : `http://${proxy}`))) p.push('--allow-private');
+  const pf = privateFlag([...urls, ...(proxy ? [/:\/\//.test(proxy) ? proxy : `http://${proxy}`] : [])]);
+  if (pf) p.push(pf);
   return p.join(' ');
 }
 
@@ -569,8 +588,8 @@ export async function useDemo() {
   if (!caps.demo) { toast('This brench server has no demo target. Update brench, or enter your own URL.', true); return false; }
   if (!caps.demo.usable) {
     const lt = caps.localTargets;
-    toast(lt && lt.toggle ? 'The demo runs on this machine, and local targets are blocked: press "Allow local targets" in the first-run guide, then try again.'
-      : `The demo runs on this machine, so the server must allow local targets: restart with ${(lt && lt.restart) || 'brench serve --allow-private'}.`, true);
+    toast(lt && lt.toggle ? 'The demo runs on this machine, and local targets are blocked: press "Allow this machine" in the first-run guide, then try again.'
+      : `The demo runs on this machine, so the server must allow it: restart with ${(lt && (lt.restartLoopback || lt.restart)) || 'brench serve --allow-loopback'}.`, true);
     return false;
   }
   document.querySelector('input[name="protocol"][value="http"]').checked = true; lastProto = 'http';
@@ -587,8 +606,8 @@ const targetOk = (cfg) => (cfg.protocol === 'websocket' ? !wsUrlError(cfg.url) :
 // ---------- first-run panel ----------
 function demoMarkup() {
   if (caps && caps.demo && !caps.demo.usable) {
-    if (caps.localTargets) return localMarkup(caps.localTargets, 'No server of your own yet? Try the built-in demo target, or a service on this machine. Both are local, and this brench server blocks local targets until you allow them.');
-    return html`<p class="hint demo-off">No server of your own yet? brench has a built-in demo target, but it runs on this machine, so it needs local targets allowed: restart with <code>brench serve --allow-private</code>.</p>`;
+    if (caps.localTargets) return localMarkup(caps.localTargets, 'No server of your own yet? Try the built-in demo target, or a service on this machine. Both are local, and this brench server blocks local targets until you allow them.', caps.demo.url || 'http://127.0.0.1/');
+    return html`<p class="hint demo-off">No server of your own yet? brench has a built-in demo target, but it runs on this machine, so it needs local targets allowed: restart with <code>brench serve --allow-loopback</code>.</p>`;
   }
   return '';
 }
@@ -794,6 +813,7 @@ export function collectConfig() {
   }
   const dials = dialsVal($('maxDialsPerSec'));
   if (Number.isInteger(dials) && dials !== 0) cfg.maxDialsPerSec = dials;
+  if (countVal()) cfg.requests = countVal();
   if (pr === 'http') {
     const arr = arrivalVal();
     if (arr && ex === 'constant-rate') cfg.arrival = arr;
@@ -905,6 +925,7 @@ export function applyConfig(cfg) {
     $('throttle').value = cfg.requestsPerSecond || 0;
   }
   if (cfg.durationSeconds) $('duration').value = cfg.durationSeconds;
+  $('requests').value = cfg.requests > 0 ? cfg.requests : '';
   $('warmup').value = cfg.warmupSeconds || 0;
   $('rampUp').value = cfg.rampUpSeconds || 0;
   $('stages').value = ex === 'constant-rate' ? stagesText(cfg.stages) : '';
@@ -1175,12 +1196,18 @@ export function initConfig({ onSubmit, onStop }) {
   $('deleteProfile').addEventListener('click', async () => {
     const sel = $('profileSelect'); const p = sel._map && sel._map[sel.value];
     if (!p) { toast('Pick a saved setup first', true); return; }
-    if (!confirm(`Delete the saved setup "${p.name}"? This cannot be undone.`)) return;
-    try { localStorage.setItem('profiles', JSON.stringify(localProfiles().filter((x) => x.name !== p.name))); } catch { /* storage blocked */ }
-    try { await fetch(`/api/profiles/${encodeURIComponent(p.name)}`, { method: 'DELETE' }); } catch { /* removed locally */ }
-    toast(`Deleted "${p.name}"`);
-    refreshProfiles();
+    // the copy in this browser goes too, and comes back with Undo
+    const local = localProfiles().find((x) => x.name === p.name);
+    const setLocal = (list) => { try { localStorage.setItem('profiles', JSON.stringify(list)); } catch { /* storage blocked */ } };
+    setLocal(localProfiles().filter((x) => x.name !== p.name));
+    const putBack = () => { if (local && !localProfiles().some((x) => x.name === p.name)) setLocal([...localProfiles(), local]); };
+    const ok = await deleteWithUndo({
+      url: `/api/profiles/${encodeURIComponent(p.name)}`, kind: 'setup', id: p.name, label: named('setup', p.name),
+      after: refreshProfiles, focusAfter: () => $('profileSelect'), onRestore: putBack,
+    });
+    if (!ok && local) { putBack(); refreshProfiles(); }
   });
+  document.addEventListener(RESTORED, (e) => { if (e.detail && e.detail.kind === 'setup') refreshProfiles(); });
   $('downloadConfig').addEventListener('click', () => {
     const cfg = collectConfig();
     const problem = validate(cfg);

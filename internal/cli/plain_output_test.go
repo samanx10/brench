@@ -31,7 +31,7 @@ func TestPlainOutputHasNoEscapes(t *testing.T) {
 		{"TERM=dumb", true, true, map[string]string{"TERM": "dumb"}, []string{"run", srv.URL, "--allow-private", "-c", "2", "-d", "1s"}},
 		{"GitHub Actions", false, false, map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": filepath.Join(dir, "summary.md"), "GITHUB_OUTPUT": filepath.Join(dir, "out")},
 			[]string{"run", srv.URL, "--allow-private", "-c", "2", "-d", "1s", "--slo", "p99<0.0001ms"}},
-		{"vs pipe", false, false, nil, []string{"vs", srv.URL, srv.URL, "--allow-private", "--rounds", "2", "--round", "1s"}},
+		{"vs pipe", false, false, nil, []string{"vs", srv.URL, srv.URL, "--allow-private", "--rounds", "3", "--round", "1s"}},
 		{"usage error", false, false, nil, []string{"run", srv.URL, "--concurency", "2"}},
 		{"help", false, false, nil, []string{"help", "run"}},
 		{"init --yes", false, false, nil, []string{"init", "--yes", srv.URL, "-o", filepath.Join(dir, "b.yaml")}},

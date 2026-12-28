@@ -2,6 +2,9 @@ package cli
 
 import (
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,9 +77,26 @@ func TestRequestItemsInRunArgs(t *testing.T) {
 		{name: "bad JSON", args: []string{"https://a.example.com", "n:=abc"}, err: "not JSON"},
 		{name: "body and fields", args: []string{"https://a.example.com", "n=1", "-b", "x"}, err: "drop -b"},
 		{name: "two methods", args: []string{"-X", "GET", "POST", "https://a.example.com"}, err: "method is given twice"},
-		{name: "duplicate field", args: []string{"https://a.example.com", "n=1", "n=2"}, err: `field "n" is given 2 times`},
+		{name: "duplicate field", args: []string{"https://a.example.com", "n=1", "n=2"}, err: `field "n" is given twice`},
 		{name: "missing file", args: []string{"https://a.example.com", "n=@" + filepath.Join(dir, "nope")}, err: "n=@"},
 		{name: "url twice", args: []string{"--url", "https://a.example.com", "GET", "https://b.example.com"}, err: "URL given twice"},
+		// Nested keys, as httpie writes them.
+		{name: "nested object", args: []string{"https://x.example.com/u", "user[name]=ada", "user[age]:=36", "user[langs][]=go", "user[langs][]=c", "id=7"},
+			method: "POST", url: "https://x.example.com/u", body: `{"user":{"name":"ada","age":36,"langs":["go","c"]},"id":"7"}`},
+		{name: "list index", args: []string{"https://x.example.com/u", "pts[1]:=2", "pts[0]:=1", "pts[3][x]=a"},
+			method: "POST", url: "https://x.example.com/u", body: `{"pts":[1,2,null,{"x":"a"}]}`},
+		{name: "top-level list", args: []string{"https://x.example.com/u", "[]:=1", "[]=b"}, method: "POST", url: "https://x.example.com/u", body: `[1,"b"]`},
+		{name: "escaped bracket", args: []string{"https://x.example.com/u", `a\[b]=1`}, method: "POST", url: "https://x.example.com/u", body: `{"a[b]":"1"}`},
+		{name: "nested twice", args: []string{"https://a.example.com", "u[n]=1", "u[n]=2"}, err: `field "u[n]" is given twice`},
+		{name: "object then list", args: []string{"https://a.example.com", "u[n]=1", "u[]=2"}, err: `u is an object, not a list`},
+		{name: "value then object", args: []string{"https://a.example.com", "u=1", "u[n]=2"}, err: `u is a value, not an object`},
+		{name: "list then key", args: []string{"https://a.example.com", "[]=1", "a=2"}, err: `the body is a list, not an object`},
+		{name: "unclosed bracket", args: []string{"https://a.example.com", "u[n=1"}, err: `a [ without its ]`},
+		// Uploads make a multipart body.
+		{name: "upload and text field", args: []string{"https://x.example.com/u", "bio@" + body + ";type=text/x-bio", "name=ada"}, method: "POST", url: "https://x.example.com/u"},
+		{name: "upload and json field", args: []string{"https://a.example.com", "f@" + body, "n:=1"}, err: "cannot go in a multipart form"},
+		{name: "upload missing", args: []string{"https://a.example.com", "f@" + filepath.Join(dir, "nope")}, err: "f@"},
+		{name: "upload with own content type", args: []string{"https://a.example.com", "f@" + body, "Content-Type:text/plain"}, err: "drop the Content-Type header"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, err := parseRunArgs(tc.args)
@@ -89,6 +109,33 @@ func TestRequestItemsInRunArgs(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(tc.name, "upload") {
+				ct := ""
+				for _, h := range o.headers {
+					if v, ok := strings.CutPrefix(h, "Content-Type: "); ok {
+						ct = v
+					}
+				}
+				_, params, err := mime.ParseMediaType(ct)
+				if err != nil {
+					t.Fatalf("content type %q: %v", ct, err)
+				}
+				mr := multipart.NewReader(strings.NewReader(o.body), params["boundary"])
+				var got []string
+				for {
+					p, err := mr.NextPart()
+					if err != nil {
+						break
+					}
+					b, _ := io.ReadAll(p)
+					got = append(got, p.FormName()+"|"+p.FileName()+"|"+p.Header.Get("Content-Type")+"|"+string(b))
+				}
+				want := "bio|bio.txt|text/x-bio|likes \"maths\"\n,name|||ada"
+				if strings.Join(got, ",") != want || o.method != "POST" {
+					t.Fatalf("parts %q (%s), want %q", got, o.method, want)
+				}
+				return
 			}
 			if o.url != tc.url || o.method != tc.method || o.body != tc.body {
 				t.Fatalf("url %q method %q body %q", o.url, o.method, o.body)

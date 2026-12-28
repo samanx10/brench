@@ -33,7 +33,8 @@ your machine.
 Flags:
   -d, --duration D   how long to measure (default 5s)
   -r, --rate N       requests per second on a fixed schedule (default 200)
-      --stall-ms MS  how long the demo server pauses every 2 s (default 200; 0 = never)
+      --stall-ms MS  how long the demo server pauses every 2 s (default 200;
+                     0 = never)
       --both         also run the same server closed-loop (10 connections,
                      each waits for its answer) and compare the two p99s:
                      coordinated omission, measured
@@ -46,7 +47,7 @@ Exit codes: 0 done, 2 bad flags, 3 the demo could not run.
 
 Examples:
   brench quickstart                     5 seconds at 200 req/s, explained
-  brench quickstart --both              the same server closed-loop too: compare the p99s
+  brench quickstart --both              closed-loop too: compare the p99s
   brench quickstart -r 500 --stall-ms 0 --json demo.json
 
 Next: brench init (a config for your own service), brench doctor URL.
@@ -136,6 +137,10 @@ func (a *App) quickstart(args []string) int {
 		return ExitRunFailed
 	}
 	defer os.RemoveAll(dir)
+	// the runs' JSON in dir is read back here and deleted at the end: do not
+	// tell the user it was written
+	a.hideWrote = dir
+	defer func() { a.hideWrote = "" }()
 
 	target := fmt.Sprintf("%s/stall?every=2&for=%d", srv.URL, o.stallMs)
 	secs := strconv.Itoa(int(o.duration / time.Second))
@@ -161,7 +166,7 @@ func (a *App) quickstart(args []string) int {
 	var closed *models.FinalResult
 	if o.both {
 		say("\n  Run 1 of 2: closed loop, 10 connections, each waits for its answer before asking again.\n")
-		say("  Same as:\n    brench %s -c 10 -d %s --allow-private\n\n", target, secs)
+		say("  Same as:\n    brench \"%s\" -c 10 -d %s --allow-private\n\n", target, secs)
 		path := filepath.Join(dir, "closed.json")
 		if code := a.run(append(append([]string{}, common...), "-c", "10", "-q", "--json", path)); code != ExitOK {
 			return quickstartFailed(a, code)

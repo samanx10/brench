@@ -68,6 +68,9 @@ type Result struct {
 	Errors map[string]int64
 	// Checks counts each response check from Options.Checks.
 	Checks []CheckResult
+	// Steps has each scenario step's numbers, in step order (nil without
+	// Options.Steps or a scenario in a loaded file).
+	Steps []StepResult
 	// SLO is the outcome of Options.SLO; nil without one.
 	SLO *SLOResult
 	// ClientCPU is how busy the process running the load was during the
@@ -82,6 +85,20 @@ type Result struct {
 // Latency is one latency distribution.
 type Latency struct {
 	Min, Mean, P50, P90, P95, P99, P999, Max time.Duration
+}
+
+// StepResult is one scenario step's share of a run.
+type StepResult struct {
+	Name     string
+	Requests int64
+	Failed   int64
+	// Skipped counts the times a weighted pick of this step came before a
+	// value it uses was extracted for that virtual user, so a ready step
+	// ran instead. Not requests.
+	Skipped     int64
+	Latency     Latency
+	StatusCodes map[int]int64
+	Errors      map[string]int64
 }
 
 // CheckResult counts one response check.
@@ -182,6 +199,17 @@ func newResult(fr models.FinalResult) *Result {
 	}
 	for _, c := range fr.Checks {
 		r.Checks = append(r.Checks, CheckResult{Name: c.Name, Passes: c.Passes, Fails: c.Fails})
+	}
+	for _, st := range fr.Steps {
+		sr := StepResult{Name: st.Name, Requests: st.Requests, Failed: st.Failed, Skipped: st.Skipped, Latency: newLatency(st.Latency),
+			StatusCodes: make(map[int]int64, len(st.StatusCodes)), Errors: make(map[string]int64, len(st.Errors))}
+		for k, v := range st.StatusCodes {
+			sr.StatusCodes[k] = v
+		}
+		for k, v := range st.Errors {
+			sr.Errors[k] = v
+		}
+		r.Steps = append(r.Steps, sr)
 	}
 	if fr.Environment != nil {
 		r.ClientCPU = fr.Environment.ClientCPUPct

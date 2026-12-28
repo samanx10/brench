@@ -143,8 +143,11 @@ func (s *Store) persistLocked(list []models.Comparison) error {
 	if err != nil {
 		return err
 	}
+	// 0600 like the run history: targets and labels are this user's. A
+	// leftover temp file would keep its old mode, so it goes first.
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	_ = os.Remove(tmp)
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, s.path)

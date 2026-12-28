@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -157,5 +158,21 @@ func TestLLMTerminalHeaderRedactsTheBaseURL(t *testing.T) {
 	}
 	if strings.Contains(text, "pw-hidden") || strings.Contains(text, "key-hidden") {
 		t.Errorf("the base URL's login or key reached the terminal:\n%s", text)
+	}
+}
+
+// Every request of the sweep failed (nothing listening): brench llm said
+// so and exited 0, so a script read it as a pass.
+func TestLLMEveryRequestFailedExits1(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	a, out, errb, _ := testApp(t)
+	code := a.Main([]string{"llm", "--base-url", "http://" + addr + "/v1", "--model", "m", "--allow-private", "-c", "1", "-n", "2", "--no-live"})
+	if code != ExitAssertions || !strings.Contains(out.String()+errb.String(), "Every request failed") {
+		t.Fatalf("exit %d, want %d\n%s\n%s", code, ExitAssertions, out, errb)
 	}
 }

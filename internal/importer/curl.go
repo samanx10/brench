@@ -469,6 +469,13 @@ func ParseCurl(args []string, opt CurlOptions) (req Request, notes []string, err
 		}
 	} else if len(forms) > 0 {
 		var boundary string
+		for i := range forms {
+			// An uploaded file's bytes are sent as they are: a {{ in
+			// them is not a brench template.
+			if forms[i].isFile && strings.Contains(forms[i].value, "{{") {
+				forms[i].value = strings.ReplaceAll(forms[i].value, "{{", `{{"{{"}}`)
+			}
+		}
 		body, boundary = multipartBody(forms)
 		ct := "multipart/form-data; boundary=" + boundary
 		replaced := false

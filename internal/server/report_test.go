@@ -367,4 +367,15 @@ func TestRenderReportSkippedStepsColumn(t *testing.T) {
 			t.Errorf("report is missing %q", want)
 		}
 	}
+	if strings.Contains(out, "MCP session renewed") {
+		t.Error("renewal note without renewals")
+	}
+	fr.Steps[1].SessionRenewals = 3
+	buf.Reset()
+	if err := RenderReport(&buf, fr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "MCP session renewed 3 times") {
+		t.Error("report is missing the session renewal note")
+	}
 }

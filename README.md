@@ -202,7 +202,7 @@ The JSON report is documented field by field in [docs/report-schema.md](docs/rep
 brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
 brench curl [flags] -- curl … benchmark the request a curl command makes
-brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
+brench import KIND FILE       make a config from a HAR file, an OpenAPI spec, a .http file, a Postman or Bruno collection
 brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
 brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
 brench gate [flags]           fail CI on a significant performance regression
@@ -259,7 +259,7 @@ Written reports never contain secret-looking header values (`Authorization`, `Co
 | Code | Meaning |
 |---|---|
 | 0 | The run finished and every assertion passed (or there were none). |
-| 1 | The run finished and at least one assertion failed. |
+| 1 | The run finished and something it judged failed: an assertion or `--slo` check, `--fail-on-regression`, **every request failed**, or a `--check` failed on every response. |
 | 2 | Usage or config error, including a target the safety rules block. |
 | 3 | The run could not start or failed, or an output file could not be written. A distributed run where some agents did not report also exits 3. |
 | 130 | Stopped with Ctrl-C. The partial report is still printed and written. |
@@ -315,7 +315,7 @@ brench run -f bench.yaml --json result.json
 | `workers` | 10 | Closed: connections. Constant rate: default `maxInFlight`. |
 | `requestsPerSecond` | 0 | Target rate. Above 0 selects constant-rate unless `executor` says otherwise. |
 | `executor` | auto | `closed` or `constant-rate`. |
-| `maxInFlight` | `workers` | Constant-rate concurrency cap; overflow is counted as dropped. |
+| `maxInFlight` | `workers` when given, else 1000 | Constant-rate concurrency cap; overflow is counted as dropped. |
 | `durationSeconds` | 10 | Measured window. |
 | `warmupSeconds` | 0 | Run first, excluded from results. |
 | `rampUpSeconds` | 0 | Closed: start workers gradually. Constant rate: ramp the rate from 0. |
@@ -410,7 +410,7 @@ jobs:
         with: { name: brench, path: "brench.*" }
 ```
 
-- The step fails with exit code 1 when an assertion fails, 2 on a config mistake, 3 when the run itself failed.
+- The step fails with exit code 1 when an assertion fails (or every request failed), 2 on a config mistake, 3 when the run itself failed or could not reach the target.
 - `--md -` writes a Markdown summary (headline table, coordinated-omission note, assertions, folded details) to stdout for the job summary or a PR comment. The full terminal report still appears in the log, on stderr.
 - `--junit` gives test-report tools one test case per run.
 - `--json` keeps the full schema v2 report for later comparison.
@@ -468,7 +468,7 @@ brench llm --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-en
 
 ## Coding agents: brench mcp
 
-`brench mcp` is a Model Context Protocol server over stdio (JSON-RPC 2.0, protocol 2025-06-18) with seven tools: `run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs` and `get_run`.
+`brench mcp` is a Model Context Protocol server over stdio (JSON-RPC 2.0, protocol 2025-06-18) with eight tools: `run_benchmark`, `explain_result`, `compare_targets`, `find_rate`, `benchmark_llm`, `check_regression`, `list_runs` and `get_run`.
 
 ```bash
 claude mcp add brench -- brench mcp
@@ -516,6 +516,7 @@ The UI talks to a small JSON API you can script against:
 | `POST /api/llm`, `GET /api/llm`, `GET /api/llm/{id}`, `POST /api/llm/{id}/stop` | Start, list, get and stop LLM runs. |
 | `GET /api/llm/{id}/poster.svg`, `og.svg`, `badge.svg` | LLM run share images. |
 | `GET, POST /api/profiles`, `GET, DELETE /api/profiles/{name}` | Saved configs. |
+| `GET /api/trash`, `POST /api/trash/restore` | Undo a delete within 60 s (`{"kind": "run", "id": "..."}`; `"setup"` for a saved setup). |
 | `GET /ws/tests/{id}` | WebSocket of live snapshots (about every 500 ms). |
 | `GET /ws/compare/{id}` | WebSocket of comparison progress. |
 | `GET /health`, `GET /readyz` | Liveness (`{"status":"ok","service":"brench"}`) and readiness. |

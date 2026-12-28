@@ -45,10 +45,12 @@ scenario:
       headers:
         Content-Type: application/x-www-form-urlencoded
       body: q=blue shoes&limit=10
+    - name: Timestamped
+      method: GET
+      url: https://staging.example.com/since/{{timestamp}}
 # env: PASSWORD
 # skipped request 7 (Stream (not HTTP load)): WEBSOCKET requests are not HTTP load: use brench ws or brench grpc
-# skipped request 8 (Timestamped): {{$timestamp}} has no brench equivalent: replace it with a value, a template such as {{uuid}} or {{randInt 1 100}}, or a --data column
 # chained auth_token = token of step 2 -> step 3 header Authorization
 # chained login_id = user.id of step 2 -> step 4 URL
 # note: values from the private environment file are never written out: they became ${env:NAME} placeholders
-# not imported: request 2 (login): the response handler is JavaScript; brench reads only client.global.set(NAME, response.body.PATH) and status checks, the rest was not imported: client.log("done");
+# not imported: request 2 (login): the response handler is JavaScript; brench reads client.global.set(NAME, response.body.PATH) and client.assert on the status, a header, the body or a JSON value; not imported: client.log("done");

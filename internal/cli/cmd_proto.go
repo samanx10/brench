@@ -251,7 +251,12 @@ func (a *App) runProto(cfg models.TestConfig, rest []string, fl []protoFlag, hel
 			return ExitOK
 		}
 	}
-	_, runArgs, err := splitDistFlags(rest)
+	// --no-save, --exec, --wait-for and the other loop flags are runOrDist's
+	// (as for brench run); check the run flags without them.
+	_, runArgs, err := takeLoopFlags(rest, false, nil)
+	if err == nil {
+		_, runArgs, err = splitDistFlags(runArgs)
+	}
 	if err == nil {
 		var o runOptions
 		if o, err = parseRunArgs(runArgs, protoFlagNames(fl)...); err == nil {
@@ -316,10 +321,12 @@ Load shape:
 Output:
       --json PATH          write the full report (schema v2) as JSON
       --md PATH            write a Markdown summary
-  -o, --output F           print json, md, html, ... to stdout (see brench help run)
+  -o, --output F           print json, md, html, ... to stdout (see brench help
+                           run)
 
 Safety:
-      --allow-private      allow loopback and private targets (only ones you own)
+      --allow-private      allow loopback and private targets (only ones you
+                           own)
 
 Every other run flag works too (--slo, --baseline, --share, --agents, ...),
 except -m, -b, --body-file and -f: see brench help run.
@@ -370,14 +377,15 @@ Basics (the call):
                           --message JSON is the same
       --data-file PATH    read the request JSON from a file (or --message-file)
   -H, --header "K: V"     gRPC metadata, repeatable
-      --list              list the server's methods by reflection (kind, request and
-                          reply types, a JSON template) instead of running; takes
-                          -H metadata, --plaintext/--insecure and --allow-private
+      --list              list the server's methods by reflection (kind, request
+                          and reply types, a JSON template) instead of running;
+                          takes -H metadata, --plaintext/--insecure and
+                          --allow-private
 
 Message types (when the server has no reflection):
       --protoset FILE     FileDescriptorSet instead of reflection:
-                          protoc --descriptor_set_out=FILE --include_imports x.proto
-                          (or buf build -o FILE)
+                          protoc --descriptor_set_out=FILE --include_imports
+                          x.proto (or buf build -o FILE)
       --proto FILE        .proto source instead of reflection (repeatable;
                           parsed in-process, no protoc needed)
       --import-path DIR   where --proto files and their imports are found
@@ -386,9 +394,11 @@ Message types (when the server has no reflection):
 Load shape:
   -c, --concurrency N     calls in flight at once; bidi: streams (default 10)
   -d, --duration D        how long to measure: 10s, 1m (default 10s)
-  -r, --rate N            calls (bidi: round trips) per second on a fixed schedule
+  -r, --rate N            calls (bidi: round trips) per second on a fixed
+                          schedule
       --warmup D          run first for D, leave it out of every number
-      --connections N     HTTP/2 connections the workers share (default 1, max 64)
+      --connections N     HTTP/2 connections the workers share (default 1, max
+                          64)
       --stream-messages N client streaming: messages per call (default 10);
                           server streaming: stop after N messages; bidi:
                           reopen the stream after N round trips
@@ -402,7 +412,8 @@ Connection:
 Output:
       --json PATH         write the full report (schema v2) as JSON
       --md PATH           write a Markdown summary
-  -o, --output F          print json, md, html, ... to stdout (see brench help run)
+  -o, --output F          print json, md, html, ... to stdout (see brench help
+                          run)
 
 Safety:
       --allow-private     allow loopback and private targets (only ones you own)

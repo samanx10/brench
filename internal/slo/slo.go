@@ -413,8 +413,26 @@ func distance(a, b string) int {
 // String writes c back in canonical form, for example p99<200ms or
 // p99{step=login}<200ms.
 func (c Check) String() string {
-	m := metrics[c.Metric]
-	return Label(c.Metric, c.Step, c.Status) + c.Op + strconv.FormatFloat(c.Threshold, 'f', -1, 64) + m.unit
+	return CheckText(c.Metric, c.Step, c.Status, c.Op, c.Threshold)
+}
+
+// CheckText is a check in canonical form: p99<200ms, error-rate<1%,
+// rps>1000 (the metric already says per second: not rps>1000rps).
+func CheckText(metric, step, status, op string, threshold float64) string {
+	unit := metrics[metric].unit
+	if metrics[metric].kind == perSecond {
+		unit = ""
+	}
+	return Label(metric, step, status) + op + strconv.FormatFloat(threshold, 'f', -1, 64) + unit
+}
+
+// ShowUnit is a result's unit as it follows a number in a sentence:
+// " req/s" for rps (50 req/s, not 50rps), else as stored (182ms, 1%).
+func ShowUnit(unit string) string {
+	if unit == "rps" {
+		return " req/s"
+	}
+	return unit
 }
 
 // Label is a metric with its filters: p99, p99{step=login},
@@ -633,16 +651,17 @@ func compare(a float64, op string, b float64) bool {
 // "p99 182.4ms < 200ms  ok".
 func Describe(c models.SLOCheck) string {
 	name := Label(c.Metric, c.Step, c.Status)
+	unit := ShowUnit(c.Unit)
 	if !c.Measured && c.Reason != "" {
-		return fmt.Sprintf("%s %s %s%s: not measured (%s)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit, c.Reason)
+		return fmt.Sprintf("%s %s %s%s: not measured (%s)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), unit, c.Reason)
 	}
 	if !c.Measured && c.Metric == "checks" {
-		return fmt.Sprintf("%s %s %s%s: not measured (the run has no check: add check: to the config or --check)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit)
+		return fmt.Sprintf("%s %s %s%s: not measured (the run has no check: add check: to the config or --check)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), unit)
 	}
 	if !c.Measured {
-		return fmt.Sprintf("%s %s %s%s: not measured (no requests)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit)
+		return fmt.Sprintf("%s %s %s%s: not measured (no requests)", name, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), unit)
 	}
-	return fmt.Sprintf("%s %s%s (want %s %s%s)", name, format(c.Actual), c.Unit, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit)
+	return fmt.Sprintf("%s %s%s (want %s %s%s)", name, format(c.Actual), unit, c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), unit)
 }
 
 func format(v float64) string {

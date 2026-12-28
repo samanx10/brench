@@ -13,7 +13,7 @@ scenario:
       weight: 1
     - name: findPetsByStatus
       method: GET
-      url: https://petstore.example.com/v2/pet/findByStatus?status=available%2Csold
+      url: https://petstore.example.com/v2/pet/findByStatus?status=available,sold
       headers:
         Accept: application/json
         api_key: ${env:API_KEY}

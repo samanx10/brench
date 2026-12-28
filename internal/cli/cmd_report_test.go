@@ -21,6 +21,10 @@ func TestReportWritesEveryOutput(t *testing.T) {
 			if code != ExitOK {
 				t.Fatalf("exit %d: %s", code, errb)
 			}
+			// one line names what was written, as brench run -o does
+			if want := "wrote " + p("r.html") + ", " + p("poster.svg"); !strings.Contains(errb.String(), want) || !strings.Contains(errb.String(), p("s.md")) {
+				t.Errorf("stderr %q lacks %q", errb, want)
+			}
 			// SVGs are byte-identical to the render package's golden files (dark theme default).
 			for name, golden := range map[string]string{"og.svg": f + ".og.dark.svg", "poster.svg": f + ".poster.dark.svg", "badge.svg": f + ".badge.svg"} {
 				got, _ := os.ReadFile(p(name))

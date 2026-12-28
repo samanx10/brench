@@ -40,7 +40,7 @@ brench https://api.example.com/items --rate 200 -d 30s --json report.json --html
 | `report -every=1s` | the live dashboard, `--csv` per-second windows | |
 | `plot` | `--html report.html` | Latency over time and more, in one self-contained file. |
 | `encode` to CSV | `--csv out.csv` (per-second), `-o csv:steps` (per step) | brench does not keep one row per request. |
-| `vegeta/lib` (Go library) | none | brench is a CLI. |
+| `vegeta/lib` (Go library) | `github.com/samanx10/brench/bench` | `bench.Run` from any Go program, `brenchtest` inside `go test` ([Go library](https://samanx10.github.io/brench/docs/go-library.md)). |
 
 ### A targets file becomes a scenario
 
@@ -85,7 +85,6 @@ vegeta round-robins its targets; a weighted scenario picks by weight at random, 
 
 - **No pipes of per-request results.** There is no binary results stream to `tee`, merge or re-encode; brench writes a summary report (JSON, CSV per second, HTML, Markdown, JUnit).
 - **No arbitrary rate units** (`-rate=10/1m`) and no `hdrplot` output.
-- **No Go library.**
 - **No dynamic targets from stdin** (`-lazy`). Use `--data` with templates for per-request values.
 
 ## Next

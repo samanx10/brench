@@ -19,6 +19,7 @@ import (
 
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/stats"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // BaselineSchemaVersion is the version of the baseline file format.
@@ -40,6 +41,7 @@ func Decode(r io.Reader) (Baseline, error) {
 	if err != nil {
 		return Baseline{}, err
 	}
+	data = textenc.Decode(data)
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return Baseline{}, fmt.Errorf("not a JSON object: %w", err)
@@ -322,11 +324,31 @@ func LoadText(c models.TestConfig) string {
 	fixed := c.Executor == models.ExecutorConstantRate || (c.Executor == "" && c.RequestsPerSecond > 0)
 	switch {
 	case fixed:
-		return fmt.Sprintf("constant rate %d/s, %d workers", c.RequestsPerSecond, c.Workers)
+		return fmt.Sprintf("constant rate %d/s, %s", c.RequestsPerSecond, workersText(c.Workers))
 	case c.RequestsPerSecond > 0:
-		return fmt.Sprintf("closed loop, %d workers capped at %d/s", c.Workers, c.RequestsPerSecond)
+		return fmt.Sprintf("closed loop, %s capped at %d/s", workersText(c.Workers), c.RequestsPerSecond)
 	}
-	return fmt.Sprintf("closed loop, %d workers", c.Workers)
+	return "closed loop, " + workersText(c.Workers)
+}
+
+// LengthText is how long a run's load lasted: "30s", or "500 requests"
+// for a -n run, whose duration was only a cap.
+func LengthText(c models.TestConfig) string {
+	if c.Requests > 0 {
+		if c.Requests == 1 {
+			return "1 request"
+		}
+		return fmt.Sprintf("%d requests", c.Requests)
+	}
+	return fmt.Sprintf("%ds", c.DurationSeconds)
+}
+
+// workersText is "1 worker" or "10 workers".
+func workersText(n int) string {
+	if n == 1 {
+		return "1 worker"
+	}
+	return fmt.Sprintf("%d workers", n)
 }
 
 // configWarnings flags baseline/current runs that did not measure the same thing.
@@ -336,7 +358,7 @@ func configWarnings(base, cur []models.FinalResult) []string {
 	}
 	key := func(r models.FinalResult) string {
 		c := r.Test.Config
-		return fmt.Sprintf("%s %s, %s, %ds", c.Method, c.URL, LoadText(c), c.DurationSeconds)
+		return fmt.Sprintf("%s %s, %s, %s", c.Method, c.URL, LoadText(c), LengthText(c))
 	}
 	b, c := key(base[0]), key(cur[0])
 	if b != c {

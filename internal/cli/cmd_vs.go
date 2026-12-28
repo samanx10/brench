@@ -38,7 +38,7 @@ type vsOptions struct {
 // vsRefusedFlags are the run flags vs refuses (run's -o, --html and --csv
 // are vs outputs too). Completion and the man pages leave them out of vs
 // (cmd_completion.go), so the list is kept in one place.
-var vsRefusedFlags = []string{"print-curl", "show-secrets", "slo", "abort-on-fail", "abort-after", "requests", "stages", "no-keys", "baseline", "save-baseline", "fail-on-regression", "history", "junit",
+var vsRefusedFlags = []string{"print-curl", "show-secrets", "dry-run", "once", "body-limit", "slo", "abort-on-fail", "abort-after", "requests", "stages", "no-keys", "baseline", "save-baseline", "fail-on-regression", "history", "junit",
 	"prometheus", "prometheus-public", "otlp", "influx", "metrics-buckets", "metrics-header", "metrics-interval", "metrics-label", "metrics-linger"}
 
 // vsFlagNames are the flags only vs has (see splitVsArgs).
@@ -74,9 +74,14 @@ func splitVsArgs(args []string) (vsOptions, []string, error) {
 	var o vsOptions
 	var rest []string
 	vsFlags := map[string]func(string) error{
-		"rounds": func(v string) (err error) { o.rounds, err = strconv.Atoi(v); return },
+		// 0 would mean "the default" inside compare: an explicit 0 is refused
+		// rather than running 6 rounds of 10 s per side
+		"rounds": func(v string) (err error) { o.rounds, err = atLeastOne(v); return },
 		"round": func(v string) error {
 			n, rounded, err := parseSeconds(v)
+			if err == nil && n < 1 {
+				err = errors.New("not positive")
+			}
 			o.roundSec, o.roundRounded = n, rounded
 			return err
 		},
@@ -84,7 +89,7 @@ func splitVsArgs(args []string) (vsOptions, []string, error) {
 		"label-b":    func(v string) error { o.labelB = v; return nil },
 		"alpha":      func(v string) (err error) { o.alpha, err = strconv.ParseFloat(v, 64); return },
 		"min-change": func(v string) (err error) { o.minChange, err = parseVsFraction(v); return },
-		"max-rounds": func(v string) (err error) { o.maxRounds, err = strconv.Atoi(v); return },
+		"max-rounds": func(v string) (err error) { o.maxRounds, err = atLeastOne(v); return },
 	}
 	// vsBoolFlags take no value: --until-confident, or --until-confident=false.
 	vsBoolFlags := map[string]func(bool){
@@ -223,6 +228,7 @@ func (a *App) vsOnce(args []string) int {
 			a.showHelp(vsHelp)
 			return ExitOK
 		}
+		err = dropRefused(err, append(append([]string{}, vsRefusedFlags...), "watch", "no-save"), vsFlagNames...)
 	}
 	if err == nil && opts.set["url"] {
 		err = usagef("give the two targets as arguments, not with --url")
@@ -239,8 +245,8 @@ func (a *App) vsOnce(args []string) int {
 	var targets []outputTarget
 	if err == nil {
 		var quiet bool
-		targets, quiet, err = docTargets([]outputTarget{{"--json", "json", opts.jsonOut}, {"--md", "md", opts.mdOut}, {"--html", "html", opts.htmlOut}, {"--csv", "csv", opts.csvOut}},
-			opts.output, opts.set["output"], vsOutputFormats, true, vsOutputUsage)
+		targets, quiet, err = docTargetsAll([]outputTarget{{"--json", "json", opts.jsonOut}, {"--md", "md", opts.mdOut}, {"--html", "html", opts.htmlOut}, {"--csv", "csv", opts.csvOut}},
+			opts.outputList(), vsOutputFormats, true, vsOutputUsage)
 		opts.quiet = opts.quiet || quiet
 	}
 	if err != nil {
@@ -264,6 +270,12 @@ func (a *App) vsOnce(args []string) int {
 	}
 	if vo.roundRounded {
 		notes = append(notes, fmt.Sprintf("round rounded up to %ds (brench measures whole seconds)", vo.roundSec))
+	}
+	if vo.rounds > 0 && vo.rounds < compare.MinCompareRounds && !vo.untilConf {
+		// the comparison needs 3 rounds a side: refuse before sending load
+		// rather than run and then say so
+		fmt.Fprintf(a.stderr, "brench: --rounds %d is too few to compare: use 3 or more (4 can reach significance, 6 is the default)\n", vo.rounds)
+		return ExitUsage
 	}
 	cfg := models.VsConfig{
 		Base:    base,
@@ -303,7 +315,7 @@ func (a *App) vsOnce(args []string) int {
 	for _, n := range notes {
 		a.printWrapped(a.stderr, "note: "+n)
 	}
-	if !a.preflightCheck(opts, limits.AllowPrivate, sideConfig(base, cfg.TargetA), sideConfig(base, cfg.TargetB)) {
+	if !a.preflightCheck(opts, limits, sideConfig(base, cfg.TargetA), sideConfig(base, cfg.TargetB)) {
 		return ExitRunFailed
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -484,22 +496,25 @@ rounds are merged exactly; each metric is compared across rounds with a
 Mann–Whitney U test and a bootstrap 95% CI of the median ratio B/A.
 
 Comparison:
-      --rounds N          rounds per side (default 6; 4 is the minimum that can reach p < 0.05)
-      --round D           load per side per round: 10s, 1m or seconds (default 10s);
-                          -d D means the same in vs
+      --rounds N          rounds per side, 3 or more (default 6; 4 is the
+                          minimum that can reach p < 0.05)
+      --round D           load per side per round: 10s, 1m or seconds (default
+                          10s); -d D means the same in vs
       --label-a S         name for A in the report (default A)
       --label-b S         name for B in the report (default B)
       --alpha P           significance level (default 0.05)
       --min-change F      smallest change that counts: 0.05 or 5% (default 5%)
       --until-confident   run --rounds at a time and stop as soon as p99 clearly
-                          differs, or is within --min-change either way; each look
-                          tests at its share of --alpha, so peeking does not raise
-                          the false-positive rate
-      --max-rounds N      most rounds per side with --until-confident (default 30)
+                          differs, or is within --min-change either way; each
+                          look tests at its share of --alpha, so peeking does
+                          not raise the false-positive rate
+      --max-rounds N      most rounds per side with --until-confident (default
+                          30)
 
 Servers:
       --exec CMD          start one server for both targets first, stop it after
-      --exec-a CMD        start A's server (with --exec-b: two builds side by side)
+      --exec-a CMD        start A's server (with --exec-b: two builds side by
+                          side)
       --exec-b CMD        start B's server
       --wait-for T, --exec-timeout D, --exec-log FILE  as for brench run
                           (--exec-log F writes F.a.log and F.b.log with -a/-b)
@@ -512,19 +527,23 @@ Every run flag (-c, --rate, --executor, --max-in-flight, --warmup, --timeout,
 
 Output:
   -o, --output F          print one format to stdout: json, md, html, csv (the
-                          metrics), csv:rounds (one row per round), text or quiet;
-                          or write FILE.json, .md, .html, .csv or .rounds.csv
+                          metrics), csv:rounds (one row per round), text or
+                          quiet; or write FILE.json, .md, .html, .csv or
+                          .rounds.csv
       --json PATH         write the comparison as JSON (- for stdout)
-      --md PATH           write a Markdown summary for a PR comment (- for stdout)
+      --md PATH           write a Markdown summary for a PR comment (- for
+                          stdout)
       --html PATH         write the self-contained HTML report (- for stdout)
       --csv PATH          write the metrics table as CSV (- for stdout)
       --share-dir DIR     write report.html, poster.svg/.png, og.svg/.png,
-                          badge.svg/.png, summary.md and result.json into DIR (see brench help report)
-      --share URL         upload the redacted result to a brench share server and
-                          print the link (see brench help share)
+                          badge.svg/.png, summary.md and result.json into DIR
+                          (see brench help report)
+      --share URL         upload the redacted result to a brench share server
+                          and print the link (see brench help share)
   -q, --quiet             print only the verdict line
       --no-color          no ANSI colours
-      --live / --no-live  live dashboard with A/B running medians (default on a terminal)
+      --live / --no-live  live dashboard with A/B running medians (default on a
+                          terminal)
 
 Before the first round brench opens one connection to each target (no request
 is sent): a target it cannot reach exits 3 at once. --no-preflight skips it.
@@ -543,3 +562,12 @@ Examples:
   brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
       --rate 500 --round 5s --until-confident
 `
+
+// atLeastOne parses a whole number of at least 1.
+func atLeastOne(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err == nil && n < 1 {
+		err = errors.New("not positive")
+	}
+	return n, err
+}

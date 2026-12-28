@@ -1,0 +1,25 @@
+meta {
+  name: Admin
+  seq: 1
+}
+
+headers {
+  X-Tenant: {{tenant}}
+  Accept: application/vnd.shop+json
+}
+
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+vars:pre-request {
+  pageSize: 50
+}
+
+script:pre-request {
+  req.setHeader("X-Started", Date.now());
+}

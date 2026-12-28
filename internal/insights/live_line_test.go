@@ -41,6 +41,8 @@ func TestLiveStatus(t *testing.T) {
 			LiveLine{"planned", ToneOK, "Running at 990 req/s as planned; 99% of requests under 2.000 ms; no errors so far"}},
 		{"errors beat the backlog", Live{Intervals: windows(2, func(int) models.IntervalStat { return models.IntervalStat{Requests: 100, RPS: 100, Failed: 50} }), OpenModel: true, TargetRPS: 1000, Completed: 10, Lag: 9},
 			LiveLine{"errors", ToneBad, "Requests failing: 50% failed in the last second"}},
+		{"paused by a live control: no target to miss", Live{Intervals: append(steady[:2:2], models.IntervalStat{T: 3, Requests: 8, RPS: 8}), OpenModel: true, Total: 2008, P99Ms: 3, Completed: 8, Paused: true},
+			LiveLine{"paused", ToneInfo, "Paused: nothing is sent until you resume; no errors so far"}},
 	}
 	for _, c := range cases {
 		if got := LiveStatus(c.l); got != c.want {

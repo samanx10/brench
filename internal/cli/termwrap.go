@@ -200,9 +200,22 @@ func (a *App) wrapStderr(w io.Writer) io.Writer {
 	return &msgWrapper{w: w, width: func() int { return a.lineWidth(w) }}
 }
 
-// showHelp prints a help page to stdout, re-wrapped to the terminal's width
-// (flag descriptions hang under their column, examples stay whole) when
-// stdout is a terminal of known size, as written otherwise.
+// showHelp prints a help page to stdout, re-wrapped (flag descriptions hang
+// under their column, examples stay whole) to the terminal's width, and to
+// helpWidth when stdout is a pipe, a file or a wider terminal: help piped to
+// less, a man page (scripts/mangen) or docs fits 80 columns too.
 func (a *App) showHelp(text string) {
-	a.printReflowed(a.stdout, text)
+	a.printHelpPage(a.stdout, text)
+}
+
+// helpWidth is the widest a help page is printed.
+const helpWidth = 80
+
+// printHelpPage writes a help page to w at most helpWidth wide.
+func (a *App) printHelpPage(w io.Writer, text string) {
+	width := a.lineWidth(w)
+	if width <= 0 || width > helpWidth {
+		width = helpWidth
+	}
+	io.WriteString(w, reflow(text, width))
 }

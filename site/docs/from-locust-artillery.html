@@ -225,7 +225,7 @@ scenario:
 <tr><td><code>-r 5</code> (users started per second)</td><td><code>--ramp 10s</code> / <code>rampUpSeconds: 10</code></td><td>brench takes the ramp time, not a rate: users ÷ spawn rate.</td></tr>
 <tr><td><code>-t 5m</code></td><td><code>-d 5m</code></td><td>Locust's clock includes the ramp; brench's <code>-d</code> is the measured time after any <code>--warmup</code>.</td></tr>
 <tr><td><code>--headless</code></td><td>the default</td><td><code>brench serve</code> is the web UI.</td></tr>
-<tr><td><code>-H https://api.example.com</code></td><td>full URLs in each step</td><td></td></tr>
+<tr><td><code>-H https://api.example.com</code></td><td><code>baseUrl: https://api.example.com</code> and paths in each step</td><td></td></tr>
 <tr><td><code>@task(3)</code></td><td><code>weight: 3</code> in a weighted scenario</td><td></td></tr>
 <tr><td><code>wait_time = between(1, 2)</code></td><td><code>thinkTimeMs: 1500</code> (sequence mode)</td><td>A fixed pause, not a random one.</td></tr>
 <tr><td><code>constant_throughput(1)</code> per user</td><td><code>--max-rate N</code> (total)</td><td>A throttle on the closed loop. For a schedule, use <code>--rate</code>.</td></tr>
@@ -235,7 +235,7 @@ scenario:
 <tr><td><code>--csv out</code></td><td><code>--csv out.csv</code> (per second), <code>-o csv:steps</code> (per step)</td><td></td></tr>
 <tr><td><code>--html report.html</code></td><td><code>--html report.html</code></td><td></td></tr>
 <tr><td><code>--master</code> / <code>--worker</code></td><td><code>--agents ssh://host1,ssh://host2</code></td><td><a href="distributed.html">Distributed load</a>.</td></tr>
-<tr><td><code>--exit-code-on-error</code> (1 when any request failed)</td><td><code>--slo 'error-rate&lt;1%'</code></td><td>brench exits 1 only when an SLO or assertion you set fails.</td></tr>
+<tr><td><code>--exit-code-on-error</code> (1 when any request failed)</td><td><code>--slo 'error-rate&lt;1%'</code></td><td>Without a budget brench exits 1 only when every request failed (or a check failed on every response).</td></tr>
 <tr><td>Test data (<code>csv</code> module in Python)</td><td><code>--data users.csv</code>, <code>{{.Data.email}}</code></td><td></td></tr>
 </tbody></table></div>
 <h2 id="from-artillery">From Artillery</h2>
@@ -284,7 +284,7 @@ scenario:
 <th>brench</th>
 <th>Notes</th>
 </tr></thead><tbody>
-<tr><td><code>config.target</code> + relative <code>url</code></td><td>a full URL in every step</td><td></td></tr>
+<tr><td><code>config.target</code> + relative <code>url</code></td><td><code>baseUrl</code> + a path in every step</td><td></td></tr>
 <tr><td><code>phases: [{duration, arrivalRate}]</code></td><td><code>stages: [{durationSeconds, rate}]</code> or <code>--rate</code></td><td>One iteration (the whole sequence) per arrival.</td></tr>
 <tr><td><code>rampTo</code></td><td>the next stage's <code>rate</code></td><td>Stages move linearly from the previous rate.</td></tr>
 <tr><td><code>arrivalCount: 100</code> over a phase</td><td><code>-n 100</code> with <code>--rate</code></td><td></td></tr>
@@ -295,8 +295,8 @@ scenario:
 <tr><td><code>capture: {json: "$.token", as: token}</code></td><td><code>extract: {token: token}</code></td><td>Also <code>header:</code>, <code>cookie:</code>, <code>regex:</code>.</td></tr>
 <tr><td><code>think: 1</code></td><td><code>thinkTimeMs: 1000</code></td><td></td></tr>
 <tr><td><code>payload: {path, fields}</code></td><td><code>data: {file: users.csv}</code></td><td>Column names come from the CSV header row.</td></tr>
-<tr><td><code>config.environments</code> + <code>-e staging</code></td><td>one config file per environment, or <code>${env:NAME}</code> in URLs' paths, headers and bodies</td><td>The host of a URL cannot be a template.</td></tr>
-<tr><td><code>--env-file .env</code></td><td>your shell, CI secrets, or <code>env $(cat .env) brench ...</code></td><td>brench never reads <code>.env</code> files by itself.</td></tr>
+<tr><td><code>config.environments</code> + <code>-e staging</code></td><td><code>environments:</code> + <code>-e staging</code></td><td>Each environment can set its own <code>baseUrl</code>, <code>vars</code> and headers (<a href="config.html#environments">Config files</a>). The host of a URL cannot be a template.</td></tr>
+<tr><td><code>--env-file .env</code></td><td><code>--env-file .env</code></td><td>Fills <code>${env:NAME}</code> in the config; your environment wins. brench never reads a <code>.env</code> file you did not name.</td></tr>
 <tr><td><code>ensure</code> thresholds (<code>http.response_time.p99: 250</code>)</td><td><code>slo: "p99&lt;250ms"</code></td><td></td></tr>
 <tr><td>legacy <code>ensure.maxErrorRate: 1</code></td><td><code>slo: "error-rate&lt;1%"</code></td><td></td></tr>
 <tr><td><code>expect</code> plugin (<code>statusCode</code>, <code>hasProperty</code>, ...)</td><td><code>check:</code> (<code>status</code>, <code>json</code>, <code>header</code>, <code>contains</code>, ...)</td><td>Built in, no plugin.</td></tr>
@@ -306,7 +306,7 @@ scenario:
 <h2 id="what-brench-does-differently">What brench does differently</h2>
 <ul><li><strong>The schedule is honest.</strong> At a fixed rate, latency counts from when each iteration was due, so a slow login that delays the next arrivals shows in the numbers. The report also shows service time, and how much of the tail was queueing.</li><li><strong>Every request in the percentiles</strong> (an HDR histogram), per step and in total, and <strong>warmup excluded</strong> (<code>--warmup</code>).</li><li><strong>A plain-English reading</strong>, a versus test (<code>brench vs</code>) and a statistical CI gate (<code>brench gate</code>).</li><li><strong>One binary</strong>, no Python or Node runtime and no plugins.</li></ul>
 <h2 id="what-brench-does-not-do">What brench does not do</h2>
-<ul><li><strong>No setup for the whole test.</strong> <code>once: true</code> runs a step once per virtual user (Locust <code>on_start</code>); Artillery's <code>before</code> (once for the whole test) has no equivalent.</li><li><strong>No code.</strong> No Python tasks, no Artillery processor functions, no conditionals or loops in a flow.</li><li><strong>One load model per run.</strong> No mix of Locust user classes with different wait times, and no several Artillery scenarios each running whole flows at their own weights.</li><li><strong>No random think time.</strong> <code>baseUrl</code> (Artillery <code>target</code>), named <code>environments</code> picked with <code>-e NAME</code> (Artillery <code>environments</code>) and <code>--env-file FILE</code> for <code>${env:NAME}</code> values do exist (<a href="config.html#environments">Config files</a>); brench never reads a <code>.env</code> file on its own.</li><li><strong>No changing users while a run is going</strong> (Locust's web UI and keys). Stop and start again, or use stages.</li></ul>
+<ul><li><strong>No setup for the whole test.</strong> <code>once: true</code> runs a step once per virtual user (Locust <code>on_start</code>); Artillery's <code>before</code> (once for the whole test) has no equivalent.</li><li><strong>No code.</strong> No Python tasks, no Artillery processor functions, no conditionals or loops in a flow.</li><li><strong>One load model per run.</strong> No mix of Locust user classes with different wait times, and no several Artillery scenarios each running whole flows at their own weights.</li><li><strong>No random think time.</strong> <code>thinkTimeMs</code> is a fixed pause.</li><li><strong>No changing users while a run is going</strong> (Locust's web UI and keys). Stop and start again, or use stages.</li></ul>
 <h2 id="next">Next</h2>
 <ul><li><a href="recipes.html">Recipes</a>: login flows, test data, CI.</li><li><a href="config.html">Config files</a>: every scenario, extract, data and check field.</li></ul>
 </article>

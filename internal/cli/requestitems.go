@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/samanx10/brench/internal/importer"
+	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -28,8 +33,14 @@ import (
 //	field=@file    a string field read from a file
 //	field:=@file   a raw JSON field read from a file
 //	param==value   a query parameter
+//	field@file     a file upload: the body becomes multipart/form-data
 //
-// A backslash escapes a separator character (a\:b=1 is the field "a:b").
+// Field names may nest, as in httpie: user[name]=ada gives
+// {"user":{"name":"ada"}}, tags[]=a appends to a list, items[1]=x sets an
+// index, and []=a makes the body a top-level list.
+//
+// A backslash escapes a separator character (a\:b=1 is the field "a:b",
+// a\[b]=1 the field "a[b]").
 // ":8080/path" is http://localhost:8080/path, and ":/path" is
 // http://localhost/path.
 
@@ -42,7 +53,7 @@ type reqItem struct {
 
 // itemSeparators, longest first at each position.
 var itemSeparators = []struct{ sep, kind string }{
-	{":=@", "jsonfile"}, {"==", "query"}, {":=", "json"}, {"=@", "file"}, {"=", "field"}, {":", "header"},
+	{":=@", "jsonfile"}, {"==", "query"}, {":=", "json"}, {"=@", "file"}, {"=", "field"}, {":", "header"}, {"@", "upload"},
 }
 
 // parseReqItem reads one request item, or ok false when s is not one.
@@ -62,6 +73,9 @@ func parseReqItem(s string) (it reqItem, ok bool) {
 					return it, false
 				}
 				if sp.kind == "header" && !headerToken(k) {
+					return it, false
+				}
+				if sp.kind == "upload" && v == "" {
 					return it, false
 				}
 				if sp.kind == "header" && strings.HasPrefix(v, "//") {
@@ -123,7 +137,7 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 			if method == "" {
 				return false, nil
 			}
-			return true, usagef("%q is not a request item: after METHOD URL, write Header:value, field=value, field:=json or param==value", w)
+			return true, usagef("%q is not a request item: after METHOD URL, write Header:value, field=value, field:=json, field@file or param==value", w)
 		}
 		items = append(items, it)
 	}
@@ -131,7 +145,7 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 		return false, nil
 	}
 	if o.set["url"] {
-		return true, usagef("URL given twice (%q and --url %q)", rawURL, o.url)
+		return true, usagef("URL given twice (%q and --url %q)", loadtest.RedactTarget(rawURL), loadtest.RedactTarget(o.url))
 	}
 	o.url = localShorthand(rawURL)
 	if method != "" {
@@ -144,6 +158,13 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 
 	var fields [][2]string // key, raw JSON value
 	var query []string
+	var form []formField // multipart: every field and upload, in order
+	uploads := false
+	for _, it := range items {
+		if it.kind == "upload" {
+			uploads = true
+		}
+	}
 	for _, it := range items {
 		switch it.kind {
 		case "header":
@@ -151,6 +172,23 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 			o.set["header"] = true
 		case "query":
 			query = append(query, url.QueryEscape(it.key)+"="+url.QueryEscape(it.value))
+		case "upload":
+			path, ctype := it.value, ""
+			if p, t, ok := strings.Cut(path, ";type="); ok {
+				path, ctype = p, t
+			}
+			b, err := readFile(path)
+			if err != nil {
+				return true, usagef("%s@%s: %v", it.key, path, err)
+			}
+			if ctype == "" {
+				ctype = mime.TypeByExtension(filepath.Ext(path))
+				if ctype == "" {
+					ctype = "application/octet-stream"
+				}
+			}
+			form = append(form, formField{name: unescapeKey(it.key), file: filepath.Base(path), ctype: ctype, value: string(b)})
+			o.uploadPaths = append(o.uploadPaths, path)
 		case "field", "file":
 			v := it.value
 			if it.kind == "file" {
@@ -160,9 +198,16 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 				}
 				v = strings.TrimRight(string(b), "\r\n")
 			}
+			if uploads {
+				form = append(form, formField{name: unescapeKey(it.key), value: v})
+				continue
+			}
 			j, _ := json.Marshal(v)
 			fields = append(fields, [2]string{it.key, string(j)})
 		case "json", "jsonfile":
+			if uploads {
+				return true, usagef("%s:=...: a JSON field cannot go in a multipart form (field@file makes the body multipart); send it as %s=TEXT", it.key, it.key)
+			}
 			v := it.value
 			if it.kind == "jsonfile" {
 				b, err := readFile(v)
@@ -193,32 +238,33 @@ func (o *runOptions) applyRequestItems(pos []string, readFile func(string) ([]by
 		}
 		o.url += sep + strings.Join(query, "&") + frag
 	}
+	if len(form) > 0 {
+		if o.set["body"] || o.set["body-file"] {
+			return true, usagef("field@file items build a multipart body; drop -b/--body-file, or drop the items")
+		}
+		if o.hasHeader("Content-Type") || o.set["content-type"] {
+			return true, usagef("field@file items set Content-Type: multipart/form-data with its boundary; drop the Content-Type header")
+		}
+		body, boundary := multipartForm(form)
+		o.body = body
+		o.set["body"] = true
+		o.headers = append(o.headers, "Content-Type: multipart/form-data; boundary="+boundary)
+		o.set["header"] = true
+		if !o.set["method"] {
+			o.method = "POST"
+			o.set["method"] = true
+		}
+		return true, nil
+	}
 	if len(fields) > 0 {
 		if o.set["body"] || o.set["body-file"] {
 			return true, usagef("field=value items build the JSON body; drop -b/--body-file, or drop the fields")
 		}
-		var b strings.Builder
-		b.WriteByte('{')
-		seen := map[string]int{}
-		for _, f := range fields {
-			seen[f[0]]++
+		body, err := nestedJSON(fields)
+		if err != nil {
+			return true, usagef("%v", err)
 		}
-		for k, n := range seen {
-			if n > 1 {
-				return true, usagef("field %q is given %d times", k, n)
-			}
-		}
-		for i, f := range fields {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			k, _ := json.Marshal(f[0])
-			b.Write(k)
-			b.WriteByte(':')
-			b.WriteString(f[1])
-		}
-		b.WriteByte('}')
-		o.body = b.String()
+		o.body = body
 		o.set["body"] = true
 		if !o.set["method"] {
 			o.method = "POST" // as httpie: data means POST
@@ -258,6 +304,18 @@ func shortArg(s string) string {
 // tokens) print as a shell variable, "Authorization: Bearer $TOKEN", so the
 // command can be pasted with the variable set and never shows the value.
 func curlCommand(method, rawURL string, headers map[string]string, body string, show bool) string {
+	return curlCommandFiles(method, rawURL, headers, body, show, "", nil)
+}
+
+// curlCommandFiles is curlCommand for a request whose body came from
+// files: bodyPath is the file the whole body was read from, uploads the
+// field@file paths of a multipart body, in order. A multipart body prints
+// as -F/--form-string parts (curl picks its own boundary, so the
+// Content-Type header is left to curl), with each upload read from its
+// file; without the paths, or when the body does not parse, it prints as
+// --data-raw with its Content-Type.
+func curlCommandFiles(method, rawURL string, headers map[string]string, body string, show bool, bodyPath string, uploads []string) string {
+	form, formOK := curlFormArgs(headers, body, uploads)
 	var b strings.Builder
 	switch {
 	case method == "HEAD":
@@ -275,16 +333,95 @@ func curlCommand(method, rawURL string, headers map[string]string, body string, 
 	sort.Strings(names)
 	for _, k := range names {
 		v := headers[k]
+		if formOK && strings.EqualFold(k, "content-type") {
+			continue
+		}
 		if !show && importer.SensitiveHeader(k) && v != "" {
 			b.WriteString(" -H " + secretHeaderArg(k, v))
 			continue
 		}
 		b.WriteString(" -H " + shellQuote(k+": "+v))
 	}
-	if body != "" {
+	switch {
+	case formOK:
+		b.WriteString(form)
+	case bodyPath != "" && body != "":
+		b.WriteString(" --data-binary " + shellQuote("@"+bodyPath))
+	case body != "":
 		b.WriteString(" --data-raw " + shellQuote(body))
 	}
 	return b.String()
+}
+
+// curlFormArgs turns a multipart/form-data body into curl -F and
+// --form-string arguments: text fields as --form-string name=value (sent as
+// written: no @, < or ;type= parsing), uploads as -F name=@path;type=T
+// (plus ;filename=N when the part's file name is not the path's). ok is
+// false when the body is not multipart, does not parse, a part cannot be
+// written as a curl argument, or an upload has no path.
+func curlFormArgs(headers map[string]string, body string, uploads []string) (string, bool) {
+	ct := ""
+	for k, v := range headers {
+		if strings.EqualFold(k, "content-type") {
+			ct = v
+		}
+	}
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
+		return "", false
+	}
+	mr := multipart.NewReader(strings.NewReader(body), params["boundary"])
+	var b strings.Builder
+	files := 0
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", false
+		}
+		name := p.FormName()
+		if name == "" || strings.ContainsAny(name, "=\"\r\n") {
+			return "", false
+		}
+		if p.FileName() == "" {
+			v, err := io.ReadAll(p)
+			if err != nil || len(p.Header) != 1 {
+				return "", false // a part with headers of its own: -F cannot say them all
+			}
+			b.WriteString(" --form-string " + shellQuote(name+"="+string(v)))
+			continue
+		}
+		if files >= len(uploads) {
+			return "", false
+		}
+		path := uploads[files]
+		files++
+		arg := name + "=@" + curlFormValue(path)
+		if t := p.Header.Get("Content-Type"); t != "" {
+			// curl reads ;charset=... after type= as part of the type,
+			// but not a quoted type: "text/plain;charset=utf-8".
+			arg += ";type=" + strings.ReplaceAll(t, "; ", ";")
+		}
+		if fn := p.FileName(); fn != filepath.Base(path) {
+			arg += ";filename=" + curlFormValue(fn)
+		}
+		b.WriteString(" -F " + shellQuote(arg))
+	}
+	if files != len(uploads) || b.Len() == 0 {
+		return "", false
+	}
+	return b.String(), true
+}
+
+// curlFormValue quotes a -F file name or path that holds ; , or ", as
+// curl reads them (@"a;b.txt").
+func curlFormValue(s string) string {
+	if !strings.ContainsAny(s, ";,\"") {
+		return s
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
 // secretHeaderArg is "Name: scheme $VAR" in double quotes: the shell fills
@@ -306,29 +443,28 @@ func secretHeaderArg(name, value string) string {
 	return `"` + esc(name+": "+prefix) + "$" + varName + `"`
 }
 
-func envVarName(s string) string {
-	var b strings.Builder
-	for _, c := range strings.ToUpper(s) {
-		if c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			b.WriteRune(c)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	n := strings.Trim(b.String(), "_")
-	if n == "" || n[0] >= '0' && n[0] <= '9' {
-		n = "SECRET_" + n
-	}
-	return n
-}
+func envVarName(s string) string { return importer.EnvName(s) }
 
 // printCurl prints the request(s) cfg describes as curl commands and sends
 // nothing: one command, or one per scenario step.
-func (a *App) printCurl(cfg models.TestConfig, show bool) int {
+func (a *App) printCurl(cfg models.TestConfig, o runOptions) int {
+	show := o.showSecrets
 	tmpl := false
 	if cfg.Scenario == nil || len(cfg.Scenario.Steps) == 0 {
-		fmt.Fprintln(a.stdout, curlCommand(cfg.Method, cfg.URL, cfg.Headers, cfg.Body, show))
-		tmpl = strings.Contains(cfg.URL+cfg.Body+fmt.Sprint(cfg.Headers), "{{")
+		// A body read from a file (-b @file, --body-file) is sent as the
+		// file holds it: curl reads the same file, so bytes a shell
+		// argument cannot carry (NUL) still go out exactly.
+		bodyPath := ""
+		if o.set["body-file"] {
+			bodyPath = o.bodyFile
+		} else if p, ok := strings.CutPrefix(o.body, "@"); ok && o.set["body"] && p != "" {
+			bodyPath = p
+		}
+		cmd := curlCommandFiles(cfg.Method, cfg.URL, cfg.Headers, cfg.Body, show, bodyPath, o.uploadPaths)
+		fmt.Fprintln(a.stdout, cmd)
+		// Only what the command carries: an upload read from its file
+		// (its {{ escaped in the body) is not a template.
+		tmpl = strings.Contains(cmd, "{{") || bodyPath != "" && strings.Contains(cfg.Body, "{{")
 	} else {
 		for i, st := range cfg.Scenario.Steps {
 			h := map[string]string{}

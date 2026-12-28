@@ -18,7 +18,7 @@ func TestPrivateIPCoversUnspecifiedAndSharedSpace(t *testing.T) {
 			t.Errorf("isPrivateIP(%s) = true", s)
 		}
 	}
-	if err := checkTarget("http://[::]:19011/", false); err == nil {
+	if err := checkTarget("http://[::]:19011/", addrPolicy{}); err == nil {
 		t.Error("checkTarget accepted http://[::]:19011/ with private targets off")
 	}
 }

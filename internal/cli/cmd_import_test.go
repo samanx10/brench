@@ -138,6 +138,18 @@ func TestCurlPrintConfig(t *testing.T) {
 	if !strings.Contains(out.String(), "Bearer tok-456") {
 		t.Fatalf("--show-secrets should keep the token:\n%s", out)
 	}
+	if strings.Contains(out.String(), "--allow-private") {
+		t.Fatalf("a public target needs no --allow-private:\n%s", out)
+	}
+
+	// a local target: the suggested command can run it, as brench import's does
+	a, out, _, _ = testApp(t)
+	if code := a.Main([]string{"curl", "--print-config", "--", "curl", "http://127.0.0.1:8080/health"}); code != ExitOK {
+		t.Fatalf("local: exit %d", code)
+	}
+	if !strings.Contains(out.String(), "# Run it: brench run -f FILE --allow-private (") {
+		t.Fatalf("no --allow-private for a loopback target:\n%s", out)
+	}
 }
 
 func TestCurlUsageErrors(t *testing.T) {

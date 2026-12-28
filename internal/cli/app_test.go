@@ -213,14 +213,14 @@ func TestEnvLimits(t *testing.T) {
 }
 
 func TestParseSeconds(t *testing.T) {
-	cases := map[string]int{"10": 10, "10s": 10, "1m30s": 90, "1500ms": 2, "0": 0}
+	cases := map[string]int{"10": 10, "10s": 10, "1m30s": 90, "1500ms": 2, "0": 0, "1.5": 2, "0.2": 1}
 	for in, want := range cases {
 		got, _, err := parseSeconds(in)
 		if err != nil || got != want {
 			t.Errorf("%s: got %d %v want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"-1", "-2s", "abc"} {
+	for _, in := range []string{"-1", "-2s", "abc", "-1.5", "NaN", "Inf", "1e400"} {
 		if _, _, err := parseSeconds(in); err == nil {
 			t.Errorf("%s: want error", in)
 		}

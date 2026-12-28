@@ -125,10 +125,21 @@ func LoadDataFile(path, format string) (*DataSet, error) {
 		return nil, fmt.Errorf("data file %s: %w", path, err)
 	}
 	defer file.Close()
+	if st, err := file.Stat(); err == nil && st.IsDir() {
+		// reading it would fail with "Incorrect function." on Windows
+		return nil, fmt.Errorf("data file %s is a directory: give the path of a file inside it", path)
+	}
 	if st, err := file.Stat(); err == nil && st.Size() > MaxDataFileBytes {
 		return nil, fmt.Errorf("data file %s is %d MiB, over the %d MiB limit", path, st.Size()>>20, MaxDataFileBytes>>20)
 	}
 	r := bufio.NewReaderSize(io.LimitReader(file, MaxDataFileBytes+1), 64<<10)
+	// Notepad and Excel start UTF-8 text with a byte order mark: drop it
+	// for every format, or the first column name or line keeps it
+	if b, _ := r.Peek(3); string(b) == "\xef\xbb\xbf" {
+		_, _ = r.Discard(3)
+	} else if b, _ := r.Peek(2); string(b) == "\xff\xfe" || string(b) == "\xfe\xff" {
+		return nil, fmt.Errorf("data file %s is UTF-16 text (Excel's \"Unicode Text\", Windows PowerShell's > or Out-File): save it as UTF-8", path)
+	}
 	var ds *DataSet
 	switch f {
 	case "csv", "tsv":
@@ -149,9 +160,6 @@ func LoadDataFile(path, format string) (*DataSet, error) {
 }
 
 func readCSV(r *bufio.Reader, tab bool) (*DataSet, error) {
-	if b, _ := r.Peek(3); string(b) == "\xef\xbb\xbf" { // UTF-8 byte order mark (Excel)
-		_, _ = r.Discard(3)
-	}
 	cr := csv.NewReader(r)
 	if tab {
 		cr.Comma = '\t'

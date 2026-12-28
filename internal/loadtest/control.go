@@ -253,12 +253,10 @@ func (e *Engine) Control(action string, value int, source string) (ControlState,
 			return e.controlState(), nil
 		}
 		c.rate = value
-		if c.paused { // takes effect on resume
-			c.mu.Unlock()
-			return e.controlState(), nil
-		}
 		ev.Rate = value
-		e.setRateLocked(at, float64(value))
+		if !c.paused { // while paused it is recorded now and applies at resume
+			e.setRateLocked(at, float64(value))
+		}
 	case ControlWorkers:
 		if c.open {
 			c.mu.Unlock()
@@ -273,12 +271,10 @@ func (e *Engine) Control(action string, value int, source string) (ControlState,
 			return e.controlState(), nil
 		}
 		c.workers = value
-		if c.paused {
-			c.mu.Unlock()
-			return e.controlState(), nil
-		}
 		ev.Workers = value
-		e.workerCap.Store(int64(value))
+		if !c.paused { // while paused it is recorded now and applies at resume
+			e.workerCap.Store(int64(value))
+		}
 	case ControlPause:
 		if c.paused {
 			c.mu.Unlock()
@@ -491,9 +487,15 @@ func segments(cfg models.TestConfig, events []models.ControlEvent, intervals []m
 		if w < 0 {
 			w = 0
 		}
-		// every change in the same window is one transition
+		// every change in the same window is one transition; a rate or
+		// workers change made while paused (and still paused after) is
+		// recorded but changes no load until the resume
+		wasPaused, onlyLoad := paused, true
 		for ; i < len(changes) && int(math.Floor(changes[i].AtSec)) <= w; i++ {
 			ev := changes[i]
+			if ev.Action == ControlPause || ev.Action == ControlResume {
+				onlyLoad = false
+			}
 			switch ev.Action {
 			case ControlPause:
 				paused = true
@@ -509,6 +511,9 @@ func segments(cfg models.TestConfig, events []models.ControlEvent, intervals []m
 			case ControlWorkers:
 				workers = ev.Workers
 			}
+		}
+		if wasPaused && paused && onlyLoad {
+			continue
 		}
 		if w > n {
 			w = n

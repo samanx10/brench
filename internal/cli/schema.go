@@ -34,6 +34,10 @@ func ConfigSchema() []byte {
 	root["$id"] = SchemaURL
 	root["title"] = "brench config"
 	root["description"] = "A brench run config (brench run -f FILE). Every field: https://github.com/samanx10/brench/blob/main/docs/guide/config.md"
+	// x-* keys at the top level hold YAML anchors (x-common: &common, then
+	// <<: *common), as in docker compose; brench ignores them.
+	root["patternProperties"] = map[string]any{"^x-": map[string]any{
+		"description": "ignored by brench: a place for YAML anchors (x-common: &common, then <<: *common), as in docker compose"}}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetIndent("", "  ")
@@ -98,6 +102,12 @@ func schemaFor(t reflect.Type, path string) map[string]any {
 		s = map[string]any{"type": "array", "items": schemaFor(t.Elem(), path)}
 	case t.Kind() == reflect.Map && t.Key().Kind() == reflect.String:
 		s = map[string]any{"type": "object", "additionalProperties": schemaFor(t.Elem(), path+".*")}
+		switch {
+		case leaf == "vars": // {{.Vars.NAME}} must be able to name it
+			s["propertyNames"] = map[string]any{"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}
+		case path == "benchmarks": // typed as brench run NAME
+			s["propertyNames"] = map[string]any{"pattern": benchNameRE.String()}
+		}
 	case t.Kind() == reflect.Map:
 		// requireStatus: {200: true}
 		s = map[string]any{"type": "object", "patternProperties": map[string]any{"^[0-9]+$": schemaFor(t.Elem(), path+".*")}, "additionalProperties": false}

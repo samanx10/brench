@@ -16,9 +16,10 @@ explained with the run's findings (queueing, errors, where the p99 went).
 
 The search stops early when most requests fail (the target is down, not
 slow) and when brench itself is the limit (its CPU, or it could not send on
-schedule): then the verdict says the target's limit is above what this
-machine can send. With 6 or more steps a capacity model (Universal
-Scalability Law) is fitted and shown when the fit is good.
+schedule) twice at the same rate (one busy moment repeats the step): then
+the verdict says the target's limit is above what this machine can send.
+With 6 or more steps a capacity model (Universal Scalability Law) is
+fitted and shown when the fit is good.
 
 Find flags:
       \-\-slo LIST          the objective every step must meet (required), e.g.
@@ -32,8 +33,20 @@ Find flags:
       \-\-max\-steps N       most steps (default 20)
       \-\-warmup D          load before each step, not measured (default 2s)
 
+Distributed (see brench help run and docs/distributed.md):
+      \-\-agents LIST       send every step from these agents, which share its
+                          rate (each needs at least 1 req/s, so the search
+                          stops at the number of agents); a step an agent
+                          does not finish stops the search
+      \-\-agent\-token T     token for TCP agents (or BRENCH_AGENT_TOKEN)
+      \-\-agent\-fingerprint FP
+                          pin TCP agents' TLS certificates
+      \-\-agent\-insecure    plaintext TCP to agents started with \-\-insecure
+      \-\-agent\-cmd CMD     remote command for ssh agents (see brench help run)
+
 Output:
-  \-o, \-\-output F          print json, md or text to stdout, or write FILE.json or .md
+  \-o, \-\-output F          print json, md or text to stdout, or write FILE.json
+                          or .md
       \-\-json FILE         write the search as JSON (\- for stdout)
       \-\-md FILE           write a Markdown summary (\- for stdout)
   \-q, \-\-quiet             print only the verdict
@@ -53,9 +66,14 @@ defaults. One client machine: confirm the verdict with a longer run at that
 rate (the verdict prints the command).
 
 Examples:
-  brench find http://127.0.0.1:8080/api \-\-allow\-private \-\-slo 'p99<200ms,error\-rate<1%'
-  brench find https://staging.example.com/search \-\-slo 'p95<100ms' \-\-start 100 \-\-max 5000
-  brench find https://staging.example.com/ \-\-slo 'p99<300ms' \-\-step\-duration 20s \-o md
+  brench find http://127.0.0.1:8080/api \-\-allow\-private \e
+      \-\-slo 'p99<200ms,error\-rate<1%'
+  brench find https://staging.example.com/search \-\-slo 'p95<100ms' \-\-start 100 \e
+      \-\-max 5000
+  brench find https://staging.example.com/ \-\-slo 'p99<300ms' \e
+      \-\-step\-duration 20s \-o md
+  brench find https://staging.example.com/ \-\-slo 'p99<300ms' \e
+      \-\-agents ssh://load1,ssh://load2
 .fi
 .SH SEE ALSO
 .BR brench (1)

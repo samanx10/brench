@@ -4,6 +4,7 @@
 //   GET /api/llm/{id}   one  -> LLMRun
 import { html, render, icon, toast, fmtMs, fmtAxisMs, fmtLat, lat, NNBSP, fmtRate, fmtInt, whenTag, urlTag, fmtSec, isNum, cssVar, download, safeFileName, escapeHtml } from './util.js';
 import { getJson, times, exportMenuMarkup, wireExportMenu, mountShare } from './share.js';
+import { privateFlag } from './local.js';
 
 export const LHINT = {
   ttft: 'Time until the first token appears: how long the user stares at a blank reply.',
@@ -103,7 +104,8 @@ export function llmCli(cfg) {
   if (cfg.prompt) a.push('--prompt', q(cfg.prompt));
   else if (cfg.promptSet && cfg.promptSet !== 'medium') a.push('--prompt-set', cfg.promptSet);
   if (cfg.name) a.push('--name', q(cfg.name));
-  if (/^https?:\/\/(127\.|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(cfg.baseUrl || '')) a.push('--allow-private');
+  const pf = privateFlag([cfg.baseUrl]);
+  if (pf) a.push(pf);
   return a.join(' ');
 }
 
@@ -187,7 +189,7 @@ function wireLlmForm() {
     const r = await getJson('/api/llm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
     btn.disabled = false;
     if (!r.ok) {
-      const fix = /private|loopback/i.test(r.message) ? ' Start brench serve with --allow-private to test a model on this machine.' : '';
+      const fix = /private|loopback/i.test(r.message) ? ' Start brench serve with --allow-loopback to test a model on this machine (--allow-private for one elsewhere on your network).' : '';
       err.textContent = `The LLM run did not start: ${r.message}.${fix}`; err.hidden = false;
       return;
     }
@@ -258,7 +260,7 @@ const LLM_FIX = {
   'connection refused': 'Nothing answered at the base URL. Check the model server is running and the port is right (Ollama :11434, vLLM :8000, llama.cpp :8080).',
   timeout: 'No complete answer within the timeout. A big model or a long answer needs more time: lower Max tokens or the concurrency.',
   'stream cut': 'The server closed streams part way. Check its log; it may be out of memory at this concurrency.',
-  'private address blocked': 'brench serve blocks local and private addresses: restart it with brench serve --allow-private if you own this server.',
+  'private address blocked': 'brench serve blocks local and private addresses: if you own this server, restart it with brench serve --allow-loopback (this machine) or --allow-private (your network).',
   'line too long': 'A streamed line was larger than brench accepts: is this an OpenAI-compatible streaming endpoint?',
   network: 'A network error other than a refused connection: check the URL and that the host is reachable.',
 };

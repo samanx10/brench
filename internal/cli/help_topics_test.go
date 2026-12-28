@@ -40,3 +40,43 @@ func TestCompletionOffersHelpTopics(t *testing.T) {
 		}
 	}
 }
+
+// Every help page fits 80 columns when it is not printed to a terminal (piped
+// to less, a man page, docs): long flag descriptions wrap under their column
+// and long examples continue on a second line with a backslash. Only a line
+// that is one unbreakable word (the schema modeline URL) may be wider.
+func TestHelpFitsEightyColumns(t *testing.T) {
+	pages := [][]string{{}, {"help"}}
+	for _, name := range helpTopicNames() {
+		pages = append(pages, []string{"help", name})
+	}
+	for name := range featureTopics {
+		pages = append(pages, []string{"help", name})
+	}
+	for _, cmd := range []string{"run", "vs", "gate", "find", "llm", "serve", "import", "ws", "grpc", "curl", "probe", "agent", "report", "init"} {
+		pages = append(pages, []string{cmd, "--help"})
+	}
+	for _, args := range pages {
+		a, out, errb, _ := testApp(t)
+		if code := a.Main(args); code != ExitOK || out.Len() == 0 {
+			t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
+			continue
+		}
+		for _, l := range strings.Split(out.String(), "\n") {
+			if n := len([]rune(l)); n > 80 && !oneLongWord(l) {
+				t.Errorf("brench %s: a %d-column line:\n%s", strings.Join(args, " "), n, l)
+			}
+		}
+	}
+}
+
+// oneLongWord: a line wider than 80 columns only because one word in it is
+// (a URL), so no wrapping could make it fit.
+func oneLongWord(l string) bool {
+	for _, w := range strings.Fields(l) {
+		if len([]rune(w)) > 60 {
+			return true
+		}
+	}
+	return false
+}

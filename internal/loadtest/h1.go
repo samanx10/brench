@@ -80,6 +80,11 @@ type h1Transport struct {
 	// instead of being formatted again. Redirect hops have other URLs.
 	wire    []byte
 	wireURL *url.URL
+	// resent counts the times the current request was sent again after its
+	// bytes had reached a reused connection that then failed with no
+	// response byte (the replay rule below); the sender reads and resets
+	// it per request (FinalResult.Resent).
+	resent int
 }
 
 // h1Pool holds a run's direct-path connections.
@@ -289,6 +294,9 @@ func (t *h1Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		retryable := pc.cw.n == written || replay && !gotByte
 		if attempt > 0 || !reused || req.Context().Err() != nil || !retryable {
 			return nil, err
+		}
+		if pc.cw.n != written {
+			t.resent++ // the server may have seen it: the failure is hidden
 		}
 		if req.GetBody != nil && req.Body != nil && req.Body != http.NoBody {
 			body, gerr := req.GetBody()

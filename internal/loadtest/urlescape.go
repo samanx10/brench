@@ -106,10 +106,10 @@ func checkURLTemplate(raw string) error {
 		return nil
 	}
 	if urlPartAfter(raw[:i]) == partPrefix {
-		return fmt.Errorf("URL %q: the scheme, host and port cannot come from a template: brench checks the target before the run. Write them out and put templates after the host, for example https://api.example.com/users/{{.Data.id}}; to send a host name to other addresses use --connect-to or --resolve (connection.connectTo, connection.resolve)", raw)
+		return fmt.Errorf("URL %q: the scheme, host and port cannot come from a template: brench checks the target before the run. Write them out and put templates after the host, for example https://api.example.com/users/{{.Data.id}}; to send a host name to other addresses use --connect-to or --resolve (connection.connectTo, connection.resolve)", RedactTarget(raw))
 	}
 	if t := compileTemplate("url", raw); t != nil && usesSubTemplates(t) {
-		return fmt.Errorf("URL %q: %w", raw, errURLSubTemplate)
+		return fmt.Errorf("URL %q: %w", RedactTarget(raw), errURLSubTemplate)
 	}
 	return nil
 }
@@ -245,9 +245,21 @@ const (
 type urlWriter struct {
 	buf  *bytes.Buffer
 	mode escapeMode
+	// max, when > 0, ends the render once buf holds more: a template that
+	// loops ({{range 1000000000}}) must not grow without bound.
+	max int
 }
 
+// errRenderLimit ends a render whose output is over its limit; the request
+// is not sent and counts as errCatRenderLimit.
+var errRenderLimit = errors.New("template output over the limit")
+
+const errCatRenderLimit = "template output over MAX_BODY_BYTES"
+
 func (w *urlWriter) Write(p []byte) (int, error) {
+	if w.max > 0 && w.buf.Len()+len(p) > w.max {
+		return 0, errRenderLimit
+	}
 	switch {
 	case isMark(p, markPath):
 		w.mode = modePath

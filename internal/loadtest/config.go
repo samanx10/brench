@@ -23,6 +23,39 @@ const PrivateHint = "brench blocks private and loopback targets by default so it
 type privateTargetError struct {
 	host string
 	ip   string // the private address a name resolved to; empty for literals
+	// loopbackOnly: the run allows this machine only (--allow-loopback)
+	loopbackOnly bool
+	// addr is the address refused, when host is a description ("the proxy
+	// 127.0.0.1:8080"); it decides whether --allow-loopback would do
+	addr string
+}
+
+// LoopbackHint is added to a refusal of a loopback target: the narrower
+// switch that allows this machine without the rest of the private network.
+const LoopbackHint = "; to allow only this machine, pass --allow-loopback (ALLOW_LOOPBACK=true)"
+
+// loopbackAddr reports whether the refused address is this machine's, so
+// --allow-loopback would be enough.
+func (e *privateTargetError) loopbackAddr() bool {
+	addr := e.ip
+	if e.addr != "" {
+		addr = e.addr
+	} else if addr == "" {
+		addr = e.host
+	}
+	ip := net.ParseIP(addr)
+	return (ip != nil && ip.IsLoopback()) || localName(addr)
+}
+
+// AllowFlag is the narrowest flag that lets a run refused with err through:
+// "--allow-loopback" for one of this machine's addresses (unless the run
+// already allows only those), else "--allow-private".
+func AllowFlag(err error) string {
+	var pe *privateTargetError
+	if errors.As(err, &pe) && !pe.loopbackOnly && pe.loopbackAddr() {
+		return "--allow-loopback"
+	}
+	return "--allow-private"
 }
 
 func (e *privateTargetError) Error() string {
@@ -30,15 +63,22 @@ func (e *privateTargetError) Error() string {
 	if e.ip != "" {
 		what = fmt.Sprintf("%s resolves to the private address %s", e.host, e.ip)
 	}
-	return what + ": " + PrivateHint
+	if e.loopbackOnly {
+		return what + ": only loopback targets are allowed (--allow-loopback); if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve)"
+	}
+	hint := PrivateHint
+	if e.loopbackAddr() {
+		hint += LoopbackHint
+	}
+	return what + ": " + hint
 }
 
 func (e *privateTargetError) Unwrap() error { return errPrivateAddress }
 
-// checkTarget validates one target URL: scheme, host and, unless
-// allowPrivate, the private-address rule (literal IPs, localhost names and
-// names that resolve to private IPs).
-func checkTarget(raw string, allowPrivate bool) error {
+// checkTarget validates one target URL: scheme, host and the policy's
+// private-address rule (literal IPs, localhost names and names that resolve
+// to private IPs).
+func checkTarget(raw string, p addrPolicy) error {
 	if strings.TrimSpace(raw) == "" {
 		return errors.New("URL is required: give the full address, for example https://example.com/health")
 	}
@@ -51,32 +91,18 @@ func checkTarget(raw string, allowPrivate bool) error {
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return fmt.Errorf("invalid URL %q (%v): write it in full, for example https://example.com/path", raw, err)
+		return fmt.Errorf("invalid URL %q (%v): write it in full, for example https://example.com/path", RedactTarget(raw), err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		if u.Scheme == "" {
-			return fmt.Errorf("URL %q has no scheme: start it with http:// or https://", raw)
+			return fmt.Errorf("URL %q has no scheme: start it with http:// or https://", RedactTarget(raw))
 		}
 		return fmt.Errorf("URL scheme %q is not supported: brench tests HTTP servers, so use http:// or https://", u.Scheme)
 	}
 	if u.Host == "" || u.Hostname() == "" {
-		return fmt.Errorf("URL %q has no host: write it as %s://HOST[:PORT]/path", raw, u.Scheme)
+		return fmt.Errorf("URL %q has no host: write it as %s://HOST[:PORT]/path", RedactTarget(raw), u.Scheme)
 	}
-	if allowPrivate {
-		return nil
-	}
-	host := u.Hostname()
-	if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-		return &privateTargetError{host: host}
-	}
-	lower := strings.ToLower(host)
-	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
-		return &privateTargetError{host: host}
-	}
-	// DNS re-check: resolve the name and refuse private answers (catches
-	// names pointing at internal addresses; the dialer re-checks per
-	// connection against rebinding).
-	return checkDNSPrivate(host)
+	return checkHost(u.Hostname(), p)
 }
 
 var validMethods = map[string]bool{
@@ -93,6 +119,9 @@ const maxScenarioSteps = 20
 // names the setting both as a CLI flag and as a config-file field and says
 // what to change.
 func ValidateConfig(c models.TestConfig, limits models.Limits) error {
+	if c.Requests < 0 {
+		return fmt.Errorf("requests is %d: give a positive count, or leave it out for a timed run", c.Requests)
+	}
 	if err := validateProtocol(c, limits); err != nil {
 		return err
 	}
@@ -104,7 +133,7 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 		}
 		for i, st := range c.Scenario.Steps {
 			at := fmt.Sprintf("scenario.steps[%d]", i)
-			if err := checkTarget(st.URL, limits.AllowPrivate); err != nil {
+			if err := checkTarget(st.URL, policyOf(limits)); err != nil {
 				return fmt.Errorf("%s: %w", at, err)
 			}
 			if m := strings.TrimSpace(st.Method); m != "" && !validMethods[strings.ToUpper(m)] {
@@ -118,7 +147,7 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 			}
 		}
 	} else {
-		if err := checkTarget(c.URL, limits.AllowPrivate); err != nil {
+		if err := checkTarget(c.URL, policyOf(limits)); err != nil {
 			return err
 		}
 		if c.Method != "" && !validMethods[strings.ToUpper(c.Method)] {
@@ -176,7 +205,7 @@ func ValidateConfig(c models.TestConfig, limits models.Limits) error {
 	if err := validateStages(c); err != nil {
 		return err
 	}
-	if err := validateClientOptions(c, limits.AllowPrivate); err != nil {
+	if err := validateClientOptions(c, policyOf(limits)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.SLO) != "" {
@@ -323,19 +352,22 @@ func concurrency(c models.TestConfig) int {
 	return max(1, c.Workers)
 }
 
-func checkDNSPrivate(host string) error {
+// lookupIP resolves target names for checkDNSPrivate (a test hook).
+var lookupIP = net.LookupIP
+
+func checkDNSPrivate(host string, p addrPolicy) error {
 	// skip if host is already an IP (already checked)
 	if net.ParseIP(host) != nil {
 		return nil
 	}
 	// best-effort DNS lookup with short timeout; if lookup fails, allow (don't block valid external hosts with transient DNS)
-	ips, err := net.LookupIP(host)
+	ips, err := lookupIP(host)
 	if err != nil {
 		return nil
 	}
 	for _, ip := range ips {
-		if isPrivateIP(ip) {
-			return &privateTargetError{host: host, ip: ip.String()}
+		if p.blockedIP(ip) {
+			return &privateTargetError{host: host, ip: ip.String(), loopbackOnly: p.loopback}
 		}
 	}
 	return nil
@@ -369,7 +401,30 @@ func isPrivateIP(ip net.IP) bool {
 	if ip.IsPrivate() {
 		return true
 	}
+	if len(ip) == net.IPv6len {
+		switch {
+		case ip[0] == 0 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && ip[4] == 0 && ip[5] == 1:
+			// 64:ff9b:1::/48, NAT64 local use (RFC 8215): translates to
+			// addresses inside this network
+			return true
+		case ip[0] == 0 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && allZero(ip[4:12]),
+			allZero(ip[:12]):
+			// 64:ff9b::/96, the NAT64 well-known prefix (DNS64 networks),
+			// and IPv4-compatible ::a.b.c.d: as private as the IPv4
+			// address they carry
+			return isPrivateIP(net.IP(ip[12:16]))
+		}
+	}
 	return false
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // checkSLOSteps refuses a step filter that names no step of the scenario (or

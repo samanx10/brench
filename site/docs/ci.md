@@ -204,9 +204,11 @@ GitLab reads JUnit reports into the merge request and pipeline views. A missed S
 ```yaml
 # .gitlab-ci.yml
 load-test:
-  image: golang:1.27
+  image: buildpack-deps:bookworm-curl     # any image with sh, curl and tar
+  variables:
+    BRENCH_VERSION: v0.2.0                # or latest
   script:
-    - go install github.com/samanx10/brench@latest
+    - curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh -s -- --dir /usr/local/bin
     - ./start-my-service.sh &
     - brench run -f bench.yaml --allow-private --slo 'p99<250ms,error-rate<1%'
         --junit brench.xml --json brench.json --md brench.md --html brench.html

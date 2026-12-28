@@ -208,8 +208,9 @@ func (lw *liveWindows) line(e *loadtest.Engine, cfg models.TestConfig, snap live
 	if snap.GRPCKind != "" {
 		env = &models.Environment{Protocol: models.ProtocolGRPC + " " + snap.GRPCKind}
 	}
+	paused := snap.Control != nil && snap.Control.State == loadtest.ControlPaused
 	target := snap.TargetRPS
-	if target == 0 && cfg.Executor == models.ExecutorConstantRate {
+	if target == 0 && cfg.Executor == models.ExecutorConstantRate && !paused {
 		target = float64(cfg.RequestsPerSecond)
 	}
 	if len(cfg.Stages) > 0 {
@@ -225,6 +226,7 @@ func (lw *liveWindows) line(e *loadtest.Engine, cfg models.TestConfig, snap live
 		Errors: snap.Errors, StatusCodes: snap.StatusCodes, Words: protowords.Of(cfg, env, nil),
 		Total: snap.TotalRequests, Failed: snap.FailedRequests, P99Ms: snap.P99LatencyMs,
 		Completed: lw.completed(), Lag: snap.ElapsedSeconds - lw.iv[len(lw.iv)-1].T,
+		Paused: paused,
 	})
 	if l.Text == "" {
 		return nil

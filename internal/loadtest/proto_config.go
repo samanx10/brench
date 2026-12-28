@@ -44,9 +44,9 @@ func validateWS(c models.TestConfig, limits models.Limits) error {
 	}
 	u, err := url.Parse(c.URL)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
-		return fmt.Errorf("WebSocket URL %q must start with ws:// or wss:// and name a host", c.URL)
+		return fmt.Errorf("WebSocket URL %q must start with ws:// or wss:// and name a host", RedactTarget(c.URL))
 	}
-	if err := checkHost(u.Hostname(), limits.AllowPrivate); err != nil {
+	if err := checkHost(u.Hostname(), policyOf(limits)); err != nil {
 		return err
 	}
 	o := models.WebSocketConfig{}
@@ -71,7 +71,36 @@ func validateWS(c models.TestConfig, limits models.Limits) error {
 	if len(o.Expect) > limits.MaxBodyBytes {
 		return errors.New("websocket expect text is over the body size limit")
 	}
-	return nil
+	if err := sentAsWritten("websocket.message", o.Message); err != nil {
+		return err
+	}
+	return sentAsWritten("websocket.expect", o.Expect)
+}
+
+// sentAsWritten refuses a template in a WebSocket or gRPC payload: those
+// are sent (and compared) as written, so {{.Data.x}} or {{randInt 1 9}}
+// would go out as that text. A config file's vars are filled in when it
+// is loaded, before this check.
+func sentAsWritten(field, s string) error {
+	if compileTemplate(field, s) == nil {
+		return nil
+	}
+	return fmt.Errorf("%s holds a template (%s): WebSocket and gRPC payloads are sent as written, nothing is filled in per message; "+
+		"a config file's vars ({{.Vars.NAME}}) are filled when the file is loaded, so write any other value out", field, firstAction(s))
+}
+
+// firstAction is the first {{ ... }} of s, shortened.
+func firstAction(s string) string {
+	i := strings.Index(s, "{{")
+	j := strings.Index(s[i:], "}}")
+	if j < 0 {
+		return s[i:]
+	}
+	a := s[i : i+j+2]
+	if len(a) > 60 {
+		a = a[:57] + "..."
+	}
+	return a
 }
 
 func validateGRPC(c models.TestConfig, limits models.Limits) error {
@@ -83,16 +112,19 @@ func validateGRPC(c models.TestConfig, limits models.Limits) error {
 	}
 	host, port, err := net.SplitHostPort(strings.TrimSpace(c.URL))
 	if err != nil || host == "" || port == "" {
-		return fmt.Errorf("gRPC target %q must be host:port, for example api.example.com:443", c.URL)
+		return fmt.Errorf("gRPC target %q must be host:port, for example api.example.com:443", RedactTarget(c.URL))
 	}
 	if strings.Contains(c.URL, "/") {
-		return fmt.Errorf("gRPC target %q must be host:port without a scheme or path", c.URL)
+		return fmt.Errorf("gRPC target %q must be host:port without a scheme or path", RedactTarget(c.URL))
 	}
-	if err := checkHost(host, limits.AllowPrivate); err != nil {
+	if err := checkHost(host, policyOf(limits)); err != nil {
 		return err
 	}
 	if len(c.GRPC.Data) > limits.MaxBodyBytes {
 		return fmt.Errorf("grpc request data is %d bytes, over the %d-byte limit: send a smaller message or raise MAX_BODY_BYTES", len(c.GRPC.Data), limits.MaxBodyBytes)
+	}
+	if err := sentAsWritten("grpc.data", c.GRPC.Data); err != nil {
+		return err
 	}
 	if c.GRPC.Connections < 0 || c.GRPC.Connections > maxGRPCConnections {
 		return fmt.Errorf("grpc connections is %d but must be between 0 and %d (--connections, grpc.connections)", c.GRPC.Connections, maxGRPCConnections)
@@ -127,19 +159,21 @@ func validateGRPC(c models.TestConfig, limits models.Limits) error {
 // maxStreamMessages bounds GRPCConfig.StreamMessages.
 const maxStreamMessages = 1_000_000
 
-// checkHost applies the private-address rule to a host name or literal IP.
-func checkHost(host string, allowPrivate bool) error {
-	if allowPrivate {
+// checkHost applies the private-address rule to a host name or literal IP:
+// literal IPs and localhost names by the policy, other names by a DNS check
+// (catches names pointing at internal addresses; the dialer re-checks every
+// connection against rebinding).
+func checkHost(host string, p addrPolicy) error {
+	if p.open() {
 		return nil
 	}
-	if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
-		return &privateTargetError{host: host}
+	if p.blockedLiteral(host) {
+		return &privateTargetError{host: host, loopbackOnly: p.loopback}
 	}
-	lower := strings.ToLower(host)
-	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "0.0.0.0" {
-		return &privateTargetError{host: host}
+	if literal(host) {
+		return nil
 	}
-	return checkDNSPrivate(host)
+	return checkDNSPrivate(host, p)
 }
 
 // CheckRemoteConfig refuses config fields that name a file on the machine

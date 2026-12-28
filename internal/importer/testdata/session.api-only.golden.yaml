@@ -45,4 +45,4 @@ scenario:
         - status: "200"
 # env: COOKIE, PASSWORD, TOKEN, TOKEN_2, X_API_KEY
 # skipped GET data:image/png;base64,iVBORw0KGgo=: not an http(s) URL
-# skipped OPTIONS https://api.example.com/v1/cart: CORS preflight (the browser sends it, a load generator does not need to)
+# skipped OPTIONS https://api.example.com/v1/cart: CORS preflight (the browser sends it, a load generator does not need to; --keep-preflight keeps it)

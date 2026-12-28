@@ -187,7 +187,7 @@ func TestProtocolBasics(t *testing.T) {
 	if err := json.Unmarshal(m.Result, &list); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"run_benchmark", "explain_result", "compare_targets", "benchmark_llm", "check_regression", "list_runs", "get_run"}
+	want := []string{"run_benchmark", "explain_result", "compare_targets", "find_rate", "benchmark_llm", "check_regression", "list_runs", "get_run"}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
@@ -228,7 +228,7 @@ func TestProtocolBasics(t *testing.T) {
 		t.Errorf("grpc config not refused: %+v", r)
 	}
 	// Wired features reach their backends; check_regression first resolves its reports.
-	r = c.tool("compare_targets", map[string]any{"targetA": "http://a.example", "targetB": "http://b.example", "rounds": 2, "roundSeconds": 1})
+	r = c.tool("compare_targets", map[string]any{"targetA": "http://a.example", "targetB": "http://b.example", "rounds": 3, "roundSeconds": 1})
 	if r.IsError || st.vs == nil || st.vs.TargetA != "http://a.example" {
 		t.Errorf("compare_targets: %+v", r)
 	}
@@ -536,12 +536,25 @@ func TestCancelStopsRun(t *testing.T) {
 	}
 	start := time.Now()
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": c.id, "reason": "test"}})
-	m := c.next()
-	if time.Since(start) > 10*time.Second {
-		t.Fatal("cancel did not stop the run")
+	// MCP: no response to a cancelled request. The run stops and frees the
+	// load slot; c.call fails on a reply with another id, so a late answer
+	// to the cancelled call would show up here.
+	for {
+		r := c.tool("run_benchmark", map[string]any{"url": target(t), "durationSeconds": 1, "requestsPerSecond": 5, "allowPrivate": true, "save": false})
+		if !r.IsError {
+			break
+		}
+		if !strings.Contains(r.Content[0].Text, "is running") {
+			t.Fatalf("second run: %+v", r)
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("cancel did not stop the run")
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	if !strings.Contains(string(m.Result), "cancelled") {
-		t.Errorf("result does not mention cancellation: %s", m.Result)
+	c.send(map[string]any{"jsonrpc": "2.0", "id": "ping-2", "method": "ping"})
+	if m := c.next(); string(m.ID) != `"ping-2"` {
+		t.Fatalf("a reply to the cancelled call arrived: %s %s", m.ID, m.Result)
 	}
 }
 
@@ -558,5 +571,54 @@ func TestExplainNamesAStall(t *testing.T) {
 	got := strings.Join(Explain(r).Findings, "\n")
 	if !strings.Contains(got, "stall") || strings.Contains(got, "kept up") {
 		t.Fatalf("findings must name the stall, not say it kept up:\n%s", got)
+	}
+}
+
+// ALLOW_LOOPBACK in the environment of brench mcp (set for brench run or
+// serve) let every tool call reach this machine without the call's own
+// "allowPrivate": true; the two-key rule covers loopback too.
+func TestLoopbackNeedsTheCallsKey(t *testing.T) {
+	url := target(t)
+	lim := models.DefaultLimits()
+	lim.AllowLoopback = true
+	c := startInProcess(t, Options{Limits: lim})
+	r := c.tool("run_benchmark", map[string]any{"url": url, "durationSeconds": 1, "workers": 1, "save": false})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, `"allowPrivate": true`) {
+		t.Errorf("loopback run without the call's key: %+v", r.Content)
+	}
+	r = c.tool("run_benchmark", map[string]any{"url": url, "durationSeconds": 1, "workers": 1, "save": false, "allowPrivate": true})
+	if r.IsError {
+		t.Errorf("loopback run with both keys: %+v", r.Content)
+	}
+	r = c.tool("run_benchmark", map[string]any{"url": "http://10.0.0.1/", "durationSeconds": 1, "allowPrivate": true})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "--allow-private") {
+		t.Errorf("private network under loopback only: %+v", r.Content)
+	}
+}
+
+// compare_targets refuses fewer than 3 fixed rounds before any load, as the
+// CLI does; with untilConfident rounds is the batch per look.
+func TestCompareTargetsRoundsRule(t *testing.T) {
+	st := &stubBackends{}
+	lim := models.DefaultLimits()
+	lim.AllowPrivate = true
+	c := startInProcess(t, Options{Limits: lim, MaxDurationSeconds: 600, Comparer: st})
+	for _, rounds := range []int{1, 2} {
+		st.vs = nil
+		r := c.tool("compare_targets", map[string]any{"targetA": "http://127.0.0.1:1/a", "targetB": "http://127.0.0.1:2/b",
+			"rounds": rounds, "roundSeconds": 1, "allowPrivate": true})
+		if !r.IsError || st.vs != nil || !strings.Contains(r.Content[0].Text, "too few to compare: use 3 or more") {
+			t.Errorf("rounds %d: %+v (ran: %v)", rounds, r, st.vs != nil)
+		}
+	}
+	st.vs = nil
+	r := c.tool("compare_targets", map[string]any{"targetA": "http://127.0.0.1:1/a", "targetB": "http://127.0.0.1:2/b",
+		"rounds": 2, "roundSeconds": 1, "untilConfident": true, "maxRounds": 6, "allowPrivate": true})
+	if r.IsError || st.vs == nil {
+		t.Errorf("until-confident rounds 2: %+v", r)
+	}
+	r = c.tool("compare_targets", map[string]any{"targetA": "http://127.0.0.1:1/a", "targetB": "http://127.0.0.1:2/b", "rounds": 51})
+	if !r.IsError || !strings.Contains(r.Content[0].Text, "out of range") {
+		t.Errorf("rounds 51: %+v", r)
 	}
 }

@@ -53,7 +53,7 @@ func (s *Server) withInsights(fr models.FinalResult) resultView {
 
 func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET"})
+		methodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	q := r.URL.Query()
@@ -95,7 +95,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTrendCompare(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET"})
+		methodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	if s.store == nil {
@@ -103,10 +103,19 @@ func (s *Server) handleTrendCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	a, okA := s.store.Get(q.Get("a"))
-	b, okB := s.store.Get(q.Get("b"))
+	idA, idB := q.Get("a"), q.Get("b")
+	if idA == "" || idB == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "give two saved runs: a=ID&b=ID"})
+		return
+	}
+	a, okA := s.store.Get(idA)
+	b, okB := s.store.Get(idB)
 	if !okA || !okB {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "give two saved runs: a=ID&b=ID"})
+		missing := idA
+		if okA {
+			missing = idB
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no saved run " + strconv.Quote(missing) + ": give two saved runs, a=ID&b=ID"})
 		return
 	}
 	if a.Test.Status != models.StatusCompleted || b.Test.Status != models.StatusCompleted {

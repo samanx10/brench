@@ -10,6 +10,7 @@ import (
 	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
+	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/slo"
 )
 
@@ -55,7 +56,7 @@ func RenderReport(w io.Writer, r models.FinalResult, o ReportOptions) {
 
 func renderReport(w io.Writer, r models.FinalResult, o ReportOptions, tw int) {
 	s := style{on: o.Color}
-	p := &printer{w: w, s: s, tw: tw}
+	p := &printer{w: w, s: s, tw: tw, width: o.Width}
 
 	p.header(r, o)
 	p.summary(r, o)
@@ -70,7 +71,9 @@ func renderReport(w io.Writer, r models.FinalResult, o ReportOptions, tw int) {
 		p.serverTiming(r)
 		p.stream(r.Stream)
 		p.steps(r.Steps)
+		p.notes(share.ExtractNotes(r.Steps, scenarioMode(r)))
 		p.checks(r.Checks)
+		p.notes(share.CheckNotes(r.Checks))
 	}
 	p.data(r.Data)
 	p.responses(r)
@@ -88,6 +91,9 @@ type printer struct {
 	w  io.Writer
 	s  style
 	tw int // prose width (textWidth, less on a narrow terminal)
+	// width is the terminal's width when known (0: laid out for 80
+	// columns), for the rows that must fit as written.
+	width int
 }
 
 func (p *printer) line(format string, args ...any) {
@@ -163,6 +169,9 @@ func joinWrapped(parts []string, sep string, n int) []string {
 func loadParts(r models.FinalResult) []string {
 	cfg := r.Test.Config
 	rate := wordsOf(r).Rate
+	if u := insights.RateUnit(r); u != "req/s" {
+		rate = u // a sequence scenario's rate (and cap) counts iterations
+	}
 	var parts []string
 	switch effectiveExecutor(cfg) {
 	case models.ExecutorConstantRate:
@@ -173,6 +182,12 @@ func loadParts(r models.FinalResult) []string {
 		if len(r.Segments) > 0 {
 			// live controls: the rate moved; the target is the schedule's average
 			parts = append(parts, fmt.Sprintf("rate changed live from %s, %s %s on average (open model)", fmtInt(int64(cfg.RequestsPerSecond)), fmtInt(int64(target)), rate))
+		} else if len(cfg.Stages) > 0 {
+			// the stages set the rate; the target is the schedule's average
+			parts = append(parts, fmt.Sprintf("stages %s (open model), %s %s on average", stagesText(cfg.Stages), fmtInt(int64(target)), rate))
+		} else if cfg.RampUpSeconds > 0 && cfg.RequestsPerSecond > 0 && int64(target) != int64(cfg.RequestsPerSecond) {
+			// "fixed rate 66 req/s" read as the rate asked for; it was 100 after a ramp
+			parts = append(parts, fmt.Sprintf("fixed rate %s %s after a %ds ramp, %s %s on average (open model)", fmtInt(int64(cfg.RequestsPerSecond)), rate, cfg.RampUpSeconds, fmtInt(int64(target)), rate))
 		} else {
 			parts = append(parts, fmt.Sprintf("fixed rate %s %s (open model)", fmtInt(int64(target)), rate))
 		}
@@ -186,13 +201,13 @@ func loadParts(r models.FinalResult) []string {
 		}
 	default:
 		if len(cfg.Stages) > 0 {
-			parts = append(parts, fmt.Sprintf("up to %s connections in stages %s (closed loop)", fmtInt(int64(cfg.Workers)), stagesText(cfg.Stages)))
+			parts = append(parts, fmt.Sprintf("up to %s in stages %s (closed loop)", countOf(cfg.Workers, "connection"), stagesText(cfg.Stages)))
 			break
 		}
 		if len(r.Segments) > 0 {
-			parts = append(parts, fmt.Sprintf("%s connections, changed live (closed loop)", fmtInt(int64(cfg.Workers))))
+			parts = append(parts, fmt.Sprintf("%s, changed live (closed loop)", countOf(cfg.Workers, "connection")))
 		} else {
-			parts = append(parts, fmt.Sprintf("%s connections (closed loop)", fmtInt(int64(cfg.Workers))))
+			parts = append(parts, fmt.Sprintf("%s (closed loop)", countOf(cfg.Workers, "connection")))
 		}
 		if cfg.RequestsPerSecond > 0 {
 			parts = append(parts, fmt.Sprintf("throttled to %s %s", fmtInt(int64(cfg.RequestsPerSecond)), rate))
@@ -273,8 +288,27 @@ func (p *printer) summary(r models.FinalResult, o ReportOptions) {
 	}
 	if dropped > 0 {
 		p.line("%s%s  %s", label("Dropped"), p.s.yellow(fmtInt(dropped)),
-			p.s.dim("scheduled "+w.Many+" not sent: max in flight was full"))
+			p.s.dim("scheduled "+slotNoun(r, w)+" not sent: max in flight was full"))
 	}
+}
+
+// slotNoun names what one --rate slot sends, plural: the protocol's records
+// ("requests", "messages"), or "iterations" in a sequence scenario, where
+// every slot runs all the steps.
+func slotNoun(r models.FinalResult, w protowords.Words) string {
+	if n := insights.SlotNoun(r); n != "requests" {
+		return n
+	}
+	return w.Many
+}
+
+// slotText rewrites the engine's "scheduled requests" in a sequence
+// scenario, where each dropped slot was a whole iteration.
+func slotText(r models.FinalResult, s string) string {
+	if n := insights.SlotNoun(r); n != "requests" {
+		s = strings.ReplaceAll(s, "scheduled requests", "scheduled "+n)
+	}
+	return s
 }
 
 // recordWords name one measured record in the latency rows: the protocol's
@@ -414,12 +448,18 @@ func (p *printer) histogram(b []models.HistogramBucket, many string) {
 		}
 	}
 	p.section("Distribution", many+" that took up to each time")
+	bw := barWidth
+	if p.width > 0 {
+		// a row is 26 columns around the bar plus the count: the bar
+		// shrinks to fit a narrow terminal instead of wrapping each row
+		bw = min(barWidth, max(6, p.width-26-len(fmtInt(peak))))
+	}
 	for _, r := range rows {
-		n := int(float64(r.count) / float64(peak) * barWidth)
+		n := int(float64(r.count) / float64(peak) * float64(bw))
 		if n == 0 && r.count > 0 {
 			n = 1
 		}
-		bar := strings.Repeat("█", n) + strings.Repeat(" ", barWidth-n)
+		bar := strings.Repeat("█", n) + strings.Repeat(" ", bw-n)
 		pct := float64(r.count) / float64(total) * 100
 		p.line("  %s  %s %s  %s", padLeft("≤ "+fmtMs(r.hi), 11), p.s.cyan(bar), padLeft(fmt.Sprintf("%.1f%%", pct), 6),
 			p.s.dim(fmtInt(r.count)))
@@ -481,7 +521,7 @@ func (p *printer) phases(ph *models.PhaseStats) {
 	row("TLS", ph.TLS, "HTTPS handshake")
 	row("TTFB", ph.TTFB, "server work + network")
 	row("Transfer", ph.Transfer, "reading the response body")
-	p.line("  %s", p.s.dim(fmt.Sprintf("%s new connections; %.1f%% of requests reused one", fmtInt(ph.NewConns), ph.ConnReusePct)))
+	p.line("  %s", p.s.dim(fmt.Sprintf("%s; %.1f%% of requests reused one", countOf(ph.NewConns, "new connection"), ph.ConnReusePct)))
 	if line := insights.TailLine(ph.Tail); line != "" {
 		// where the slowest 1% spent their extra time (insights tail-cause)
 		for i, l := range wrapKeep(line, p.tw-14) {
@@ -567,6 +607,25 @@ func (p *printer) steps(steps []models.StepStats) {
 	if skipped > 0 {
 		p.line("  %s", p.s.dim(fmt.Sprintf("skipped: %s picks of a step before a value it uses was set for that user; a ready step ran instead (not failures)", fmtInt(skipped))))
 	}
+	if line := sessionRenewalsLine(steps); line != "" {
+		p.line("  %s", p.s.dim(line))
+	}
+}
+
+// sessionRenewalsLine says how often an MCP session expired mid-run, or "".
+func sessionRenewalsLine(steps []models.StepStats) string {
+	var n int64
+	for _, st := range steps {
+		n += st.SessionRenewals
+	}
+	if n == 0 {
+		return ""
+	}
+	times := "times"
+	if n == 1 {
+		times = "time"
+	}
+	return fmt.Sprintf("MCP session renewed %s %s: a step got 404 for its Mcp-Session-Id (session expired), so that user ran its once steps again; the 404s count as failed", fmtInt(n), times)
 }
 
 func (p *printer) responses(r models.FinalResult) {
@@ -630,6 +689,31 @@ func (p *printer) responses(r models.FinalResult) {
 			p.line("  %s%s  %s", padRight("error", 8), p.s.red(padLeft(fmtInt(e.v), 12)), e.k)
 		}
 	}
+	if n := share.ResentNote(r); n != "" {
+		p.notes([]string{n})
+	}
+}
+
+// notes prints the count notes under a table (share.CheckNotes, ...),
+// each wrapped under a "!" in yellow.
+func (p *printer) notes(ns []string) {
+	for _, n := range ns {
+		for i, l := range wrapText(n, p.tw-6) {
+			mark := "!"
+			if i > 0 {
+				mark = " "
+			}
+			p.line("    %s %s", p.s.yellow(mark), p.s.yellow(l))
+		}
+	}
+}
+
+// scenarioMode is the run's scenario mode, weighted when unset.
+func scenarioMode(r models.FinalResult) string {
+	if sc := r.Test.Config.Scenario; sc != nil && sc.Mode != "" {
+		return sc.Mode
+	}
+	return models.ScenarioWeighted
 }
 
 func statusHint(code int) string {
@@ -681,7 +765,7 @@ func (p *printer) omission(r models.FinalResult) {
 			p.prose(strings.Join(facts, " · "), p.s.dim)
 		}
 		if om.Verdict != "" {
-			p.prose(w.Say(om.Verdict), p.s.bold)
+			p.prose(w.Say(slotText(r, om.Verdict)), p.s.bold)
 		}
 	case exec == models.ExecutorClosed:
 		p.section("Coordinated omission", "why these numbers can look too good")
@@ -703,11 +787,16 @@ func (p *printer) omission(r models.FinalResult) {
 		case w.Gap:
 		case r.Metrics.FailedRequests*10 >= r.Metrics.TotalRequests && r.Metrics.TotalRequests > 0:
 			next = "Fix the failures first; then rerun at a fixed rate with --rate to see what users would wait"
-		case r.Throughput > 0:
+		case r.Throughput > 0 && !tooFewForRate(r):
 			// a concrete rate a beginner can paste, below what this run
-			// reached; not when most of it failed (fix that first)
+			// reached; not when most of it failed (fix that first). --rate
+			// counts iterations in a sequence scenario, so start from those.
+			rt, unit := insights.RateThroughput(r), w.Rate
+			if insights.RateUnit(r) != "req/s" {
+				unit = insights.RateUnit(r)
+			}
 			next = fmt.Sprintf("To see what users would wait, rerun at a fixed rate: --rate %d (about 70%% of the %s %s reached)",
-				insights.NiceRate(max(r.Throughput*0.7, 1)), fmtInt(int64(r.Throughput+0.5)), w.Rate)
+				insights.NiceRate(max(rt*0.7, 1)), fmtInt(int64(rt+0.5)), unit)
 		}
 		p.prose(next, p.s.bold)
 	}
@@ -838,7 +927,7 @@ func quietLine(r models.FinalResult) string {
 		}
 	}
 	if v := failVerdict(r); v != "" {
-		parts = append(parts, v)
+		parts = append(parts, wordsOf(r).Say(v)) // "every message failed" for ws
 	}
 	return "brench: " + strings.Join(parts, ", ")
 }
@@ -896,6 +985,9 @@ func (p *printer) segments(r models.FinalResult) {
 			p50, p95, p99 = fmtMs(g.Latency.P50), fmtMs(g.Latency.P95), fmtMs(g.Latency.P99)
 		}
 		errs := fmtPct(g.ErrorRate)
+		if g.Requests == 0 {
+			errs = "-" // a paused load sent nothing: 0% would read as healthy
+		}
 		if g.Failed > 0 {
 			errs = p.s.red(errs)
 		}

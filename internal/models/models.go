@@ -111,16 +111,23 @@ type Scenario struct {
 
 // TestConfig mirrors spec + safety limits
 type TestConfig struct {
-	Name              string            `json:"name,omitempty" yaml:"name,omitempty"` // free label shown in history and reports
-	URL               string            `json:"url" yaml:"url"`
-	Method            string            `json:"method" yaml:"method"`
-	Headers           map[string]string `json:"headers" yaml:"headers"`
-	Body              string            `json:"body" yaml:"body"`
-	DurationSeconds   int               `json:"durationSeconds" yaml:"durationSeconds"`
-	Workers           int               `json:"workers" yaml:"workers"`                     // closed: concurrent workers; constant-rate: default maxInFlight
-	RequestsPerSecond int               `json:"requestsPerSecond" yaml:"requestsPerSecond"` // 0 = unlimited (closed executor only)
-	RampUpSeconds     int               `json:"rampUpSeconds" yaml:"rampUpSeconds"`         // closed: workers start gradually; constant-rate: rate ramps 0 -> target
-	TimeoutSeconds    int               `json:"timeoutSeconds" yaml:"timeoutSeconds"`
+	Name            string            `json:"name,omitempty" yaml:"name,omitempty"` // free label shown in history and reports
+	URL             string            `json:"url" yaml:"url"`
+	Method          string            `json:"method" yaml:"method"`
+	Headers         map[string]string `json:"headers" yaml:"headers"`
+	Body            string            `json:"body" yaml:"body"`
+	DurationSeconds int               `json:"durationSeconds" yaml:"durationSeconds"`
+	// Requests is the run's -n count (brench run -n, bench Options.Requests):
+	// it ended after that many measured requests (iterations of a sequence
+	// scenario), and durationSeconds was then only a cap. Recorded by the
+	// engine so history and trends tell a -n 5 run from a -n 100000 one; a
+	// JSON config that carries it (a rerun of a stored run) runs that many
+	// again. Not a YAML key: use -n. 0 or absent: no count.
+	Requests          int64 `json:"requests,omitempty" yaml:"-"`
+	Workers           int   `json:"workers" yaml:"workers"`                     // closed: concurrent workers; constant-rate: default maxInFlight
+	RequestsPerSecond int   `json:"requestsPerSecond" yaml:"requestsPerSecond"` // 0 = unlimited (closed executor only)
+	RampUpSeconds     int   `json:"rampUpSeconds" yaml:"rampUpSeconds"`         // closed: workers start gradually; constant-rate: rate ramps 0 -> target
+	TimeoutSeconds    int   `json:"timeoutSeconds" yaml:"timeoutSeconds"`
 	// Executor: "" picks constant-rate when requestsPerSecond > 0, else closed.
 	Executor string `json:"executor,omitempty" yaml:"executor,omitempty"`
 	// MaxInFlight caps concurrent requests for constant-rate (0 = workers, or 1000).
@@ -368,6 +375,15 @@ type Limits struct {
 	MaxResponseBodyBytes  int64
 	DefaultTimeoutSeconds int
 	AllowPrivate          bool
+	// AllowLoopback allows this machine only (127.0.0.0/8, ::1, localhost)
+	// while other private ranges stay blocked (--allow-loopback). Not stored.
+	AllowLoopback bool
+	// EnvHosts, when set, lists the only hosts a redirect may lead to
+	// (comma-separated --env-hosts entries): brench serve and brench mcp set
+	// it for a run whose config was filled from ${env:NAME}, so a listed host
+	// cannot pass a filled header or body on to another. "": no such limit.
+	// A string keeps Limits comparable. Not stored.
+	EnvHosts string
 }
 
 // DefaultLimits sensible defaults per spec
@@ -439,6 +455,14 @@ type IntervalStat struct {
 	// Workers is the average number of closed-loop workers scheduled to
 	// run during the window (worker stages only; summed across agents).
 	Workers float64 `json:"workers,omitempty"`
+	// Heat counts this window's requests by latency band, from the
+	// window's histogram (every request, not samples): Heat[i] is band
+	// HeatBand0+i, which holds latencies in [10^(k/4), 10^((k+1)/4)) ms for
+	// k = HeatBand0+i (4 bands per decade; under 1 µs counts as 1 µs).
+	// The counts add up to Requests. Absent in older reports and in
+	// distributed windows that could not be merged exactly.
+	HeatBand0 int     `json:"heatBand0,omitempty"`
+	Heat      []int64 `json:"heat,omitempty"`
 }
 
 // LatencyStats summarises one latency distribution in milliseconds.
@@ -557,6 +581,17 @@ type StepStats struct {
 	// set for that virtual user: a step that was ready ran instead. Not a
 	// request and not a failure.
 	Skipped int64 `json:"skipped,omitempty"`
+	// SessionRenewals counts the times this step got a 404 for the MCP
+	// session it sent (Mcp-Session-Id): the session had expired, so that
+	// virtual user ran its once steps (initialize) again before its next
+	// request. The 404s themselves count as failed requests.
+	SessionRenewals int64 `json:"sessionRenewals,omitempty"`
+	// ExtractMisses counts, per variable of this step's extract, the
+	// responses in which it found nothing (a JSON path, header, cookie or
+	// regex missing from that response). The variable then stays unset (a
+	// later step's {{.Vars.x}} sends "<no value>") or keeps an earlier
+	// response's value (weighted scenarios). Absent when none missed.
+	ExtractMisses map[string]int64 `json:"extractMisses,omitempty"`
 }
 
 // Environment records where a run happened, so results are comparable.
@@ -679,6 +714,16 @@ type FinalResult struct {
 	// ServerTiming aggregates the target's Server-Timing response headers;
 	// absent when no response carried one.
 	ServerTiming *ServerTimingReport `json:"serverTiming,omitempty"`
+	// Resent counts measured requests that brench's HTTP/1.1 client sent a
+	// second time, as net/http does: the request had been written on a
+	// reused keep-alive connection that then failed (closed or reset)
+	// before any response byte, and the method may be replayed (GET, HEAD,
+	// OPTIONS, TRACE, or an Idempotency-Key). The server may have seen the
+	// first try, and its failure is not in the error counts. Absent when
+	// none, and for requests sent through net/http (HTTP/2, a proxy,
+	// --max-conns, BRENCH_HTTP_CLIENT=nethttp), which resends the same way
+	// without telling.
+	Resent int64 `json:"resent,omitempty"`
 }
 
 // ControlEvent is one live change of a running test's load.

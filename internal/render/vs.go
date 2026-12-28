@@ -178,6 +178,12 @@ func buildVsView(c models.Comparison) vsView {
 				ci = "95% CI " + fmtFactor(h.ciLo) + "–" + fmtFactor(h.ciHi) + " · "
 			}
 			v.statLine = ci + fmtP(h.m.P)
+		} else if c.Winner == "" && strings.HasPrefix(c.Verdict, "No winner:") {
+			// a side failed too many requests for its latency to mean
+			// anything (compare.failureVerdict): say that, as the terminal
+			// and brench vs --md do, never "no significant difference"
+			v.verdictSentence = strings.TrimSpace(c.Verdict)
+			v.statLine = ""
 		} else {
 			v.verdictSentence = "No significant difference at " + h.label
 			v.statLine = "ratio " + fmtFactor(h.factor)

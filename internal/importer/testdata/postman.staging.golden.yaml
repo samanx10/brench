@@ -13,6 +13,8 @@ scenario:
         userId: user.id
       check:
         - status: "200"
+        - json: user.name
+          equals: demo
     - name: Products / List products
       method: GET
       url: https://staging.shop.example.com/api/products?page=1&size=20
@@ -43,6 +45,5 @@ scenario:
 # chained accessToken = access_token of step 1 -> step 2 header Authorization, step 3 header Authorization, step 4 header Authorization
 # chained userId = user.id of step 1 -> step 3 URL, step 4 body
 # note: secret environment values are never written out: they became ${env:NAME} placeholders
-# not imported: collection: the pre-request script (1 line) was not imported; scripts do not run in brench
-# not imported: Auth / Log in: 1 test script line was not imported (brench reads pm.environment.set(NAME, pm.response.json().PATH) and status checks): pm.expect(jsonData.user.name).to.eql("demo");
+# not imported: collection: the pre-request script (1 line) was not imported; scripts do not run in brench: console.log('every request')
 # not imported: Products / Signed: auth type awsv4 was not imported (brench turns bearer, basic, API key and OAuth 2.0 tokens into headers); add the header yourself

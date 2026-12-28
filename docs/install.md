@@ -26,7 +26,7 @@ analytics.
 
 | Option | Environment variable | What it does |
 |---|---|---|
-| `--version TAG` | `BRENCH_VERSION` | install that release (`v0.2.0`) instead of the latest |
+| `--version TAG` | `BRENCH_VERSION` | install that release (`v0.2.0`) instead of the latest (`latest`, or nothing, is the latest) |
 | `--dir DIR` | `BRENCH_INSTALL_DIR` | install into `DIR` |
 | `--sudo` | | use `sudo` when `DIR` is not writable (for `/usr/local/bin`) |
 | `--dry-run` | | print the release, download URLs and target path; download and change nothing |
@@ -75,7 +75,7 @@ follows redirects itself, one at a time, and refuses any that leaves https.
 
 | Parameter | Environment variable | What it does |
 |---|---|---|
-| `-Version TAG` | `BRENCH_VERSION` | install that release instead of the latest |
+| `-Version TAG` | `BRENCH_VERSION` | install that release instead of the latest (`latest`, or nothing, is the latest) |
 | `-Dir DIR` | `BRENCH_INSTALL_DIR` | install into `DIR` |
 | `-AddToPath` | `BRENCH_ADD_TO_PATH=1` | add `DIR` to the user PATH without asking |
 | `-NoPath` | | never touch PATH and do not ask |

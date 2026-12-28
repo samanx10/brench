@@ -215,6 +215,10 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 	if err != nil {
 		return cfg, nil, nil, err
 	}
+	// a login in the server URL (or --base-url) is a credential, as in the
+	// other imports: the config gets ${env:URL_PASSWORD} (or URL_USERINFO)
+	login := &redactor{byValue: map[string]string{}, used: map[string]bool{}}
+	base = login.userinfo(base)
 
 	auth := newAuth(s)
 	paths := s.obj(root.get("paths"))
@@ -282,7 +286,12 @@ func ImportOpenAPI(data []byte, o OpenAPIOptions) (cfg models.TestConfig, env []
 			o.OnNote(n)
 		}
 	}
-	return cfg, auth.names(), skipped, nil
+	env = auth.names()
+	for n := range login.used {
+		env = append(env, n)
+	}
+	sort.Strings(env)
+	return cfg, env, skipped, nil
 }
 
 var serverVar = regexp.MustCompile(`\{([^}]+)\}`)
@@ -353,6 +362,17 @@ func (s *spec) step(base, p, method string, item, op *omap, overrides map[string
 	for _, k := range order {
 		pm := params[k]
 		required, _ := pm.get("required").(bool)
+		if pairs, isObj := s.objectParam(pm, overrides); isObj {
+			// An object value is written in the parameter's style
+			// (deepObject, form, simple), not as JSON.
+			if !required && k.in != "path" {
+				if _, given := overrides[k.name]; !given {
+					continue
+				}
+			}
+			s.writeObjectParam(k.name, k.in, pm, pairs, &u, &query, &st)
+			continue
+		}
 		vals, ok := s.paramValues(pm, overrides)
 		if !ok {
 			if k.in == "path" {
@@ -370,13 +390,18 @@ func (s *spec) step(base, p, method string, item, op *omap, overrides map[string
 		}
 		switch k.in {
 		case "path":
-			u = strings.ReplaceAll(u, "{"+k.name+"}", url.PathEscape(strings.Join(vals, ",")))
+			u = strings.ReplaceAll(u, "{"+k.name+"}", joinEscaped(vals, ",", url.PathEscape))
 		case "query":
-			if explode, set := pm.get("explode").(bool); set && !explode {
-				vals = []string{strings.Join(vals, ",")}
+			qe := func(s string) string { return url.QueryEscape(EscapeEnv(s)) }
+			if explode, set := pm.get("explode").(bool); set && !explode && len(vals) > 1 {
+				// One parameter, the values joined by the style's
+				// delimiter, which is not escaped: tags=small,friendly.
+				style, _ := pm.get("style").(string)
+				query = append(query, url.QueryEscape(k.name)+"="+joinEscaped(vals, delimiter(style), qe))
+				break
 			}
 			for _, v := range vals {
-				query = append(query, url.QueryEscape(k.name)+"="+url.QueryEscape(EscapeEnv(v)))
+				query = append(query, url.QueryEscape(k.name)+"="+qe(v))
 			}
 		case "header":
 			st.Headers[k.name] = EscapeEnv(strings.Join(vals, ","))

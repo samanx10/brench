@@ -268,6 +268,18 @@ func TestLoadDataFileFormats(t *testing.T) {
 	if err != nil || !slices.Equal(txt.cols, []string{"line"}) || txt.Len() != 2 || txt.rows[1][0] != "20" {
 		t.Fatalf("text: %+v %v", txt, err)
 	}
+	// a byte order mark (Notepad, Excel) is not part of the first value
+	bomTxt, err := LoadDataFile(write("bom.txt", "\xef\xbb\xbfAnn Lee\nBo\n"), "")
+	if err != nil || bomTxt.rows[0][0] != "Ann Lee" {
+		t.Fatalf("text with BOM: %+v %v", bomTxt, err)
+	}
+	bomJS, err := LoadDataFile(write("bom.json", "\xef\xbb\xbf[{\"id\": 1}]"), "")
+	if err != nil || bomJS.rows[0][0] != "1" {
+		t.Fatalf("json with BOM: %+v %v", bomJS, err)
+	}
+	if _, err := LoadDataFile(write("u16.csv", "\xff\xfei\x00d\x00\n\x001\x00\n\x00"), ""); err == nil || !strings.Contains(err.Error(), "UTF-16") {
+		t.Errorf("UTF-16 file: %v", err)
+	}
 	for name, body := range map[string]string{
 		"dup.csv":    "a,a\n1,2\n",
 		"ragged.csv": "a,b\n1\n",
@@ -552,11 +564,15 @@ func TestCompileCheckErrorsAndNames(t *testing.T) {
 		{Status: "abc"},
 		{Status: "700"},
 		{Status: "300-200"},
-		{Equals: "x"},
+		{Equals: ptrText("x")},
 		{Contains: "a", LT: &f},
 		{Header: "X", GT: &f},
 		{Matches: "("},
+		{NotMatches: "("},
+		{NotMatches: "x", Equals: ptrText("y")},
 		{JSON: "a..b"},
+		{JSON: "items[*].id"},
+		{JSON: "items.*", Exists: new(bool)},
 		{MaxMs: -1},
 	} {
 		if _, err := compileCheck(c); err == nil {
@@ -568,7 +584,8 @@ func TestCompileCheckErrorsAndNames(t *testing.T) {
 		t.Fatalf("%q %v", cc.name, err)
 	}
 	for in, want := range map[string]string{"status=2xx": "status is 2xx", "contains=hi": `body contains "hi"`, "header=ETag": "header Etag exists",
-		"json=data.id=7": `json data.id is "7"`, "max-ms=250": "latency under 250ms", "header=Content-Type~json": `header Content-Type contains "json"`} {
+		"json=data.id=7": `json data.id is "7"`, "max-ms=250": "latency under 250ms", "header=Content-Type~json": `header Content-Type contains "json"`,
+		"not-matches=err(or)?": "body does not match /err(or)?/", "notmatches=x": "body does not match /x/"} {
 		c, err := ParseCheckFlag(in)
 		if err != nil {
 			t.Fatal(err)
@@ -578,7 +595,7 @@ func TestCompileCheckErrorsAndNames(t *testing.T) {
 			t.Errorf("%s: %q, want %q", in, cc.name, want)
 		}
 	}
-	for _, bad := range []string{"status", "speed=1", "max-ms=fast", "status=99"} {
+	for _, bad := range []string{"status", "speed=1", "max-ms=fast", "status=99", "not-matches=("} {
 		if _, err := ParseCheckFlag(bad); err == nil {
 			t.Errorf("--check %s accepted", bad)
 		}

@@ -42,7 +42,7 @@ const versionCacheFor = time.Hour
 
 func (s *Server) handleVersionCheck(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET"})
+		methodNotAllowed(w, http.MethodGet)
 		return
 	}
 	v := &s.version

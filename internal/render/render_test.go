@@ -240,6 +240,14 @@ func TestVsHeadline(t *testing.T) {
 	if n.head.winner != "" || !strings.HasPrefix(n.verdictSentence, "No significant difference") {
 		t.Errorf("no-difference verdict %q", n.verdictSentence)
 	}
+	// B failed every request: the comparison's own verdict, as the terminal
+	// prints it, not "no significant difference" on the latency of errors
+	f := *load(t, "vs-no-difference.json").Comparison
+	f.Winner = ""
+	f.Verdict = "No winner: B failed 100% of requests (A 0%); latency of failed requests is not comparable."
+	if fv := buildVsView(f); fv.verdictSentence != f.Verdict || fv.statLine != "" {
+		t.Errorf("failed-side verdict %q (%q)", fv.verdictSentence, fv.statLine)
+	}
 	// throughput: B has ~2.9x the throughput of A
 	for _, b := range v.bars {
 		if b.m.Name == "throughput" && (b.winner != "b" || fmtFactor(b.factor) != "2.9×") {

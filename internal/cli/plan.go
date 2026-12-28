@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -233,24 +234,26 @@ func mergeHeaders(base, step map[string]string) map[string]string {
 func loadSummary(o runOptions, cfg models.TestConfig) string {
 	var b strings.Builder
 	secs := func(n int) string { return fmt.Sprintf("%ds", n) }
+	// a sequence scenario's rate (and closed-loop cap) counts iterations
+	unit := insights.RateUnit(models.FinalResult{Test: models.Test{Config: cfg}})
 	switch {
 	case len(cfg.Stages) > 0 && effectiveExecutor(cfg) == models.ExecutorClosed:
 		fmt.Fprintf(&b, "closed loop, worker stages %s (peak %d workers) for %s", stagesText(cfg.Stages), cfg.Workers, secs(cfg.DurationSeconds))
 		if cfg.RequestsPerSecond > 0 {
-			fmt.Fprintf(&b, ", at most %d req/s in total", cfg.RequestsPerSecond)
+			fmt.Fprintf(&b, ", at most %d %s in total", cfg.RequestsPerSecond, unit)
 		}
 	case len(cfg.Stages) > 0:
-		fmt.Fprintf(&b, "constant rate, stages %s (peak %d req/s) for %s, at most %d in flight", stagesText(cfg.Stages), cfg.RequestsPerSecond, secs(cfg.DurationSeconds), maxInFlight(cfg))
+		fmt.Fprintf(&b, "constant rate, stages %s (peak %d %s) for %s, at most %d in flight", stagesText(cfg.Stages), cfg.RequestsPerSecond, unit, secs(cfg.DurationSeconds), maxInFlight(cfg))
 	case effectiveExecutor(cfg) == models.ExecutorConstantRate:
-		fmt.Fprintf(&b, "constant rate, %d req/s for %s, at most %d in flight (latency counts from each intended send)", cfg.RequestsPerSecond, secs(cfg.DurationSeconds), maxInFlight(cfg))
+		fmt.Fprintf(&b, "constant rate, %d %s for %s, at most %d in flight (latency counts from each intended send)", cfg.RequestsPerSecond, unit, secs(cfg.DurationSeconds), maxInFlight(cfg))
 	default:
-		fmt.Fprintf(&b, "closed loop, %d workers for %s", cfg.Workers, secs(cfg.DurationSeconds))
+		fmt.Fprintf(&b, "closed loop, %s for %s", countOf(cfg.Workers, "worker"), secs(cfg.DurationSeconds))
 		if cfg.RequestsPerSecond > 0 {
-			fmt.Fprintf(&b, ", at most %d req/s in total", cfg.RequestsPerSecond)
+			fmt.Fprintf(&b, ", at most %d %s in total", cfg.RequestsPerSecond, unit)
 		}
 	}
 	if o.set["requests"] {
-		fmt.Fprintf(&b, ", stops after %d requests", o.requests)
+		fmt.Fprintf(&b, ", stops after %s", countText(cfg, int64(o.requests)))
 	}
 	if cfg.WarmupSeconds > 0 {
 		fmt.Fprintf(&b, ", after %s of warmup (not counted)", secs(cfg.WarmupSeconds))

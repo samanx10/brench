@@ -329,3 +329,49 @@ func roundTo(v float64, decimals int) float64 {
 	p := math.Pow10(decimals)
 	return math.Round(v*p) / p
 }
+
+// HeatBandsPerDecade is how many latency bands the per-second heatmap has per
+// factor of ten (IntervalStat.Heat; the web and HTML reports draw the same).
+const HeatBandsPerDecade = 4
+
+// heatBand is the band of a latency in milliseconds: band k holds
+// [10^(k/4), 10^((k+1)/4)) ms. Latencies under 1 µs count as 1 µs.
+func heatBand(ms float64) int {
+	ms = math.Max(ms, 0.001)
+	return int(math.Floor(math.Log10(ms) * HeatBandsPerDecade))
+}
+
+// HeatBands counts every recorded value by heat band: counts[i] is band
+// band0+i, empty bands at either end are trimmed, and the counts add up to
+// Count. A histogram bucket goes to the band of its midpoint (clamped to the
+// exact min and max), so only a value within the histogram's resolution
+// (< 0.1%) of a band edge can land in the neighbouring band.
+func (h *Histogram) HeatBands() (band0 int, counts []int64) {
+	if h.count == 0 {
+		return 0, nil
+	}
+	lo, hi := heatBand(float64(h.minNs)/1e6), heatBand(float64(h.maxNs)/1e6)
+	counts = make([]int64, hi-lo+1)
+	for s, seg := range h.segs {
+		if seg == nil {
+			continue
+		}
+		for j, c := range seg {
+			if c == 0 {
+				continue
+			}
+			bl, bh := histBounds(s<<histSubBucketHalfMag | j)
+			ms := float64(h.clamp((bl+bh)*500)) / 1e6
+			b := min(max(heatBand(ms), lo), hi)
+			counts[b-lo] += c
+		}
+	}
+	first, last := 0, len(counts)-1
+	for first < last && counts[first] == 0 {
+		first++
+	}
+	for last > first && counts[last] == 0 {
+		last--
+	}
+	return lo + first, counts[first : last+1]
+}

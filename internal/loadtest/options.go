@@ -60,7 +60,7 @@ func (o TransportOptions) directH1() bool {
 // URL while private targets are blocked, t behind the proxy guard
 // (proxyguard.go), which resolves and checks every target here and gives
 // the proxy only IP addresses.
-func (o TransportOptions) apply(t *http.Transport, allowPrivate bool) http.RoundTripper {
+func (o TransportOptions) apply(t *http.Transport, p addrPolicy) http.RoundTripper {
 	switch o.HTTPVersion {
 	case HTTPVersion1:
 		p := new(http.Protocols)
@@ -79,8 +79,8 @@ func (o TransportOptions) apply(t *http.Transport, allowPrivate bool) http.Round
 	if o.DisableKeepAlives {
 		t.DisableKeepAlives = true
 	}
-	if o.Proxy != nil && !allowPrivate {
-		g := newProxyGuard(o.Proxy, t.DialContext, o.ConnectTo, t.TLSClientConfig)
+	if o.Proxy != nil && !p.open() {
+		g := newProxyGuard(o.Proxy, t.DialContext, o.ConnectTo, t.TLSClientConfig, p)
 		t.Proxy = g.proxyFor
 		// connectTo is applied by the guard to the target, never to the proxy.
 		t.DialContext = TransportOptions{ConnectTimeout: o.ConnectTimeout}.wrapDial(g.dialContext)
@@ -128,6 +128,8 @@ func (e *Engine) SetTransportOptions(o TransportOptions) { e.transportOpts = o }
 
 // SetMaxRequests ends a run after n measured requests (n iterations of a
 // sequence scenario), or at the end of the duration, whichever comes first.
+// A virtual user's set-up (its once steps) is not counted in n, in either
+// model.
 // A closed-model run stops once n have been sent and its measured window
 // ends when the last of them finished. A constant-rate run schedules
 // exactly n measured slots and its measured window ends when slot n+1
@@ -138,8 +140,8 @@ func (e *Engine) SetTransportOptions(o TransportOptions) { e.transportOpts = o }
 func (e *Engine) SetMaxRequests(n int64) { e.maxRequests = n }
 
 // SetSeed makes the per-worker random numbers (weighted step picks,
-// {{.RandInt}} and the template functions randInt, randString, uuid and
-// randItem) repeat from run to run: worker i always draws the same
+// {{.RandInt}} and the template functions randInt, randString, uuid,
+// randItem, fake, randHex, randAlpha and randFloat) repeat from run to run: worker i always draws the same
 // sequence, and different workers draw independent ones. Which worker sends
 // which request still depends on timing. The seed is recorded in the
 // result (environment.seed). Call it before Start.
@@ -200,16 +202,15 @@ func (e *Engine) countReached() bool {
 // checkPrivate refuses a --resolve/--connect-to address that is a private
 // IP or a localhost name unless private targets are allowed: the dialer
 // would refuse every connection, and the run would only measure refusals.
-func (o TransportOptions) checkPrivate(allowPrivate bool) error {
-	if allowPrivate {
+func (o TransportOptions) checkPrivate(p addrPolicy) error {
+	if p.open() {
 		return nil
 	}
 	if o.Proxy != nil {
 		// The dialer connects to the proxy, so a local proxy (mitmproxy on
 		// 127.0.0.1:8080) would fail every request as "blocked".
-		h := strings.ToLower(o.Proxy.Hostname())
-		if ip := net.ParseIP(h); (ip != nil && isPrivateIP(ip)) || h == "localhost" || strings.HasSuffix(h, ".localhost") {
-			return &privateTargetError{host: "the proxy " + o.Proxy.Host}
+		if p.blockedLiteral(o.Proxy.Hostname()) {
+			return &privateTargetError{host: "the proxy " + o.Proxy.Host, loopbackOnly: p.loopback, addr: o.Proxy.Hostname()}
 		}
 	}
 	for from, to := range o.ConnectTo {
@@ -217,9 +218,8 @@ func (o TransportOptions) checkPrivate(allowPrivate bool) error {
 		if err != nil {
 			continue
 		}
-		l := strings.ToLower(host)
-		if ip := net.ParseIP(host); (ip != nil && isPrivateIP(ip)) || l == "localhost" || strings.HasSuffix(l, ".localhost") {
-			return &privateTargetError{host: from + " (--resolve/--connect-to)", ip: host}
+		if p.blockedLiteral(host) {
+			return &privateTargetError{host: from + " (--resolve/--connect-to)", ip: host, loopbackOnly: p.loopback}
 		}
 	}
 	return nil

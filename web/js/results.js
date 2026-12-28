@@ -82,6 +82,35 @@ export function checkRows(checks) {
   });
 }
 
+// The counts behind some failures and requests, one line each: the same
+// sentences as internal/render (CheckNotes, ExtractNotes, ResentNote).
+const group = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const pl = (n, one, many) => (n === 1 ? one : many);
+/** checkNotes(checks): why some of a check's failures failed (a cut body, a failed template). */
+export function checkNotes(checks) {
+  if (!Array.isArray(checks)) return [];
+  return checks.flatMap((c) => {
+    const why = [];
+    if (c.cut > 0) why.push(`${group(c.cut)} read a body cut at MAX_RESPONSE_BODY_BYTES`);
+    if (c.templateErrors > 0) why.push(`${group(c.templateErrors)} failed because the check's template failed`);
+    if (!why.length) return [];
+    return [`${c.step ? `${c.step}: ${c.name}` : c.name}: of ${group(c.fails || 0)} ${pl(c.fails, 'failure', 'failures')}, ${why.join('; ')}`];
+  });
+}
+/** extractNotes(steps, mode): per step and variable, the responses an extract found nothing in. */
+export function extractNotes(steps, mode) {
+  if (!Array.isArray(steps)) return [];
+  const sent = mode === 'sequence' ? '"<no value>"' : '"<no value>" or an earlier response\'s value';
+  return steps.flatMap((st) => Object.keys(st.extractMisses || {}).filter((k) => st.extractMisses[k] > 0).sort()
+    .map((k) => `${st.name}: extract ${k} found nothing in ${group(st.extractMisses[k])} of ${group(st.requests || 0)} ${pl(st.requests, 'response', 'responses')}; requests using it sent ${sent}`));
+}
+/** resentNote(result): requests sent twice after a kept-alive connection failed under them, or ''. */
+export function resentNote(r) {
+  const n = (r && r.resent) || 0;
+  if (n <= 0) return '';
+  return `${group(n)} ${pl(n, 'request was', 'requests were')} sent twice: a kept-alive connection failed under ${pl(n, 'it', 'them')}, so brench sent ${pl(n, 'it', 'them')} again on a new one; only the second answer is counted`;
+}
+
 /** One sentence per test-data source (never values). */
 export function dataLines(data) {
   if (!Array.isArray(data)) return [];

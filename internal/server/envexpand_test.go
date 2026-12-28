@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samanx10/brench/internal/hostlist"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -16,6 +17,13 @@ func withEnv(t *testing.T, m map[string]string) {
 	old := getenv
 	getenv = func(k string) string { return m[k] }
 	t.Cleanup(func() { getenv = old })
+}
+
+// expandOn is brench serve --expand-env --env-allow names --env-hosts
+// 127.0.0.1,localhost,api.example.com.
+func expandOn(s *Server, names ...string) {
+	s.config.ExpandEnv, s.config.EnvAllow = true, names
+	s.config.EnvHosts = hostlist.MustParse("127.0.0.1,localhost,api.example.com")
 }
 
 func TestExpandEnvOffByDefault(t *testing.T) {
@@ -33,7 +41,7 @@ func TestExpandEnvOffByDefault(t *testing.T) {
 func TestExpandEnvAllowlist(t *testing.T) {
 	withEnv(t, map[string]string{"TOKEN": "s3cret", "AWS_SECRET_ACCESS_KEY": "nope"})
 	s := newTestServer()
-	s.config.ExpandEnv, s.config.EnvAllow = true, []string{"TOKEN"}
+	expandOn(s, "TOKEN")
 
 	cfg := models.TestConfig{URL: "http://127.0.0.1:18560/", Headers: map[string]string{"Authorization": "Bearer ${env:TOKEN}"}}
 	if err := s.expandEnv(&cfg); err != nil || cfg.Headers["Authorization"] != "Bearer s3cret" {
@@ -65,7 +73,7 @@ func TestExpandEnvAllowlist(t *testing.T) {
 func TestExpandedValuesStayInside(t *testing.T) {
 	withEnv(t, map[string]string{"TOKEN": "s3cret-value"})
 	s := newTestServer()
-	s.config.ExpandEnv, s.config.EnvAllow = true, []string{"TOKEN"}
+	expandOn(s, "TOKEN")
 	body := `{"url":"http://127.0.0.1:18564/?t=${env:TOKEN}","method":"GET","headers":{"X-Token":"${env:TOKEN}"},"workers":1,"durationSeconds":1,"timeoutSeconds":1}`
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/tests", bytes.NewBufferString(body)))
@@ -121,7 +129,7 @@ func TestExpandEnvInGRPCData(t *testing.T) {
 	eng.Wait()
 
 	s := newTestServer()
-	s.config.ExpandEnv, s.config.EnvAllow = true, []string{"TOKEN"}
+	expandOn(s, "TOKEN")
 	if w := post(s, strings.Replace(body, "TOKEN", "OTHER", 1)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "grpc.data") || strings.Contains(w.Body.String(), "nope") {
 		t.Fatalf("not allowlisted: %d %s", w.Code, w.Body.String())
 	}

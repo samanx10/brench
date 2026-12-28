@@ -101,13 +101,15 @@ $arch = switch ($cpu) {
     default { throw "no release build for CPU $cpu; build from source: go install github.com/$repo@latest" }
 }
 
+if ($Version -eq 'latest') { $Version = '' }  # the same as no version
 if (-not $Version) {
     $api = $env:BRENCH_API_URL
     if (-not $api) { $api = "https://api.github.com/repos/$repo/releases/latest" }
     Assert-SafeUrl $api
     try { $Version = (Get-Https $api '' | ConvertFrom-Json).tag_name }
     catch { throw "could not find the latest release at $api ($($_.Exception.Message); none published yet, offline, or rate-limited); pass -Version vX.Y.Z" }
-    if (-not $Version) { throw "no tag_name in the answer from $api; pass -Version vX.Y.Z" }
+    if ($Version -eq 'latest') { $Version = '' }  # the same as no version
+if (-not $Version) { throw "no tag_name in the answer from $api; pass -Version vX.Y.Z" }
 }
 if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
 if ($Version -cnotmatch '^v[0-9][A-Za-z0-9.+-]*\z') { throw "not a release tag: $Version (want vX.Y.Z)" }

@@ -34,6 +34,15 @@ func TestQuickstartEndToEnd(t *testing.T) {
 			t.Errorf("output lacks %q", want)
 		}
 	}
+	// both "Same as" commands are quoted (the URL has & in it), and the
+	// JSON files quickstart reads back from its temp folder are not
+	// announced as written: they are deleted when it ends
+	if n := strings.Count(s, `brench "http://127.0.0.1:19042/stall?every=2&for=300"`); n != 2 {
+		t.Errorf("%d quoted Same as commands, want 2", n)
+	}
+	if strings.Contains(errb.String(), "wrote ") {
+		t.Errorf("stderr announces a temp file: %s", errb.String())
+	}
 	if t.Failed() {
 		t.Log(s)
 	}

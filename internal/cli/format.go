@@ -128,7 +128,8 @@ func padLeft(s string, n int) string {
 func wrapText(s string, n int) []string {
 	var lines []string
 	var cur strings.Builder
-	for _, word := range strings.Fields(s) {
+	// a number and its unit ("0.886 ms") never split across lines
+	for _, word := range keepUnits(strings.Fields(s)) {
 		if cur.Len() > 0 && width(cur.String())+1+width(word) > n {
 			lines = append(lines, cur.String())
 			cur.Reset()
@@ -217,4 +218,13 @@ func meanOf(v []float64) float64 {
 		s += x
 	}
 	return s / float64(len(v))
+}
+
+// countOf is "1 connection" or "1,234 connections": a count with its noun,
+// plural unless the count is one.
+func countOf[T int | int64](n T, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmtInt(int64(n)) + " " + noun + "s"
 }

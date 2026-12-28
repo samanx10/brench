@@ -10,14 +10,16 @@ import (
 	"math"
 	"net"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/protowords"
 	"github.com/samanx10/brench/internal/slo"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // Run flags added for request helpers, load shape, TLS, connections and
@@ -78,11 +80,14 @@ func (o runOptions) applyRequestHelpers(cfg *models.TestConfig) error {
 		cfg.Headers = h
 	}
 	if o.set["header-file"] {
-		data, err := os.ReadFile(o.headerFile)
+		data, err := readInputFile(o.headerFile)
 		if err != nil {
 			return usagef("read --header-file: %v", err)
 		}
-		sc := bufio.NewScanner(bytes.NewReader(data))
+		// a byte order mark (Notepad, PowerShell 5.1) would become part of
+		// the first header's name: "\ufeffAuthorization" is neither sent as
+		// Authorization nor redacted as one
+		sc := bufio.NewScanner(bytes.NewReader(textenc.Decode(data)))
 		line := 0
 		for sc.Scan() {
 			line++
@@ -213,7 +218,7 @@ func (o runOptions) applyLoadShape(cfg *models.TestConfig, getenv func(string) s
 			if need == math.MaxInt64 {
 				return nil, usagef("-n %d: the stages schedule only %d requests in all: lower -n, or add or lengthen a stage", o.requests, loadtest.StagedSlots(cfg.Stages))
 			}
-			notes = append(notes, fmt.Sprintf("-n %d with --stages: the schedule ends after %d requests, %s into the stages' %ds", o.requests, o.requests, fmtNeed(need.Round(time.Millisecond)), cfg.DurationSeconds))
+			notes = append(notes, fmt.Sprintf("-n %d with --stages: the schedule ends after %s, %s into the stages' %ds", o.requests, countText(*cfg, int64(o.requests)), fmtNeed(need), cfg.DurationSeconds))
 			return notes, nil
 		}
 		if need == math.MaxInt64 {
@@ -226,11 +231,11 @@ func (o runOptions) applyLoadShape(cfg *models.TestConfig, getenv func(string) s
 		if !o.set["duration"] {
 			cfg.DurationSeconds = secs
 		}
-		notes = append(notes, fmt.Sprintf("-n %d at --rate %d: the schedule sends %d requests in %s", o.requests, cfg.RequestsPerSecond, o.requests, fmtNeed(need)))
+		notes = append(notes, fmt.Sprintf("-n %d at --rate %d: the schedule sends %s in %s", o.requests, cfg.RequestsPerSecond, countText(*cfg, int64(o.requests)), fmtNeed(need)))
 		return notes, nil
 	}
 	if len(cfg.Stages) > 0 {
-		notes = append(notes, fmt.Sprintf("-n %d with worker stages: the run ends after %d requests or when the stages end (%ds), whichever comes first", o.requests, o.requests, cfg.DurationSeconds))
+		notes = append(notes, fmt.Sprintf("-n %d with worker stages: the run ends after %s or when the stages end (%ds), whichever comes first", o.requests, countText(*cfg, int64(o.requests)), cfg.DurationSeconds))
 		return notes, nil
 	}
 	if !o.set["duration"] && cfg.DurationSeconds == 0 {
@@ -426,7 +431,22 @@ func stagesText(stages []models.Stage) string {
 
 // fmtNeed prints a schedule length: 3s, 2.5s.
 func fmtNeed(d time.Duration) string {
-	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
+	return strconv.FormatFloat(d.Round(time.Millisecond).Seconds(), 'f', -1, 64) + "s"
+}
+
+// countText is what -n n counts in a run of cfg: "50 requests", "1
+// iteration" in a sequence scenario, "20 messages" over WebSocket.
+func countText(cfg models.TestConfig, n int64) string {
+	one, many := "request", "requests"
+	if insights.SlotNoun(models.FinalResult{Test: models.Test{Config: cfg}}) == "iterations" {
+		one, many = "iteration", "iterations"
+	} else if w := protowords.Of(cfg, nil, nil); w.One != "" {
+		one, many = w.One, w.Many
+	}
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmtInt(n) + " " + many
 }
 
 // applySLO validates --slo (or slo: in the config file) and stores it in
@@ -656,7 +676,7 @@ func (o runOptions) tlsConfig(cfg models.TestConfig) (*tls.Config, error) {
 			pool = x509.NewCertPool()
 		}
 		for _, p := range o.caCert {
-			data, err := os.ReadFile(p)
+			data, err := readInputFile(p)
 			if err != nil {
 				return nil, usagef("read --cacert: %v", err)
 			}

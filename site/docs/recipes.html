@@ -240,7 +240,7 @@ check:
   - status: 200</code></pre>
 <pre><code class="language-bash">API_TOKEN=... brench run -f me.yaml -c 5 -d 30s</code></pre>
 <p>Forget the variable and nothing is sent:</p>
-<pre><code class="language-text">brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running</code></pre>
+<pre><code class="language-text">brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running (or give a default: ${env:API_TOKEN:-value})</code></pre>
 <p>From the command line, <code>--bearer "$TOKEN"</code>, <code>-u user:pass</code> or <code>-H "X-Api-Key: $KEY"</code>. Reports never store the value: the JSON has <code>"Authorization": "[redacted]"</code>. A 401 or 403 under load gets its own line in the report ("Add the credentials the target expects").</p>
 <h2 id="load-test-a-login-flow">Load test a login flow</h2>
 <p>Each iteration logs in as the next user of a CSV file and uses the token and the session cookie for the next steps. <code>examples/data-login.yaml</code> is a complete one against <code>go run ./scripts/sessionapp</code>:</p>
@@ -268,7 +268,7 @@ scenario:
         - json: access_token
     - name: list items
       url: http://127.0.0.1:18520/api/items
-      headers: {Authorization: Bearer {{.Vars.token}}}</code></pre>
+      headers: {Authorization: "Bearer {{.Vars.token}}"}</code></pre>
 <p>The report has a row per step and per check:</p>
 <pre><code class="language-text">  Steps                                                    per scenario step
     step          requests   failed        p50        p99

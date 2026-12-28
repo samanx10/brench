@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // PostmanOptions controls `brench import postman`.
@@ -19,6 +22,10 @@ type PostmanOptions struct {
 	// Folder imports only the requests under this folder (by name or
 	// path, "Users/Admin").
 	Folder string
+	// Dir is the collection file's folder; form-data files are read
+	// relative to it. ReadFile reads them (nil = os.ReadFile).
+	Dir      string
+	ReadFile func(string) ([]byte, error)
 }
 
 type pmCollection struct {
@@ -47,6 +54,8 @@ type pmKV struct {
 	Disabled bool   `json:"disabled"`
 	Enabled  *bool  `json:"enabled"` // environments
 	Src      any    `json:"src"`     // formdata files
+	// ContentType is a form-data part's type.
+	ContentType string `json:"contentType"`
 }
 
 func (kv pmKV) on() bool { return !kv.Disabled && (kv.Enabled == nil || *kv.Enabled) }
@@ -87,11 +96,36 @@ func (e pmEvent) lines() []string {
 }
 
 type pmAuth struct {
-	Type   string `json:"type"`
-	Bearer []pmKV `json:"bearer"`
-	Basic  []pmKV `json:"basic"`
-	APIKey []pmKV `json:"apikey"`
-	OAuth2 []pmKV `json:"oauth2"`
+	Type   string   `json:"type"`
+	Bearer pmKVList `json:"bearer"`
+	Basic  pmKVList `json:"basic"`
+	APIKey pmKVList `json:"apikey"`
+	OAuth2 pmKVList `json:"oauth2"`
+}
+
+// pmKVList is an auth type's settings: a list of {key, value} (v2.1) or
+// an object {"token": "..."} (v2.0 collections).
+type pmKVList []pmKV
+
+func (l *pmKVList) UnmarshalJSON(b []byte) error {
+	var list []pmKV
+	if err := json.Unmarshal(b, &list); err == nil {
+		*l = list
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return fmt.Errorf("want a list of {key, value} or an object")
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		*l = append(*l, pmKV{Key: k, Value: obj[k]})
+	}
+	return nil
 }
 
 func pmAuthValue(list []pmKV, key string) string {
@@ -117,6 +151,11 @@ type pmRequest struct {
 			Variables string `json:"variables"`
 		} `json:"graphql"`
 		Disabled bool `json:"disabled"`
+		Options  struct {
+			Raw struct {
+				Language string `json:"language"`
+			} `json:"raw"`
+		} `json:"options"`
 	} `json:"body"`
 	Auth *pmAuth `json:"auth"`
 }
@@ -139,6 +178,7 @@ type pmURL struct {
 func ImportPostman(data []byte, o PostmanOptions) (APIResult, error) {
 	var res APIResult
 	var c pmCollection
+	data = textenc.Decode(data)
 	if err := json.Unmarshal(data, &c); err != nil {
 		return res, fmt.Errorf("not a Postman collection (want the JSON from Export > Collection v2.1): %v", err)
 	}
@@ -162,7 +202,7 @@ func ImportPostman(data []byte, o PostmanOptions) (APIResult, error) {
 			Name   string `json:"name"`
 			Values []pmKV `json:"values"`
 		}
-		if err := json.Unmarshal(o.Environment, &env); err != nil || env.Values == nil {
+		if err := json.Unmarshal(textenc.Decode(o.Environment), &env); err != nil || env.Values == nil {
 			return res, fmt.Errorf("--environment: not a Postman environment (want the JSON from Environments > Export)")
 		}
 		secrets := 0
@@ -183,13 +223,13 @@ func ImportPostman(data []byte, o PostmanOptions) (APIResult, error) {
 	}
 	if !o.ShowSecrets {
 		for k := range vs.values {
-			if sensitiveParam(k) {
+			if sensitiveParam(k) && !envOnly(vs.values[k]) {
 				vs.private[k] = true
 			}
 		}
 	}
 
-	w := &pmWalker{res: &res}
+	w := &pmWalker{res: &res, dir: o.Dir, readFile: o.ReadFile}
 	w.scripts("collection", c.Event)
 	var all []pmFound
 	w.walk(c.Item, nil, c.Auth, &all)
@@ -274,6 +314,54 @@ type pmFound struct {
 
 type pmWalker struct {
 	res *APIResult
+	// dir is the collection file's folder: form-data file parts (src) are
+	// read relative to it.
+	dir      string
+	readFile func(string) ([]byte, error)
+}
+
+// fileContent reads a form-data file part's src (a path, or a list with
+// one path), relative to the collection's folder. A file that cannot be
+// read is sent empty, with a note: the collection holds only its path.
+func (w *pmWalker) fileContent(p *formPart, src any, name string) {
+	path := ""
+	switch x := src.(type) {
+	case string:
+		path = x
+	case []any:
+		if len(x) > 0 {
+			path, _ = x[0].(string)
+		}
+		if len(x) > 1 {
+			w.res.Notes = append(w.res.Notes, fmt.Sprintf("%s: form-data part %s names %d files; brench sends the first", name, p.name, len(x)))
+		}
+	}
+	p.filename = "file"
+	if path == "" {
+		w.res.Notes = append(w.res.Notes, fmt.Sprintf("%s: form-data part %s names no file, so it is sent empty", name, p.name))
+		return
+	}
+	p.filename = filepath.Base(filepath.FromSlash(strings.ReplaceAll(path, `\`, "/")))
+	if p.ctype == "" {
+		p.ctype = guessType(p.filename)
+	}
+	full := path
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(w.dir, full)
+	}
+	read := w.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	b, err := read(full)
+	switch {
+	case err != nil:
+		w.res.Notes = append(w.res.Notes, fmt.Sprintf("%s: form-data file %s was not found (looked for %s), so its part is sent empty; put the file there and import again", name, path, filepath.ToSlash(full)))
+	case len(b) > 1<<20:
+		w.res.Notes = append(w.res.Notes, fmt.Sprintf("%s: form-data file %s is over 1 MiB, so its part is sent empty", name, path))
+	default:
+		p.value = string(b)
+	}
 }
 
 // scripts reports collection- and folder-level scripts: they run for
@@ -284,7 +372,7 @@ func (w *pmWalker) scripts(where string, evs []pmEvent) {
 		if len(lines) == 0 {
 			continue
 		}
-		w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: the %s script (%d %s) was not imported; scripts do not run in brench", where, scriptKind(e.Listen), len(lines), plural3(len(lines), "line", "lines")))
+		w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: the %s script (%d %s) was not imported; scripts do not run in brench: %s", where, scriptKind(e.Listen), len(lines), plural3(len(lines), "line", "lines"), firstLines(trimAll(lines), 3)))
 	}
 }
 
@@ -293,6 +381,14 @@ func scriptKind(listen string) string {
 		return "pre-request"
 	}
 	return listen
+}
+
+func trimAll(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimSpace(l)
+	}
+	return out
 }
 
 func nonEmpty(lines []string) []string {
@@ -353,8 +449,13 @@ func (w *pmWalker) request(it pmItem, name string, inherited *pmAuth) apiRequest
 		case "raw", "":
 			r.Body = b.Raw
 			if b.Raw != "" && !pmHasHeader(r.Headers, "content-type") {
-				if t := strings.TrimSpace(b.Raw); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
-					r.Headers = append(r.Headers, Header{"Content-Type", "application/json"})
+				// Postman sends the type of the body's language.
+				ct := map[string]string{"json": "application/json", "xml": "application/xml", "html": "text/html", "text": "text/plain", "javascript": "application/javascript"}[strings.ToLower(b.Options.Raw.Language)]
+				if t := strings.TrimSpace(b.Raw); ct == "" && (strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")) {
+					ct = "application/json"
+				}
+				if ct != "" {
+					r.Headers = append(r.Headers, Header{"Content-Type", ct})
 				}
 			}
 		case "urlencoded":
@@ -362,32 +463,32 @@ func (w *pmWalker) request(it pmItem, name string, inherited *pmAuth) apiRequest
 			for _, kv := range b.URLEncoded {
 				if kv.on() {
 					parts = append(parts, kv.Key+"="+kv.str())
+					r.Form = append(r.Form, [2]string{kv.Key, kv.str()})
 				}
 			}
 			r.Body, r.BodyKind = strings.Join(parts, "&"), "form"
+			if r.Form == nil {
+				r.Form = [][2]string{}
+			}
 			if !pmHasHeader(r.Headers, "content-type") {
 				r.Headers = append(r.Headers, Header{"Content-Type", "application/x-www-form-urlencoded"})
 			}
 		case "formdata":
 			var parts []formPart
-			files := false
 			for _, kv := range b.FormData {
 				if !kv.on() {
 					continue
 				}
 				if kv.Type == "file" {
-					files = true
-					parts = append(parts, formPart{name: kv.Key, filename: "file", isFile: true})
+					p := formPart{name: kv.Key, isFile: true, ctype: kv.ContentType}
+					w.fileContent(&p, kv.Src, name)
+					parts = append(parts, p)
 					continue
 				}
-				parts = append(parts, formPart{name: kv.Key, value: kv.str()})
+				parts = append(parts, formPart{name: kv.Key, value: kv.str(), ctype: kv.ContentType})
 			}
-			if strings.Contains(fmt.Sprint(parts), "{{") {
-				r.Skip = "a form-data body with variables: brench builds a multipart body once, so write the values out (or use brench curl -F)"
-				return r
-			}
-			body, boundary := multipartBody(parts)
-			r.Body, r.BodyKind = body, "literal"
+			bp, boundary := multipartBodyParts(parts)
+			r.BodyParts = bp
 			var hs []Header
 			for _, h := range r.Headers {
 				if !strings.EqualFold(h.Name, "content-type") {
@@ -395,9 +496,6 @@ func (w *pmWalker) request(it pmItem, name string, inherited *pmAuth) apiRequest
 				}
 			}
 			r.Headers = append(hs, Header{"Content-Type", "multipart/form-data; boundary=" + boundary})
-			if files {
-				w.res.Notes = append(w.res.Notes, name+": the collection has no file contents, so its file parts are sent empty")
-			}
 		case "graphql":
 			if b.GraphQL != nil {
 				r.Body = graphQLBody(b.GraphQL.Query + "\n\n" + b.GraphQL.Variables)
@@ -426,12 +524,12 @@ func (w *pmWalker) request(it pmItem, name string, inherited *pmAuth) apiRequest
 			continue
 		}
 		if e.Listen != "test" {
-			w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: the %s script (%d %s) was not imported; scripts do not run in brench", name, scriptKind(e.Listen), len(lines), plural3(len(lines), "line", "lines")))
+			w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: the %s script (%d %s) was not imported; scripts do not run in brench: %s", name, scriptKind(e.Listen), len(lines), plural3(len(lines), "line", "lines"), firstLines(trimAll(lines), 3)))
 			continue
 		}
 		rest := readScript(lines, &r, "pm.response.json()", "JSON.parse(responseBody)")
 		if len(rest) > 0 {
-			w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: %d test script %s not imported (brench reads pm.environment.set(NAME, pm.response.json().PATH) and status checks): %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 2)))
+			w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: %d test script %s not imported (brench reads variables set from the response and pm.expect / pm.response.to checks on the status, a header, the body, a JSON value or the response time): %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 5)))
 		}
 	}
 	return r
@@ -474,8 +572,22 @@ func (w *pmWalker) auth(r *apiRequest, a *pmAuth, name string) {
 		if tok == "" {
 			tok = "{{$env.TOKEN}}"
 		}
-		r.Headers = append(r.Headers, Header{"Authorization", "Bearer " + tok})
-		w.res.Notes = append(w.res.Notes, name+": OAuth 2.0 is sent as a bearer token; brench does not fetch or refresh tokens")
+		// As Postman sends it: in the header with its prefix (Bearer by
+		// default), or as access_token in the query.
+		if strings.EqualFold(pmAuthValue(a.OAuth2, "addTokenTo"), "queryParams") {
+			sep := "?"
+			if strings.Contains(r.URL, "?") {
+				sep = "&"
+			}
+			r.URL += sep + "access_token=" + tok
+		} else {
+			prefix := pmAuthValue(a.OAuth2, "headerPrefix")
+			if prefix == "" {
+				prefix = "Bearer"
+			}
+			r.Headers = append(r.Headers, Header{"Authorization", prefix + " " + tok})
+		}
+		w.res.Notes = append(w.res.Notes, name+": OAuth 2.0 sends the saved access token; brench does not fetch or refresh tokens")
 	default:
 		w.res.Unsupported = append(w.res.Unsupported, fmt.Sprintf("%s: auth type %s was not imported (brench turns bearer, basic, API key and OAuth 2.0 tokens into headers); add the header yourself", name, a.Type))
 	}
@@ -577,11 +689,8 @@ func postmanDynamic(expr string) (string, bool) {
 	if out, ok := commonDynamic(expr); ok {
 		return out, true
 	}
-	switch expr {
-	case "$randomAlphaNumeric":
-		return "{{randString 1}}", true
-	case "$randomBoolean":
-		return "{{randItem \"true\" \"false\"}}", true
+	if out, ok := postmanFake[expr]; ok {
+		return out, true
 	}
 	return "", false
 }

@@ -49,28 +49,31 @@ export function whatNext(v, rep) {
   const open = v.executor === 'constant-rate';
   const cfg = v.cfg || {};
   const MAX_RATE = 10000;
+  // --rate's unit (iterations/s in a sequence scenario) and the throughput in it
+  const unit = v.rateUnit || w.rate;
+  const tput = v.rateThroughput || v.throughput;
   if (!total || has(rep, 'no-requests')) return [{ id: 'rerun', label: 'Run it again', why: 'Check the target is up and the URL is right, then try again.' }];
   if (v.failed === total) return [{ id: 'rerun', label: 'Fix the target and run again', why: 'Every request failed: check the status table, the URL, headers and auth first.'.replace('request', w.one) }];
   const healthy = rep ? !serious(rep) : false;
   if ((has(rep, 'closed-loop') || (!rep && !open)) && !w.gap && v.throughput > 0) {
-    const r = Math.max(1, Math.round(v.throughput * 0.8));
-    out.push({ id: 'fixed', label: `Try a fixed rate of ${fmtInt(r)} ${w.rate}`, why: 'About 80% of what this run reached: shows the latency users would feel, waiting in line included.', patch: { executor: 'constant-rate', requestsPerSecond: Math.min(MAX_RATE, r), maxInFlight: 0 } });
+    const r = Math.max(1, Math.round(tput * 0.8));
+    out.push({ id: 'fixed', label: `Try a fixed rate of ${fmtInt(r)} ${unit}`, why: 'About 80% of what this run reached: shows the latency users would feel, waiting in line included.', patch: { executor: 'constant-rate', requestsPerSecond: Math.min(MAX_RATE, r), maxInFlight: 0 } });
   }
   if (open && healthy && v.targetRps) {
     const r = Math.min(MAX_RATE, v.targetRps * 2);
-    if (r > v.targetRps) out.push({ id: 'push', label: `Push harder: ${fmtInt(r)} ${w.rate}`, why: 'This rate was comfortable. Doubling it finds where latency starts to climb.', patch: { requestsPerSecond: r } });
+    if (r > v.targetRps) out.push({ id: 'push', label: `Push harder: ${fmtInt(r)} ${unit}`, why: 'This rate was comfortable. Doubling it finds where latency starts to climb.', patch: { requestsPerSecond: r } });
   }
   const behind = has(rep, 'rate-missed') || has(rep, 'queueing') || has(rep, 'errors') || has(rep, 'timeouts') || has(rep, 'saturation');
   if (open && behind && v.targetRps > 1) {
-    const r = Math.max(1, Math.round(Math.min(v.targetRps, v.throughput || v.targetRps) * 0.5));
-    out.push({ id: 'ease', label: `Back off to ${fmtInt(r)} ${w.rate}`, why: 'This rate was too much (errors, queueing or a missed target). Half finds a comfortable rate to compare against.', patch: { requestsPerSecond: r } });
+    const r = Math.max(1, Math.round(Math.min(v.targetRps, tput || v.targetRps) * 0.5));
+    out.push({ id: 'ease', label: `Back off to ${fmtInt(r)} ${unit}`, why: 'This rate was too much (errors, queueing or a missed target). Half finds a comfortable rate to compare against.', patch: { requestsPerSecond: r } });
   }
   if (!open && (has(rep, 'errors') || has(rep, 'timeouts')) && (cfg.workers || 0) > 1) {
     const c = Math.max(1, Math.round(cfg.workers / 2));
     out.push({ id: 'fewer', label: `Fewer clients: ${fmtInt(c)}`, why: 'Errors under this concurrency: halve it to find where they start.', patch: { workers: c } });
   }
   if (has(rep, 'short-run') || has(rep, 'few-samples') || (!rep && (total < 1000 || v.durationSec < 30))) {
-    out.push({ id: 'longer', label: 'Run for 60 seconds', why: 'A longer run gives a steadier p99 and catches slow moments a short one misses.', patch: { durationSeconds: 60, warmupSeconds: Math.max(cfg.warmupSeconds || 0, 5) } });
+    out.push({ id: 'longer', label: 'Run for 60 seconds', why: 'A longer run gives a steadier p99 and catches slow moments a short one misses.', patch: { durationSeconds: 60, requests: 0, warmupSeconds: Math.max(cfg.warmupSeconds || 0, 5) } });
   } else if ((has(rep, 'warm-up') || !v.warmupSec) && !w.gap && !(cfg.stages && cfg.stages.length)) {
     out.push({ id: 'warmup', label: 'Add 5 seconds of warmup', why: 'Keeps cold connections and caches out of the numbers.', patch: { warmupSeconds: 5 } });
   }

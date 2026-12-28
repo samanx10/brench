@@ -21,6 +21,20 @@ export function executorOf(cfg, schema) {
   return cfg.requestsPerSecond > 0 ? 'constant-rate' : 'closed';
 }
 
+// slotShare: the share of a run's requests that took a slot of --rate (an
+// iteration's first step in a sequence scenario; once steps take none), as
+// insights.RateThroughput reads it.
+function slotShare(cfg, steps, total) {
+  const sc = cfg.scenario;
+  if (!sc || !Array.isArray(sc.steps) || !total || !Array.isArray(steps) || steps.length !== sc.steps.length) return 1;
+  let slotted = 0;
+  if (sc.mode === 'sequence') {
+    const i = sc.steps.findIndex((st) => !st.once);
+    slotted = i >= 0 ? steps[i].requests || 0 : 0;
+  } else slotted = sc.steps.reduce((n, st, i) => n - (st.once ? steps[i].requests || 0 : 0), total);
+  return slotted > 0 && slotted <= total ? slotted / total : 1;
+}
+
 export function normalize(r) {
   r = r || {};
   const schema = r.schemaVersion >= 2 ? r.schemaVersion : 1;
@@ -51,14 +65,20 @@ export function normalize(r) {
     : words.proto === 'websocket' ? `WebSocket ${words.mode} ${cfg.url || ''}`
       : words.proto === 'grpc' ? `gRPC ${cfg.url || ''} ${(cfg.grpc && cfg.grpc.method) || ''}`.trim()
         : `${cfg.method || 'GET'} ${cfg.url || ''}`;
+  // --rate counts iterations in a sequence scenario of more than one step
+  const iters = !!(cfg.scenario && cfg.scenario.mode === 'sequence' && Array.isArray(cfg.scenario.steps) && cfg.scenario.steps.length > 1);
+  const count = cfg.requests > 0 ? cfg.requests : 0;
   return {
     raw: r, schema, id: test.id || '', status: test.status || m.status || '', error: test.error || '',
     createdAt: test.createdAt, startedAt: test.startedAt, endedAt: test.endedAt,
     hasWorkers: series.some((s) => s.workers > 0),
     cfg, name, target, executor, words, corrected: !!(r.omission && r.omission.corrected),
-    durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0, plannedSec: cfg.durationSeconds || 0,
-    total, ok, failed, successRate: isNum(r.successRate) ? r.successRate : (total ? ok / total * 100 : 0),
+    durationSec: r.durationSec || m.elapsedSeconds || 0, warmupSec: r.warmupSec || 0, plannedSec: count ? 0 : cfg.durationSeconds || 0,
+    count, rateUnit: iters ? 'iterations/s' : words.rate, slotNoun: iters ? 'iterations' : words.many,
+    total, ok, failed, // no request, no rate: 0 of 0 is not "0% succeeded" (shown as —)
+    successRate: !total ? null : isNum(r.successRate) ? r.successRate : ok / total * 100,
     throughput: r.throughput || m.requestsPerSecond || 0,
+    rateThroughput: (r.throughput || m.requestsPerSecond || 0) * slotShare(cfg, r.steps, total),
     targetRps: r.targetRps || (executor === 'constant-rate' ? cfg.requestsPerSecond : 0) || 0,
     dropped: m.droppedIterations || (r.omission && r.omission.droppedIterations) || 0,
     latency, serviceTime: r.serviceTime || null, omission: r.omission || null, phases: r.phases || null,

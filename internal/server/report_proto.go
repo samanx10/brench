@@ -83,6 +83,8 @@ func rptProtoView(v *reportView, fr models.FinalResult, w rptWords, total, faile
 	v.InfLabel = w.many + " waiting for a reply"
 	v.ScatterHint = w.say(v.ScatterHint)
 	v.HistHint = w.say(v.HistHint)
+	v.HeatNote = w.say(v.HeatNote)
+	v.SegmentNote = w.say(v.SegmentNote)
 	if w.gap {
 		v.LatLabel, v.InfLabel = "Gap between messages, ms", "connections waiting for a message"
 		v.ScatterHint = "Each dot is one message: when it arrived (x) and the gap since the one before (y). Up to 5,000 picked at random."
@@ -237,7 +239,7 @@ func rptProtoView(v *reportView, fr models.FinalResult, w rptWords, total, faile
 			kv.V = strings.Replace(kv.V, "fixed workers", "fixed connections", 1)
 		case "Workers":
 			kv.K = "Connections"
-		case "Rate", "Throttle":
+		case "Rate", "Throttle", "Stop after":
 			kv.V = w.say(kv.V)
 		case "Headers sent":
 			kv.K = "Upgrade headers"

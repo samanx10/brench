@@ -237,3 +237,63 @@ func TestVsOutputTargets(t *testing.T) {
 		t.Errorf("vs -o x.pdf: exit %d %s", code, errb)
 	}
 }
+
+// --dry-run promises to send nothing and --once one request: vs and gate
+// ran a whole comparison with them before, so they are refused.
+func TestVsAndGateRefuseDryRunAndOnce(t *testing.T) {
+	srv := target(t)
+	for _, f := range []string{"--dry-run", "--once", "--debug"} {
+		usage(t, "is a brench run flag", "vs", srv.URL, srv.URL+"/x", "--allow-private", "--round", "1s", "--rounds", "3", f)
+		usage(t, "is a brench run flag", "gate", "--baseline-target", srv.URL, srv.URL, "--allow-private", "-d", "1s", f)
+	}
+}
+
+// --agents on vs and gate said "unknown flag --agents (did you mean
+// --agents?)". (find takes --agents.)
+func TestAgentsFlagOutsideRun(t *testing.T) {
+	usage(t, "this command runs on this machine only", "vs", "http://a.example/", "http://b.example/", "--agents", "127.0.0.1:1")
+	usage(t, "this command runs on this machine only", "gate", "--baseline-target", "http://a.example/", "http://b.example/", "--agents", "127.0.0.1:1")
+}
+
+// Completions leave out a refused flag's aliases too: vs, gate and find
+// refuse --once, so --debug (the same flag) is not offered either.
+func TestCompletionsDropRefusedAliases(t *testing.T) {
+	a, out, _, _ := testApp(t)
+	if code := a.Main([]string{"completion", "bash"}); code != ExitOK {
+		t.Fatal(code)
+	}
+	for _, l := range strings.Split(out.String(), "\n") {
+		for _, cmd := range []string{"    vs)", "    gate)", "    find)"} {
+			if strings.HasPrefix(l, cmd) && (strings.Contains(l, " --debug ") || strings.Contains(l, " --once ")) {
+				t.Errorf("%s still completes --once/--debug: %s", cmd, l)
+			}
+		}
+	}
+}
+
+// brench curl --allow-private URL -H ...: without -- every word is curl's,
+// and "remove it and try again" was the only advice for a flag the user needs.
+func TestCurlNamesABrenchFlagInTheCurlCommand(t *testing.T) {
+	usage(t, "--allow-private is a brench flag: put brench flags before --", "curl", "--allow-private", "-n", "5", "http://127.0.0.1:1/", "-H", "X: y")
+	a, _, errb, _ := testApp(t)
+	if code := a.Main([]string{"curl", "http://127.0.0.1:1/", "--frobnicate"}); code != ExitUsage || strings.Contains(errb.String(), "is a brench flag") {
+		t.Errorf("exit %d: %s", code, errb)
+	}
+}
+
+// An explicit --rounds 0 (or --round 0) silently ran the defaults: 6
+// rounds of 10 s per side, two minutes of load.
+func TestVsRefusesZeroRounds(t *testing.T) {
+	for _, f := range [][]string{{"--rounds", "0"}, {"--round", "0"}, {"--max-rounds", "0", "--until-confident"}, {"--rounds=-2"}} {
+		usage(t, "invalid value", append([]string{"vs", "http://a.example/", "http://b.example/"}, f...)...)
+	}
+}
+
+// --rounds 1 or 2 ran every round, then said 3 a side are needed to
+// compare: it is refused before any load is sent. With --until-confident
+// it is the rounds per look, so a small number is fine there.
+func TestVsRefusesTooFewRounds(t *testing.T) {
+	for _, n := range []string{"1", "2"} {
+		usage(t, "--rounds "+n+" is too few to compare: use 3 or more", "vs", "http://127.0.0.1:1/a", "http://127.0.0.1:1/b", "--allow-private", "--rounds", n)
+	}
+}

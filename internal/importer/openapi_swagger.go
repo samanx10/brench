@@ -188,7 +188,13 @@ func (s *spec) swaggerParams(list []any, op *omap, consumes []any) []any {
 				case "x-example":
 					np.set("example", pm.m[k])
 				case "collectionFormat":
-					if fmt.Sprint(pm.m[k]) != "multi" {
+					switch cf := fmt.Sprint(pm.m[k]); cf {
+					case "multi":
+						np.set("explode", true) // x=a&x=b; not the csv default below
+					case "ssv", "pipes":
+						np.set("explode", false)
+						np.set("style", map[string]string{"ssv": "spaceDelimited", "pipes": "pipeDelimited"}[cf])
+					default:
 						np.set("explode", false)
 					}
 				default:

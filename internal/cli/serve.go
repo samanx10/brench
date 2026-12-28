@@ -54,6 +54,8 @@ func (a *App) serve(args []string) int {
 
 	if cfg.Limits.AllowPrivate && !isLoopbackHost(cfg.Host) {
 		fmt.Fprintf(a.stderr, "warning: listening on %s with private targets allowed: anyone who can reach this port can send load into your network\n", cfg.Host)
+	} else if cfg.Limits.AllowLoopback && !isLoopbackHost(cfg.Host) {
+		fmt.Fprintf(a.stderr, "warning: listening on %s with loopback targets allowed: anyone who can reach this port can send load to services on this machine\n", cfg.Host)
 	}
 
 	stampEngineVersion(a.build.Version)
@@ -75,8 +77,8 @@ func (a *App) serve(args []string) int {
 	if cfg.StorePath != "" {
 		fmt.Fprintf(a.stderr, "history: %s\n", cfg.StorePath)
 	}
-	if !cfg.Limits.AllowPrivate && isLoopbackHost(cfg.Host) {
-		fmt.Fprintln(a.stderr, "Testing a service on this machine? Allow local targets from the page, or restart with --allow-private.")
+	if !cfg.Limits.AllowPrivate && !cfg.Limits.AllowLoopback && isLoopbackHost(cfg.Host) {
+		fmt.Fprintln(a.stderr, "Testing a service on this machine? Allow local targets from the page, or restart with --allow-loopback (this machine only) or --allow-private.")
 	}
 	if open {
 		a.open(openableURL(cfg.Host, cfg.Port))

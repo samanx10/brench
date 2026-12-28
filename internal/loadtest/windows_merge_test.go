@@ -60,6 +60,21 @@ func TestMergeWindowsEqualsOneHistogramOfAllSamples(t *testing.T) {
 		if o.Requests != want.Requests || o.P50Ms != want.P50Ms || o.P95Ms != want.P95Ms || o.P99Ms != want.P99Ms || o.MaxMs != want.MaxMs || o.T != want.T {
 			t.Fatalf("second %d: merged %+v, one histogram of all samples %+v", g, o, want)
 		}
+		// the heatmap counts are the merged histogram's: every request of both agents
+		wb0, wh := all[g].HeatBands()
+		if o.HeatBand0 != wb0 || len(o.Heat) != len(wh) {
+			t.Fatalf("second %d heat: band0 %d %v, want %d %v", g, o.HeatBand0, o.Heat, wb0, wh)
+		}
+		var sum int64
+		for i := range wh {
+			sum += o.Heat[i]
+			if o.Heat[i] != wh[i] {
+				t.Fatalf("second %d heat %v, want %v", g, o.Heat, wh)
+			}
+		}
+		if sum != o.Requests {
+			t.Fatalf("second %d: heat sums to %d, %d requests", g, sum, o.Requests)
+		}
 		if g > 0 {
 			// 10% of the requests are slow: p50 is a fast request, p99 a
 			// slow one. The worst-agent rule would say p50 = 20 ms.
@@ -75,6 +90,9 @@ func TestMergeWindowsEqualsOneHistogramOfAllSamples(t *testing.T) {
 	got = MergeWindows([]AgentWindows{fast, slow}, -1)
 	if got[0].P50Ms != fast.Intervals[0].P50Ms {
 		t.Fatalf("second 0 has only the fast agent, which sent histograms: p50 %v want %v", got[0].P50Ms, fast.Intervals[0].P50Ms)
+	}
+	if got[1].Heat != nil {
+		t.Fatalf("a second merged from the worst agent's numbers has no exact heat: %v", got[1].Heat)
 	}
 	if got[1].P50Ms != slow.Intervals[0].P50Ms {
 		t.Fatalf("fallback p50 %v, want the worst agent's %v", got[1].P50Ms, slow.Intervals[0].P50Ms)

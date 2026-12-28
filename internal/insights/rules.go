@@ -79,8 +79,12 @@ const (
 	// SaturationLatencyRise times the first third's (and 1 ms above it)
 	// while the median rate did not rise more than SaturationRPSFlat.
 	SaturationMinIntervals = 6
-	SaturationLatencyRise  = 1.5
-	SaturationRPSFlat      = 1.05
+	// QueueMinIntervals: a tail is read as a growing queue at the target
+	// (finding target-queue, not stall) only over at least this many
+	// windows with requests.
+	QueueMinIntervals     = 4
+	SaturationLatencyRise = 1.5
+	SaturationRPSFlat     = 1.05
 
 	// WorkersMinRatio: a run with worker stages is read by comparing the
 	// seconds near its fewest scheduled workers with the seconds near its
@@ -162,7 +166,7 @@ func ruleWorkers(c *ctx) []Finding {
 	} else {
 		f.Detail = fmt.Sprintf("Throughput went from %s to %s req/s, much less than the %sx more workers: the extra requests queue inside the target instead of being served. Its limit is below ~%s concurrent requests.",
 			fmtRate(r0), fmtRate(r1), at(w1/w0), at(w1))
-		f.Next = fmt.Sprintf("Rerun at a fixed rate below the limit (--rate %d) to see what users would wait at that load.", niceRate(r1*0.8))
+		f.Next = fmt.Sprintf("Rerun at a fixed rate below the limit (--rate %d) to see what users would wait at that load.", niceRate(c.rateOf(r1)*0.8))
 	}
 	return one(f)
 }
@@ -505,19 +509,19 @@ func ruleRateMissed(c *ctx) []Finding {
 		}
 		expect = (due(w+d) - due(w)) / d
 	}
-	got := c.r.Throughput
+	got := c.rateOf(c.r.Throughput)
 	if got >= RateMissRatio*expect {
 		return nil
 	}
 	share := got / expect
 	f := Finding{ID: "rate-missed", Severity: Warning, Trust: TrustMedium, score: 1 - share,
-		Title: fmt.Sprintf("Reached %s of the %s req/s target (%.0f%%)", fmtRate(got), fmtRate(c.target), 100*share)}
+		Title: fmt.Sprintf("Reached %s of the %s %s target (%.0f%%)", fmtRate(got), fmtRate(c.target), c.rateUnit(), 100*share)}
 	if share < RateMissCritical {
 		f.Severity = Critical
 	}
 	senders := c.senders()
 	if d := c.dropped(); d > 0 {
-		f.Detail = fmt.Sprintf("%s scheduled requests were dropped because all %d senders (--max-in-flight) were busy.", fmtInt(d), senders)
+		f.Detail = fmt.Sprintf("%s scheduled %s were dropped because all %d senders (--max-in-flight) were busy.", fmtInt(d), SlotNoun(c.r), senders)
 		avg := c.r.Latency.Avg
 		if st := c.r.ServiceTime; st != nil && st.Avg > 0 {
 			avg = st.Avg
@@ -525,8 +529,10 @@ func ruleRateMissed(c *ctx) []Finding {
 		if avg > 0 {
 			capacity := float64(senders) / (avg / 1000)
 			f.Detail += fmt.Sprintf(" At %s per request, %d senders can finish about %s req/s.", fmtMs(avg), senders, fmtRate(capacity))
-			if capacity < c.target {
-				need := int(math.Ceil(c.target * avg / 1000 * 1.5))
+			// A sender holds a slot for every request it sends for it (all
+			// steps of a sequence iteration).
+			if c.rateOf(capacity) < c.target {
+				need := int(math.Ceil(c.target / c.share * avg / 1000 * 1.5))
 				f.Next = fmt.Sprintf("Raise the in-flight cap (--max-in-flight %d), or lower the rate (--rate %d) to measure what the target sustains.", need, niceRate(got*0.9))
 			}
 		}
@@ -560,7 +566,7 @@ func ruleOmission(c *ctx) []Finding {
 				"is time requests waited for a free sender while the target was slow (longest wait %s). A closed-loop tool would not show it.",
 				fmtMs(lat), fmtMs(st.P99), fmtMs(gap), fmtMs(om.MaxQueueDelayMs)),
 			Next: fmt.Sprintf("Lower --rate until the two p99s meet: that is what the target sustains at this latency (try --rate %d).",
-				niceRate(c.r.Throughput*0.7))})
+				niceRate(c.rateOf(c.r.Throughput)*0.7))})
 	}
 	if gap < JitterGapMs {
 		f := Finding{ID: "timer-jitter", Severity: Info, score: ratio,
@@ -604,8 +610,14 @@ func ruleTail(c *ctx) []Finding {
 			Next: "Check this machine's CPU and the Connect row under \"Where the time went\"; --warmup 5s opens connections before measuring, --agents spreads the load."})
 	}
 	what := "service time"
+	title := fmt.Sprintf("Slow tail: p99 is %s p50 (%s vs %s)", fmtX(ratio), fmtMs(st.P99), fmtMs(st.P50))
+	if st != &c.r.Latency {
+		// an open run: these are service-time numbers, not the headline
+		// p50/p99 printed above them, so say which
+		title = fmt.Sprintf("Slow tail: %s p99 is %s p50 (%s vs %s)", what, fmtX(ratio), fmtMs(st.P99), fmtMs(st.P50))
+	}
 	f := Finding{ID: "tail", Severity: Info, score: ratio,
-		Title: fmt.Sprintf("Slow tail: p99 is %s p50 (%s vs %s)", fmtX(ratio), fmtMs(st.P99), fmtMs(st.P50)),
+		Title: title,
 		Detail: fmt.Sprintf("Most requests were fast, but 1 in 100 took more than %s. Spikes at a regular interval in the per-second "+
 			"p99 point to garbage collection, a cron job or a cache refresh; one long spike to a stalled dependency.", fmtMs(st.P99)),
 		Next: "Profile or trace the target during a rerun and line its logs up with the per-second p99."}
@@ -614,7 +626,21 @@ func ruleTail(c *ctx) []Finding {
 		// 11 ms against a 0.3 ms p50 is a big ratio but not an alarm: the
 		// slow requests were still quick. Keep it as the info finding.
 	case ratio >= TailRatioWarning && c.open:
-		// requests went out on schedule, so the tail is the target's
+		if q, ok := queueBuilt(c.r.Intervals); ok {
+			// Latency and requests in flight rose together through the
+			// run: the slow requests waited in a queue that kept growing,
+			// which is overload at this rate, not a pause.
+			f.ID, f.Severity = "target-queue", Warning
+			f.Title = fmt.Sprintf("The target queued requests: %s p99 is %s its p50 (%s vs %s) as its queue grew", what, fmtX(ratio), fmtMs(st.P99), fmtMs(st.P50))
+			f.Detail = fmt.Sprintf("Per second, p50 rose from %s in the first seconds to %s in the last while requests in flight went from %.0f to %.0f: "+
+				"requests waited inside the target for a free worker or connection, longer the longer the run went. That is overload at this rate, "+
+				"not a stall (a pause the target recovers from).", fmtMs(q.p0), fmtMs(q.p1), q.n0, q.n1)
+			f.Next = fmt.Sprintf("Lower --rate below what the target sustains (try --rate %d), or find the highest rate that meets your objective with brench find.",
+				niceRate(c.rateOf(c.r.Throughput)*0.7))
+			return one(f)
+		}
+		// requests went out on schedule and did not pile up: the tail is
+		// the target pausing
 		f.ID, f.Severity = "stall", Warning
 		f.Title = fmt.Sprintf("The target stalled: %s p99 is %s its p50 (%s vs %s)", what, fmtX(ratio), fmtMs(st.P99), fmtMs(st.P50))
 	case ratio >= TailRatioWarning:
@@ -628,6 +654,42 @@ func ruleTail(c *ctx) []Finding {
 		f.Detail += " This was a closed loop, so users waiting behind those slow requests are not counted: --rate shows them."
 	}
 	return one(f)
+}
+
+// queueRise is how the per-second p50 and requests in flight moved
+// between the first and last third of a run.
+type queueRise struct{ p0, p1, n0, n1 float64 }
+
+// queueBuilt reports whether a queue grew through the run: the last
+// third's median p50 at least SaturationLatencyRise times the first's
+// (and 1 ms more), with the requests in flight rising as much (and by at
+// least 2). Needs QueueMinIntervals windows; a change of load (segments)
+// is the caller's to rule out.
+func queueBuilt(iv []models.IntervalStat) (queueRise, bool) {
+	var xs []models.IntervalStat
+	for _, x := range iv {
+		if x.Requests > 0 {
+			xs = append(xs, x)
+		}
+	}
+	n := len(xs)
+	if n < QueueMinIntervals {
+		return queueRise{}, false
+	}
+	k := max(n/3, 1)
+	part := func(w []models.IntervalStat) (p50, inflight float64) {
+		var a, b []float64
+		for _, x := range w {
+			a, b = append(a, x.P50Ms), append(b, float64(x.InFlight))
+		}
+		return median(a), median(b)
+	}
+	var q queueRise
+	q.p0, q.n0 = part(xs[:k])
+	q.p1, q.n1 = part(xs[n-k:])
+	ok := q.p0 > 0 && q.p1 >= SaturationLatencyRise*q.p0 && q.p1-q.p0 >= 1 &&
+		q.n1 >= SaturationLatencyRise*q.n0 && q.n1-q.n0 >= 2
+	return q, ok
 }
 
 // periodicSpikes returns the spacing in seconds of per-second p99 spikes
@@ -695,10 +757,10 @@ func ruleSaturation(c *ctx) []Finding {
 			"is waiting inside the target. It is at its limit, or degrading as the run goes on (a leak, a growing queue).", k)}
 	if c.open {
 		f.Next = fmt.Sprintf("Find the knee: rerun at --rate %d and --rate %d and compare p99; check the target's CPU, memory and pools.",
-			niceRate(r1*0.5), niceRate(r1*0.75))
+			niceRate(c.rateOf(r1)*0.5), niceRate(c.rateOf(r1)*0.75))
 	} else {
 		f.Next = fmt.Sprintf("Rerun at a fixed rate below the limit (--rate %d) and watch the target's CPU, memory and pools during the run.",
-			niceRate(r1*0.7))
+			niceRate(c.rateOf(r1)*0.7))
 	}
 	return one(f)
 }
@@ -814,10 +876,10 @@ func ruleClosedLoop(c *ctx) []Finding {
 	}
 	return one(Finding{ID: "closed-loop", Severity: Info,
 		Title: "Closed loop: queueing users would feel is hidden",
-		Detail: fmt.Sprintf("Each of the %d connections waited for its response before sending again, so when the target slowed "+
-			"down brench sent less, and latency shows service time only.", c.cfg.Workers),
-		Next: fmt.Sprintf("Rerun at a fixed rate to measure what users wait: --rate %d (about 70%% of the %s req/s reached).",
-			niceRate(c.r.Throughput*0.7), fmtRate(c.r.Throughput))})
+		Detail: fmt.Sprintf("%s waited for its response before sending again, so when the target slowed "+
+			"down brench sent less, and latency shows service time only.", eachConnection(c.cfg.Workers)),
+		Next: fmt.Sprintf("Rerun at a fixed rate to measure what users wait: --rate %d (about 70%% of the %s %s reached).",
+			niceRate(c.rateOf(c.r.Throughput)*0.7), fmtRate(c.rateOf(c.r.Throughput)), c.rateUnit())})
 }
 
 func ruleClientCPU(c *ctx) []Finding {
@@ -914,4 +976,12 @@ func requestsText(n int64) string {
 		return "1 request"
 	}
 	return fmtInt(n) + " requests"
+}
+
+// eachConnection is "Each of the 10 connections", or "The one connection".
+func eachConnection(n int) string {
+	if n == 1 {
+		return "The one connection"
+	}
+	return fmt.Sprintf("Each of the %d connections", n)
 }

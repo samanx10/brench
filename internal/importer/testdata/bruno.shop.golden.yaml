@@ -1,0 +1,68 @@
+scenario:
+  mode: sequence
+  steps:
+    - name: Admin / List orders
+      method: GET
+      url: http://127.0.0.1:3000/admin/orders?limit=50
+      headers:
+        Accept: application/vnd.shop+json
+        Authorization: Bearer ${env:ADMIN_TOKEN}
+        X-Client: brench-test
+        X-Tenant: acme
+      check:
+        - status: 200,206
+        - json: total
+          gte: 0
+        - json: items
+          exists: true
+        - json: error
+          exists: false
+        - header: content-type
+          contains: json
+        - maxMs: 1500
+        - json: next
+          matches: ^/admin/orders
+    - name: Admin / Upload logo
+      method: POST
+      url: http://127.0.0.1:3000/admin/logo
+      headers:
+        Accept: application/vnd.shop+json
+        Authorization: Bearer ${env:ADMIN_TOKEN}
+        Content-Type: multipart/form-data; boundary=------------------------brench04597dad111d24104c61548f
+        X-Client: brench-test
+        X-Tenant: acme
+      body: !!binary |
+        LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS1icmVuY2gwNDU5N2RhZDExMWQyNDEwNGM2MT
+        U0OGYNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0idGVuYW50Ig0K
+        DQphY21lDQotLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLWJyZW5jaDA0NTk3ZGFkMTExZD
+        I0MTA0YzYxNTQ4Zg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJj
+        YXB0aW9uIg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNClNwcmluZyBzYWxlDQotLS
+        0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLWJyZW5jaDA0NTk3ZGFkMTExZDI0MTA0YzYxNTQ4
+        Zg0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJsb2dvIjsgZmlsZW
+        5hbWU9ImxvZ28uYmluIg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9vY3RldC1zdHJl
+        YW0NCg0KTE9HTwD/EA0KLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS1icmVuY2gwNDU5N2
+        RhZDExMWQyNDEwNGM2MTU0OGYtLQ0K
+      check:
+        - status: "201"
+    - name: Admin / Plain note
+      method: POST
+      url: http://127.0.0.1:3000/admin/notes
+      headers:
+        Accept: text/plain
+        Content-Type: text/plain
+        X-Client: brench-test
+        X-Tenant: acme
+      body: page size 50
+    - name: Admin / Reports / Daily
+      method: GET
+      url: http://127.0.0.1:3000/admin/reports/daily
+      headers:
+        Accept: application/vnd.shop+json
+        Authorization: Bearer ${env:ADMIN_TOKEN}
+        X-Client: brench-test
+        X-Report: daily
+        X-Tenant: acme
+# env: ADMIN_TOKEN
+# note: secret environment variables are never written out: they became ${env:NAME} placeholders
+# not imported: folder Admin: the script:pre-request block was not imported; scripts do not run in brench
+# not imported: Admin / List orders: assertion res.body.items: isArray was not imported (brench reads eq, gt, gte, lt, lte, in, contains, notContains, matches, startsWith, endsWith, isDefined and isUndefined on res.status, res.body..., res.headers... and res.responseTime)

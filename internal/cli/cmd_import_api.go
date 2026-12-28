@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -88,24 +87,24 @@ func (a *App) importAPI(kind string, args []string) int {
 	switch kind {
 	case "http":
 		var data []byte
-		if data, err = os.ReadFile(file); err != nil {
+		if data, err = readInputFile(file); err != nil {
 			fmt.Fprintf(a.stderr, "brench import http: %v\n", err)
 			return ExitUsage
 		}
 		res, err = importer.ImportHTTPFile(data, importer.HTTPFileOptions{APIOptions: ao, Path: file, Env: env, EnvFile: envFile, PrivateEnvFile: privFile})
 	case "postman":
 		var data, envData []byte
-		if data, err = os.ReadFile(file); err != nil {
+		if data, err = readInputFile(file); err != nil {
 			fmt.Fprintf(a.stderr, "brench import postman: %v\n", err)
 			return ExitUsage
 		}
 		if environment != "" {
-			if envData, err = os.ReadFile(environment); err != nil {
+			if envData, err = readInputFile(environment); err != nil {
 				fmt.Fprintf(a.stderr, "brench import postman: environment: %v\n", err)
 				return ExitUsage
 			}
 		}
-		res, err = importer.ImportPostman(data, importer.PostmanOptions{APIOptions: ao, Environment: envData, Folder: folder})
+		res, err = importer.ImportPostman(data, importer.PostmanOptions{APIOptions: ao, Environment: envData, Folder: folder, Dir: filepath.Dir(file)})
 	case "bruno":
 		res, err = importer.ImportBruno(file, importer.BrunoOptions{APIOptions: ao, Env: env, Folder: folder})
 	}

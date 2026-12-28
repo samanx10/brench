@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/samanx10/brench/internal/buildinfo"
 	"github.com/samanx10/brench/internal/envexpand"
@@ -38,7 +40,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 		return
 	}
 	// inbound rate limit
@@ -49,56 +51,11 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var cfg models.TestConfig
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&cfg); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+	if err := decodeStart(w, r, &cfg, nil); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	// sanitize headers: trim, reject hop-by-hop
-	sanitized := make(map[string]string, len(cfg.Headers))
-	for k, v := range cfg.Headers {
-		k = strings.TrimSpace(k)
-		if k == "" {
-			continue
-		}
-		lk := strings.ToLower(k)
-		// block hop-by-hop that break transport; silently drop
-		if lk == "content-length" || lk == "host" || lk == "connection" {
-			continue
-		}
-		sanitized[k] = v
-	}
-	cfg.Headers = sanitized
-
-	// sanitize scenario if present
-	if cfg.Scenario != nil {
-		for i := range cfg.Scenario.Steps {
-			st := &cfg.Scenario.Steps[i]
-			if st.Method == "" {
-				st.Method = "GET"
-			}
-			st.Method = strings.ToUpper(st.Method)
-			if st.Weight < 0 {
-				st.Weight = 1
-			}
-			if st.Weight == 0 {
-				st.Weight = 1
-			}
-			// sanitize step headers
-			sanitizedStep := make(map[string]string, len(st.Headers))
-			for k, v := range st.Headers {
-				k = strings.TrimSpace(k)
-				if k == "" {
-					continue
-				}
-				lk := strings.ToLower(k)
-				if lk == "content-length" || lk == "host" || lk == "connection" {
-					continue
-				}
-				sanitizedStep[k] = v
-			}
-			st.Headers = sanitizedStep
-		}
-	}
+	sanitizeConfig(&cfg)
 	// defaults
 	if cfg.Method == "" {
 		cfg.Method = "GET"
@@ -112,10 +69,12 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg.Workers == 0 {
 		cfg.Workers = 10
+		defaultMaxInFlight(&cfg, s.limits)
 	}
 	if cfg.DurationSeconds == 0 {
 		cfg.DurationSeconds = 10
 	}
+	countDuration(&cfg)
 
 	// only one active test at a time (checked again below, under the same
 	// lock that claims the slot: validation resolves names and takes time)
@@ -132,16 +91,22 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	}
 	shown := cfg
 	expanded := false
+	var rec *envexpand.Recorder // the filled-in values, hidden from errors
 	if s.config.ExpandEnv && envexpand.Uses(cfg) {
 		t := envexpand.Save(cfg)
-		if err := s.expandEnv(&cfg); err != nil {
+		var err error
+		if rec, err = s.expandEnvRec(&cfg); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		shown, expanded = t.Restore(cfg), true
 	}
-	if err := loadtest.ValidateConfig(cfg, s.runLimits()); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	limits := s.runLimits()
+	if expanded {
+		limits = s.filledLimits(limits)
+	}
+	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": rec.Hide(err.Error())})
 		return
 	}
 
@@ -149,7 +114,7 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	if expanded {
 		s.shownConfigs.Store(id, shown)
 	}
-	engine := loadtest.NewEngine(id, cfg, s.runLimits())
+	engine := loadtest.NewEngine(id, cfg, limits)
 	engine.EnableControls() // POST /api/tests/{id}/control (api_control.go)
 	s.mu.Lock()
 	if s.busyLocked(w) {
@@ -168,12 +133,12 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	s.testStarting = false
 	s.mu.Unlock()
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": rec.Hide(err.Error())})
 		return
 	}
 	s.persistEngine(engine)
 
-	slog.Info("test created", "id", id, "method", cfg.Method, "url", cfg.URL, "workers", cfg.Workers, "duration", cfg.DurationSeconds, "ip", ip, "requestID", r.Context().Value(ctxKeyRequestID))
+	slog.Info("test created", "id", id, "method", cfg.Method, "url", loadtest.RedactURL(shown.URL), "workers", cfg.Workers, "duration", cfg.DurationSeconds, "ip", ip, "requestID", r.Context().Value(ctxKeyRequestID))
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":     id,
 		"status": engine.Status(),
@@ -183,7 +148,24 @@ func (s *Server) handleCreateTest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// busyLocked writes a 409 and reports true when a test or a comparison is
+const errDraining = "a deleted test is still stopping: try again in a moment"
+
+// drainingLocked reports whether a test deleted while it ran is still
+// stopping. Caller holds s.mu.
+func (s *Server) drainingLocked() bool {
+	if s.draining == nil {
+		return false
+	}
+	switch s.draining.Status() {
+	case models.StatusRunning, models.StatusStarting, models.StatusStopping:
+		return true
+	}
+	s.draining = nil
+	return false
+}
+
+// busyLocked writes a 409 and reports true when a test, a comparison or a
+// find search (api_find.go) is
 // running or being started. Caller holds s.mu.
 func (s *Server) busyLocked(w http.ResponseWriter) bool {
 	if s.current != nil {
@@ -193,12 +175,23 @@ func (s *Server) busyLocked(w http.ResponseWriter) bool {
 			return true
 		}
 	}
+	if s.drainingLocked() {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errDraining})
+		return true
+	}
 	if busy := s.activeCompareLocked(); busy != "" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "a comparison is running", "activeCompareId": busy})
 		return true
 	}
+	if s.findRunning != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a find search is running", "activeFindId": s.findRunning})
+		return true
+	}
 	return false
 }
+
+// maxListLimit is the most runs or comparisons one list request returns.
+const maxListLimit = 200
 
 func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 	limit := 50
@@ -213,10 +206,12 @@ func (s *Server) handleListTests(w http.ResponseWriter, r *http.Request) {
 			offset = n
 		}
 	}
-	// clamp limit/offset
-	if limit <= 0 || limit > 200 {
+	// clamp limit/offset: a limit over the maximum gets the maximum (the
+	// docs say "at most 200"), a missing or bad one the default.
+	if limit <= 0 {
 		limit = 50
 	}
+	limit = min(limit, maxListLimit)
 	if offset < 0 {
 		offset = 0
 	}
@@ -288,20 +283,27 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			delete(s.engines, id)
 			if s.current != nil && s.current.ID() == id {
 				s.current.Stop()
+				s.draining = s.current // holds the slot until it has stopped
 				s.current = nil
 			}
 		}
 		s.mu.Unlock()
+		resp := map[string]any{"status": "deleted", "id": id}
 		if s.store != nil {
+			saved, inStore := s.store.Get(id)
 			if err := s.store.Delete(id); err != nil && !hasEngine {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "test not found"})
 				return
+			} else if err == nil && inStore {
+				// kept for undoWindow: Undo, or a reload, can bring it back
+				s.trash.put(trashItem{kind: trashRun, id: id, name: runLabel(saved), run: &saved})
+				resp["undoSeconds"] = int(undoWindow / time.Second)
 			}
 		} else if !hasEngine {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "test not found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "id": id})
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -344,7 +346,7 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		http.NotFound(w, r)
+		testRouteMismatch(w, r, parts)
 		return
 	}
 
@@ -354,6 +356,12 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 			fr.Test.Config = loadtest.RedactCredentials(fr.Test.Config)
 			if len(parts) == 2 && parts[1] == "control" && r.Method == http.MethodPost {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": loadtest.ErrControlFinished.Error()})
+				return
+			}
+			if len(parts) == 2 && parts[1] == "stop" && r.Method == http.MethodPost {
+				// finished before this server started: nothing to stop, as
+				// for a finished run still in memory
+				writeJSON(w, http.StatusOK, map[string]string{"status": fr.Test.Status, "id": fr.Test.ID})
 				return
 			}
 			if len(parts) == 2 && parts[1] == "results" && r.Method == http.MethodGet {
@@ -379,12 +387,69 @@ func (s *Server) handleTestSubroutes(w http.ResponseWriter, r *http.Request) {
 				})
 				return
 			}
+			testRouteMismatch(w, r, parts)
+			return
 		}
 	}
 	writeJSON(w, http.StatusNotFound, map[string]string{"error": "test not found"})
 }
 
+// testRoutes are the methods each /api/tests/{id}[/action] answers.
+var testRoutes = map[string][]string{
+	"":            {http.MethodGet, http.MethodDelete},
+	"stop":        {http.MethodPost},
+	"control":     {http.MethodPost},
+	"results":     {http.MethodGet},
+	"report.html": {http.MethodGet},
+	"csv":         {http.MethodGet},
+}
+
+// route answers a sub-route no case took: 405 with Allow when action is
+// known (routes lists its methods), 404 otherwise.
+func route(w http.ResponseWriter, r *http.Request, action string, routes map[string][]string) {
+	if allow, ok := routes[action]; ok {
+		methodNotAllowed(w, allow...)
+		return
+	}
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such route: " + r.URL.Path})
+}
+
+// testRouteMismatch answers a request for a known test that no route
+// took: 405 with Allow for a known action, 404 for an unknown one.
+func testRouteMismatch(w http.ResponseWriter, r *http.Request, parts []string) {
+	action := ""
+	if len(parts) == 2 {
+		action = parts[1]
+	} else if len(parts) > 2 {
+		action = "\x00" // deeper paths are not routes
+	}
+	route(w, r, action, testRoutes)
+}
+
+// methodNotAllowed writes a 405 with the Allow header the RFC asks for.
+func methodNotAllowed(w http.ResponseWriter, allow ...string) {
+	w.Header().Set("Allow", strings.Join(allow, ", "))
+	msg := "use " + allow[0]
+	if n := len(allow); n > 1 {
+		msg = "use " + strings.Join(allow[:n-1], ", ") + " or " + allow[n-1]
+	}
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": msg})
+}
+
+// onlyGet answers 405 for anything but GET and HEAD and reports whether
+// the request may go on.
+func onlyGet(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	methodNotAllowed(w, http.MethodGet, http.MethodHead)
+	return false
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if !onlyGet(w, r) {
+		return
+	}
 	b := buildinfo.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
@@ -397,6 +462,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if !onlyGet(w, r) {
+		return
+	}
 	// readiness: ok if server is serving, even if a test is running
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
@@ -406,6 +474,9 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 // (internal/metrics), plus a test_id label naming the run in the history.
 // Without a run it writes a comment only.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !onlyGet(w, r) {
+		return
+	}
 	s.mu.Lock()
 	current := s.current
 	s.mu.Unlock()
@@ -439,6 +510,9 @@ func serveCollector(e *loadtest.Engine) *metrics.Collector {
 }
 
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
+	if !onlyGet(w, r) { // the page and its assets; /s/x included
+		return
+	}
 	if s.webFS == nil {
 		http.Error(w, "web assets not embedded", http.StatusInternalServerError)
 		return
@@ -473,4 +547,83 @@ func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 	}
 	w.Write(data)
+}
+
+// sanitizeConfig trims header names and drops the hop-by-hop headers that
+// break the transport (Content-Length, Host, Connection), at the top level
+// and in every scenario step, and fills step defaults (GET, weight 1).
+func sanitizeConfig(cfg *models.TestConfig) {
+	// sanitize headers: trim, reject hop-by-hop
+	sanitized := make(map[string]string, len(cfg.Headers))
+	for k, v := range cfg.Headers {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		lk := strings.ToLower(k)
+		// block hop-by-hop that break transport; silently drop
+		if lk == "content-length" || lk == "host" || lk == "connection" {
+			continue
+		}
+		sanitized[k] = v
+	}
+	cfg.Headers = sanitized
+
+	// sanitize scenario if present
+	if cfg.Scenario != nil {
+		for i := range cfg.Scenario.Steps {
+			st := &cfg.Scenario.Steps[i]
+			if st.Method == "" {
+				st.Method = "GET"
+			}
+			st.Method = strings.ToUpper(st.Method)
+			if st.Weight < 0 {
+				st.Weight = 1
+			}
+			if st.Weight == 0 {
+				st.Weight = 1
+			}
+			// sanitize step headers
+			sanitizedStep := make(map[string]string, len(st.Headers))
+			for k, v := range st.Headers {
+				k = strings.TrimSpace(k)
+				if k == "" {
+					continue
+				}
+				lk := strings.ToLower(k)
+				if lk == "content-length" || lk == "host" || lk == "connection" {
+					continue
+				}
+				sanitizedStep[k] = v
+			}
+			st.Headers = sanitizedStep
+		}
+	}
+}
+
+// countDuration gives a fixed-rate run with a request count (the form's
+// "Stop after", brench run -n) the length its schedule needs, as brench run
+// -n --rate does: the form's duration would cut it short or idle past it.
+// A closed loop keeps its duration as the cap; stages set their own.
+func countDuration(cfg *models.TestConfig) {
+	open := cfg.Executor == models.ExecutorConstantRate || (cfg.Executor == "" && cfg.RequestsPerSecond > 0)
+	if cfg.Requests <= 0 || !open || cfg.RequestsPerSecond <= 0 || len(cfg.Stages) > 0 {
+		return
+	}
+	need := loadtest.CountDuration(*cfg, cfg.Requests)
+	if need == math.MaxInt64 {
+		return
+	}
+	cfg.DurationSeconds = max(1, int((need+time.Second-1)/time.Second))
+}
+
+// defaultMaxInFlight is the CLI's and MCP's rule for a config that names no
+// workers: a fixed-rate run is not capped at the 10 default workers in
+// flight (that would drop arrivals as soon as latency x rate passed 10) but
+// at 1000, or MAX_WORKERS when lower. Call it where the 10 is filled in.
+func defaultMaxInFlight(c *models.TestConfig, l models.Limits) {
+	rate := c.Executor == models.ExecutorConstantRate || (c.Executor == "" && c.RequestsPerSecond > 0)
+	if rate && c.MaxInFlight == 0 {
+		c.MaxInFlight = min(1000, max(1, l.MaxWorkers))
+	}
 }

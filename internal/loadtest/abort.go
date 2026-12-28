@@ -2,7 +2,6 @@ package loadtest
 
 import (
 	"fmt"
-	"log/slog"
 	"strconv"
 	"time"
 
@@ -52,7 +51,7 @@ func (e *Engine) watchSLO() {
 		if c, n, ok := slo.Broken(checks, fr); ok {
 			at := now.Sub(e.measureStart).Seconds()
 			info := &models.AbortInfo{
-				Check:     slo.Label(c.Metric, c.Step, c.Status) + c.Op + strconv.FormatFloat(c.Threshold, 'f', -1, 64) + c.Unit,
+				Check:     slo.CheckText(c.Metric, c.Step, c.Status, c.Op, c.Threshold),
 				Actual:    c.Actual,
 				Unit:      c.Unit,
 				AtSeconds: roundTo(at, 1),
@@ -64,7 +63,7 @@ func (e *Engine) watchSLO() {
 				e.aborted = info
 			}
 			e.mu.Unlock()
-			slog.Info("SLO failed, stopping the run (--abort-on-fail)", "id", e.id, "check", info.Check, "actual", c.Actual, "requests", n)
+			e.log().Info("SLO failed, stopping the run (--abort-on-fail)", "id", e.id, "check", info.Check, "actual", c.Actual, "requests", n)
 			e.Stop()
 			return
 		}
@@ -86,6 +85,7 @@ func AbortReason(a models.AbortInfo) string {
 }
 
 func fmtAbortValue(v float64, unit string) string {
+	unit = slo.ShowUnit(unit) // 50 req/s, not 50rps
 	switch {
 	case v == float64(int64(v)):
 		return strconv.FormatInt(int64(v), 10) + unit

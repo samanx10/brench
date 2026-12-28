@@ -15,7 +15,8 @@ or when stdin is not a terminal (CI, scripts, pipes), it uses the flags and
 sensible defaults and asks nothing.
 
 What to test (\-\-mode):
-  quick     quick check: 10 connections for 10 s, is it up and how fast (default)
+  quick     quick check: 10 connections for 10 s, is it up and how fast
+            (default)
   max       find max throughput: more connections, ramp\-up and warmup
   rate      fixed rate: N requests/s on a schedule, the SLO question
             ("what do users wait at N req/s?"), with a p99 limit
@@ -27,7 +28,8 @@ What to test (\-\-mode):
 Flags:
   \-m, \-\-mode M            one of the modes above
   \-t, \-\-template NAME     write a ready template instead (see Templates below)
-  \-d, \-\-duration D        how long to measure: 10s, 1m or seconds (default 10s quick, 30s otherwise)
+  \-d, \-\-duration D        how long to measure: 10s, 1m or seconds (default 10s
+                          quick, 30s otherwise)
   \-r, \-\-rate N            requests per second (rate mode, default 100)
   \-c, \-\-concurrency N     connections (default 10, 50 for max)
       \-\-url\-b URL         the second URL (compare)
@@ -37,11 +39,13 @@ Flags:
       \-\-plaintext         gRPC without TLS (h2c), for local servers
       \-\-message S         WebSocket message to echo (default ping)
       \-\-name S            run name in reports (default from the host)
-  \-o, \-\-output PATH       where to write the config (default brench.yaml; \- = stdout)
+  \-o, \-\-output PATH       where to write the config (default brench.yaml;
+                          \- = stdout)
       \-\-force             overwrite an existing file
   \-y, \-\-yes               ask nothing: use the flags and defaults
       \-\-ask               ask the questions even when stdin does not look like a
-                          terminal (Git Bash / mintty on Windows, some IDE consoles)
+                          terminal (Git Bash / mintty on Windows, some IDE
+                          consoles)
 
 The file is checked with the same rules brench run uses before it is written.
 Nothing is sent to the target.
@@ -55,12 +59,13 @@ Templates (\-\-template NAME, no questions; \-\-template list shows them):
 
 CI files (brench init ci NAME): start the service, wait for it, run brench
 with an SLO and keep the reports. github uses the brench action; gitlab,
-circleci and jenkins install brench with go install. The target is the
-config file (\-f, or brench.yaml when it exists), else the URL.
+circleci and jenkins install the release with scripts/install.sh. The target
+is the config file (\-f, or brench.yaml when it exists), else the URL.
   \-f, \-\-config FILE       config to run (default brench.yaml when it exists)
       \-\-slo S             pass/fail rule (default p99<500ms,error\-rate<1%)
       \-\-start CMD         command that starts your service (default: a TODO)
-      \-\-health URL        URL to poll until the service answers (default: the target)
+      \-\-health URL        URL to poll until the service answers (default: the
+                          target)
       \-\-gate              github: an interleaved pull\-request gate instead
   \-o, \-\-output PATH       default .github/workflows/brench.yml, .gitlab\-ci.yml,
                           .circleci/config.yml or Jenkinsfile; \- = stdout
@@ -69,9 +74,11 @@ Examples:
   brench init                                   ask me
   brench init https://api.example.com/health \-y
   brench init https://api.example.com/items \-\-mode rate \-\-rate 200 \-d 1m \-y
-  brench init https://old.example.com \-\-mode compare \-\-url\-b https://new.example.com \-y
+  brench init https://old.example.com \-\-mode compare \e
+      \-\-url\-b https://new.example.com \-y
   brench init \-\-mode har \-\-har session.har \-y
-  brench init 127.0.0.1:50051 \-\-mode grpc \-\-grpc\-method pkg.Svc/Get \-\-plaintext \-y
+  brench init 127.0.0.1:50051 \-\-mode grpc \-\-grpc\-method pkg.Svc/Get \e
+      \-\-plaintext \-y
   brench init \-\-template scenario https://staging.example.com
   brench init ci github \-\-start "make run &"
 .fi

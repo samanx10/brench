@@ -144,3 +144,91 @@ func TestRestartCommand(t *testing.T) {
 		}
 	}
 }
+
+// The page may allow this machine only (scope "loopback"): the next run's
+// limits allow loopback and keep the private network blocked; the demo on the
+// loopback listener becomes usable; an unknown scope is refused.
+func TestLocalTargetsLoopbackScope(t *testing.T) {
+	s, base := localServer(t, nil)
+	code, m := postLocal(t, base, `{"allow":true,"scope":"loopback"}`, nil)
+	if code != http.StatusOK || m["allowed"] != false || m["loopback"] != true || m["scope"] != "loopback" || m["session"] != true {
+		t.Fatalf("allow loopback: %d %v", code, m)
+	}
+	l := s.runLimits()
+	if l.AllowPrivate || !l.AllowLoopback {
+		t.Fatalf("run limits after the loopback switch: %+v", l)
+	}
+	if s.limits.AllowLoopback {
+		t.Fatal("the switch must not change the server's own limits")
+	}
+	resp, err := http.Get(base + "/api/capabilities")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var caps struct {
+		AllowLoopback bool `json:"allowLoopback"`
+		Demo          struct {
+			Usable bool `json:"usable"`
+		} `json:"demo"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&caps)
+	resp.Body.Close()
+	if !caps.AllowLoopback || !caps.Demo.Usable {
+		t.Errorf("capabilities after the loopback switch: %+v", caps)
+	}
+	// widen to the private network, then off again
+	if code, m = postLocal(t, base, `{"allow":true,"scope":"private"}`, nil); code != http.StatusOK || m["allowed"] != true || m["scope"] != "private" {
+		t.Fatalf("allow private: %d %v", code, m)
+	}
+	if code, m = postLocal(t, base, `{"allow":false}`, nil); code != http.StatusOK || m["loopback"] != false || m["scope"] != "" {
+		t.Fatalf("off: %d %v", code, m)
+	}
+	if code, _ = postLocal(t, base, `{"allow":true,"scope":"lan"}`, nil); code != http.StatusBadRequest {
+		t.Errorf("unknown scope: %d", code)
+	}
+	if l := s.runLimits(); l.AllowLoopback || l.AllowPrivate {
+		t.Errorf("a refused request changed the limits: %+v", l)
+	}
+}
+
+// A server started with --allow-loopback says so, offers the private-network
+// switch on top, and its restart commands name both flags.
+func TestLocalTargetsLoopbackFromFlag(t *testing.T) {
+	s, base := localServer(t, func(s *Server) { s.limits.AllowLoopback = true })
+	_ = s
+	resp, err := http.Get(base + "/api/local-targets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if st["loopback"] != true || st["allowed"] != false || st["loopbackFromFlag"] != true || st["toggle"] != true {
+		t.Fatalf("state: %v", st)
+	}
+	if st["restart"] != "brench serve --allow-private" || st["restartLoopback"] != "brench serve --allow-loopback" {
+		t.Errorf("restart commands: %v / %v", st["restart"], st["restartLoopback"])
+	}
+	if code, m := postLocal(t, base, `{"allow":false}`, nil); code != http.StatusOK || m["loopback"] != true {
+		t.Errorf("turning the page switch off must keep the flag's loopback: %d %v", code, m)
+	}
+}
+
+// The terminal commands the page shows name the narrowest switch: this
+// machine only for loopback targets, the private network as soon as one
+// target is on it, nothing for public targets.
+func TestWebPrivateFlag(t *testing.T) {
+	got := runWebModule(t, `
+const { privateFlag } = await import('./js/local.js');
+process.stdout.write(JSON.stringify([
+  privateFlag(['https://example.com/']),
+  privateFlag(['http://127.0.0.1:8080/', 'http://localhost:3000/', 'http://[::1]:9/', 'http://api.localhost/']),
+  privateFlag(['http://127.0.0.1:8080/', 'http://10.0.0.5/']),
+  privateFlag(['http://172.20.1.1/']), privateFlag(['http://169.254.169.254/']), privateFlag(['http://100.64.0.1/']),
+  privateFlag(['http://0.0.0.0:8080/']), privateFlag(['127.0.0.1:50051']), privateFlag(['http://[fd00::1]/']),
+]));`)
+	want := `["","--allow-loopback","--allow-private","--allow-private","--allow-private","--allow-private","--allow-private","--allow-loopback","--allow-private"]`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

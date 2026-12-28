@@ -21,7 +21,8 @@ It takes every brench run flag for the request (\-X, \-H, \-b, \-\-bearer, \-\-d
 \-\-env\-file). With no URL and no \-f it uses brench.yaml in this folder.
 
 Flags (besides the run flags):
-      \-\-body\-limit N      show at most N bytes of each body (default 2048; 0 = all)
+      \-\-body\-limit N      show at most N bytes of each body (default 2048;
+                          0 = all)
   \-o, \-\-output json       print the request(s) and response(s) as JSON
 
 Exit codes: 0 every request got a response and every check passed,
@@ -29,7 +30,8 @@ Exit codes: 0 every request got a response and every check passed,
 
 Examples:
   brench probe https://api.example.com/health
-  brench probe https://api.example.com/orders \-X POST \-b @order.json \-\-bearer "$TOKEN"
+  brench probe https://api.example.com/orders \-X POST \-b @order.json \e
+      \-\-bearer "$TOKEN"
   brench probe http://127.0.0.1:8080/ \-\-allow\-private \-\-check status=200
   brench probe \-e staging                      the scenario in brench.yaml, once
 .fi

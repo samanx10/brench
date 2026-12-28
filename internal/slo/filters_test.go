@@ -17,7 +17,7 @@ func TestParseFilters(t *testing.T) {
 		{`errors{step="GET /items",status=4xx}<1%`, `error-rate{step="GET /items",status=4xx}<1%`},
 		{`p95{step='a,b{c}'}<1s, p99<200`, `p95{step="a,b{c}"}<1000ms,p99<200ms`},
 		{`p95{status=503,step=x}<1s`, ""}, // latency by status is refused (below)
-		{"failed{code=503}<=0,rps{name=home}>10", "failed{status=503}<=0,rps{step=home}>10rps"},
+		{"failed{code=503}<=0,rps{name=home}>10", "failed{status=503}<=0,rps{step=home}>10"},
 		{"p99<200ms,error-rate<1%", "p99<200ms,error-rate<1%"}, // old syntax unchanged
 	}
 	for _, c := range cases {
@@ -95,7 +95,7 @@ func TestEvaluateFilters(t *testing.T) {
 		{"requests{status=404}<=5", 5, true, true, "requests{status=404} 5 (want <= 5)"},
 		{"failed{step=login,status=503}<1", 8, true, false, "failed{step=login,status=503} 8 (want < 1)"},
 		{"error-rate{step=login}<1%", float64(9) / 500 * 100, true, false, "error-rate{step=login} 1.80% (want < 1%)"},
-		{"rps{step=login}>40", 50, true, true, "rps{step=login} 50rps (want > 40rps)"},
+		{"rps{step=login}>40", 50, true, true, "rps{step=login} 50 req/s (want > 40 req/s)"},
 		{"p99{step=logout}<1s", 0, false, false, `p99{step=logout} < 1000ms: not measured (no step named "logout" (steps: login, GET /items, idle))`},
 		{"p99{step=idle}<1s", 0, false, false, `p99{step=idle} < 1000ms: not measured (step "idle" sent no request)`},
 	}

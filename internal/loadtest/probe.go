@@ -47,6 +47,10 @@ type ProbeTimings struct {
 type ProbeCheck struct {
 	Name   string
 	Passed bool
+	// Why says what besides its condition failed the check: the body was
+	// cut at MaxResponseBodyBytes, or the check's template failed while it
+	// ran; "" otherwise.
+	Why string
 }
 
 // Probe sends one request, or one pass through the scenario's steps in
@@ -69,11 +73,11 @@ func (e *Engine) Probe(ctx context.Context) ([]ProbeStep, error) {
 	if err := e.applyConfigClient(cfg); err != nil {
 		return nil, err
 	}
-	if err := e.transportOpts.checkPrivate(e.limits.AllowPrivate); err != nil {
+	if err := e.transportOpts.checkPrivate(policyOf(e.limits)); err != nil {
 		return nil, err
 	}
 	client := newHTTPClient(cfg, e.limits, 1, e.tlsConfig, -1)
-	client.Transport = e.transportOpts.apply(client.Transport.(*http.Transport), e.limits.AllowPrivate)
+	client.Transport = e.transportOpts.apply(client.Transport.(*http.Transport), policyOf(e.limits))
 	defer client.CloseIdleConnections()
 	e.plan, e.client = p, client
 
@@ -173,9 +177,12 @@ func (s *sender) probeStep(i int) ProbeStep {
 	if rerr != nil {
 		r.Err = categorizeError(rerr) + ": reading the body: " + rerr.Error()
 	}
-	s.body = r.ResponseBody
+	var dcut bool
+	s.body, dcut = decodeContentCut(resp.Header, r.ResponseBody, limit) // checks and extract read it decoded
+	s.bodyCut = r.Cut || dcut
 	s.js.reset(s.body)
 	if rerr == nil && (len(st.extract) > 0 || st.extractor != "") {
+		s.missed = s.missed[:0]
 		s.extract(st, resp.Header)
 	}
 	r.Extracted = map[string]string{}
@@ -196,7 +203,7 @@ func (s *sender) probeChecks(i int, st *preparedStep, r *ProbeStep, resp *checkR
 	if len(st.checks) == 0 {
 		return
 	}
-	in := checkInput{failed: resp == nil, latency: latency, body: s.body, json: &s.js}
+	in := checkInput{failed: resp == nil, latency: latency, body: s.body, json: &s.js, cut: s.bodyCut}
 	if resp != nil {
 		in.status, in.header = resp.status, resp.header
 	} else {
@@ -208,6 +215,30 @@ func (s *sender) probeChecks(i int, st *preparedStep, r *ProbeStep, resp *checkR
 		in.render = s.renderCopy
 	}
 	for j := range st.checks {
-		r.Checks = append(r.Checks, ProbeCheck{Name: st.checks[j].name, Passed: st.checks[j].eval(&in)})
+		ok, why := st.checks[j].evalWhy(&in)
+		pc := ProbeCheck{Name: st.checks[j].name, Passed: ok}
+		switch why {
+		case checkWhyCut:
+			pc.Why = CheckCutWhy(s.e.limits.MaxResponseBodyBytes)
+		case checkWhyTemplate:
+			pc.Why = "its template failed while it ran (an index past the end of a list, a missing value)"
+		}
+		r.Checks = append(r.Checks, pc)
 	}
+}
+
+// CheckCutWhy says why a check on a cut body failed, naming the limit.
+func CheckCutWhy(limit int64) string {
+	return fmt.Sprintf("the body was longer than MAX_RESPONSE_BODY_BYTES (%s): the check read only its first part", byteSize(limit))
+}
+
+// byteSize is "1 MiB", "512 KiB" or "1000 bytes".
+func byteSize(n int64) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }

@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
+	"github.com/samanx10/brench/internal/hostlist"
 	"github.com/samanx10/brench/internal/models"
 	"golang.org/x/time/rate"
 )
@@ -63,7 +63,7 @@ func defaultDialPacing(goos string) bool { return goos == "windows" }
 // DefaultDialPacing; < 0 = unlimited).
 func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCfg *tls.Config, dialRate int) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if !limits.AllowPrivate {
+	if pol := policyOf(limits); !pol.open() {
 		// Check the address actually being connected to. Control runs after
 		// DNS resolution for every connection attempt (each address tried by
 		// happy eyeballs, every redirect hop), with the IP the socket is about
@@ -75,7 +75,7 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 			if err != nil {
 				return err
 			}
-			if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
+			if ip := net.ParseIP(host); ip != nil && pol.blockedIP(ip) {
 				return errPrivateAddress
 			}
 			return nil
@@ -117,6 +117,7 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 		ForceAttemptHTTP2:     true,
 		DisableCompression:    true,
 	}
+	envHosts := envHostsOf(limits)
 	return &http.Client{
 		Transport: transport,
 		Timeout:   timeout,
@@ -124,13 +125,29 @@ func newHTTPClient(cfg models.TestConfig, limits models.Limits, conns int, tlsCf
 			if len(via) >= 3 {
 				return http.ErrUseLastResponse
 			}
-			if err := checkRedirectTarget(req.URL, limits.AllowPrivate); err != nil {
+			if err := checkRedirectTarget(req.URL, policyOf(limits)); err != nil {
 				return err
+			}
+			if envHosts != nil && !envHosts.AllowsURL(req.URL) {
+				return fmt.Errorf("redirect to %s refused: the request carries ${env:NAME} values and that host is not in --env-hosts", hostlist.HostPort(req.URL.Hostname(), req.URL.Port()))
 			}
 			redirectCookies(req)
 			return nil
 		},
 	}
+}
+
+// envHostsOf is limits.EnvHosts parsed, or nil when it is unset. An entry
+// that does not parse (the server parsed them already) allows nothing.
+func envHostsOf(limits models.Limits) *hostlist.List {
+	if limits.EnvHosts == "" {
+		return nil
+	}
+	l, err := hostlist.Parse(limits.EnvHosts)
+	if err != nil || l.Len() == 0 {
+		return &hostlist.List{}
+	}
+	return l
 }
 
 // jarKey carries the sender of a request in its context, so a redirect can
@@ -162,15 +179,11 @@ func redirectCookies(req *http.Request) {
 // checkRedirectTarget rejects redirects to other schemes and, unless private
 // targets are allowed, to names or literal IPs that are obviously private.
 // Names that resolve to private addresses are caught by the dialer.
-func checkRedirectTarget(u *url.URL, allowPrivate bool) error {
+func checkRedirectTarget(u *url.URL, p addrPolicy) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("redirect to %s:// refused", u.Scheme)
 	}
-	if allowPrivate {
-		return nil
-	}
-	host := strings.ToLower(u.Hostname())
-	if ip := net.ParseIP(host); (ip != nil && isPrivateIP(ip)) || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	if p.blockedLiteral(u.Hostname()) {
 		return errPrivateAddress
 	}
 	return nil

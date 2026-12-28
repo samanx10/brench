@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // HAROptions controls a HAR import.
@@ -34,6 +35,15 @@ type HAROptions struct {
 	// status the recording got (the final one, after folded redirects), so
 	// a replay that drifts from the recording shows up as failed checks.
 	NoChecks bool
+	// KeepPreflight keeps CORS preflights (OPTIONS with
+	// Access-Control-Request-Method), which the browser sends on its own.
+	KeepPreflight bool
+	// KeepFailed keeps entries that got no response (status 0: blocked,
+	// cancelled or failed in the browser).
+	KeepFailed bool
+	// KeepCached keeps entries the browser answered from its memory or
+	// disk cache or a service worker, which never reached the server.
+	KeepCached bool
 }
 
 // HARResult is a HAR import: the config, what was left out and the values
@@ -66,6 +76,7 @@ type harEntry struct {
 	StartedDateTime string  `json:"startedDateTime"`
 	Time            float64 `json:"time"`
 	ResourceType    string  `json:"_resourceType"`
+	FromCache       string  `json:"_fromCache"` // Chrome: "memory" or "disk"
 	Request         struct {
 		Method   string   `json:"method"`
 		URL      string   `json:"url"`
@@ -210,6 +221,32 @@ func ImportHARWith(data []byte, o HAROptions) (HARResult, error) {
 			res.Notes = append(res.Notes, "weighted mode picks steps at random: a chained value is the one the producing step last returned to that virtual user, and a step picked before that step has run waits (a ready step runs instead; the report counts it as skipped, not failed); cookies come from the jar, and values a step uses up (a spent CSRF token, a deleted item) can still fail when picked again: sequence mode replays a session in order")
 		}
 	}
+	// A step that extracts reads its response body, which brench decodes
+	// from gzip and deflate only: a server answering the recorded
+	// "gzip, deflate, br, zstd" with br would leave nothing to extract.
+	var narrowed []string
+	for i := range cfg.Scenario.Steps {
+		st := &cfg.Scenario.Steps[i]
+		if len(st.Extract) == 0 {
+			continue
+		}
+		for k, v := range st.Headers {
+			if !strings.EqualFold(k, "accept-encoding") {
+				continue
+			}
+			if nv, ok := decodableEncodings(v); ok {
+				if nv == "" {
+					delete(st.Headers, k)
+				} else {
+					st.Headers[k] = nv
+				}
+				narrowed = append(narrowed, st.Name)
+			}
+		}
+	}
+	if len(narrowed) > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("Accept-Encoding narrowed to gzip and deflate on %d step(s) that extract a value (brench cannot read br or zstd bodies): %s", len(narrowed), strings.Join(narrowed, "; ")))
+	}
 	for _, st := range cfg.Scenario.Steps {
 		if len(st.Check) > 0 {
 			res.Checked++
@@ -224,7 +261,7 @@ func ImportHARWith(data []byte, o HAROptions) (HARResult, error) {
 
 func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skipped, steps []*harStep, notes []string, err error) {
 	var hf harFile
-	if err := json.Unmarshal(data, &hf); err != nil {
+	if err := json.Unmarshal(textenc.Decode(data), &hf); err != nil {
 		return cfg, nil, nil, nil, fmt.Errorf("not a HAR file (want the JSON your browser's Network tab saves with \"Save all as HAR\"): %v", err)
 	}
 	if o.MaxBodyBytes <= 0 {
@@ -247,6 +284,10 @@ func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skip
 		}
 		what := e.Request.Method + " " + e.Request.URL
 		u, err := url.Parse(e.Request.URL)
+		if err == nil && u.Host != "" && (u.Scheme == "ws" || u.Scheme == "wss" || e.Response.Status == 101 || strings.EqualFold(e.ResourceType, "websocket")) {
+			skipped = append(skipped, Skipped{shorten(what), "a WebSocket (load test it with brench ws)"})
+			continue
+		}
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			skipped = append(skipped, Skipped{shorten(what), "not an http(s) URL"})
 			continue
@@ -255,11 +296,15 @@ func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skip
 			continue // filtered on purpose; not worth listing
 		}
 		method := strings.ToUpper(e.Request.Method)
-		if method == "OPTIONS" && hasHeader(e.Request.Headers, "access-control-request-method") {
-			skipped = append(skipped, Skipped{shorten(what), "CORS preflight (the browser sends it, a load generator does not need to)"})
+		if !o.KeepPreflight && method == "OPTIONS" && (hasHeader(e.Request.Headers, "access-control-request-method") || strings.EqualFold(e.ResourceType, "preflight")) {
+			skipped = append(skipped, Skipped{shorten(what), "CORS preflight (the browser sends it, a load generator does not need to; --keep-preflight keeps it)"})
 			continue
 		}
 		if !o.KeepStatic && isStatic(e, u) {
+			continue
+		}
+		if why := unsent(e, o); why != "" {
+			skipped = append(skipped, Skipped{shorten(what), why})
 			continue
 		}
 		switch method {
@@ -419,6 +464,30 @@ func importHAR(data []byte, o HAROptions) (cfg models.TestConfig, skipped []Skip
 	return cfg, skipped, steps, notes, nil
 }
 
+// unsent says why an entry is not a request the server answered, or "": no
+// response was recorded (status 0: blocked by an extension, cancelled when
+// the page moved on, or a network error), or the browser answered it from
+// its cache or a service worker. Replaying those sends load the recorded
+// session never sent, and their status checks could only fail.
+func unsent(e harEntry, o HAROptions) string {
+	if !o.KeepFailed && e.Response.Status == 0 {
+		why := "no response was recorded (status 0: blocked, cancelled or failed in the browser"
+		if e.Response.Error != "" {
+			why += ": " + e.Response.Error
+		}
+		return why + "; --keep-failed keeps it)"
+	}
+	if !o.KeepCached {
+		switch {
+		case e.FromCache != "":
+			return "answered from the browser's " + e.FromCache + " cache, so the server never saw it (--keep-cached keeps it)"
+		case e.Response.ViaWorker:
+			return "answered by the page's service worker; a request the worker sent on is its own entry (--keep-cached keeps it)"
+		}
+	}
+	return ""
+}
+
 // browserOnlyAlways are headers no client sets by hand, kept out even with
 // KeepBrowserHd: HTTP/2 pseudo-headers and the ones net/http writes itself.
 func browserOnlyAlways(name string) bool {
@@ -569,4 +638,26 @@ func redirectLabel(from, to string) string {
 		return p
 	}
 	return tu.Scheme + "://" + tu.Host + p
+}
+
+// decodableEncodings keeps the codings of an Accept-Encoding value that
+// brench decodes for checks and extract (gzip, x-gzip, deflate, identity).
+// ok is false when nothing was dropped.
+func decodableEncodings(v string) (string, bool) {
+	var keep []string
+	dropped := false
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, _, _ := strings.Cut(part, ";")
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "gzip", "x-gzip", "deflate", "identity":
+			keep = append(keep, part)
+		default:
+			dropped = true
+		}
+	}
+	return strings.Join(keep, ", "), dropped
 }

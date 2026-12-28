@@ -138,6 +138,15 @@ func TestDoctorTargetClassification(t *testing.T) {
 	if c := checkTarget(env, "http://localhost/"); !strings.Contains(c.Finding, "loopback") || !strings.Contains(c.Advice, "--allow-private") {
 		t.Errorf("loopback check: %+v", c)
 	}
+	// The CPU-pinning advice is the running OS's own: taskset is Linux only.
+	for goos, want := range map[string]string{"linux": "taskset -c 0-3", "windows": "start /affinity 0F", "darwin": "another machine;"} {
+		e := env
+		e.goos = goos
+		c := checkTarget(e, "http://127.0.0.1/")
+		if !strings.Contains(c.Advice, want) || (goos != "linux" && strings.Contains(c.Advice, "taskset")) {
+			t.Errorf("%s: advice %q, want %q", goos, c.Advice, want)
+		}
+	}
 	// Never print the resolved address (local IPs are personal data).
 	if c := checkTarget(env, "http://lan.example/"); strings.Contains(c.Finding+c.Advice, "192.168") {
 		t.Errorf("leaked IP: %+v", c)

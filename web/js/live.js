@@ -1,6 +1,6 @@
 // Live run view: start/stop, WebSocket snapshots, per-second charts from `interval`.
 import { html, render, fmtLat, fmtInt, fmtRate, fmtPct, fmtSec, isNum, icon, toast } from './util.js';
-import { localState, localMarkup, wireLocal } from './local.js';
+import { localState, localMarkup, wireLocal, hostOf, isLoopbackHost } from './local.js';
 import { HINT, TILE } from './hints.js';
 import { perSecondMarkup, mountPerSecond, destroyCharts, readout, modeName, say } from './report.js';
 import { protoOf, grpcKind } from './proto.js';
@@ -8,6 +8,17 @@ import { renderEmpty } from './config.js';
 
 // A bidi stream rate is a fixed schedule of rate × workers: the engine switches to
 // constant-rate, so the live view reads it as one.
+// countOf(cfg): a -n run's count, what it counts, and the requests per
+// counted unit (each iteration of a sequence scenario sends every step that
+// is not a once step).
+export function countOf(cfg) {
+  const n = cfg && cfg.requests > 0 ? cfg.requests : 0;
+  const sc = cfg && cfg.scenario;
+  const seq = !!(sc && sc.mode === 'sequence' && Array.isArray(sc.steps) && sc.steps.length > 1);
+  const per = seq ? Math.max(1, sc.steps.filter((st) => !st.once).length) : 1;
+  const w = protoOf(cfg || {});
+  return { n, per, noun: seq ? (n === 1 ? 'iteration' : 'iterations') : n === 1 ? w.one : w.many };
+}
 export const bidiSchedule = (cfg, target) => ({ ...cfg, executor: 'constant-rate', requestsPerSecond: target, maxInFlight: cfg.workers || 1 });
 
 export class LiveRun {
@@ -59,7 +70,7 @@ export class LiveRun {
     render(this.root, html`
       <header class="rhead">
         <div class="rhead-top"><span class="pill pill-live" id="lv-phase">starting</span>${w.proto !== 'http' ? html`<span class="pill">${w.label}</span>` : ''}<span class="pill">${modeName(this.executor)}</span>
-          <span class="rhead-meta" style="margin-left:auto"><span class="num" id="lv-clock">0\u202Fs of ${fmtSec(c.durationSeconds)}</span></span></div>
+          <span class="rhead-meta" style="margin-left:auto"><span class="num" id="lv-clock">${countOf(c).n ? `0 of ${fmtInt(countOf(c).n)} ${countOf(c).noun}` : `0\u202Fs of ${fmtSec(c.durationSeconds)}`}</span></span></div>
         <h2>${c.name || target}</h2>
         ${c.name ? html`<p class="target">${target}</p>` : ''}
         <div class="progress" id="lv-prog"><i></i></div>
@@ -81,7 +92,7 @@ export class LiveRun {
       <p class="hint" id="lv-total"></p>
       ${perSecondMarkup('live', { live: true, open: this.executor === 'constant-rate', words: w })}
     `);
-    this.charts = mountPerSecond('live', { targetRps: this.executor === 'constant-rate' ? c.requestsPerSecond : 0, xMax: c.durationSeconds, words: w });
+    this.charts = mountPerSecond('live', { targetRps: this.executor === 'constant-rate' ? c.requestsPerSecond : 0, xMax: countOf(c).n ? 0 : c.durationSeconds, words: w });
     this.charts.update([]);
   }
 
@@ -112,8 +123,13 @@ export class LiveRun {
     // the engine does not advance elapsedSeconds during warmup: use the browser clock there
     const wall = (performance.now() - this.phaseStart) / 1000;
     const el = Math.max(0, phase === 'warmup' && !(s.elapsedSeconds > 0) ? Math.min(wall, total) : (s.elapsedSeconds || 0));
-    this.root.querySelector('#lv-prog > i').style.width = `${Math.min(100, (el / total) * 100).toFixed(1)}%`;
-    this.root.querySelector('#lv-clock').textContent = phase === 'warmup' ? `warmup ${fmtSec(Math.round(el))} of ${fmtSec(total)}` : `${fmtSec(Math.round(el))} of ${fmtSec(total)}`;
+    // a -n run ends on its count: its duration is only the cap (or what the schedule needs)
+    const cnt = countOf(c);
+    const done = cnt.n ? Math.min(cnt.n, Math.floor((s.totalRequests || 0) / cnt.per)) : 0;
+    const frac = cnt.n && phase !== 'warmup' ? done / cnt.n : el / total;
+    this.root.querySelector('#lv-prog > i').style.width = `${Math.min(100, frac * 100).toFixed(1)}%`;
+    this.root.querySelector('#lv-clock').textContent = phase === 'warmup' ? `warmup ${fmtSec(Math.round(el))} of ${fmtSec(total)}`
+      : cnt.n ? `${fmtSec(Math.round(el))} · ${cnt.per > 1 ? 'about ' : ''}${fmtInt(done)} of ${fmtInt(cnt.n)} ${cnt.noun}` : `${fmtSec(Math.round(el))} of ${fmtSec(total)}`;
     if (phase === 'warmup') return;
 
     let iv = s.interval;
@@ -166,8 +182,10 @@ export class LiveRun {
     const r = completedRate(this.meter, performance.now(), total);
     if (r === null) return;
     const target = this.cfg.requestsPerSecond;
-    const note = rateNote(r, target);
-    this.setVal('lv-rps', fmtRate(r), `target ${fmtRate(target)}${note ? ` · ${note}` : ''}`);
+    // paused by a live control: no target now (the rate shown is what resume returns to)
+    const paused = !!this.ctl && this.ctl.state === 'paused';
+    const note = paused ? '' : rateNote(r, target);
+    this.setVal('lv-rps', fmtRate(r), paused ? `paused · resumes at ${fmtRate(target)}` : `target ${fmtRate(target)}${note ? ` · ${note}` : ''}`);
     const el = this.root.querySelector('.lv-rps .sub');
     if (el) el.classList.toggle('is-warn', note !== '');
   }
@@ -281,7 +299,8 @@ export class LiveRun {
       else if (!r.ok) this.ctlNote(d.error || `The server answered ${r.status}.`, true);
       else {
         this.showControl(d);
-        const msg = body.action === 'rate' ? `Rate set to ${fmtRate(d.rate)} ${this.words.rate}.` : body.action === 'workers' ? `${fmtInt(d.workers || body.workers)} workers sending.` : body.action === 'pause' ? 'Paused: nothing is sent until you resume. Paused time is left out of the rate.'
+        const held = d.state === 'paused' ? ' It applies when you resume.' : '';
+        const msg = body.action === 'rate' ? `Rate set to ${fmtRate(d.rate)} ${this.words.rate}.${held}` : body.action === 'workers' ? (held ? `${fmtInt(d.workers || body.workers)} workers.${held}` : `${fmtInt(d.workers || body.workers)} workers sending.`) : body.action === 'pause' ? 'Paused: nothing is sent until you resume. Paused time is left out of the rate.'
           : body.action === 'resume' ? 'Resumed.' : 'Stopping: the report follows in a moment.';
         this.ctlNote(msg);
         this.announce(msg);
@@ -391,17 +410,23 @@ export function rateNote(cur, target) {
 
 // A run that did not start or broke off: say what happened, what usually fixes
 // it, and offer a way back instead of a dead end.
-export function errorFix(msg) {
+// target, when known, picks the one flag that helps: --allow-loopback does
+// nothing for 10.x.
+export function errorFix(msg, target = '') {
   const m = String(msg || '');
-  if (/private|loopback/i.test(m)) return 'brench serve blocks local and private addresses until you allow them. If you own this target, allow local targets below, or start the server again with brench serve --allow-private.';
+  if (/private|loopback/i.test(m)) {
+    const how = !hostOf(target) ? 'brench serve --allow-loopback (this machine) or --allow-private (your network)'
+      : isLoopbackHost(target) ? 'brench serve --allow-loopback (this machine only)' : 'brench serve --allow-private (your network)';
+    return `brench serve blocks local and private addresses until you allow them. If you own this target, allow it below, or start the server again with ${how}.`;
+  }
   if (/409|already running|active/i.test(m)) return 'Only one run goes at a time. Wait for it to finish, or stop it first.';
   if (/429|too many/i.test(m)) return 'At most 10 runs start per minute. Wait a moment and press Start again.';
   if (/could not reach|failed to fetch|network/i.test(m)) return 'The brench server is not answering. Check the terminal where brench serve runs.';
   return '';
 }
-export function errorView(root, title, msg, { onRetry } = {}) {
+export function errorView(root, title, msg, { onRetry, target } = {}) {
   destroyCharts();
-  const fix = errorFix(msg);
+  const fix = errorFix(msg, target);
   render(root, html`<section class="panel stack" style="gap:var(--s-3)"><div class="banner banner-warn" role="alert" tabindex="-1" id="err-alert">${icon('alert')}<div><p><strong>${title}</strong></p><p>${msg}</p>${fix ? html`<p style="margin-top:var(--s-2)"><strong>What to do:</strong> ${fix}</p>` : ''}</div></div>
     <div data-slot="local"></div>
     <div class="row row-wrap"><button class="btn" type="button" data-err="edit">Edit the setup</button><button class="btn btn-ghost" type="button" data-err="back">Back to the first-run guide</button></div></section>`);
@@ -409,10 +434,13 @@ export function errorView(root, title, msg, { onRetry } = {}) {
     localState().then((st) => {
       const slot = root.querySelector('[data-slot="local"]');
       if (!slot || !st) return;
-      render(slot, localMarkup(st, 'This target is on your machine or private network.'));
-      wireLocal(slot, st, () => {
+      // the server's refusal names the host: "HOST is a private ..." or "HOST resolves to the private address IP"
+      const named = /(?:^|:\s)(\S+) (?:is a private or loopback address|resolves to the private address (\S+?):)/.exec(String(msg || ''));
+      const blocked = target || (named ? (named[2] || named[1]) : '');
+      render(slot, localMarkup(st, 'This target is on your machine or private network.', blocked));
+      wireLocal(slot, st, (scope) => {
         const al = root.querySelector('#err-alert'); if (al) al.remove();
-        render(slot, html`<div class="local-box is-ok"><p><strong>Local targets are allowed</strong> until brench serve stops.</p>${onRetry ? html`<div class="row"><button class="btn btn-primary" type="button" data-err="retry">${icon('play')}Start run again</button></div>` : ''}</div>`);
+        render(slot, html`<div class="local-box is-ok"><p><strong>${scope === 'loopback' ? 'This machine is allowed' : 'Local targets are allowed'}</strong> until brench serve stops.</p>${onRetry ? html`<div class="row"><button class="btn btn-primary" type="button" data-err="retry">${icon('play')}Start run again</button></div>` : ''}</div>`);
         const again = slot.querySelector('[data-err="retry"]');
         if (again) { again.addEventListener('click', () => onRetry()); again.focus(); }
         document.dispatchEvent(new CustomEvent('brench:local-targets'));

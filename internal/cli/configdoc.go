@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,7 +83,37 @@ type configInfo struct {
 	vars         []configVar
 	allowPrivate bool
 	secrets      map[string]string // ${env:NAME} values used, by name
+	// durationForms maps the seconds key (durationSeconds) to the
+	// duration form the file used instead (duration), for messages
+	durationForms map[string]string
 }
+
+// fileWords rewrites a limit error so it names the key the file used:
+// "durationSeconds in a config file" reads "duration in a config file" when
+// the file wrote duration: 2h. Other errors come back as they are.
+func (i *configInfo) fileWords(err error) error {
+	if i == nil || err == nil || len(i.durationForms) == 0 {
+		return err
+	}
+	msg := err.Error()
+	for long, short := range i.durationForms {
+		msg = strings.ReplaceAll(msg, long+" in a config file", short+" in a config file")
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return fileWordsError{msg, err}
+}
+
+// fileWordsError is an error with new words that still unwraps to the
+// original (errors.Is(err, loadtest.ErrPrivateAddress) keeps working).
+type fileWordsError struct {
+	msg string
+	err error
+}
+
+func (e fileWordsError) Error() string { return e.msg }
+func (e fileWordsError) Unwrap() error { return e.err }
 
 // configVar is one entry of vars:, as resolved.
 type configVar struct {
@@ -122,7 +153,7 @@ func (o loadOptions) lookup() envexpand.Lookup {
 func decodeDoc(name string, data []byte, isJSON bool) (configDoc, error) {
 	var doc configDoc
 	if isJSON {
-		dec := json.NewDecoder(bytes.NewReader(data))
+		dec := json.NewDecoder(bytes.NewReader(blankJSONXKeys(data)))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&doc); err != nil {
 			return doc, fmt.Errorf("config file %s: %s", name, explainJSONError(err, data))
@@ -134,11 +165,17 @@ func decodeDoc(name string, data []byte, isJSON bool) (configDoc, error) {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&doc); err != nil {
+	if err := allowXKeys(dec.Decode(&doc), "configDoc"); err != nil {
 		if errors.Is(err, io.EOF) {
 			return doc, nil // an empty file is an empty config
 		}
 		return doc, fmt.Errorf("config file %s: %s", name, explainYAMLError(err))
+	}
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) == nil {
+		if err := checkWholeNumbers(inlineAliases(&root), reflect.TypeOf(doc)); err != nil {
+			return doc, fmt.Errorf("config file %s: %v", name, err)
+		}
 	}
 	// A second document would be ignored, unknown fields and all.
 	var extra yaml.Node
@@ -174,10 +211,13 @@ func withEnvironment(name string, data []byte, doc configDoc, env string) (confi
 		return doc, fmt.Errorf("%s; it has: %s", msg, strings.Join(names, ", "))
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
 		return doc, fmt.Errorf("config file %s: cannot read environment %q", name, env)
 	}
-	top := root.Content[0]
+	top := inlineAliases(root.Content[0])
+	if top.Kind != yaml.MappingNode {
+		return doc, fmt.Errorf("config file %s: cannot read environment %q", name, env)
+	}
 	var over *yaml.Node
 	for i := 0; i+1 < len(top.Content); i += 2 {
 		if top.Content[i].Value != "environments" {
@@ -213,6 +253,72 @@ func withEnvironment(name string, data []byte, doc configDoc, env string) (confi
 	}
 	merged.Environments = doc.Environments
 	return merged, nil
+}
+
+// inlineAliases returns n with every alias (*name) replaced by a copy of
+// what it names and every merge key (<<: *name) written out, so parts of
+// a file can be moved and merged on their own (environments, benchmarks)
+// and keep their meaning. Anchors are dropped.
+func inlineAliases(n *yaml.Node) *yaml.Node {
+	return inlineDepth(n, 0)
+}
+
+func inlineDepth(n *yaml.Node, depth int) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	if depth > 64 { // an alias that contains itself
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+	}
+	if n.Kind == yaml.AliasNode {
+		return inlineDepth(n.Alias, depth+1)
+	}
+	c := *n
+	c.Anchor = ""
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, ch := range n.Content {
+		c.Content[i] = inlineDepth(ch, depth+1)
+	}
+	if c.Kind != yaml.MappingNode {
+		return &c
+	}
+	// <<: merges keys the mapping does not set itself (the first merged
+	// mapping wins over later ones).
+	var own, merged []*yaml.Node
+	for i := 0; i+1 < len(c.Content); i += 2 {
+		k, v := c.Content[i], c.Content[i+1]
+		if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" {
+			switch v.Kind {
+			case yaml.MappingNode:
+				merged = append(merged, v)
+				continue
+			case yaml.SequenceNode:
+				merged = append(merged, v.Content...)
+				continue
+			}
+		}
+		own = append(own, k, v)
+	}
+	if len(merged) == 0 {
+		return &c
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(own); i += 2 {
+		seen[own[i].Value] = true
+	}
+	for _, m := range merged {
+		if m.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if !seen[m.Content[i].Value] {
+				seen[m.Content[i].Value] = true
+				own = append(own, m.Content[i], m.Content[i+1])
+			}
+		}
+	}
+	c.Content = own
+	return &c
 }
 
 func mapValue(m *yaml.Node, key string) *yaml.Node {
@@ -275,7 +381,18 @@ func resolveDoc(name string, doc configDoc, o loadOptions) (models.TestConfig, e
 		if err != nil || n < 0 {
 			return fail(fmt.Errorf("%s: %q is not a duration: write 30s, 2m, 1m30s or a number of seconds", d.key, string(d.text)))
 		}
+		if n == 0 && (d.key == "duration" || d.key == "timeout") {
+			// 0 is "not set" below this point: the 10 s default would run
+			// in its place, as -d 0 did
+			return fail(fmt.Errorf("%s: %q is zero, which would run the 10s default: give a length such as 30s, or leave %s out", d.key, string(d.text), d.key))
+		}
 		*d.dst = n
+		if o.info != nil {
+			if o.info.durationForms == nil {
+				o.info.durationForms = map[string]string{}
+			}
+			o.info.durationForms[d.secKey] = d.key
+		}
 	}
 	look := o.lookup()
 	info := o.info
@@ -320,13 +437,15 @@ func resolveDoc(name string, doc configDoc, o loadOptions) (models.TestConfig, e
 	if err := envexpand.Config(&cfg, look); err != nil {
 		return fail(err)
 	}
+	// baseUrl first: a var in a relative url ("items/{{.Vars.id}}",
+	// "?q={{.Vars.q}}") is escaped for the part of the full URL it lands in.
+	if err := joinBaseURL(&cfg, base); err != nil {
+		return fail(err)
+	}
 	if len(vars) > 0 {
 		if err := fillVars(&cfg, vars); err != nil {
 			return fail(err)
 		}
-	}
-	if err := joinBaseURL(&cfg, base); err != nil {
-		return fail(err)
 	}
 	return cfg, nil
 }
@@ -423,8 +542,8 @@ func extractedNames(cfg models.TestConfig) map[string]string {
 }
 
 // fillVars writes the vars into every template that uses them: url,
-// headers and body (top level and steps) and the checks' contains and
-// equals. {{.Vars.NAME}} becomes the quoted value, so functions around it
+// headers and body (top level and steps), the checks' contains,
+// notContains and equals, websocket.message and expect, and grpc.data. {{.Vars.NAME}} becomes the quoted value, so functions around it
 // ({{queryescape .Vars.q}}) still apply and the URL keeps its escaping.
 func fillVars(cfg *models.TestConfig, vars map[string]string) error {
 	var err error
@@ -453,13 +572,30 @@ func fillVars(cfg *models.TestConfig, vars map[string]string) error {
 		nc := append([]models.Check(nil), checks...)
 		for i := range nc {
 			fill(fmt.Sprintf("%scheck[%d].contains", at, i), &nc[i].Contains)
-			e := string(nc[i].Equals)
-			fill(fmt.Sprintf("%scheck[%d].equals", at, i), &e)
-			nc[i].Equals = models.Text(e)
+			fill(fmt.Sprintf("%scheck[%d].notContains", at, i), &nc[i].NotContains)
+			if nc[i].Equals != nil {
+				e := string(*nc[i].Equals)
+				fill(fmt.Sprintf("%scheck[%d].equals", at, i), &e)
+				t := models.Text(e)
+				nc[i].Equals = &t
+			}
 		}
 		return nh, nc
 	}
 	cfg.Headers, cfg.Check = fillReq("", &cfg.URL, &cfg.Body, cfg.Headers, cfg.Check)
+	// WebSocket and gRPC payloads take vars too (copies: the structs may
+	// be shared with the file's other benchmarks).
+	if cfg.WebSocket != nil {
+		ws := *cfg.WebSocket
+		fill("websocket.message", &ws.Message)
+		fill("websocket.expect", &ws.Expect)
+		cfg.WebSocket = &ws
+	}
+	if cfg.GRPC != nil {
+		g := *cfg.GRPC
+		fill("grpc.data", &g.Data)
+		cfg.GRPC = &g
+	}
 	if cfg.Scenario != nil {
 		sc := *cfg.Scenario
 		sc.Steps = append([]models.Step(nil), sc.Steps...)
@@ -659,4 +795,56 @@ func readEnvFile(path string) (map[string]string, error) {
 		return nil, fmt.Errorf("--env-file %s: %v", path, err)
 	}
 	return out, nil
+}
+
+// blankJSONXKeys is a JSON config with its top-level x-* keys (ignored, as
+// in YAML) overwritten by spaces, newlines kept, so every error still names
+// its line. Data that is not a JSON object comes back as it is.
+func blankJSONXKeys(data []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return data
+	}
+	type seg struct {
+		start, end int64
+		drop       bool
+	}
+	var segs []seg
+	for dec.More() {
+		start := dec.InputOffset() // after the previous value: its comma is in this segment
+		k, err := dec.Token()
+		if err != nil {
+			return data
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return data
+		}
+		key, _ := k.(string)
+		segs = append(segs, seg{start, dec.InputOffset(), strings.HasPrefix(key, "x-")})
+	}
+	out := append([]byte(nil), data...)
+	blank := func(from, to int64) {
+		for i := from; i < to; i++ {
+			if out[i] != '\n' && out[i] != '\r' {
+				out[i] = ' '
+			}
+		}
+	}
+	kept := false
+	for _, s := range segs {
+		switch {
+		case s.drop:
+			blank(s.start, s.end)
+		case !kept:
+			// the first key kept: a comma before it followed a dropped key
+			if i := bytes.IndexByte(out[s.start:s.end], ','); i >= 0 && len(bytes.TrimSpace(out[s.start:s.start+int64(i)])) == 0 {
+				blank(s.start+int64(i), s.start+int64(i)+1)
+			}
+			kept = true
+		default:
+			kept = true
+		}
+	}
+	return out
 }

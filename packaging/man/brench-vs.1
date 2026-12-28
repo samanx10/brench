@@ -13,22 +13,25 @@ rounds are merged exactly; each metric is compared across rounds with a
 Mann–Whitney U test and a bootstrap 95% CI of the median ratio B/A.
 
 Comparison:
-      \-\-rounds N          rounds per side (default 6; 4 is the minimum that can reach p < 0.05)
-      \-\-round D           load per side per round: 10s, 1m or seconds (default 10s);
-                          \-d D means the same in vs
+      \-\-rounds N          rounds per side, 3 or more (default 6; 4 is the
+                          minimum that can reach p < 0.05)
+      \-\-round D           load per side per round: 10s, 1m or seconds (default
+                          10s); \-d D means the same in vs
       \-\-label\-a S         name for A in the report (default A)
       \-\-label\-b S         name for B in the report (default B)
       \-\-alpha P           significance level (default 0.05)
       \-\-min\-change F      smallest change that counts: 0.05 or 5% (default 5%)
       \-\-until\-confident   run \-\-rounds at a time and stop as soon as p99 clearly
-                          differs, or is within \-\-min\-change either way; each look
-                          tests at its share of \-\-alpha, so peeking does not raise
-                          the false\-positive rate
-      \-\-max\-rounds N      most rounds per side with \-\-until\-confident (default 30)
+                          differs, or is within \-\-min\-change either way; each
+                          look tests at its share of \-\-alpha, so peeking does
+                          not raise the false\-positive rate
+      \-\-max\-rounds N      most rounds per side with \-\-until\-confident (default
+                          30)
 
 Servers:
       \-\-exec CMD          start one server for both targets first, stop it after
-      \-\-exec\-a CMD        start A's server (with \-\-exec\-b: two builds side by side)
+      \-\-exec\-a CMD        start A's server (with \-\-exec\-b: two builds side by
+                          side)
       \-\-exec\-b CMD        start B's server
       \-\-wait\-for T, \-\-exec\-timeout D, \-\-exec\-log FILE  as for brench run
                           (\-\-exec\-log F writes F.a.log and F.b.log with \-a/\-b)
@@ -41,19 +44,23 @@ Every run flag (\-c, \-\-rate, \-\-executor, \-\-max\-in\-flight, \-\-warmup, \-
 
 Output:
   \-o, \-\-output F          print one format to stdout: json, md, html, csv (the
-                          metrics), csv:rounds (one row per round), text or quiet;
-                          or write FILE.json, .md, .html, .csv or .rounds.csv
+                          metrics), csv:rounds (one row per round), text or
+                          quiet; or write FILE.json, .md, .html, .csv or
+                          .rounds.csv
       \-\-json PATH         write the comparison as JSON (\- for stdout)
-      \-\-md PATH           write a Markdown summary for a PR comment (\- for stdout)
+      \-\-md PATH           write a Markdown summary for a PR comment (\- for
+                          stdout)
       \-\-html PATH         write the self\-contained HTML report (\- for stdout)
       \-\-csv PATH          write the metrics table as CSV (\- for stdout)
       \-\-share\-dir DIR     write report.html, poster.svg/.png, og.svg/.png,
-                          badge.svg/.png, summary.md and result.json into DIR (see brench help report)
-      \-\-share URL         upload the redacted result to a brench share server and
-                          print the link (see brench help share)
+                          badge.svg/.png, summary.md and result.json into DIR
+                          (see brench help report)
+      \-\-share URL         upload the redacted result to a brench share server
+                          and print the link (see brench help share)
   \-q, \-\-quiet             print only the verdict line
       \-\-no\-color          no ANSI colours
-      \-\-live / \-\-no\-live  live dashboard with A/B running medians (default on a terminal)
+      \-\-live / \-\-no\-live  live dashboard with A/B running medians (default on a
+                          terminal)
 
 Before the first round brench opens one connection to each target (no request
 is sent): a target it cannot reach exits 3 at once. \-\-no\-preflight skips it.

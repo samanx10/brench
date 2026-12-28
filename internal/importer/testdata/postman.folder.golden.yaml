@@ -6,19 +6,19 @@ scenario:
       method: GET
       url: https://staging.shop.example.com/api/products?page=1&size=20
       headers:
-        Authorization: Bearer ${env:ACCESSTOKEN}
+        Authorization: Bearer ${env:ACCESS_TOKEN}
     - name: Products / Get product
       method: GET
-      url: https://staging.shop.example.com/api/users/${env:USERID}/products/{{randInt 0 1001}}
+      url: https://staging.shop.example.com/api/users/${env:USER_ID}/products/{{randInt 0 1001}}
       headers:
-        Authorization: Bearer ${env:ACCESSTOKEN}
+        Authorization: Bearer ${env:ACCESS_TOKEN}
     - name: Products / Search (form)
       method: POST
       url: https://staging.shop.example.com/api/search
       headers:
-        Authorization: Bearer ${env:ACCESSTOKEN}
+        Authorization: Bearer ${env:ACCESS_TOKEN}
         Content-Type: application/x-www-form-urlencoded
-      body: q=blue+shoes&owner=${env:USERID}
+      body: q=blue+shoes&owner=${env:USER_ID}
     - name: Products / Partner feed
       method: GET
       url: https://partner.example.com/feed
@@ -27,8 +27,8 @@ scenario:
     - name: Products / Signed
       method: GET
       url: https://aws.example.com/x
-# env: ACCESSTOKEN, USERID, X_PARTNER_KEY
+# env: ACCESS_TOKEN, USER_ID, X_PARTNER_KEY
 # note: secret environment values are never written out: they became ${env:NAME} placeholders
 # note: {{accessToken}}, {{userId}} have no value in the file: they became ${env:NAME} placeholders
-# not imported: collection: the pre-request script (1 line) was not imported; scripts do not run in brench
+# not imported: collection: the pre-request script (1 line) was not imported; scripts do not run in brench: console.log('every request')
 # not imported: Products / Signed: auth type awsv4 was not imported (brench turns bearer, basic, API key and OAuth 2.0 tokens into headers); add the header yourself

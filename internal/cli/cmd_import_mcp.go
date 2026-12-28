@@ -25,15 +25,18 @@ notification as once steps (each virtual user opens its own session; the
 Mcp-Session-Id is extracted and sent back), then one "tools/call NAME" step
 per tool. Each tool step checks status 2xx, a JSON-RPC result (not an error)
 and no "isError": true. Private and loopback addresses need --allow-private.
-      --args FILE             arguments per tool, JSON or YAML: {echo: {text: hi}};
-                              values may hold templates ({{randInt 1 100}});
-                              tools with required arguments and no entry are skipped
-      --tools LIST            tools to call (default: every tool), such as echo,add
+      --args FILE             arguments per tool, JSON or YAML:
+                              {echo: {text: hi}}; values may hold templates
+                              ({{randInt 1 100}}); tools with required
+                              arguments and no entry are skipped
+      --tools LIST            tools to call (default: every tool), such as
+                              echo,add
       --weight NAME=N         a tool's weight (default 1; repeat)
       --include-destructive   also call tools marked destructiveHint: true
   -H, --header 'K: V'         send a header at import and in the config (repeat)
       --bearer TOKEN          Authorization: Bearer TOKEN, the same way
-      --show-secrets          keep auth values instead of ${env:NAME} placeholders
+      --show-secrets          keep auth values instead of ${env:NAME}
+                              placeholders
       --protocol-version V    protocol revision to ask for (default ` + importer.MCPProtocolVersion + `)
       --allow-private         connect to private and loopback addresses
 `

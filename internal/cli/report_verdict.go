@@ -64,18 +64,24 @@ func latencyVerdict(r models.FinalResult) string {
 		default:
 			v = fmt.Sprintf("p99 is %s and service time p99 is %s: the target kept up, little queueing", fmtMs(lat.P99), fmtMs(st.P99))
 		}
-		if r.TargetRPS > 0 && r.Throughput > 0 && r.Throughput < 0.95*r.TargetRPS {
-			v += fmt.Sprintf("; it fell behind the schedule (%s of %s req/s)", fmtRate(r.Throughput), fmtInt(int64(r.TargetRPS)))
+		// TargetRPS counts --rate slots: iterations in a sequence scenario.
+		if rt := insights.RateThroughput(r); r.TargetRPS > 0 && rt > 0 && rt < 0.95*r.TargetRPS {
+			v += fmt.Sprintf("; it fell behind the schedule (%s of %s %s)", fmtRate(rt), fmtInt(int64(r.TargetRPS)), insights.RateUnit(r))
 		}
 		if dropped := max(m.DroppedIterations, om.DroppedIterations); dropped > 0 {
-			v += fmt.Sprintf("; %s scheduled requests never went out (raise --max-in-flight)", fmtInt(dropped))
+			v += fmt.Sprintf("; %s scheduled %s never went out (raise --max-in-flight)", fmtInt(dropped), insights.SlotNoun(r))
 		}
+	case effectiveExecutor(r.Test.Config) == models.ExecutorClosed && tooFewForRate(r):
+		// A rate read from a handful of requests (one request over a
+		// millisecond is "800 req/s") is no basis for a --rate.
+		v = fmt.Sprintf("p99 is %s from %s; too few to read a rate from", fmtMs(lat.P99), countOf(m.TotalRequests, "request"))
 	case effectiveExecutor(r.Test.Config) == models.ExecutorClosed:
 		// The rate to paste is the one the Coordinated omission section
-		// suggests: about 70% of what this run reached.
-		rate := fmt.Sprint(insights.NiceRate(max(r.Throughput*0.7, 1)))
-		v = fmt.Sprintf("p99 is %s at %s req/s with %s connections; a closed loop hides queueing, --rate %s shows it",
-			fmtMs(lat.P99), fmtRate(r.Throughput), fmtInt(int64(r.Test.Config.Workers)), rate)
+		// suggests: about 70% of what this run reached, in --rate's units
+		// (iterations in a sequence scenario).
+		rate := fmt.Sprint(insights.NiceRate(max(insights.RateThroughput(r)*0.7, 1)))
+		v = fmt.Sprintf("p99 is %s at %s req/s with %s; a closed loop hides queueing, --rate %s shows it",
+			fmtMs(lat.P99), fmtRate(r.Throughput), countOf(r.Test.Config.Workers, "connection"), rate)
 	default:
 		v = fmt.Sprintf("p99 is %s at %s req/s", fmtMs(lat.P99), fmtRate(r.Throughput))
 	}
@@ -84,6 +90,16 @@ func latencyVerdict(r models.FinalResult) string {
 	}
 	return v
 }
+
+// tooFewForRate reports a run too small to suggest a --rate from: under
+// minRateSample requests, where the "req/s" is one burst over a few
+// milliseconds rather than a rate the target sustained.
+func tooFewForRate(r models.FinalResult) bool {
+	return r.Metrics.TotalRequests < minRateSample
+}
+
+// minRateSample matches the "under 100 requests, so p99 is the max" note.
+const minRateSample = 100
 
 // serviceStalled reports a stall tail in service time: p99 more than five
 // times p50 and over a millisecond above it. It matches the stall test in
@@ -126,13 +142,19 @@ func (p *printer) verdict(r models.FinalResult) {
 		return
 	}
 	// Wrap between clauses first so a number never splits from its unit.
+	// The text starts at column 12 (indent and label): on a terminal of
+	// known width it must end there too, or reflow breaks each line again.
+	tw := p.tw - 6
+	if p.width > 0 {
+		tw = min(tw, max(p.width-12, 20))
+	}
 	var lines []string
-	chunks := joinWrapped(strings.Split(v, "; "), "; ", p.tw-7)
+	chunks := joinWrapped(strings.Split(v, "; "), "; ", tw-1)
 	for i, l := range chunks {
 		if i < len(chunks)-1 {
 			l += ";"
 		}
-		lines = append(lines, wrapText(l, p.tw-6)...)
+		lines = append(lines, wrapText(l, tw)...)
 	}
 	for i, l := range lines {
 		label := padRight("", 10)

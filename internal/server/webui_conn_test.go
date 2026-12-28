@@ -77,8 +77,8 @@ process.stdout.write(JSON.stringify(out));`)
 	if r.Sum != "skip cert checks · TLS 1.3+ · SNI api.example.com · HTTP/2 · 8 conns max · connect 1500 ms · via proxy.example:3128" {
 		t.Errorf("summary: %s", r.Sum)
 	}
-	if !strings.Contains(r.Lpx, "--proxy 127.0.0.1:8080") || !strings.Contains(r.Lpx, "--allow-private") {
-		t.Errorf("a loopback proxy needs --allow-private: %s", r.Lpx)
+	if !strings.Contains(r.Lpx, "--proxy 127.0.0.1:8080") || !strings.Contains(r.Lpx, "--allow-loopback") {
+		t.Errorf("a loopback proxy needs --allow-loopback: %s", r.Lpx)
 	}
 	if strings.Join(r.Hidden, ",") != "proxy login" || r.Clean.Proxy != "http://proxy.example:3128" || r.Clean.MaxConns != 2 {
 		t.Errorf("stored proxy login: hidden %v, rerun connection %+v", r.Hidden, r.Clean)

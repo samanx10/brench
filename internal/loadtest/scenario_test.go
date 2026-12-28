@@ -199,3 +199,34 @@ func TestTemplatesAreCompiledOnce(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+// A later step whose request cannot be built (a raw value with a newline
+// in its URL) fails as "invalid request" with its own zero latency. It has
+// no slot of its own, and recording it against a zero due time made its
+// latency 292 years: p99 9.2e12 ms, and the request missing from every
+// per-second window.
+func TestInvalidLaterStepLatency(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"v":"a\nb"}`))
+	}))
+	defer srv.Close()
+	cfg := models.TestConfig{DurationSeconds: 1, Workers: 1, TimeoutSeconds: 5, RequestsPerSecond: 5, Scenario: &models.Scenario{Mode: models.ScenarioSequence, Steps: []models.Step{
+		{Name: "get", Method: "GET", URL: srv.URL + "/j", Extract: map[string]string{"v": "v"}},
+		{Name: "bad", Method: "GET", URL: srv.URL + "/x?q={{raw .Vars.v}}"},
+	}}}
+	fr := runEngine(t, cfg)
+	if fr.Errors["invalid request"] == 0 {
+		t.Fatalf("no invalid requests: %v", fr.Errors)
+	}
+	if fr.Latency.Max > 1000 || fr.Steps[1].Latency.Max > 1000 {
+		t.Fatalf("max latency %v ms (bad step %v ms): an unsent request took no time", fr.Latency.Max, fr.Steps[1].Latency.Max)
+	}
+	var inWindows int64
+	for _, iv := range fr.Intervals {
+		inWindows += iv.Requests
+	}
+	if inWindows != fr.Metrics.TotalRequests {
+		t.Fatalf("windows hold %d of %d requests", inWindows, fr.Metrics.TotalRequests)
+	}
+}

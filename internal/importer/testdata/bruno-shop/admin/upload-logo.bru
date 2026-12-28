@@ -1,0 +1,22 @@
+meta {
+  name: Upload logo
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/admin/logo
+  body: multipartForm
+  auth: inherit
+}
+
+body:multipart-form {
+  tenant: {{tenant}}
+  caption: Spring sale @contentType(text/plain)
+  logo: @file(files/logo.bin)
+  ~draft: true
+}
+
+assert {
+  res.status: eq 201
+}

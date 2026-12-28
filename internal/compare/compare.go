@@ -27,7 +27,22 @@ const (
 	DefaultAlpha        = 0.05
 	DefaultMinChange    = 0.05
 	MaxRounds           = 100
+	// MinCompareRounds is the fewest finished rounds a side that the
+	// verdict compares; below it vs shows the numbers and no verdict.
+	MinCompareRounds = 3
 )
+
+// CheckRounds refuses a fixed comparison with fewer than MinCompareRounds
+// rounds a side before any load is sent: it would run and then report no
+// verdict. 0 means the default; with untilConfident rounds is the batch per
+// look and any positive count works. Callers outside the CLI (API, MCP)
+// use it; the CLI words the same rule with its flag names.
+func CheckRounds(rounds int, untilConfident bool) error {
+	if rounds > 0 && rounds < MinCompareRounds && !untilConfident {
+		return fmt.Errorf("rounds %d is too few to compare: use %d or more (4 can reach significance, %d is the default), or untilConfident", rounds, MinCompareRounds, DefaultRounds)
+	}
+	return nil
+}
 
 // Normalize fills defaults into cfg. It does not validate.
 func Normalize(cfg *models.VsConfig) {

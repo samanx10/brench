@@ -37,8 +37,11 @@ type runMeta struct {
 	// Stdin is true when the run read its input from stdin: it cannot be
 	// repeated from the log.
 	Stdin bool `json:"stdin,omitempty"`
-	// Benchmark is the named benchmark (brench run NAME) the run used.
+	// Benchmark is the named benchmark (brench run NAME) the run used, and
+	// Project its project file (absolute): two projects may both have an
+	// "api".
 	Benchmark string `json:"benchmark,omitempty"`
+	Project   string `json:"project,omitempty"`
 }
 
 // truthy reports whether an environment switch is on (1, true, yes, on).
@@ -119,7 +122,7 @@ func (a *App) saveMeta(path, id string, st *store.FileStore) error {
 
 // metaFor describes this invocation for the run log.
 func (a *App) metaFor() runMeta {
-	m := runMeta{Benchmark: a.benchName}
+	m := runMeta{Benchmark: a.benchName, Project: a.benchFile}
 	if len(a.invocation) == 0 {
 		return m
 	}
@@ -217,6 +220,7 @@ type argRedactor struct {
 	out      []string
 	redacted []string
 	stdin    bool
+	urlSeen  bool // the run's URL positional has passed (request items follow)
 }
 
 func (r *argRedactor) note(name string) {
@@ -238,7 +242,16 @@ func (r *argRedactor) positional(mode string, i int) {
 	case mode == "curl" && v == "-":
 		r.stdin = true
 	case strings.Contains(v, "://"):
+		r.urlSeen = true
 		if red := loadtest.RedactURL(v); red != v {
+			r.out[i] = red
+			r.note("URL")
+		}
+	case mode == "run" && !r.urlSeen && !runMethods[strings.ToUpper(v)]:
+		// the URL of brench [METHOD] URL ITEMS, perhaps the :8080/path
+		// shorthand, which has no scheme
+		r.urlSeen = true
+		if red := loadtest.RedactTarget(v); red != v {
 			r.out[i] = red
 			r.note("URL")
 		}
@@ -263,8 +276,7 @@ func (r *argRedactor) requestItem(i int) {
 			return
 		}
 	case "query", "field", "json":
-		probe := "http://x/?" + url.QueryEscape(it.key) + "=v"
-		if loadtest.RedactURL(probe) == probe {
+		if !secretName(it.key) && (it.kind != "json" || !jsonHasSecret(it.value)) {
 			return
 		}
 	default:
@@ -274,6 +286,41 @@ func (r *argRedactor) requestItem(i int) {
 	raw := r.out[i]
 	r.out[i] = raw[:len(raw)-len(it.value)-len(sep)] + sep + redactedValue
 	r.note(requestItemNote + it.key)
+}
+
+// secretName: a field or query parameter name that holds a secret, by the
+// URL query rule.
+func secretName(key string) bool {
+	probe := "http://x/?" + url.QueryEscape(key) + "=v"
+	return loadtest.RedactURL(probe) != probe
+}
+
+// jsonHasSecret reports whether a field:=JSON value holds an object with a
+// secret-looking key at any depth (creds:='{"password":"x"}').
+func jsonHasSecret(raw string) bool {
+	var v any
+	if json.Unmarshal([]byte(raw), &v) != nil {
+		return false
+	}
+	var walk func(any) bool
+	walk = func(v any) bool {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, x := range t {
+				if secretName(k) || walk(x) {
+					return true
+				}
+			}
+		case []any:
+			for _, x := range t {
+				if walk(x) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(v)
 }
 
 // requestItemNote starts the run-log note for a redacted request item.
@@ -298,6 +345,15 @@ func (r *argRedactor) scan(mode string, from, to int) {
 			dashes = "--"
 		}
 		name, val, hasVal := strings.Cut(arg[len(dashes):], "=")
+		// curl reads a short option's value attached to it, also after
+		// bundled switches: -HAuthorization:x, -uuser:pw, -sSdpw=1.
+		prefix := ""
+		if mode == "curl" && dashes == "-" && len(arg) > 2 {
+			if j := curlShortValueAt(arg); j > 0 {
+				name, val, hasVal = string(arg[j]), arg[j+1:], j+1 < len(arg)
+				prefix = arg[:j+1]
+			}
+		}
 		vi := -1
 		if !hasVal {
 			if takesNoValue(mode, name) || i+1 >= to {
@@ -307,11 +363,14 @@ func (r *argRedactor) scan(mode string, from, to int) {
 			val = r.out[vi]
 		}
 		set := func(v string) {
-			if vi >= 0 {
+			switch {
+			case vi >= 0:
 				r.out[vi] = v
-				return
+			case prefix != "":
+				r.out[i] = prefix + v
+			default:
+				r.out[i] = dashes + name + "=" + v
 			}
-			r.out[i] = dashes + name + "=" + v
 		}
 		header := name == "H" || name == "header"
 		redactHeader := func() {
@@ -359,6 +418,18 @@ func (r *argRedactor) scan(mode string, from, to int) {
 			i = vi
 		}
 	}
+}
+
+// curlShortValueAt is the index in a short curl option group (-sSuuser:pw)
+// of the first letter that takes a value, which is the rest of the group or
+// the next argument; 0 when no letter takes one.
+func curlShortValueAt(arg string) int {
+	for j := 1; j < len(arg); j++ {
+		if curlValueFlags[string(arg[j])] {
+			return j
+		}
+	}
+	return 0
 }
 
 // flagWord is a flag as typed: -u, --bearer.

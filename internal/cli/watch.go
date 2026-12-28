@@ -98,7 +98,8 @@ func changed(a, b map[string]fileStamp) []string {
 }
 
 // watchTargets is what a run's arguments read from disk (the config file,
-// data, body and header files) plus the --watch paths, and the files the run
+// --env-file, data files of the run and of each step, TLS files, body and
+// header files) plus the --watch paths, and the files the run
 // writes, which are never watched (a --json in a watched folder would start
 // the next run by itself).
 func (a *App) watchTargets(lo loopOptions, args []string) (watchSet, error) {
@@ -130,8 +131,28 @@ func (a *App) watchTargets(lo loopOptions, args []string) (watchSet, error) {
 		if strings.HasPrefix(o.body, "@") {
 			add(o.body[1:])
 		}
-		if cfg, ok := a.peekConfig(args); ok && cfg.Data != nil {
-			add(cfg.Data.File)
+		add(o.envFile)
+		add(o.cert)
+		add(o.key)
+		for _, c := range o.caCert {
+			add(c)
+		}
+		if cfg, ok := a.peekConfig(args); ok {
+			if cfg.Data != nil {
+				add(cfg.Data.File)
+			}
+			if cfg.Scenario != nil {
+				for _, st := range cfg.Scenario.Steps {
+					if st.Data != nil {
+						add(st.Data.File)
+					}
+				}
+			}
+			if t := cfg.TLS; t != nil {
+				add(t.CAFile)
+				add(t.CertFile)
+				add(t.KeyFile)
+			}
 		}
 		for _, out := range []string{o.jsonOut, o.junitOut, o.mdOut, o.htmlOut, o.csvOut, o.output, o.saveBaseline, o.historyPath, o.githubSummary} {
 			if abs, err := filepath.Abs(out); err == nil && out != "" && out != "-" {

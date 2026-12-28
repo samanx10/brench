@@ -21,26 +21,32 @@ import (
 
 const llmHelp = `Usage: brench llm --base-url URL --model NAME [flags]
 
-Benchmarks an OpenAI-compatible streaming chat endpoint (POST {base}/chat/completions,
-stream=true): vLLM, Ollama, llama.cpp server, LM Studio, OpenRouter, Groq, OpenAI.
+Benchmarks an OpenAI-compatible streaming chat endpoint (POST
+{base}/chat/completions, stream=true): vLLM, Ollama, llama.cpp server, LM
+Studio, OpenRouter, Groq, OpenAI.
 
 Measures per concurrency level:
-  TTFT        request sent to the first content token (role-only chunks do not count)
+  TTFT        request sent to the first content token (role-only chunks do not
+              count)
   ITL         gap between consecutive content tokens
   E2E         request sent to the end of the stream
-  tok/s       all output tokens / level wall time, and per stream tokens / (E2E - TTFT)
+  tok/s       all output tokens / level wall time, and per stream
+              tokens / (E2E - TTFT)
 
 Basics (the request):
       --base-url URL       API base, e.g. http://127.0.0.1:11434/v1 (required)
       --model NAME         model name sent in the request (required)
-      --api-key-env NAME   read the API key from this environment variable (never stored or printed)
+      --api-key-env NAME   read the API key from this environment variable
+                           (never stored or printed)
       --prompt TEXT        prompt to send (default: the medium built-in prompt)
       --prompt-file FILE   read the prompt from a file
       --prompt-set NAME    built-in prompt: short, medium or long
       --max-tokens N       max_tokens per request (default 256)
       --temperature F      sampling temperature (default 0)
-      --timeout D          per-request timeout including the stream (default 120s)
-      --no-usage           do not ask for stream_options.include_usage (for servers that reject it)
+      --timeout D          per-request timeout including the stream (default
+                           120s)
+      --no-usage           do not ask for stream_options.include_usage (for
+                           servers that reject it)
 
 Load shape:
   -c, --concurrency LIST   concurrency sweep, e.g. 1,4,16 (default 1)
@@ -48,30 +54,37 @@ Load shape:
   -n, --requests N         requests per level instead of a duration
 
 Goodput (per-request SLO):
-      --slo LIST           a request is good when it finished and met every check:
-                           ttft (first token), itl (its mean gap between tokens,
-                           alias tpot), e2e (whole stream); e.g. 'ttft<500ms,itl<50ms'.
-                           Each level shows good req/s, and the verdict names the
-                           highest concurrency meeting the SLO
+      --slo LIST           a request is good when it finished and met every
+                           check: ttft (first token), itl (its mean gap between
+                           tokens, alias tpot), e2e (whole stream); e.g.
+                           'ttft<500ms,itl<50ms'. Each level shows good req/s,
+                           and the verdict names the highest concurrency meeting
+                           the SLO
       --slo-attainment P   share of good requests a level needs (default 99%)
 
 Output:
-  -o, --output F           print one format to stdout: json, md, html, csv (one row
-                           per level) or text; or write FILE.json, .md, .html or .csv
+  -o, --output F           print one format to stdout: json, md, html, csv (one
+                           row per level) or text; or write FILE.json, .md,
+                           .html or .csv
       --json FILE          write the LLMRun JSON (- for stdout)
       --md FILE            write a Markdown summary (- for stdout)
       --html FILE          write the self-contained HTML report (- for stdout)
-      --csv FILE           write one row per concurrency level as CSV (- for stdout)
+      --csv FILE           write one row per concurrency level as CSV (- for
+                           stdout)
       --share-dir DIR      write report.html, poster.svg/.png, og.svg/.png,
-                           badge.svg/.png, summary.md and result.json into DIR (see brench help report)
-      --share URL          upload the redacted result to a brench share server and
-                           print the link (see brench help share)
+                           badge.svg/.png, summary.md and result.json into DIR
+                           (see brench help report)
+      --share URL          upload the redacted result to a brench share server
+                           and print the link (see brench help share)
       --name NAME          a label stored with the result
       --no-color           no ANSI escapes in the terminal (also: NO_COLOR=1)
-      --live / --no-live   live per-level dashboard on stderr (default on a terminal)
+      --live / --no-live   live per-level dashboard on stderr (default on a
+                           terminal)
 
 Safety:
-      --allow-private      allow localhost and private addresses (your own Ollama, vLLM, ...)
+      --allow-private      allow localhost and private addresses (your own
+                           Ollama, vLLM, ...)
+      --allow-loopback     allow this machine only (127.0.0.1, ::1, localhost)
 
 Unlike ws and grpc, llm has its own flags only: run flags such as --rate do
 not apply, and --slo here judges each request (above), not the whole run.
@@ -108,15 +121,15 @@ func (a *App) llm(args []string) int {
 	fs := flag.NewFlagSet("llm", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var (
-		cfg                                      models.LLMConfig
-		conc, promptFile, keyEnv, jsonOut, mdOut string
-		htmlOut, csvOut, output                  string
-		sloSpec, attain                          string
-		shareDir, shareURL                       string
-		dur, timeout                             time.Duration
-		allowPrivate, noUsage, help              bool
-		noColor                                  bool
-		live, noLive                             bool
+		cfg                                        models.LLMConfig
+		conc, promptFile, keyEnv, jsonOut, mdOut   string
+		htmlOut, csvOut                            string
+		sloSpec, attain                            string
+		shareDir, shareURL                         string
+		dur, timeout                               time.Duration
+		allowPrivate, allowLoopback, noUsage, help bool
+		noColor                                    bool
+		live, noLive                               bool
 	)
 	fs.StringVar(&cfg.BaseURL, "base-url", "", "")
 	fs.StringVar(&cfg.Model, "model", "", "")
@@ -135,6 +148,7 @@ func (a *App) llm(args []string) int {
 	fs.StringVar(&keyEnv, "api-key-env", "", "")
 	fs.BoolVar(&noUsage, "no-usage", false, "")
 	fs.BoolVar(&allowPrivate, "allow-private", false, "")
+	fs.BoolVar(&allowLoopback, "allow-loopback", false, "")
 	fs.BoolVar(&noColor, "no-color", false, "")
 	fs.BoolVar(&live, "live", false, "")
 	fs.BoolVar(&noLive, "no-live", false, "")
@@ -142,8 +156,9 @@ func (a *App) llm(args []string) int {
 	fs.StringVar(&mdOut, "md", "", "")
 	fs.StringVar(&htmlOut, "html", "", "")
 	fs.StringVar(&csvOut, "csv", "", "")
-	fs.StringVar(&output, "output", "", "")
-	fs.StringVar(&output, "o", "", "")
+	var outputs stringList
+	fs.Var(&outputs, "output", "")
+	fs.Var(&outputs, "o", "")
 	fs.StringVar(&shareDir, "share-dir", "", "")
 	fs.StringVar(&shareURL, "share", "", "")
 	fs.StringVar(&cfg.Model, "m", "", "")
@@ -188,7 +203,8 @@ func (a *App) llm(args []string) int {
 		cfg.Prompt = string(b)
 	}
 	allowPrivate = allowPrivate || strings.EqualFold(a.getenv("ALLOW_PRIVATE"), "true")
-	opt := llm.Options{AllowPrivate: allowPrivate, NoUsage: noUsage}
+	allowLoopback = allowLoopback || strings.EqualFold(a.getenv("ALLOW_LOOPBACK"), "true")
+	opt := llm.Options{AllowPrivate: allowPrivate, AllowLoopback: allowLoopback, NoUsage: noUsage}
 	if keyEnv != "" {
 		opt.APIKey = a.getenv(keyEnv)
 		if opt.APIKey == "" {
@@ -196,14 +212,12 @@ func (a *App) llm(args []string) int {
 			return ExitUsage
 		}
 	}
-	if err := llm.Validate(&cfg, allowPrivate); err != nil {
+	if err := llm.ValidateWith(&cfg, models.Limits{AllowPrivate: allowPrivate, AllowLoopback: allowLoopback}); err != nil {
 		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
 		return ExitUsage
 	}
-	outputSet := false
-	fs.Visit(func(f *flag.Flag) { outputSet = outputSet || f.Name == "output" || f.Name == "o" })
-	targets, _, err := docTargets([]outputTarget{{"--json", "json", jsonOut}, {"--md", "md", mdOut}, {"--html", "html", htmlOut}, {"--csv", "csv", csvOut}},
-		output, outputSet, llmOutputFormats, false, llmOutputUsage)
+	targets, _, err := docTargetsAll([]outputTarget{{"--json", "json", jsonOut}, {"--md", "md", mdOut}, {"--html", "html", htmlOut}, {"--csv", "csv", csvOut}},
+		outputs, llmOutputFormats, false, llmOutputUsage)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench llm: %v\n", err)
 		return ExitUsage
@@ -263,6 +277,10 @@ func (a *App) llm(args []string) int {
 		code = ExitRunFailed
 	case "cancelled":
 		code = ExitInterrupted
+	default:
+		if llmAllFailed(run) {
+			code = ExitAssertions // as brench run: a script must not read it as a pass
+		}
 	}
 	for _, t := range targets {
 		if err := a.writeOutput(t.path, func(w io.Writer) error { return writeLLMOutput(w, t.format, safe) }); err != nil {
@@ -280,4 +298,14 @@ func (a *App) llm(args []string) int {
 		return c
 	}
 	return code
+}
+
+// llmAllFailed reports whether the sweep sent requests and every one failed.
+func llmAllFailed(r models.LLMRun) bool {
+	var reqs, failed int64
+	for _, l := range r.Levels {
+		reqs += l.Requests
+		failed += l.Failed
+	}
+	return reqs > 0 && failed == reqs
 }

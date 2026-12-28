@@ -28,7 +28,15 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, limits, err := o.testConfig()
+	var cfg models.TestConfig
+	var limits models.Limits
+	var setup func(*loadtest.Engine)
+	var err error
+	if o.file != nil {
+		cfg, limits, setup, err = o.fileConfig()
+	} else {
+		cfg, limits, err = o.testConfig()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -38,14 +46,17 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	id := fmt.Sprintf("lib-%d-%d", time.Now().UnixNano(), runSeq.Add(1))
 	eng := loadtest.NewEngine(id, cfg, limits)
 	eng.SetLogger(o.logger())
+	if setup != nil {
+		setup(eng)
+	}
 	if o.TLSConfig != nil {
 		eng.SetTLSConfig(o.TLSConfig.Clone())
 	}
 	if o.Seed != nil {
 		eng.SetSeed(*o.Seed)
 	}
-	if o.Requests > 0 {
-		eng.SetMaxRequests(o.Requests)
+	if o.Requests > 0 && o.file == nil {
+		eng.SetMaxRequests(o.Requests) // (a file run's setup does it)
 	}
 	if err := eng.Start(ctx); err != nil {
 		if errors.Is(err, loadtest.ErrPrivateAddress) {

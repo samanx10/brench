@@ -140,3 +140,29 @@ func TestAppendLLMRunRedactsTheBaseURL(t *testing.T) {
 		t.Fatalf("llm-runs.json: %s", b)
 	}
 }
+
+// ALLOW_LOOPBACK in brench mcp's environment (with the call's allowPrivate)
+// lets benchmark_llm reach a model server on this machine, as it does
+// run_benchmark and compare_targets.
+func TestMCPLLMAllowsLoopbackOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	lim := models.DefaultLimits()
+	lim.AllowLoopback = true
+	l := mcpLLM{getenv: func(string) string { return "" }}
+	cfg := models.LLMConfig{BaseURL: srv.URL + "/v1", Model: "m", Concurrency: []int{1}, RequestsPerLevel: 1, TimeoutSeconds: 5}
+	run, err := l.BenchmarkLLM(context.Background(), cfg, lim)
+	if err != nil {
+		t.Fatalf("loopback LLM refused under ALLOW_LOOPBACK: %v", err)
+	}
+	if run.Status != models.StatusCompleted || len(run.Levels) != 1 || run.Levels[0].Requests != 1 {
+		t.Fatalf("run %s: %+v", run.Status, run.Levels)
+	}
+	lim.AllowLoopback = false
+	if _, err := l.BenchmarkLLM(context.Background(), cfg, lim); err == nil {
+		t.Fatal("loopback LLM allowed with no server key")
+	}
+}

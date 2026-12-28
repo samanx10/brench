@@ -28,7 +28,8 @@ Usage: install.sh [--version TAG] [--dir DIR] [--sudo] [--dry-run]
        curl -fsSL https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh | sh -s -- [options]
 
 Options (or environment variables):
-  --version TAG   BRENCH_VERSION      release to install, e.g. v0.2.0 (default: the latest)
+  --version TAG   BRENCH_VERSION      release to install, e.g. v0.2.0 (default, or
+                                      "latest": the latest release)
   --dir DIR       BRENCH_INSTALL_DIR  where to put brench (default: /usr/local/bin as
                                       root, else ~/.local/bin)
   --sudo                              use sudo if DIR is not writable (e.g. --dir /usr/local/bin)
@@ -132,6 +133,9 @@ case "$(uname -m)" in
 	*) die "no release build for CPU $(uname -m); build from source: go install github.com/$REPO@latest" ;;
 esac
 
+# "latest" is the same as no version (CI files keep BRENCH_VERSION=latest
+# until you pin one).
+[ "$VERSION" = latest ] && VERSION=""
 if [ -z "$VERSION" ]; then
 	api="${BRENCH_API_URL:-https://api.github.com/repos/$REPO/releases/latest}"
 	check_url "$api"

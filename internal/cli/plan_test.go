@@ -33,7 +33,7 @@ func TestDryRunSendsNothing(t *testing.T) {
 	s := out.String()
 	for _, want := range []string{
 		"brench dry run: the plan, nothing sent", "environment  ci   (has: ci)", "vars         tenant=acme",
-		"constant rate, 20 req/s for 5s", "step 1       login: POST " + srv.URL + "/login",
+		"constant rate, 20 iterations/s for 5s", "step 1       login: POST " + srv.URL + "/login",
 		"step 2       GET " + srv.URL + "/t/acme/{{.Vars.sid}}", "Authorization: [redacted]", "X-Key: [redacted]",
 		`body {"t":"${env:TOKEN}"}`, "extract sid <- data.sid", "slo          p99<200ms", "outputs      md -> ", "loopback and private targets allowed",
 	} {
@@ -85,5 +85,15 @@ func TestHider(t *testing.T) {
 	}
 	if got := h.bodyPreview(strings.Repeat("é", 100), 11); !strings.HasPrefix(got, "ééééé…") {
 		t.Fatalf("preview = %q", got)
+	}
+}
+
+func TestDryRunOneWorker(t *testing.T) {
+	a, out, errb, _ := testApp(t)
+	if code := a.Main([]string{"run", "https://a.example/", "-c", "1", "-d", "2s", "--dry-run"}); code != ExitOK {
+		t.Fatalf("exit %d %s", code, errb)
+	}
+	if !strings.Contains(out.String(), "closed loop, 1 worker for 2s") {
+		t.Fatalf("plan:\n%s", out)
 	}
 }

@@ -1,7 +1,6 @@
 package loadtest
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -60,6 +59,10 @@ type preparedStep struct {
 	weight      int
 	thinkTime   time.Duration // pause after the step in sequence mode
 	once        bool          // Step.Once: set-up, run once per virtual user
+	// mcpSession: a step that is not a once step and sends Mcp-Session-Id
+	// in a scenario with once steps. A 404 to it means the MCP session
+	// expired (MCP Streamable HTTP): the virtual user runs its set-up again.
+	mcpSession bool
 
 	extract   []extractor // compiled extract rules, exposed as {{.Vars.<name>}}
 	extractor string      // legacy single dot path, exposed as {{.Prev.<path>}}
@@ -80,6 +83,9 @@ type preparedStep struct {
 
 func (st *preparedStep) needsBody() bool { return st.bodyNeed }
 
+// mcpSessionHeader is the MCP Streamable HTTP session header.
+const mcpSessionHeader = "Mcp-Session-Id"
+
 func (st *preparedStep) templated() bool {
 	return st.urlTmpl != nil || st.bodyTmpl != nil || len(st.headerTmpls) > 0 || st.hostTmpl != nil
 }
@@ -93,9 +99,16 @@ var templateFuncs = template.FuncMap{
 	"randString": func(n int) string { return randString(globalRand, n) },
 	"uuid":       func() string { return randUUID(globalRand) },
 	"randItem":   func(items ...any) any { return randItem(globalRand, items) },
+	"fake":       func(kind string) (string, error) { return fake(globalRand, kind) },
+	"randAlpha":  func(n int) string { return randAlpha(globalRand, n) },
+	"randHex":    func(n int) string { return randHex(globalRand, n) },
+	"randFloat":  func(lo, hi any) (float64, error) { return randFloat(globalRand, lo, hi) },
 	"upper":      strings.ToUpper,
 	"lower":      strings.ToLower,
 	"relpath":    relPath,
+	"timestamp":  tmplTimestamp,
+	"now":        tmplNow,
+	"localNow":   tmplLocalNow,
 	// pathescape, queryescape and raw: see urlescape.go
 	"pathescape":  escapeFuncs["pathescape"],
 	"queryescape": escapeFuncs["queryescape"],
@@ -117,6 +130,10 @@ func randFuncs(rng *rand.Rand) template.FuncMap {
 		"randString": func(n int) string { return randString(rng, n) },
 		"uuid":       func() string { return randUUID(rng) },
 		"randItem":   func(items ...any) any { return randItem(rng, items) },
+		"fake":       func(kind string) (string, error) { return fake(rng, kind) },
+		"randAlpha":  func(n int) string { return randAlpha(rng, n) },
+		"randHex":    func(n int) string { return randHex(rng, n) },
+		"randFloat":  func(lo, hi any) (float64, error) { return randFloat(rng, lo, hi) },
 	}
 }
 
@@ -358,6 +375,8 @@ func newPlanSteps(cfg models.TestConfig) (*plan, error) {
 			st.once = true
 			p.once = append(p.once, i)
 		}
+		_, sid := st.header[mcpSessionHeader]
+		st.mcpSession = !s.Once && (sid || st.headerTmpls[mcpSessionHeader] != nil)
 		if len(s.NeedsCookies) > 0 && !p.sequence {
 			if !p.cookies {
 				return nil, fmt.Errorf("scenario step %d: needsCookies needs the cookie jar: add cookies: true to the scenario", i)
@@ -695,18 +714,6 @@ func lookupJSON(v any, path string) (any, bool) {
 		if v, ok = m[part]; !ok || v == nil {
 			return nil, false
 		}
-	}
-	return v, true
-}
-
-// decodeJSON decodes a response body, keeping numbers as written so that an
-// extracted id of 12345678901234 renders unchanged in the next request.
-func decodeJSON(body []byte) (any, bool) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, false
 	}
 	return v, true
 }

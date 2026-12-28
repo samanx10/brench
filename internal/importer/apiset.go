@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -35,16 +36,35 @@ type apiRequest struct {
 	// "form" (an x-www-form-urlencoded body: values are query-escaped) or
 	// "literal" (sent as written, no variables).
 	BodyKind string
+	// Form is a "form" body's fields, name and value as written (not
+	// escaped): a value may hold & or =. Without it Body is split at & and =.
+	Form [][2]string
+	// BodyParts, when set, is the body instead of Body: pieces whose
+	// variables are filled in, and literal pieces sent as they are (files
+	// inside a multipart body).
+	BodyParts []bodyPart
 	// Sets maps a variable this request's response sets (a response handler
 	// or test script the import could read) to where in the response it
 	// comes from, in extract syntax (data.token, header:X-Id).
 	Sets map[string]string
 	// Status is the status a script asserts ("" for none).
 	Status string
+	// PlainBasic: the Authorization header is "Basic user:password" (or
+	// "Basic user password") as the .http clients write it; they encode it,
+	// so the import does too.
+	PlainBasic bool
+	// Checks are the other assertions a script makes that brench can check.
+	Checks []models.Check
 	// Skip, when not empty, is why the request cannot be imported.
 	Skip string
 	// Where names the request in messages ("request 3 (login)").
 	Where string
+}
+
+// bodyPart is a piece of a body built from several sources.
+type bodyPart struct {
+	Text    string
+	Literal bool // sent as written: no variables filled in
 }
 
 // APIOptions controls the conversion shared by the http, postman and bruno
@@ -167,6 +187,7 @@ func apiBuild(reqs []apiRequest, vs *varSet, o APIOptions) (APIResult, error) {
 		if r.Status != "" {
 			st.Check = append(st.Check, models.Check{Status: models.Text(r.Status)})
 		}
+		st.Check = append(st.Check, r.Checks...)
 		steps = append(steps, st)
 		kept = append(kept, i)
 	}
@@ -197,6 +218,7 @@ func apiBuild(reqs []apiRequest, vs *varSet, o APIOptions) (APIResult, error) {
 	// A value set but never used still gets its extract (harmless); one used
 	// but never set by an earlier request was looked up as a variable.
 
+	res.Notes = append(res.Notes, rs.notes...)
 	if len(rs.missing) > 0 {
 		var miss []string
 		for n := range rs.missing {
@@ -250,9 +272,11 @@ type resolver struct {
 	placeholders map[string]bool
 	missing      map[string]bool
 	uses         []chainUse
+	notes        []string
 	// per call
 	cur, curStep int
 	where        string
+	whereReq     string
 	err          error
 }
 
@@ -290,6 +314,9 @@ func (rs *resolver) expr(expr string, literal func(string) string, ref func(stri
 			if out, ok := rs.vs.dynamic(expr); ok {
 				return out
 			}
+		}
+		if why := dynamicReason(expr); why != "" && rs.err == nil {
+			rs.err = fmt.Errorf("{{%s}}: %s", expr, why)
 		}
 		if rs.err == nil {
 			rs.err = fmt.Errorf("{{%s}} has no brench equivalent: replace it with a value, a template such as {{uuid}} or {{randInt 1 100}}, or a --data column", expr)
@@ -334,7 +361,7 @@ func refQuery(id string) string { return "{{queryescape .Vars." + id + "}}" }
 
 // step resolves one request into a scenario step.
 func (rs *resolver) step(r apiRequest, idx, stepIdx int) (models.Step, error) {
-	rs.cur, rs.curStep, rs.err = idx, stepIdx, nil
+	rs.cur, rs.curStep, rs.err, rs.whereReq = idx, stepIdx, nil, r.Where
 	var st models.Step
 	st.Method = strings.ToUpper(strings.TrimSpace(r.Method))
 	if st.Method == "" {
@@ -368,6 +395,9 @@ func (rs *resolver) step(r apiRequest, idx, stepIdx int) (models.Step, error) {
 			}
 			headers[prev] += sep + v
 			continue
+		}
+		if k == "authorization" && r.PlainBasic {
+			v = rs.plainBasic(v)
 		}
 		canon[k] = h.Name
 		headers[h.Name] = v
@@ -416,13 +446,23 @@ func (rs *resolver) step(r apiRequest, idx, stepIdx int) (models.Step, error) {
 			rs.err = fmt.Errorf("%s", msg)
 		}
 	}
-	st.URL = u
+	st.URL = encodeURLText(u)
 
 	rs.where = "body"
-	switch r.BodyKind {
-	case "form":
-		st.Body = rs.formBody(r.Body)
-	case "literal":
+	switch {
+	case r.BodyParts != nil:
+		var b strings.Builder
+		for _, p := range r.BodyParts {
+			if p.Literal {
+				b.WriteString(tmplLit(p.Text))
+			} else {
+				b.WriteString(rs.text(p.Text, tmplLit, refVars, 0))
+			}
+		}
+		st.Body = b.String()
+	case r.BodyKind == "form":
+		st.Body = rs.formBody(r.Body, r.Form)
+	case r.BodyKind == "literal":
 		st.Body = tmplLit(r.Body)
 	default:
 		st.Body = rs.text(r.Body, tmplLit, refVars, 0)
@@ -440,6 +480,25 @@ func (rs *resolver) step(r apiRequest, idx, stepIdx int) (models.Step, error) {
 	return st, nil
 }
 
+// plainBasic base64-encodes "Basic user:password" or "Basic user
+// password" (the .http clients do it before sending). When a part is a
+// placeholder or a chained value it cannot be encoded now: the header
+// becomes Basic ${env:BASIC_AUTH}, with a note.
+func (rs *resolver) plainBasic(v string) string {
+	cred := strings.TrimSpace(v[len("Basic "):])
+	if strings.Contains(cred, "{{") || hasPlaceholder(cred) {
+		rs.placeholders["BASIC_AUTH"] = true
+		rs.notes = append(rs.notes, rs.whereReq+": basic auth from variables cannot be encoded when importing: set BASIC_AUTH to base64 of user:password")
+		return "Basic ${env:BASIC_AUTH}"
+	}
+	cred = strings.ReplaceAll(cred, "$${env:", "${env:") // tmplLit escapes
+	user, pass, ok := strings.Cut(cred, ":")
+	if !ok {
+		user, pass, _ = strings.Cut(cred, " ")
+	}
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(user)+":"+strings.TrimSpace(pass)))
+}
+
 // stripTmpl turns {{.Vars.id}} into {id} so a step name reads like a route.
 var tmplRefRe = regexp.MustCompile(`\{\{[^}]*?\.Vars\.([A-Za-z0-9_]+)[^}]*\}\}`)
 
@@ -447,17 +506,67 @@ func stripTmpl(s string) string { return tmplRefRe.ReplaceAllString(s, "{$1}") }
 
 // formBody fills in an x-www-form-urlencoded body: literal values are
 // query-escaped, chained values escaped when sent.
-func (rs *resolver) formBody(body string) string {
-	if body == "" {
-		return ""
+func (rs *resolver) formBody(body string, fields [][2]string) string {
+	if fields == nil {
+		if body == "" {
+			return ""
+		}
+		for _, p := range strings.Split(body, "&") {
+			k, v, _ := strings.Cut(p, "=")
+			fields = append(fields, [2]string{k, v})
+		}
 	}
-	parts := strings.Split(body, "&")
-	for i, p := range parts {
-		k, v, _ := strings.Cut(p, "=")
-		esc := func(s string) string { return tmplLit(url.QueryEscape(s)) }
-		parts[i] = rs.text(k, esc, refQuery, 0) + "=" + rs.text(v, esc, refQuery, 0)
+	esc := func(s string) string { return tmplLit(url.QueryEscape(s)) }
+	parts := make([]string, len(fields))
+	for i, f := range fields {
+		parts[i] = rs.text(f[0], esc, refQuery, 0) + "=" + rs.text(f[1], esc, refQuery, 0)
 	}
 	return strings.Join(parts, "&")
+}
+
+// encodeURLText percent-encodes what may not appear in a URL as written
+// after its host (a space, quotes, <, >, `, {, }, |, \, ^ and non-ASCII
+// bytes), as Postman, Bruno and REST Client do when they send it: a
+// collection holds ?q=ada lovelace, which Go would send as a broken request
+// line. Templates ({{...}}) and ${env:...} placeholders are left as they
+// are, and so is an existing %XX.
+func encodeURLText(u string) string {
+	start := 0
+	if i := strings.Index(u, "://"); i >= 0 {
+		start = i + 3
+	}
+	j := strings.IndexAny(u[start:], "/?#")
+	if j < 0 {
+		return u
+	}
+	start += j
+	var b strings.Builder
+	b.WriteString(u[:start])
+	rest := u[start:]
+	for len(rest) > 0 {
+		if strings.HasPrefix(rest, "{{") {
+			if end := strings.Index(rest, "}}"); end >= 0 {
+				b.WriteString(rest[:end+2])
+				rest = rest[end+2:]
+				continue
+			}
+		}
+		if strings.HasPrefix(rest, "${env:") {
+			if end := strings.IndexByte(rest, '}'); end >= 0 {
+				b.WriteString(rest[:end+1])
+				rest = rest[end+1:]
+				continue
+			}
+		}
+		c := rest[0]
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>`{}|\\^", c) >= 0 {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+		rest = rest[1:]
+	}
+	return b.String()
 }
 
 // literalHost refuses a URL whose scheme, host or port is not written out.
@@ -604,6 +713,11 @@ func commonDynamic(expr string) (string, bool) {
 				return fmt.Sprintf("{{randInt %d %d}}", lo, hi), true
 			}
 		}
+	case "$timestamp", "$isoTimestamp", "$datetime", "$localDatetime":
+		if out, _, ok := timeDynamic(name, args); ok {
+			return out, true
+		}
+		return "", false
 	case "$processEnv", "$env":
 		if args != "" && !strings.HasPrefix(args, "%") {
 			return "${env:" + args + "}", true
@@ -620,7 +734,7 @@ func commonDynamic(expr string) (string, bool) {
 	if m := randStrCallRe.FindStringSubmatch(expr); m != nil {
 		return "{{randString " + m[1] + "}}", true
 	}
-	return "", false
+	return jetbrainsDynamic(expr)
 }
 
 var (
@@ -642,68 +756,148 @@ var (
 	scriptNoiseRe = regexp.MustCompile(`^(?:[})\];,\s]*|//.*|/\*.*\*/|(?:pm|client)\.test\(.*(?:function\s*\(\s*\)|\(\s*\)\s*=>)\s*\{|test\(.*(?:function\s*\(\s*\)|\(\s*\)\s*=>)\s*\{|"use strict";?)$`)
 )
 
+// testOpenRe opens a named test block: pm.test("name", function () {,
+// client.test("name", () => {, test("name", ...) (Bruno).
+var testOpenRe = regexp.MustCompile(`^(?:(?:pm|client)\.)?test\(\s*(["'\x60])(.*?)["'\x60]\s*,\s*(?:async\s+)?(?:function\s*\(\s*\)|\(\s*\)\s*=>)\s*\{(.*)$`)
+
 // readScript translates the statements of a response script brench can do
 // itself (set a variable from the response body or a header; assert the
-// status) into r.Sets and r.Status, and returns the lines it could not.
+// status, a header, the body, a JSON value or the response time) into
+// r.Sets, r.Status and r.Checks, and returns the statements it could not.
 // bodyRoots are the names that mean the parsed response body
-// (response.body, pm.response.json(), res.body).
+// (response.body, pm.response.json(), res.body). A check inside a named
+// test block (pm.test("has an id", ...)) is named after it.
 func readScript(lines []string, r *apiRequest, bodyRoots ...string) (rest []string) {
 	roots := map[string]bool{}
 	for _, b := range bodyRoots {
 		roots[b] = true
 	}
+	test := ""
 	for _, line := range lines {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
 		}
-		did := false
-		if m := jsonAliasRe.FindStringSubmatch(t); m != nil {
-			roots[m[1]] = true
-			did = true
+		closes := false
+		if m := testOpenRe.FindStringSubmatch(t); m != nil {
+			test, t = m[2], strings.TrimSpace(m[3])
+			if s, ok := strings.CutSuffix(strings.TrimSuffix(t, ";"), "})"); ok {
+				t, closes = strings.TrimSpace(s), true
+			}
 		}
-		for _, m := range setFromHdrRe.FindAllStringSubmatch(t, -1) {
-			if r.Sets == nil {
-				r.Sets = map[string]string{}
+		for _, st := range splitStatements(t) {
+			if !readStatement(st, r, roots, test) && !scriptNoiseRe.MatchString(st) {
+				rest = append(rest, st)
 			}
-			r.Sets[m[1]] = "header:" + m[2]
-			did = true
 		}
-		for _, m := range setFromBodyRe.FindAllStringSubmatch(t, -1) {
-			root, path := m[2], m[3]
-			full := root + path
-			spec := ""
-			for b := range roots {
-				if p, ok := strings.CutPrefix(full, b); ok {
-					if p == "" {
-						break
-					}
-					spec = jsonPathSpec(p)
-					break
-				}
-			}
-			if spec == "" {
-				continue
-			}
-			if r.Sets == nil {
-				r.Sets = map[string]string{}
-			}
-			r.Sets[m[1]] = spec
-			did = true
-		}
-		if m := statusRe.FindStringSubmatch(t); m != nil {
-			for _, g := range m[1:] {
-				if g != "" {
-					r.Status = g
-				}
-			}
-			did = true
-		}
-		if !did && !scriptNoiseRe.MatchString(t) {
-			rest = append(rest, t)
+		if closes || strings.HasPrefix(t, "})") {
+			test = ""
 		}
 	}
 	return rest
+}
+
+// splitStatements splits a line at top-level semicolons.
+func splitStatements(t string) []string {
+	var out []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if quote != 0 {
+			switch c {
+			case '\\':
+				i++
+			case quote:
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ';':
+			if depth == 0 {
+				if s := strings.TrimSpace(t[start : i+1]); s != "" && s != ";" {
+					out = append(out, s)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if s := strings.TrimSpace(t[start:]); s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// readStatement translates one statement; false when it cannot.
+func readStatement(t string, r *apiRequest, roots map[string]bool, test string) bool {
+	did := false
+	if m := jsonAliasRe.FindStringSubmatch(t); m != nil {
+		roots[m[1]] = true
+		did = true
+	}
+	for _, m := range setFromHdrRe.FindAllStringSubmatch(t, -1) {
+		if r.Sets == nil {
+			r.Sets = map[string]string{}
+		}
+		r.Sets[m[1]] = "header:" + m[2]
+		did = true
+	}
+	for _, m := range setFromBodyRe.FindAllStringSubmatch(t, -1) {
+		root, path := m[2], m[3]
+		full := root + path
+		spec := ""
+		for b := range roots {
+			if p, ok := strings.CutPrefix(full, b); ok {
+				if p == "" {
+					break
+				}
+				spec = jsonPathSpec(p)
+				break
+			}
+		}
+		if spec == "" {
+			continue
+		}
+		if r.Sets == nil {
+			r.Sets = map[string]string{}
+		}
+		r.Sets[m[1]] = spec
+		did = true
+	}
+	if m := statusRe.FindStringSubmatch(t); m != nil {
+		for _, g := range m[1:] {
+			if g != "" {
+				r.Status = g
+			}
+		}
+		did = true
+	}
+	if !did {
+		if c, ok := scriptCheck(t, roots); ok {
+			if test != "" {
+				c.Name = test
+				n := 1
+				for _, x := range r.Checks {
+					if x.Name == c.Name || strings.HasPrefix(x.Name, test+" (") {
+						n++
+					}
+				}
+				if n > 1 {
+					c.Name = fmt.Sprintf("%s (%d)", test, n)
+				}
+			}
+			r.Checks = append(r.Checks, c)
+			did = true
+		}
+	}
+	return did
 }
 
 // firstLines shows up to n lines of a script in a message.
@@ -713,3 +907,13 @@ func firstLines(lines []string, n int) string {
 	}
 	return strings.Join(lines[:n], " | ") + fmt.Sprintf(" | ... (%d more)", len(lines)-n)
 }
+
+// envOnlyRe matches a value that is only a reference to an environment
+// variable: {{$env.X}}, {{$processEnv X}}.
+var envOnlyRe = regexp.MustCompile(`^\s*\{\{\s*\$(?:env\.[A-Za-z_][A-Za-z0-9_]*|processEnv\s+[A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*$`)
+
+// envOnly reports whether v is only an environment variable reference: a
+// secret-looking name holding one is not a secret written in the file, so
+// it keeps that variable's name (key: {{process.env.API_KEY}} is
+// ${env:API_KEY}, not a second ${env:KEY}).
+func envOnly(v string) bool { return envOnlyRe.MatchString(v) }

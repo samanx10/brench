@@ -278,3 +278,25 @@ func TestHARMultipartParams(t *testing.T) {
 		t.Fatalf("notes %v", res.Notes)
 	}
 }
+
+// A URL's user:password@ (or a token as the user) and signature headers
+// were written into imported configs as recorded; brench's reports hide
+// both, and so must an import.
+func TestSecretsURLUserinfoAndSignature(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"https://ann:pw1@x.example.com/a?q=1", "https://ann:${env:URL_PASSWORD}@x.example.com/a?q=1"},
+		{"https://tok1@x.example.com/", "https://${env:URL_USERINFO}@x.example.com/"},
+		{"https://x.example.com/a@b?c=d@e", "https://x.example.com/a@b?c=d@e"},
+		{"https://ann:@x.example.com/", "https://ann:@x.example.com/"},
+	} {
+		cfg := models.TestConfig{URL: tc.in, Scenario: &models.Scenario{Steps: []models.Step{{URL: tc.in}}}}
+		Secrets(&cfg, true)
+		if cfg.URL != tc.want || cfg.Scenario.Steps[0].URL != tc.want {
+			t.Errorf("%s -> %s / %s, want %s", tc.in, cfg.URL, cfg.Scenario.Steps[0].URL, tc.want)
+		}
+	}
+	cfg := models.TestConfig{URL: "https://x.example.com/", Headers: map[string]string{"X-Hub-Signature-256": "sha256=s1"}}
+	if env := Secrets(&cfg, true); strings.Join(env, ",") != "X_HUB_SIGNATURE_256" || cfg.Headers["X-Hub-Signature-256"] != "${env:X_HUB_SIGNATURE_256}" {
+		t.Errorf("signature header: %v %v", env, cfg.Headers)
+	}
+}

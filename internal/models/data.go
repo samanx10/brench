@@ -91,9 +91,9 @@ func (d *DataSource) Label() string {
 // (TestConfig.Check). It names one subject and what it must be:
 //
 //	status: 200 | "2xx" | "200,201" | "200-299"
-//	header: NAME  [contains | matches | equals | exists: false]
-//	json: PATH    [equals | exists | lt | lte | gt | gte | contains | matches]
-//	contains, notContains, matches (no header or json: the body)
+//	header: NAME  [contains | notContains | matches | notMatches | equals | exists: false]
+//	json: PATH    [equals | exists | lt | lte | gt | gte | contains | notContains | matches | notMatches]
+//	contains, notContains, matches, notMatches (no header or json: the body)
 //	maxMs: 500    (this request's latency, from its intended start)
 //
 // A failed check does not fail the request: it is counted per check
@@ -102,20 +102,25 @@ func (d *DataSource) Label() string {
 type Check struct {
 	// Name labels the check in reports (default: written from the check,
 	// such as "status is 200").
-	Name        string   `json:"name,omitempty" yaml:"name,omitempty"`
-	Status      Text     `json:"status,omitempty" yaml:"status,omitempty"`
-	Header      string   `json:"header,omitempty" yaml:"header,omitempty"`
-	JSON        string   `json:"json,omitempty" yaml:"json,omitempty"`
-	Contains    string   `json:"contains,omitempty" yaml:"contains,omitempty"`
-	NotContains string   `json:"notContains,omitempty" yaml:"notContains,omitempty"`
-	Matches     string   `json:"matches,omitempty" yaml:"matches,omitempty"`
-	Equals      Text     `json:"equals,omitempty" yaml:"equals,omitempty"`
-	Exists      *bool    `json:"exists,omitempty" yaml:"exists,omitempty"`
-	LT          *float64 `json:"lt,omitempty" yaml:"lt,omitempty"`
-	LTE         *float64 `json:"lte,omitempty" yaml:"lte,omitempty"`
-	GT          *float64 `json:"gt,omitempty" yaml:"gt,omitempty"`
-	GTE         *float64 `json:"gte,omitempty" yaml:"gte,omitempty"`
-	MaxMs       float64  `json:"maxMs,omitempty" yaml:"maxMs,omitempty"`
+	Name        string `json:"name,omitempty" yaml:"name,omitempty"`
+	Status      Text   `json:"status,omitempty" yaml:"status,omitempty"`
+	Header      string `json:"header,omitempty" yaml:"header,omitempty"`
+	JSON        string `json:"json,omitempty" yaml:"json,omitempty"`
+	Contains    string `json:"contains,omitempty" yaml:"contains,omitempty"`
+	NotContains string `json:"notContains,omitempty" yaml:"notContains,omitempty"`
+	Matches     string `json:"matches,omitempty" yaml:"matches,omitempty"`
+	// NotMatches passes when the Go regular expression does not match.
+	NotMatches string `json:"notMatches,omitempty" yaml:"notMatches,omitempty"`
+	// Equals is the exact value a header or JSON value must have. nil is
+	// no equals condition; a set empty value (equals: "", --check
+	// json=PATH=) wants the empty string.
+	Equals *Text    `json:"equals,omitempty" yaml:"equals,omitempty"`
+	Exists *bool    `json:"exists,omitempty" yaml:"exists,omitempty"`
+	LT     *float64 `json:"lt,omitempty" yaml:"lt,omitempty"`
+	LTE    *float64 `json:"lte,omitempty" yaml:"lte,omitempty"`
+	GT     *float64 `json:"gt,omitempty" yaml:"gt,omitempty"`
+	GTE    *float64 `json:"gte,omitempty" yaml:"gte,omitempty"`
+	MaxMs  float64  `json:"maxMs,omitempty" yaml:"maxMs,omitempty"`
 }
 
 // Text is a string that a JSON config may also write as a number, a
@@ -188,6 +193,15 @@ type CheckStat struct {
 	Name   string `json:"name"`
 	Passes int64  `json:"passes"`
 	Fails  int64  `json:"fails"`
+	// Cut counts the fails on a response whose body was longer than
+	// Limits.MaxResponseBodyBytes: the check read only the first part of
+	// it (a json check on a cut body cannot parse it). Body and json
+	// checks only; absent when none.
+	Cut int64 `json:"cut,omitempty"`
+	// TemplateErrors counts the fails where the check's own template
+	// ({{index .Vars.ids 5}} on a shorter list) failed while it ran: the
+	// check then fails rather than compare its raw text. Absent when none.
+	TemplateErrors int64 `json:"templateErrors,omitempty"`
 }
 
 // DataReport describes one test-data source of a run. It never holds row

@@ -143,7 +143,7 @@ func TestURLTemplatesCannotChooseTheHost(t *testing.T) {
 		"{{if .Vars.a}}http://a.example{{else}}http://b.example{{end}}/p",
 	} {
 		for _, allow := range []bool{false, true} {
-			err := checkTarget(raw, allow)
+			err := checkTarget(raw, addrPolicy{private: allow})
 			if err == nil || !strings.Contains(err.Error(), "cannot come from a template") || !strings.Contains(err.Error(), "--connect-to") {
 				t.Errorf("%s (allowPrivate %v): %v", raw, allow, err)
 			}
@@ -157,7 +157,7 @@ func TestURLTemplatesCannotChooseTheHost(t *testing.T) {
 	}
 	// templates after the host are fine
 	for _, raw := range []string{"https://203.0.113.7/{{.Data.id}}", "https://203.0.113.7?q={{.Data.q}}", "https://203.0.113.7#{{.Data.f}}"} {
-		if err := checkTarget(raw, false); err != nil {
+		if err := checkTarget(raw, addrPolicy{}); err != nil {
 			t.Errorf("%s: %v", raw, err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestURLSubTemplatesAreRefused(t *testing.T) {
 		`https://h.example/{{block "p" .}}{{.Data.id}}{{end}}`,
 		`https://h.example/{{if .Data.id}}{{template "x"}}{{end}}`,
 	} {
-		if err := checkTarget(raw, true); err == nil || !strings.Contains(err.Error(), "{{define}}, {{template}} and {{block}}") {
+		if err := checkTarget(raw, addrPolicy{private: true}); err == nil || !strings.Contains(err.Error(), "{{define}}, {{template}} and {{block}}") {
 			t.Errorf("%s: %v", raw, err)
 		}
 		if _, err := newPlan(models.TestConfig{URL: raw}); err == nil {
@@ -200,7 +200,7 @@ func TestRenderedURLKeepsTheCheckedHost(t *testing.T) {
 			"https://%s/{{relpath .Data.v}}", "https://%s/{{pathescape .Data.v}}", "https://%s/x{{raw .Data.v}}{{raw .Data.v}}",
 		} {
 			raw := fmt.Sprintf(shape, host)
-			if err := checkTarget(raw, true); err != nil {
+			if err := checkTarget(raw, addrPolicy{private: true}); err != nil {
 				t.Fatalf("%s: %v", raw, err)
 			}
 			for _, v := range values {

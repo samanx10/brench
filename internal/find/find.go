@@ -53,6 +53,9 @@ type Options struct {
 	Precision  float64 // stop when (first fail - last pass) / last pass <= Precision
 	MaxSteps   int
 	SLO        []slo.Check
+	// MinRate is the lowest rate a step may run at (default 1): with
+	// --agents every agent needs at least 1 req/s of its own.
+	MinRate int
 }
 
 // Validate fills defaults and checks the options.
@@ -66,11 +69,16 @@ func (o *Options) Validate() error {
 	if o.MaxSteps == 0 {
 		o.MaxSteps = DefaultMaxSteps
 	}
+	if o.MinRate < 1 {
+		o.MinRate = 1
+	}
 	switch {
 	case len(o.SLO) == 0:
 		return errors.New("--slo is required: the objective each rate must meet, for example --slo 'p99<200ms,error-rate<1%'")
 	case o.Start < 1:
 		return errors.New("--start must be at least 1 request per second")
+	case o.Start < o.MinRate:
+		return fmt.Errorf("--start %d is below %d req/s, the lowest rate %d agents can share (each sends at least 1 req/s): raise --start", o.Start, o.MinRate, o.MinRate)
 	case o.Max < o.Start:
 		return fmt.Errorf("--max %d is below --start %d: raise --max or lower --start", o.Max, o.Start)
 	case o.Precision < 0.01 || o.Precision > 0.5:
@@ -108,6 +116,10 @@ type Step struct {
 	Why           string `json:"why,omitempty"`
 	Cause         string `json:"cause,omitempty"`
 	ClientLimited bool   `json:"clientLimited,omitempty"`
+	// Repeated: brench itself limited this step, so the same rate ran once
+	// more (the next step) before the search believed it; the step is
+	// kept for the record and judges nothing.
+	Repeated bool `json:"repeated,omitempty"`
 }
 
 // Result of a search (brench find -o json).
@@ -132,6 +144,20 @@ type Result struct {
 	Error    string            `json:"error,omitempty"`
 	// Environment of the last step (brench version, OS, CPUs).
 	Environment *models.Environment `json:"environment,omitempty"`
+	// Agents is how many agents sent every step (--agents); 0: this machine.
+	Agents int `json:"agents,omitempty"`
+	// RateUnit is what the rates count: "req/s", or "iterations/s" for a
+	// sequence scenario (each iteration sends every step). Rates,
+	// achievedRps and sustainsRps are in this unit.
+	RateUnit string `json:"rateUnit,omitempty"`
+}
+
+// unit is r.RateUnit, req/s when unset (older results).
+func (r Result) unit() string {
+	if r.RateUnit == "" {
+		return "req/s"
+	}
+	return r.RateUnit
 }
 
 // Probe runs one fixed-rate step and returns its result. An error means
@@ -146,6 +172,7 @@ func Search(ctx context.Context, o Options, probe Probe, progress func(Step)) Re
 	lastPass, firstFail := 0, 0
 	var bestIdx, failIdx = -1, -1
 	tried := map[int]bool{}
+	repeated := map[int]bool{}
 	for len(res.Steps) < o.MaxSteps {
 		if ctx.Err() != nil {
 			res.Status = StatusCancelled
@@ -166,6 +193,7 @@ func Search(ctx context.Context, o Options, probe Probe, progress func(Step)) Re
 		}
 		tried[rate] = true
 		res.Environment = fr.Environment
+		res.RateUnit = insights.RateUnit(fr)
 		st := readStep(len(res.Steps)+1, rate, fr, o.SLO)
 		res.Steps = append(res.Steps, st)
 		if progress != nil {
@@ -183,6 +211,13 @@ func Search(ctx context.Context, o Options, probe Probe, progress func(Step)) Re
 			}
 			break
 		}
+		if st.ClientLimited && !st.Pass && !repeated[rate] && len(res.Steps) < o.MaxSteps {
+			// One busy moment on this machine (another program, a timer
+			// woken late) should not end the search: run the rate again.
+			repeated[rate] = true
+			res.Steps[len(res.Steps)-1].Repeated = true
+			continue
+		}
 		if st.Pass {
 			lastPass, bestIdx = rate, len(res.Steps)-1
 		} else {
@@ -199,11 +234,11 @@ func Search(ctx context.Context, o Options, probe Probe, progress func(Step)) Re
 		case firstFail == 0:
 			next = min(rate*2, o.Max)
 		case lastPass == 0:
-			if rate <= 1 {
+			if rate <= max(o.MinRate, 1) {
 				res.Status = StatusNone
 				break
 			}
-			next = max(rate/2, 1)
+			next = max(rate/2, o.MinRate, 1)
 		default:
 			if float64(firstFail-lastPass)/float64(lastPass) <= o.Precision || firstFail-lastPass <= 1 {
 				res.Status = StatusFound
@@ -242,7 +277,8 @@ func Search(ctx context.Context, o Options, probe Probe, progress func(Step)) Re
 
 // readStep judges one probe.
 func readStep(n, rate int, fr models.FinalResult, checks []slo.Check) Step {
-	st := Step{N: n, Rate: rate, Achieved: fr.Throughput, Requests: fr.Metrics.TotalRequests,
+	// reached in --rate's units: iterations/s in a sequence scenario
+	st := Step{N: n, Rate: rate, Achieved: insights.RateThroughput(fr), Requests: fr.Metrics.TotalRequests,
 		P50Ms: fr.Latency.P50, P99Ms: fr.Latency.P99}
 	if fr.Metrics.TotalRequests > 0 {
 		st.ErrorPct = round(100*float64(fr.Metrics.FailedRequests)/float64(fr.Metrics.TotalRequests), 3)
@@ -252,8 +288,11 @@ func readStep(n, rate int, fr models.FinalResult, checks []slo.Check) Step {
 		svc = fr.ServiceTime.Avg
 	}
 	st.InFlight = round(fr.Throughput*svc/1000, 2)
-	if fr.Environment != nil {
-		st.ClientCPUPct = fr.Environment.ClientCPUPct
+	if env := fr.Environment; env != nil {
+		st.ClientCPUPct = env.ClientCPUPct
+		for _, a := range env.Agents { // --agents: the busiest agent
+			st.ClientCPUPct = max(st.ClientCPUPct, a.ClientCPUPct)
+		}
 	}
 	res := slo.Evaluate(checks, fr)
 	st.Checks = res.Checks
@@ -264,9 +303,9 @@ func readStep(n, rate int, fr models.FinalResult, checks []slo.Check) Step {
 			miss = append(miss, whyMissed(c))
 		}
 	}
-	if fr.Throughput < RateReachedShare*float64(rate) {
+	if st.Achieved < RateReachedShare*float64(rate) {
 		st.Pass = false
-		miss = append(miss, fmt.Sprintf("reached %s of %d req/s", fmtRate(fr.Throughput), rate))
+		miss = append(miss, fmt.Sprintf("reached %s of %d %s", fmtRate(st.Achieved), rate, insights.RateUnit(fr)))
 	}
 	st.Why = strings.Join(miss, ", ")
 	rep := insights.Analyze(fr)
@@ -292,7 +331,7 @@ func whyMissed(c models.SLOCheck) string {
 		case "%":
 			return fmtPct(v)
 		}
-		return strconv.FormatFloat(v, 'f', -1, 64) + c.Unit
+		return strconv.FormatFloat(v, 'f', -1, 64) + slo.ShowUnit(c.Unit)
 	}
 	return fmt.Sprintf("%s was %s (want %s %s)", c.Metric, val(c.Actual), c.Op, val(c.Threshold))
 }
@@ -324,7 +363,7 @@ func cause(rep insights.Report, fr models.FinalResult) string {
 func capacity(steps []Step) *insights.Finding {
 	var pts []stats.USLPoint
 	for _, s := range steps {
-		if s.InFlight > 0 && s.Achieved > 0 && !s.ClientLimited {
+		if s.InFlight > 0 && s.Achieved > 0 && !s.ClientLimited && !s.Repeated {
 			pts = append(pts, stats.USLPoint{N: s.InFlight, X: s.Achieved})
 		}
 	}
@@ -336,9 +375,10 @@ func capacity(steps []Step) *insights.Finding {
 }
 
 func verdict(r Result) string {
+	u := r.unit()
 	b, f := r.Best, r.Fail
 	at := func(s *Step) string {
-		return fmt.Sprintf("%s req/s at p99 %s", fmtInt(s.Rate), fmtMs(s.P99Ms))
+		return fmt.Sprintf("%s %s at p99 %s", fmtInt(s.Rate), u, fmtMs(s.P99Ms))
 	}
 	because := func(s *Step) string {
 		out := s.Why
@@ -349,22 +389,22 @@ func verdict(r Result) string {
 	}
 	switch r.Status {
 	case StatusFound:
-		return fmt.Sprintf("Sustains %s; at %s req/s %s.", at(b), fmtInt(f.Rate), because(f))
+		return fmt.Sprintf("Sustains %s; at %s %s %s.", at(b), fmtInt(f.Rate), u, because(f))
 	case StatusStepLimit:
 		if b == nil {
-			return fmt.Sprintf("No rate met the SLO in %d steps; the last failed at %s req/s: %s.", len(r.Steps), fmtInt(f.Rate), because(f))
+			return fmt.Sprintf("No rate met the SLO in %d steps; the last failed at %s %s: %s.", len(r.Steps), fmtInt(f.Rate), u, because(f))
 		}
 		s := fmt.Sprintf("Sustains at least %s (stopped after %d steps", at(b), len(r.Steps))
 		if f != nil {
-			s += fmt.Sprintf("; %s req/s failed: %s", fmtInt(f.Rate), because(f))
+			s += fmt.Sprintf("; %s %s failed: %s", fmtInt(f.Rate), u, because(f))
 		}
 		return s + ")."
 	case StatusAtMax:
 		return fmt.Sprintf("Sustains at least %s: every rate up to --max %s passed; raise --max to look higher.", at(b), fmtInt(r.Max))
 	case StatusNone:
-		return fmt.Sprintf("No rate met the SLO, down to %s req/s: %s.", fmtInt(f.Rate), because(f))
+		return fmt.Sprintf("No rate met the SLO, down to %s %s: %s.", fmtInt(f.Rate), u, because(f))
 	case StatusClientLimited:
-		lim := fmt.Sprintf("at %s req/s brench itself was the limit (%s)", fmtInt(f.Rate), lowerFirst(f.Cause))
+		lim := fmt.Sprintf("at %s %s brench itself was the limit (%s)", fmtInt(f.Rate), u, lowerFirst(f.Cause))
 		if b == nil {
 			return "No verdict: " + lim + ", so the target's limit is unknown."
 		}
@@ -376,7 +416,7 @@ func verdict(r Result) string {
 		return "Stopped early, before any rate passed."
 	case StatusFailed:
 		if b != nil && f != nil {
-			return fmt.Sprintf("Sustains %s; at %s req/s %s, so the search stopped.", at(b), fmtInt(f.Rate), because(f))
+			return fmt.Sprintf("Sustains %s; at %s %s %s, so the search stopped.", at(b), fmtInt(f.Rate), u, because(f))
 		}
 		if r.Error != "" {
 			return "The search stopped: " + r.Error + "."
@@ -399,11 +439,25 @@ func Caveats(r Result) []string {
 			busy = &r.Steps[i]
 		}
 	}
-	if busy != nil {
-		out = append(out, fmt.Sprintf("brench used %.0f%% of its CPU at %s req/s: near that rate this machine, not the target, may set the limit.", busy.ClientCPUPct, fmtInt(busy.Rate)))
+	who, run := "One client machine", ""
+	if r.Agents > 0 {
+		who, run = strings.TrimPrefix(fromAgents(r), " · from "), " with the same --agents"
+		who = strings.ToUpper(who[:1]) + who[1:]
 	}
-	out = append(out, fmt.Sprintf("One client machine, %d s per step after %d s of warmup: a rate passing a short step may still fail over hours (memory, GC, caches filling). Confirm the verdict with a longer run: brench run URL --rate %d -d 5m --slo '%s'.",
-		r.StepSeconds, r.WarmupSec, max(r.Sustains, 1), r.SLO))
+	if busy != nil {
+		where := "this machine"
+		if r.Agents > 0 {
+			where = "the busiest agent"
+		}
+		out = append(out, fmt.Sprintf("brench used %.0f%% of its CPU at %s %s: near that rate %s, not the target, may set the limit.", busy.ClientCPUPct, fmtInt(busy.Rate), r.unit(), where))
+	}
+	note := fmt.Sprintf("%s, %d s per step after %d s of warmup: a rate passing a short step may still fail over hours (memory, GC, caches filling).",
+		who, r.StepSeconds, r.WarmupSec)
+	if r.Sustains > 0 {
+		// nothing passed: there is no rate to confirm (it read --rate 1)
+		note += fmt.Sprintf(" Confirm the verdict with a longer run: brench run URL --rate %d -d 5m --slo '%s'%s.", r.Sustains, r.SLO, run)
+	}
+	out = append(out, note)
 	return out
 }
 

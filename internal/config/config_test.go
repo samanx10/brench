@@ -32,16 +32,27 @@ func TestApplyFlags(t *testing.T) {
 }
 
 func TestExpandEnvFlags(t *testing.T) {
-	c, err := ApplyFlags(Default(), []string{"--expand-env", "--env-allow", "TOKEN, API_KEY"})
-	if err != nil || !c.ExpandEnv || strings.Join(c.EnvAllow, ",") != "API_KEY,TOKEN" {
-		t.Fatalf("%v %v %v", c.ExpandEnv, c.EnvAllow, err)
+	c, err := ApplyFlags(Default(), []string{"--expand-env", "--env-allow", "TOKEN, API_KEY", "--env-hosts", "API.example.com, *.svc.example.com"})
+	if err != nil || !c.ExpandEnv || strings.Join(c.EnvAllow, ",") != "API_KEY,TOKEN" || c.EnvHosts.String() != "api.example.com,*.svc.example.com" {
+		t.Fatalf("%v %v %v %v", c.ExpandEnv, c.EnvAllow, c.EnvHosts, err)
 	}
 	if d, err := ApplyFlags(Default(), nil); err != nil || d.ExpandEnv || len(d.EnvAllow) != 0 {
 		t.Fatal("expansion must be off by default")
 	}
-	for _, args := range [][]string{{"--expand-env"}, {"--env-allow", "TOKEN"}, {"--expand-env", "--env-allow", "bad-name"}} {
-		if _, err := ApplyFlags(Default(), args); err == nil {
-			t.Fatalf("%v accepted", args)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--expand-env"}, "needs --env-allow"},
+		{[]string{"--env-allow", "TOKEN"}, "no effect without --expand-env"},
+		{[]string{"--expand-env", "--env-allow", "bad-name"}, "not a valid environment variable name"},
+		{[]string{"--expand-env", "--env-allow", "TOKEN"}, "needs --env-hosts HOST[,HOST2]"},
+		{[]string{"--env-hosts", "api.example.com"}, "--env-hosts has no effect without --expand-env"},
+		{[]string{"--expand-env", "--env-allow", "TOKEN", "--env-hosts", "https://api.example.com"}, "--env-hosts: \"https://api.example.com\": not a host"},
+	} {
+		_, err := ApplyFlags(Default(), tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: error %v, want %q", tc.args, err, tc.want)
 		}
 	}
 }

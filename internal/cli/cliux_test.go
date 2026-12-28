@@ -41,6 +41,8 @@ func TestTemplateTyposAreUsageErrors(t *testing.T) {
 
 func TestBodyContentType(t *testing.T) {
 	csv := writeFile(t, "rows.csv", "name,qty\nalice,1\n")
+	png := writeFile(t, "logo.png", "\x89PNG\r\n\x1a\n\x00\x00")
+	blob := writeFile(t, "blob.dat", "\x00\xff\xfe binary")
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -51,7 +53,12 @@ func TestBodyContentType(t *testing.T) {
 		{"form", []string{"-b", "a=b&c=d"}, "application/x-www-form-urlencoded", "the body is not JSON"},
 		{"text", []string{"-b", "hello there"}, "text/plain; charset=utf-8", "the body is not JSON"},
 		{"csv file", []string{"-b", "@" + csv}, "text/csv; charset=utf-8", "by the file's extension"},
+		{"png file", []string{"--body-file", png}, "image/png", "by the file's extension"},
+		{"binary file", []string{"-b", "@" + blob}, "application/octet-stream", "the body is binary"},
 		{"explicit header wins", []string{"-b", "a=b", "-H", "content-type: text/x-mine"}, "text/x-mine", ""},
+		// what -b '{"name":"ada"}' becomes in Windows PowerShell 5.1
+		{"json without quotes", []string{"-b", `{name:ada,n:1}`}, "application/json", "looks like JSON but is not valid JSON; Windows PowerShell 5.1"},
+		{"json with a template", []string{"-b", `{"id":{{uuid}}}`}, "application/json", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, seen := ctServer(t)
@@ -62,7 +69,7 @@ func TestBodyContentType(t *testing.T) {
 			if got := seen(); len(got) == 0 || got[0] != tc.want {
 				t.Fatalf("sent Content-Type %v, want %q", got, tc.want)
 			}
-			if tc.note == "" && strings.Contains(errs, "sending Content-Type") {
+			if tc.note == "" && (strings.Contains(errs, "sending Content-Type") || strings.Contains(errs, "not valid JSON")) {
 				t.Fatalf("unexpected note:\n%s", errs)
 			}
 			if tc.note != "" && !strings.Contains(errs, tc.note) {
@@ -237,7 +244,7 @@ func TestPreflightStopsADeadTarget(t *testing.T) {
 	srv := target(t)
 	var dialed []string
 	a, _, errb, _ = testApp(t)
-	a.preflightDial = func(_ context.Context, addr string, _ bool) error { dialed = append(dialed, addr); return nil }
+	a.preflightDial = func(_ context.Context, addr string, _ models.Limits) error { dialed = append(dialed, addr); return nil }
 	if code := a.Main([]string{srv.URL, "-n", "2", "--allow-private", "--no-live"}); code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, errb)
 	}
@@ -394,7 +401,7 @@ func TestProtoFlagAliases(t *testing.T) {
 func TestVsDurationSetsTheRound(t *testing.T) {
 	a, b := target(t), target(t)
 	app, out, errb, _ := testApp(t)
-	code := app.Main([]string{"vs", a.URL, b.URL, "-d", "1s", "--rounds", "2", "--allow-private", "--no-live", "-o", "json"})
+	code := app.Main([]string{"vs", a.URL, b.URL, "-d", "1s", "--rounds", "3", "--allow-private", "--no-live", "-o", "json"})
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, errb)
 	}
@@ -416,7 +423,8 @@ func TestHelpListsAliases(t *testing.T) {
 	} {
 		a, out, errb, _ := testApp(t)
 		a.Main([]string{"help", tc.topic})
-		if !strings.Contains(out.String()+errb.String(), tc.want) {
+		// help pages wrap at 80 columns: compare the words, not the lines
+		if !strings.Contains(strings.Join(strings.Fields(out.String()+errb.String()), " "), tc.want) {
 			t.Errorf("brench help %s lacks %q", tc.topic, tc.want)
 		}
 	}
@@ -466,8 +474,8 @@ func TestPreflightVsAndGate(t *testing.T) {
 	ln.Close()
 	live := target(t)
 	for _, argv := range [][]string{
-		{"vs", live.URL, dead, "--allow-private", "--rounds", "2", "-d", "1s", "--no-live"},
-		{"vs", dead, live.URL, "--allow-private", "--rounds", "2", "-d", "1s", "--no-live"},
+		{"vs", live.URL, dead, "--allow-private", "--rounds", "3", "-d", "1s", "--no-live"},
+		{"vs", dead, live.URL, "--allow-private", "--rounds", "3", "-d", "1s", "--no-live"},
 		{"gate", "--baseline-target", dead, live.URL, "--allow-private", "-d", "1s"},
 		{"gate", "--baseline-target", live.URL, dead, "--allow-private", "-d", "1s"},
 	} {
@@ -495,7 +503,7 @@ func TestPreflightVsAndGate(t *testing.T) {
 	// --no-preflight is accepted by both and the check sees both targets
 	var dialed []string
 	a, out, errb, _ = testApp(t)
-	a.preflightDial = func(_ context.Context, addr string, _ bool) error {
+	a.preflightDial = func(_ context.Context, addr string, _ models.Limits) error {
 		dialed = append(dialed, addr)
 		return errors.New("refused")
 	}
@@ -506,7 +514,7 @@ func TestPreflightVsAndGate(t *testing.T) {
 		t.Fatalf("vs refused --no-preflight:\n%s", errb)
 	}
 	a, _, errb, _ = testApp(t)
-	a.preflightDial = func(_ context.Context, addr string, _ bool) error { dialed = append(dialed, addr); return nil }
+	a.preflightDial = func(_ context.Context, addr string, _ models.Limits) error { dialed = append(dialed, addr); return nil }
 	a.Main([]string{"gate", "--baseline-target", live.URL, dead, "--allow-private", "--no-preflight", "--rounds", "x"})
 	if strings.Contains(errb.String(), "is a brench run flag") {
 		t.Fatalf("gate refused --no-preflight:\n%s", errb)
@@ -529,5 +537,19 @@ func TestUnknownHostPortHint(t *testing.T) {
 	a.Main([]string{"example.com"})
 	if s := errb.String(); !strings.Contains(s, "brench https://example.com") || strings.Contains(s, "short for") {
 		t.Fatalf("stderr:\n%s", s)
+	}
+}
+
+// brench run bench.yaml (k6 run script.js) points at -f, not https://bench.yaml.
+func TestConfigFileWithoutDashF(t *testing.T) {
+	for _, args := range [][]string{{"run", "bench.yaml"}, {"bench.yaml"}, {"run", "dir/Load.JSON"}, {"run", "-c", "5", "x.yml"}} {
+		a, _, errb, _ := testApp(t)
+		if code := a.Main(args); code != ExitUsage {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+		file := args[len(args)-1]
+		if s := errb.String(); !strings.Contains(s, "brench run -f "+file) || strings.Contains(s, "https://") {
+			t.Errorf("%v: stderr:\n%s", args, s)
+		}
 	}
 }

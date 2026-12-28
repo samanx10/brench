@@ -121,3 +121,54 @@ func ExampleCompare() {
 		fmt.Printf("branch is slower at %s: %.1f -> %.1f %s (p=%.3f)\n", m.Name, m.A, m.B, m.Unit, m.P)
 	}
 }
+
+// A login step whose token the next step sends, in order on every
+// iteration.
+func ExampleOptions_steps() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login" {
+			fmt.Fprint(w, `{"token":"abc"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer abc" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	res, err := bench.Run(context.Background(), bench.Options{
+		Requests: 40, Concurrency: 2, AllowPrivate: true,
+		Sequence: true,
+		Steps: []bench.Step{
+			{Name: "login", Method: "POST", URL: srv.URL + "/login", Extract: map[string]string{"token": "token"}},
+			{Name: "items", URL: srv.URL + "/items", Headers: map[string]string{"Authorization": "Bearer {{.Vars.token}}"}},
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, st := range res.Steps {
+		fmt.Println(st.Name, "failed:", st.Failed)
+	}
+	// Output:
+	// login failed: 0
+	// items failed: 0
+}
+
+// Run one benchmark of a brench.yaml with its staging environment, at a
+// different rate than the file says.
+func ExampleLoadFile() {
+	o, err := bench.LoadFile("brench.yaml", bench.FileOptions{Benchmark: "checkout", Env: "staging"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	o.Rate = 50 // as brench run checkout -e staging --rate 50
+	res, err := bench.Run(context.Background(), o)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(res)
+}

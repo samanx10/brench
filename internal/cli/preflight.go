@@ -85,7 +85,7 @@ func hostPortOf(raw string) string {
 // preflightCheck runs the connect check for every config (vs and gate
 // check both targets) and prints the refusal the way run does. False means
 // stop with ExitRunFailed: nothing was sent.
-func (a *App) preflightCheck(o runOptions, allowPrivate bool, cfgs ...models.TestConfig) bool {
+func (a *App) preflightCheck(o runOptions, limits models.Limits, cfgs ...models.TestConfig) bool {
 	if o.noPreflight {
 		return true
 	}
@@ -99,7 +99,7 @@ func (a *App) preflightCheck(o runOptions, allowPrivate bool, cfgs ...models.Tes
 			}
 		}
 	}
-	if err := preflight(context.Background(), addrs, allowPrivate, a.preflightDial); err != nil {
+	if err := preflight(context.Background(), addrs, limits, a.preflightDial); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		a.printWrapped(a.stderr, preflightHint(err)+" Nothing was sent. (--no-preflight skips this check)")
 		return false
@@ -119,12 +119,12 @@ func (e preflightError) Error() string {
 
 // preflight dials each address once. It refuses private addresses the way
 // the engine's dialer does, so it never reaches further than the run would.
-func preflight(ctx context.Context, addrs []string, allowPrivate bool, dial func(ctx context.Context, addr string, allowPrivate bool) error) error {
+func preflight(ctx context.Context, addrs []string, limits models.Limits, dial func(ctx context.Context, addr string, limits models.Limits) error) error {
 	if dial == nil {
 		dial = dialOnce
 	}
 	for _, a := range addrs {
-		if err := dial(ctx, a, allowPrivate); err != nil {
+		if err := dial(ctx, a, limits); err != nil {
 			if errors.Is(err, errDoctorPrivate) {
 				continue // the engine's own check reports it, with the --allow-private hint
 			}
@@ -134,15 +134,15 @@ func preflight(ctx context.Context, addrs []string, allowPrivate bool, dial func
 	return nil
 }
 
-func dialOnce(ctx context.Context, addr string, allowPrivate bool) error {
+func dialOnce(ctx context.Context, addr string, limits models.Limits) error {
 	d := net.Dialer{Timeout: preflightTimeout}
-	if !allowPrivate {
+	if !limits.AllowPrivate {
 		d.Control = func(_, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
 			}
-			if ip := net.ParseIP(host); ip != nil && loadtest.IsPrivateIP(ip) {
+			if ip := net.ParseIP(host); ip != nil && loadtest.BlockedIP(ip, limits) {
 				return errDoctorPrivate
 			}
 			return nil

@@ -236,6 +236,19 @@ func TestInstallSh(t *testing.T) {
 			t.Fatalf("dry run created %s", dir)
 		}
 	})
+	t.Run("version latest is the latest release", func(t *testing.T) {
+		// CI files written by brench init ci keep BRENCH_VERSION=latest.
+		for _, env := range [][]string{{"BRENCH_VERSION=latest"}, nil} {
+			args := []string{"--dry-run"}
+			if env == nil {
+				args = append(args, "--version", "latest")
+			}
+			out, err := run("v0.2.0", env, args...)
+			if err != nil || !strings.Contains(out, "release:   v0.2.0") {
+				t.Fatalf("%v %v\n%s", env, err, out)
+			}
+		}
+	})
 	t.Run("latest installs and verifies", func(t *testing.T) {
 		out, err := run("v0.2.0", nil)
 		if err != nil {
@@ -481,6 +494,17 @@ func TestInstallPs1(t *testing.T) {
 		}
 		if got := readPath(); got != origPath {
 			t.Fatalf("dry run changed PATH: %s", got)
+		}
+	})
+	t.Run("version latest is the latest release", func(t *testing.T) {
+		for _, c := range []struct {
+			env  []string
+			args []string
+		}{{[]string{"BRENCH_VERSION=latest"}, []string{"-DryRun"}}, {nil, []string{"-DryRun", "-Version", "latest"}}} {
+			out, err := run("v0.2.0", c.env, c.args...)
+			if err != nil || !strings.Contains(out, "release:   v0.2.0") {
+				t.Fatalf("%v %v: %v\n%s", c.env, c.args, err, out)
+			}
 		}
 	})
 	t.Run("no consent leaves PATH alone", func(t *testing.T) {

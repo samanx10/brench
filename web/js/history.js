@@ -7,6 +7,7 @@ import { modeName } from './report.js';
 import { getJson, times } from './share.js';
 import { showTrends, seedTrends } from './trends.js';
 import { TRENDS_HASH, shortRunId } from './trendmodel.js';
+import { deleteWithUndo, named, RESTORED } from './undo.js';
 
 const LIMIT = 20;
 let offset = 0, rows = [], total = 0, pick = { A: '', B: '' }, cmpCharts = [], state = 'loading', errMsg = '';
@@ -214,14 +215,15 @@ export async function openRun(id) {
 }
 async function del(id) {
   const v = rows.find((x) => x.id === id);
-  if (!confirm(`Delete "${v ? v.name || v.target : id}" from history? This cannot be undone.`)) return;
-  try {
-    const r = await fetch(`/api/tests/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (!r.ok) throw new Error(`server answered ${r.status}`);
-    if (pick.A === id) pick.A = ''; if (pick.B === id) pick.B = '';
-    toast('Run deleted'); loadHistory();
-  } catch (e) { toast(`Delete failed: ${e.message}`, true); }
+  await deleteWithUndo({
+    url: `/api/tests/${encodeURIComponent(id)}`, kind: 'run', id,
+    label: named('run', v ? v.name || v.target : id),
+    after: async () => { if (pick.A === id) pick.A = ''; if (pick.B === id) pick.B = ''; await loadHistory(); },
+    focusAfter: () => root.querySelector('[data-refresh]'),
+  });
 }
+// a restore (Undo here, or the toast after a reload) brings the run back into the list
+document.addEventListener(RESTORED, (e) => { if (e.detail && e.detail.kind === 'run' && root && root.isConnected) loadHistory(); });
 
 // B relative to A. Comparable runs get a word: worse in the fail tone, better in plain
 // ink with the word spelled out (never green: no assertion said it passed). When a

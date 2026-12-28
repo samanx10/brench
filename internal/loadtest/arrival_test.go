@@ -197,3 +197,34 @@ func BenchmarkScheduleAtPoisson(b *testing.B) {
 		k++
 	}
 }
+
+// -n with burst arrivals: N that is not a multiple of the burst still sends
+// exactly N. Slots 5 and 6 of burst:5 at 50/s share the 0.1 s instant with
+// slots 7-9, so the window must not end at that instant (it ended there and
+// 7 requests became 5, none reported dropped); it ends when the next
+// group would have been due.
+func TestMaxRequestsWithBurstArrivals(t *testing.T) {
+	cfg := models.TestConfig{DurationSeconds: 5, RequestsPerSecond: 50, Executor: models.ExecutorConstantRate, Arrival: "burst:5"}
+	for _, tc := range []struct {
+		n    int64
+		want time.Duration
+	}{{5, 100 * time.Millisecond}, {7, 200 * time.Millisecond}, {10, 200 * time.Millisecond}, {11, 300 * time.Millisecond}} {
+		if got := CountDuration(cfg, tc.n); got != tc.want {
+			t.Errorf("CountDuration(%d) = %v, want %v", tc.n, got, tc.want)
+		}
+	}
+	srv := okServer(t)
+	cfg.URL, cfg.TimeoutSeconds, cfg.MaxInFlight = srv.URL, 5, 20
+	fr, _ := runWithOptions(t, cfg, func(e *Engine) { e.SetMaxRequests(7) })
+	if sent := fr.Metrics.TotalRequests + fr.Metrics.DroppedIterations; sent != 7 {
+		t.Fatalf("-n 7 burst:5: sent %d + dropped %d, want 7", fr.Metrics.TotalRequests, fr.Metrics.DroppedIterations)
+	}
+	if fr.DurationSec != 0.2 || fr.Test.Status != models.StatusCompleted {
+		t.Fatalf("window %vs status %s, want 0.2 s completed", fr.DurationSec, fr.Test.Status)
+	}
+	// The target is what the schedule asked for in that window (7 in
+	// 0.2 s), not the 50/s rate the run would then seem to miss.
+	if fr.TargetRPS != 35 {
+		t.Fatalf("target %v req/s, want 35", fr.TargetRPS)
+	}
+}

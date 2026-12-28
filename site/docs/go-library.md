@@ -69,7 +69,40 @@ A latency assertion inside an ordinary `go test ./...` shares the machine with e
 | `TLS()` | | Serve a handler over HTTPS and trust its certificate. |
 | `AllowPrivate()` | | Let a URL target be a private address (see below). |
 | `SkipInShort()`, `FullInShort()` | | What `-short` does (see below). |
+| `Steps(steps...)`, `Sequence()` | | A scenario: see [Scenarios](#scenarios). A step URL that starts with `/` is a path on the target. |
 | `With(func(*bench.Options))` | | Set any `bench.Options` field directly. |
+
+### Scenarios
+
+`Steps` turn a run into a [scenario](https://samanx10.github.io/brench/docs/config.md#scenarios): each iteration sends one step picked by weight, or with `Sequence()` every step in order, so a value one step extracts reaches the next as `{{.Vars.NAME}}`:
+
+```go
+res := brenchtest.Run(t, api.Handler(), brenchtest.Requests(200), brenchtest.Sequence(),
+	brenchtest.Steps(
+		bench.Step{Name: "login", Method: "POST", URL: "/login", Body: `{"user":"demo"}`,
+			Extract: map[string]string{"token": "data.token"}, Once: true},
+		bench.Step{Name: "items", URL: "/items", Headers: map[string]string{"Authorization": "Bearer {{.Vars.token}}"}},
+	))
+for _, st := range res.Steps {
+	t.Logf("%s: %d requests, p99 %v", st.Name, st.Requests, st.Latency.P99)
+}
+```
+
+`bench.Step` has `Name`, `Method`, `URL`, `Headers`, `Body`, `Weight`, `Extract` (a JSON path, `header:NAME`, `cookie:NAME` or `regex:PATTERN`), `ThinkTime`, `Once` (a set-up step, once per virtual user) and `Checks`. `res.Steps` has each step's requests, failures, latency, status codes and errors. A `{{.Vars.NAME}}` that no step extracts stops the run before it starts, as in `brench run`.
+
+### Run a brench.yaml
+
+`brenchtest.RunFile` runs a config file the way `brench run -f FILE` does: environments, `vars`, `baseUrl`, `${env:NAME}`, `--env-file` values, duration strings, data files and file paths relative to the config, scenarios, checks and the SLO. Options override the file as the matching flags would:
+
+```go
+func TestCheckoutBudget(t *testing.T) {
+	res := brenchtest.RunFile(t, "../brench.yaml", bench.FileOptions{Benchmark: "checkout", Env: "local"},
+		brenchtest.Duration(5*time.Second))
+	brenchtest.RequireSLO(t, res, "p99<300ms,errors<1%")
+}
+```
+
+`bench.FileOptions` has `Env` (`-e`), `EnvFile` (`--env-file`), `Benchmark` (one of a project file's [named benchmarks](https://samanx10.github.io/brench/docs/config.md#several-named-runs-in-one-file), required for such a file), `Getenv` (where `${env:NAME}` values come from, default the process environment) and `NoWarmup`. As with `brench run -f`, a loopback or private target needs `allowPrivate: true` in the file or `AllowPrivate()`. Under `-short` the run lasts at most 1s and the file's warmup is dropped.
 
 ### Assertions
 
@@ -141,8 +174,9 @@ fmt.Println(res.SLO.Pass)     // true
 report, _ := res.JSON()       // the brench run -o json report
 ```
 
-- **Options** mirror `brench run`: `URL`, `Method`, `Headers`, `Body`, `Duration`, `Requests`, `Warmup`, `Rate`, `Concurrency`, `Timeout`, `Checks`, `SLO`, `AllowPrivate`, `TLSConfig`, `Seed`, `Logger`, `Name`. Only `URL` is required.
-- **Result** has `Requests`, `Succeeded`, `Failed`, `ErrorRate` (percent), `Dropped`, `RPS`, `TargetRPS`, `Latency` (`Min`, `Mean`, `P50`, `P90`, `P95`, `P99`, `P999`, `Max` as `time.Duration`), `ServiceTime` (open loop), `CorrectedForCO`, `StatusCodes`, `Errors`, `Checks`, `SLO` and `ClientCPU`. `res.EvaluateSLO(spec)` checks another SLO after the run; `res.JSON()` / `res.WriteJSON(w)` give the full [report](https://samanx10.github.io/brench/docs/reference/report-schema.md), with secret headers, URL credentials and bodies redacted as in the binary's output.
+- **Options** mirror `brench run`: `URL`, `Method`, `Headers`, `Body`, `Duration`, `Requests`, `Warmup`, `Rate`, `Concurrency`, `Timeout`, `Checks`, `SLO`, `AllowPrivate`, `TLSConfig`, `Seed`, `Logger`, `Name`, and `Steps`, `Sequence`, `Cookies` for a [scenario](#scenarios). Only `URL` (or `Steps` with URLs) is required.
+- **Config files.** `bench.LoadFile(path, bench.FileOptions{...})` returns Options that run a brench.yaml as `brench run -f` would (see [Run a brench.yaml](#run-a-brenchyaml)). Every field of the returned Options is zero; one you set overrides the file like the matching flag (`Rate` as `--rate`, `Duration` as `-d`, `Headers` as `-H`; `Checks` are added to the file's, `Steps` replace its scenario, `TLSConfig` replaces its `tls`). The file is checked by `LoadFile` and read again by `Run`. The safety limits are the library's defaults: `ALLOW_PRIVATE` and `MAX_*` in the environment are not read. `Compare` does not take a loaded file.
+- **Result** has `Requests`, `Succeeded`, `Failed`, `ErrorRate` (percent), `Dropped`, `RPS`, `TargetRPS`, `Latency` (`Min`, `Mean`, `P50`, `P90`, `P95`, `P99`, `P999`, `Max` as `time.Duration`), `ServiceTime` (open loop), `CorrectedForCO`, `StatusCodes`, `Errors`, `Checks`, `Steps` (per scenario step), `SLO` and `ClientCPU`. `res.EvaluateSLO(spec)` checks another SLO after the run; `res.JSON()` / `res.WriteJSON(w)` give the full [report](https://samanx10.github.io/brench/docs/reference/report-schema.md), with secret headers, URL credentials and bodies redacted as in the binary's output.
 - **Context.** Cancelling `ctx` stops the run: in-flight requests are aborted and `Run` returns the result so far (status `cancelled`) with `ctx.Err()`.
 - **Errors.** A config that is not valid, or a target that is blocked, returns an error and a nil result. A run that breaks its SLO is not an error: read `res.SLO.Pass`.
 - **Logs.** The engine's log lines are dropped unless you set `Options.Logger`.
@@ -156,4 +190,4 @@ The library keeps the binary's rules. Private, loopback and link-local targets a
 
 ## Stability
 
-`bench` and `bench/brenchtest` follow semantic versioning with the brench module. Within a major version, exported names are not removed or renamed and their meaning does not change; new fields, functions and options may be added (so build `bench.Options` with field names). `Result.JSON` is the report in [report-schema.md](https://samanx10.github.io/brench/docs/reference/report-schema.md) and follows its rule: additive within a `schemaVersion`. Everything under `internal/` can change at any time and is not part of the promise.
+`bench` and `bench/brenchtest` follow semantic versioning with the brench module. Within a major version, exported names are not removed or renamed and their meaning does not change; new fields, functions and options may be added (so build `bench.Options` with field names). `Result.JSON` is the report in [report-schema.md](https://samanx10.github.io/brench/docs/reference/report-schema.md) and follows its rule: additive within a `schemaVersion`. Everything under `internal/` can change at any time and is not part of the promise. The promise is checked: `bench/testdata/api.txt` lists every exported name, field and method of both packages, and `go test ./bench` fails when one is removed or changed (an addition is recorded with `go test ./bench -run TestAPI -update`).

@@ -101,7 +101,7 @@ func (a *llmAPI) handleRoot(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		a.create(w, r)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
 }
 
@@ -114,14 +114,13 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		models.LLMConfig
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+	if err := decodeStart(w, r, &body, nil); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	cfg := body.LLMConfig
 	limits := a.srv.runLimits()
-	allowPrivate := limits.AllowPrivate
-	if err := llm.Validate(&cfg, allowPrivate); err != nil {
+	if err := llm.ValidateWith(&cfg, limits); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -129,7 +128,7 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	opt := llm.Options{AllowPrivate: allowPrivate}
+	opt := llm.Options{AllowPrivate: limits.AllowPrivate, AllowLoopback: limits.AllowLoopback}
 	key, err := llm.ServiceKey(cfg.BaseURL, os.Getenv)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -169,8 +168,8 @@ func (a *llmAPI) create(w http.ResponseWriter, r *http.Request) {
 
 func (a *llmAPI) list(w http.ResponseWriter, r *http.Request) {
 	limit := 50
-	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= maxLLMHistory {
-		limit = v
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 {
+		limit = min(v, maxLLMHistory)
 	}
 	a.mu.Lock()
 	out := make([]models.LLMRun, 0, len(a.order))
@@ -206,15 +205,20 @@ func (a *llmAPI) handleSub(w http.ResponseWriter, r *http.Request) {
 	case action == "report.html" && r.Method == http.MethodGet:
 		serveLLMReportHTML(w, r, redactLLM(cp))
 	case action == "csv" && r.Method == http.MethodGet:
-		serveLLMCSV(w, redactLLM(cp))
+		serveLLMCSV(w, r, redactLLM(cp))
 	case action == "stop" && r.Method == http.MethodPost:
 		a.mu.Lock()
-		if a.running == id && a.cancel != nil {
+		stopping := a.running == id && a.cancel != nil
+		if stopping {
 			a.cancel()
 		}
 		a.mu.Unlock()
+		if !stopping { // already over: say how it ended, not "stopping"
+			writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": cp.Status})
+			return
+		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"id": id, "status": "stopping"})
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		route(w, r, action, map[string][]string{"": {http.MethodGet}, "report.html": {http.MethodGet}, "csv": {http.MethodGet}, "stop": {http.MethodPost}})
 	}
 }

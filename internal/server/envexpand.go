@@ -14,12 +14,37 @@ var getenv = os.Getenv
 
 // expandEnv fills ${env:NAME} placeholders in a submitted config when the
 // operator started brench serve with --expand-env, and only for the names
-// in --env-allow. Without --expand-env placeholders are sent as written.
+// in --env-allow, and only into a config whose requests all go to hosts in
+// --env-hosts (envexpand.CheckHosts, before any variable is read). Without
+// --expand-env placeholders are sent as written.
 func (s *Server) expandEnv(cfg *models.TestConfig) error {
+	_, err := s.expandEnvRec(cfg)
+	return err
+}
+
+// expandEnvRec is expandEnv returning the values it filled in (nil when
+// none), so an error about the filled-in config can hide them.
+func (s *Server) expandEnvRec(cfg *models.TestConfig) (*envexpand.Recorder, error) {
 	if !s.config.ExpandEnv {
-		return nil
+		return nil, nil
 	}
-	return envexpand.Config(cfg, envexpand.Allowlist(s.config.EnvAllow, getenv, "brench serve --env-allow"))
+	if envexpand.Uses(*cfg) {
+		if err := envexpand.CheckHosts(*cfg, s.config.EnvHosts, envHostsFlag); err != nil {
+			return nil, err
+		}
+	}
+	rec := envexpand.Record(envexpand.Allowlist(s.config.EnvAllow, getenv, "brench serve --env-allow"))
+	return rec, envexpand.Config(cfg, rec.Lookup)
+}
+
+// envHostsFlag names the setting in refusals.
+const envHostsFlag = "brench serve --env-hosts"
+
+// filledLimits is l for a run whose config was filled in: its redirects may
+// only lead to --env-hosts hosts (models.Limits.EnvHosts).
+func (s *Server) filledLimits(l models.Limits) models.Limits {
+	l.EnvHosts = s.config.EnvHosts.String()
+	return l
 }
 
 // refuseEnv: comparisons are not expanded (their results show targets and

@@ -9,7 +9,7 @@ brench <URL> [flags]          benchmark a URL (same as brench run)
 brench run [URL] [flags]      benchmark a URL or a config file
 brench probe URL [flags]      send one request and show the request, response, timings and checks
 brench curl [flags] -- curl … benchmark the request a curl command makes
-brench import har|openapi F   make a config from a browser HAR file or an OpenAPI spec
+brench import KIND FILE       make a config from a HAR file, an OpenAPI spec, a .http file, a Postman or Bruno collection
 brench import mcp URL         make a config that load tests an MCP server's tools
 brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
 brench grpc HOST:PORT [flags] benchmark gRPC calls (unary and streaming)
@@ -57,6 +57,7 @@ Running `brench` with no arguments prints a short start screen (quickstart, init
 | HTTP method | `-m, -X, --method` on `run` | | `init -m` is the mode; `grpc --method` is the RPC |
 | JSON report | `--json PATH` | `-o FILE.json`, `-o json` (stdout) | `doctor --json` and `version --json` are switches that print JSON |
 | Allow local targets | `--allow-private` | env `ALLOW_PRIVATE=true` | |
+| Allow this machine only | `--allow-loopback` | env `ALLOW_LOOPBACK=true` | 127.0.0.0/8, `::1`, `localhost`; other private addresses stay blocked |
 
 ## brench run
 
@@ -74,7 +75,7 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 | `-m, -X, --method M` | GET | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. |
 | `-H, --header "K: V"` | | Request header. Repeat for more. Beats `--header-file`. |
 | `--header-file PATH` | | Headers from a file: one `Name: value` per line; blank lines and `#` comments are skipped. |
-| `-b, --body S` | | Request body. `-b @file` reads it from a file, like `curl -d @file` (use `--body-file` for a body that really starts with `@`). Without a `Content-Type` header brench picks one: by the file's extension (`.csv`, `.xml`, `.txt`, ...), else `application/json` when the body parses as JSON (templates count as values), `application/x-www-form-urlencoded` for `a=b&c=d`, `text/plain` otherwise, with a note when it is not JSON. An explicit header always wins. |
+| `-b, --body S` | | Request body. `-b @file` reads it from a file, like `curl -d @file` (use `--body-file` for a body that really starts with `@`). Without a `Content-Type` header brench picks one: by the file's extension (`.csv`, `.xml`, `.txt`, `.png`, `.pdf`, ...), else `application/octet-stream` for a body that is not UTF-8 text, else `application/json` when the body parses as JSON (templates count as values), `application/x-www-form-urlencoded` for `a=b&c=d`, `text/plain` otherwise, with a note when it is not JSON. An explicit header always wins. |
 | `--body-file PATH` | | Read the request body from a file. Use either this or `--body`. |
 | `--content-type T` | | Sets `Content-Type`, e.g. `application/json`. Refused together with `-H "Content-Type: ..."`. |
 | `-u, --basic-auth USER:PASS` | | HTTP basic auth (`Authorization: Basic ...`). `user:` is an empty password. |
@@ -91,7 +92,7 @@ Flags and the URL can come in any order. Give either a URL or a config file with
 
 `Host`, `Content-Length` and `Connection` headers are dropped, because Go's HTTP client sets them. Authorization values never reach a report (see [Writing to stdout](#writing-to-stdout)).
 
-The URL, header values and body can use templates: `{{.RandInt}}` (a random number per request), `{{randInt 1 100}}`, `{{randString 12}}`, `{{uuid}}`, `{{randItem "a" "b"}}`, `{{upper .Vars.name}}` and values that earlier steps extract (`{{.Vars.token}}`). See [Config files](config.md).
+The URL, header values and body can use templates: `{{.RandInt}}` (a random number per request), `{{randInt 1 100}}`, `{{randString 12}}`, `{{uuid}}`, `{{randItem "a" "b"}}`, `{{fake "email"}}` (made-up test data: names, emails, addresses ...), `{{upper .Vars.name}}` and values that earlier steps extract (`{{.Vars.token}}`). See [Config files](config.md).
 
 ### Request items (httpie style)
 
@@ -109,14 +110,17 @@ Words after the URL can describe the request the way [httpie](https://httpie.io/
 | `field:=json` | A raw JSON field: number, boolean, null, array or object. | `age:=36`, `'tags:=["a"]'` |
 | `field=@file`, `field:=@file` | A string field (trailing newline dropped) or a JSON field read from a file. | `bio=@bio.txt` |
 | `param==value` | A query parameter, URL-encoded and added to the URL's query. | `q==blue shoes` |
+| `field@file`, `field@file;type=MIME` | A file upload: the body becomes `multipart/form-data` (see below). | `avatar@me.png` |
+| `a[b]=x`, `a[]=x`, `a[0]=x`, `[]=x` | Nested JSON, as in httpie: an object key, an item added to a list, a list index, a top-level list. | `user[name]=ada tags[]=go` gives `{"user":{"name":"ada"},"tags":["go"]}` |
 
-- **Fields make a JSON body**, keys in the order given: `Content-Type: application/json` and `Accept: application/json, */*;q=0.5` unless you set them (an item, `-H` or `--content-type`), and `POST` unless a method is given. Fields with `-b`/`--body-file` are refused, and so is a field given twice.
+- **Fields make a JSON body**, keys in the order given: `Content-Type: application/json` and `Accept: application/json, */*;q=0.5` unless you set them (an item, `-H` or `--content-type`), and `POST` unless a method is given. Fields with `-b`/`--body-file` are refused, and so is a field given twice. Names nest as in [httpie's nested JSON](https://httpie.io/docs/cli/nested-json): `user[name]=ada user[langs][]=go user[langs][]=c pts[1]:=2` gives `{"user":{"name":"ada","langs":["go","c"]},"pts":[null,2]}`; a name used both as a value and an object (`u=1 u[n]=2`) is refused, and `\[` writes a literal bracket (`'a\[b]=1'` is the field `a[b]`).
+- **Uploads make a multipart form.** One `field@file` item turns the body into `multipart/form-data` (a boundary derived from the content, `POST` unless a method is given): each upload is a file part named after the file, its type from the extension or `;type=`, and every `field=value` / `field=@file` item becomes a text field (names as written, not nested). `field:=json` items and a `Content-Type` header of your own are refused with uploads. The file is read once, when the run starts, and sent byte for byte (a `{{` in it is not a template); the body still has to fit `MAX_BODY_BYTES`.
 - **METHOD** is an optional first word (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, in upper or lower case) followed by the URL. `-X` with a different method word is refused; `-X PUT url name=x` beats the implied `POST`.
 - **`:8080/path`** is `http://localhost:8080/path` and `:/path` is `http://localhost/path` (loopback still needs `--allow-private`).
-- **Precedence and safety.** Flags still go anywhere. Words after the URL are request items only when *every* one of them parses as one; otherwise the old error stands (`expected one URL, got 2 arguments`), so a second URL is never read as a header (`http://b`, `api.example.com:443` and other words with `//` or dots before the colon are not items). The separator that comes first wins, and at the same place the longer one (`==` before `=`, `:=` before `:`); a backslash escapes a separator character (`a\:b=1` is the field `a:b`). Nested keys (`user[name]=x`) are not expanded.
+- **Precedence and safety.** Flags still go anywhere. Words after the URL are request items only when *every* one of them parses as one; otherwise the old error stands (`expected one URL, got 2 arguments`), so a second URL is never read as a header (`http://b`, `api.example.com:443` and other words with `//` or dots before the colon are not items). The separator that comes first wins, and at the same place the longer one (`==` before `=`, `:=` before `:`); a backslash escapes a separator character (`a\:b=1` is the field `a:b`).
 - The bare form works too: `brench :8080/health` and `brench POST https://api.example.com/items name=x` (an upper-case method followed by a URL) run without the word `run`.
 
-`--print-curl` prints the curl command for the request brench would send (after the config file, flags and items are applied) and sends nothing; a scenario prints one command per step. Secret headers (`Authorization`, cookies, API keys, tokens) print as shell variables named the way [imports](import.md#secrets-and-placeholders) name them, `-H "Authorization: Bearer $TOKEN"`, so the command can be pasted with the variable set; `--show-secrets` prints the values. Templates such as `{{uuid}}` print as written, with a note.
+`--print-curl` prints the curl command for the request brench would send (after the config file, flags and items are applied) and sends nothing; a scenario prints one command per step. Secret headers (`Authorization`, cookies, API keys, tokens) print as shell variables named the way [imports](import.md#secrets-and-placeholders) name them, `-H "Authorization: Bearer $TOKEN"`, so the command can be pasted with the variable set; `--show-secrets` prints the values. Templates such as `{{uuid}}` print as written, with a note. A body read from a file (`-b @file`, `--body-file`) prints as `--data-binary @file`, and an upload (`field@file`) as curl form parts that read the files: `-F 'logo=@logo.png;type=image/png' --form-string owner=ada` (curl picks its own boundary), so binary bytes go out exactly as brench sends them.
 
 ```bash
 brench run POST :8080/users name=ada age:=36 --print-curl
@@ -142,7 +146,7 @@ brench run POST :8080/users name=ada age:=36 --print-curl
 | `--arrival A` | uniform | How a fixed-rate run spaces its arrivals: `uniform` (evenly), `poisson` (random, exponential gaps at the same average rate) or `burst:N` (N at once every N/rate seconds; `burst` is `burst:10`). Follows ramps and stages; latency still counts from each intended send time. A Poisson run's seed comes from `--seed` (else random) and is recorded as `test.config.arrivalSeed`. Needs `--rate` or rate stages. Config: `arrival`, `arrivalSeed`. See [Traces, Server-Timing and arrivals](tracing.md#arrival-patterns---arrival). |
 | `--trace` | off | Send a W3C `traceparent` header (random trace and span ids, sampled) with every HTTP request and gRPC call, and keep the trace ids of the 10 slowest and up to 10 failed requests (`exemplars` in the JSON, a Traces section in every report). Not with `brench ws`. Config: `trace: true`. See [tracing](tracing.md). |
 | `--trace-url T` | | Link template for those trace ids, `{trace_id}` replaced by the id: `--trace-url 'https://jaeger.example.com/trace/{trace_id}'`. Implies `--trace`. Clickable (OSC 8) in terminals that support it, links in the HTML report and web UI. Config: `traceUrl`. |
-| `--seed N` | random | Seed each worker's random numbers: weighted step picks, `{{.RandInt}}`, `{{randInt lo hi}}`, `{{randString N}}`, `{{uuid}}` and `{{randItem ...}}`. Worker i draws the same sequence every run (from the seed and its index) and different workers draw independent sequences; which worker sends which request still depends on timing, so a one-worker run (`-c 1 -n N`) repeats request for request. The seed is recorded in the report (`environment.seed`) and printed in the footer (`seed 42 (--seed 42 repeats the random picks)`). Without `--seed` every run is random and nothing is recorded. With `--agents`, agent i is seeded with N+i (see [Distributed runs](distributed.md)). |
+| `--seed N` | random | Seed each worker's random numbers: weighted step picks, `{{.RandInt}}`, `{{randInt lo hi}}`, `{{randString N}}`, `{{uuid}}`, `{{randItem ...}}`, `{{fake ...}}`, `{{randHex N}}`, `{{randAlpha N}}` and `{{randFloat lo hi}}`. Worker i draws the same sequence every run (from the seed and its index) and different workers draw independent sequences; which worker sends which request still depends on timing, so a one-worker run (`-c 1 -n N`) repeats request for request. The seed is recorded in the report (`environment.seed`) and printed in the footer (`seed 42 (--seed 42 repeats the random picks)`). Without `--seed` every run is random and nothing is recorded. With `--agents`, agent i is seeded with N+i (see [Distributed runs](distributed.md)). |
 
 `--max-in-flight` default: with `--rate` and neither `-c` nor `--max-in-flight`, brench allows 1,000 requests in flight (or `MAX_WORKERS` if that is lower). With `-c N` it allows N. `--executor constant-rate` without a rate is a usage error.
 
@@ -152,7 +156,7 @@ brench run POST :8080/users name=ada age:=36 --print-curl
 |---|---|---|
 | `--data FILE` | | Rows for `{{.Data.COLUMN}}`: a CSV with a header row, a `.tsv`, a JSON array of objects, or a text file (one row per line, `{{.Data.line}}`). Replaces the config file's `data.file` and keeps its other settings. Values never reach a report. See [Test data](config.md#test-data). |
 | `--data-mode M` | sequential | `sequential` (rows in order, shared by every worker, wrapping), `random` (repeatable with `--seed`), `unique` (each row once in the whole run, then the run ends) or `per-worker` (worker i uses row i). |
-| `--check K=V` | | A response check on every request, repeatable: `status=2xx` (or `200`, `200,201`, `200-299`), `contains=TEXT`, `not-contains=TEXT`, `matches=REGEX`, `header=NAME` or `header=NAME~TEXT`, `json=PATH` or `json=PATH=VALUE`, `max-ms=500`. Counted per check in every report; a failed check is not a failed request. Gate with `--slo 'checks>99%'`. See [Checks](config.md#checks). |
+| `--check K=V` | | A response check on every request, repeatable: `status=2xx` (or `200`, `200,201`, `200-299`), `contains=TEXT`, `not-contains=TEXT`, `matches=REGEX`, `not-matches=REGEX`, `header=NAME` or `header=NAME~TEXT`, `json=PATH` or `json=PATH=VALUE`, `max-ms=500`. Counted per check in every report; a failed check is not a failed request. Gate with `--slo 'checks>99%'`. See [Checks](config.md#checks). |
 
 ```bash
 brench 'https://api.example.com/users/{{.Data.line}}' --data ids.txt --data-mode random --seed 1 --check status=200
@@ -261,7 +265,7 @@ Inside GitHub Actions (`GITHUB_ACTIONS=true`) run, vs and gate append their Mark
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-o, --output F` | text | `json`, `md`, `junit`, `html`, `csv` (per-second windows) or `csv:steps` (per-step table of a scenario run) prints that format to stdout (the terminal report moves to stderr); `text` is the default report and `quiet` is `-q`. A file name ending in `.json`, `.md`, `.xml`, `.html` or `.csv` writes that format to the file; `FILE.steps.csv` writes the per-step table. |
+| `-o, --output F` | text | `json`, `md`, `junit`, `html`, `csv` (per-second windows) or `csv:steps` (per-step table of a scenario run) prints that format to stdout (the terminal report moves to stderr); `text` is the default report and `quiet` is `-q`. A file name ending in `.json`, `.md`, `.xml`, `.html` or `.csv` writes that format to the file; `FILE.steps.csv` writes the per-step table (a run without steps is refused before it starts). Repeat `-o` for more outputs: `-o r.json -o r.html` writes both (at most one to stdout). |
 | `--json PATH` | | Write the full report (schema v2) as JSON. |
 | `--junit PATH` | | Write JUnit XML: one test case, failed when an assertion or SLO check fails. |
 | `--md PATH` | | Write a Markdown summary for a PR comment or a CI job summary. |
@@ -316,7 +320,7 @@ Full guide: [Dev loop](dev-loop.md).
 | `--exec CMD` | | Start your server, wait until it is ready, run, then stop it and every process it started. CMD runs without a shell unless it uses shell syntax. A literal loopback target is then allowed without `--allow-private`. |
 | `--wait-for T` | the target's host:port | Ready check for `--exec`: `host:port` (a TCP connect) or a URL (2xx or 3xx). |
 | `--exec-timeout D` | 60s | How long `--exec` waits for the server. |
-| `--exec-log FILE` | `brench-exec/server.log` in the temp folder | Where the server's output goes. |
+| `--exec-log FILE` | `brench-exec/server-PID.log` in the temp folder (PID: brench's process id) | Where the server's output goes. |
 | `--no-save` | | Leave this run out of the [run history](dev-loop.md#the-run-history) (also `BRENCH_NO_SAVE=1`). |
 
 `brench run NAME` runs the benchmark NAME of the project file (`./brench.yaml`, `.yml`, `.json` or `-f FILE`); see [named benchmarks](dev-loop.md#named-benchmarks-brench-run-name) and `brench ls`.
@@ -394,7 +398,7 @@ Honest numbers with a changing load:
 - Every change is recorded with its time and the new load (`controls` in the JSON).
 - The whole-run numbers still cover every request, but they mix loads, so the report adds a **Load changes** table (terminal, Markdown, HTML and `segments` in the JSON): one row per load, with its own requests, req/s, error rate and p50/p95/p99. Each row's percentiles come from the merged per-second histograms of its own windows, never from averaging. The one-second window a change happened in mixes two loads and belongs to no row (it still counts in the totals); a load that lasted less than that shows as not measured.
 - A rate raised beyond what `--max-in-flight` senders can carry queues and drops arrivals like any `--rate` run: they are counted from their scheduled time and reported as dropped, per row too. The target rate in the report is the average the live schedule asked for.
-- Pausing does not stretch the run: the measured window keeps its length, and the paused seconds show as a `paused` row with no requests.
+- Pausing does not stretch the run: the measured window keeps its length, and the paused seconds show as a `paused` row with no requests. A rate (or workers) set while paused is recorded at the time it was set and takes effect at the resume; the paused row does not split.
 
 The same controls are in the web UI's API: `POST /api/tests/{id}/control` (see [Web UI](web-ui.md#http-api)).
 
@@ -479,6 +483,9 @@ Writes a brench config (YAML) to stdout or `-o PATH`; notes and skipped entries 
 | `--no-dedupe` | off | Keep repeated identical requests. |
 | `--no-think-time` | off | No pauses between steps. |
 | `--keep-redirects` | off | Keep a recorded `3xx` and the request that followed it as two steps. By default they are folded into one (`GET /a -> /b`), since brench follows redirects itself. See [redirects](import.md#redirects). |
+| `--keep-preflight` | off | Keep CORS preflights (`OPTIONS` the browser sent on its own). |
+| `--keep-failed` | off | Keep requests that got no response (status `0`: blocked by an extension, cancelled or failed in the browser). |
+| `--keep-cached` | off | Keep requests the browser answered from its cache or a service worker; the server never saw them. |
 | `--no-checks` | off | No status checks. By default each step checks that it gets the status the recording got (see [status checks](import.md#status-checks-and-the-summary)). |
 | `--no-correlate` | off | Replay recorded values as they are: no automatic `extract` chaining of tokens, ids and CSRF values, and no cookie jar. See [correlation](import.md#correlation-tokens-ids-and-cookies). |
 | `--show-secrets` | off | Keep secret values instead of `${env:NAME}` placeholders. |
@@ -571,6 +578,7 @@ Starts the local web UI and HTTP API. See [Web UI](web-ui.md).
 | `--host H` | `HOST` | 127.0.0.1 | Listen address. |
 | `--port P` | `PORT` | 8080 | Listen port. |
 | `--allow-private` | `ALLOW_PRIVATE` | false | Allow loopback and private targets. On a loopback listener without `--cors` or `--allowed-hosts`, the web UI can also allow them until the server stops ([Local targets](web-ui.md#local-targets)). |
+| `--allow-loopback` | `ALLOW_LOOPBACK` | false | Allow this machine only (127.0.0.0/8, `::1`, `localhost`); 10.x, 192.168.x, link-local, `0.0.0.0` and names that resolve to them stay blocked. The web UI's **Allow this machine** is the same switch for the session. |
 | `--store-path PATH` | `STORE_PATH` | the run history | History file (`--history PATH` is the same). Default: `data/runs.json` in the current folder when it exists (the old default, with a note), else `<user config dir>/brench/runs.json`, the file `brench run` and `brench mcp` use ([the run history](dev-loop.md#the-run-history)). `--store-path ""` keeps history in memory only; an empty `STORE_PATH` falls back to the default. |
 | `--open` | | | Open the web UI in the browser once it listens (not in CI or without a display). |
 | `--max-history N` | `MAX_HISTORY` | 1000 | Runs kept in history. |
@@ -583,6 +591,7 @@ Starts the local web UI and HTTP API. See [Web UI](web-ui.md).
 | `--shutdown-timeout D` | `SHUTDOWN_TIMEOUT` | 10s | Graceful shutdown timeout. |
 | `--expand-env` | | false | Fill `${env:NAME}` placeholders in configs sent to `POST /api/tests`, for `--env-allow` names only. Off: placeholders are sent as written. |
 | `--env-allow LIST` | | | The variables `--expand-env` may read, such as `TOKEN,API_KEY`. Required with `--expand-env`; a config naming any other variable gets HTTP 400. |
+| `--env-hosts LIST` | | | The only hosts a filled-in config may send requests to: `host`, `host:port`, `*.domain` (subdomains only) or an IP, such as `api.example.com,*.staging.example.com`. Required with `--expand-env`; a config with a request (any step, proxy, resolve, redirect) to another host gets HTTP 400 before any variable is read. [Details](import.md#brench-serve-and-brench-mcp). |
 
 A flag beats its environment variable. brench warns if you listen on a non-loopback address with private targets allowed.
 
@@ -592,11 +601,11 @@ A flag beats its environment variable. brench warns if you listen on a non-loopb
 brench vs A B [flags]
 ```
 
-Benchmarks two targets in interleaved rounds and prints a verdict with a confidence interval and a p-value. It takes every `brench run` flag as the shared base config (`-d D` sets each round like `--round D`, with a note; when both are given `--round` wins; `--junit`, `--slo`, `-n`, `--stages`, the baseline flags and the metrics exporters (`--prometheus`, `--otlp`, `--influx`, `--metrics-*`) are refused), plus:
+Benchmarks two targets in interleaved rounds and prints a verdict with a confidence interval and a p-value. It takes every `brench run` flag as the shared base config (`-d D` sets each round like `--round D`, with a note; when both are given `--round` wins; `--junit`, `--slo`, `-n`, `--stages`, `--dry-run`, `--once`, the baseline flags and the metrics exporters (`--prometheus`, `--otlp`, `--influx`, `--metrics-*`) are refused), plus:
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--rounds N` | 6 | Rounds per side. 4 is the minimum that can reach p < 0.05. |
+| `--rounds N` | 6 | Rounds per side, 3 or more (fewer is refused before any load, except as the rounds per look of `--until-confident`). 4 is the minimum that can reach p < 0.05. |
 | `--round D` | 10s | Load per side in one round: `10s`, `1m` or plain seconds. `-d D` means the same in `vs`. |
 | `--label-a S`, `--label-b S` | A, B | Names for the two sides in reports. |
 | `--alpha X` | 0.05 | Significance level for the Mann–Whitney U test. |
@@ -606,7 +615,7 @@ Benchmarks two targets in interleaved rounds and prints a verdict with a confide
 | `-o, --output F` | text | Like `run`: a format to print to stdout (`json`, `md`, `html`, `csv` for the metrics table, `csv:rounds` for one row per round of each side, `text`, `quiet`), or a file whose extension names it (`.json`, `.md`, `.html`, `.csv`, `.rounds.csv`). |
 | `--json PATH`, `--md PATH` | | Comparison as JSON or Markdown. `-` writes to stdout. |
 | `--html PATH` | | Self-contained HTML report: the verdict, every metric with its CI and p, the rounds (chart and table) and the setup. The same file as `brench report --html`. |
-| `--csv PATH` | | The metrics table as CSV: `metric,unit,lower_is_better,a,b,ratio_b_over_a,ci_low,ci_high,p,significant,better`. The rounds table (`-o FILE.rounds.csv`) has `side,label,round,started_at,throughput_per_s,error_rate_pct,p50_ms,p90_ms,p95_ms,p99_ms,p999_ms,max_ms`. |
+| `--csv PATH` | | The metrics table as CSV: `metric,unit,lower_is_better,a,b,merged_ratio_b_over_a,median_round_ratio_b_over_a,ci_low,ci_high,p,significant,better` (`a`, `b` and `merged_ratio_b_over_a` come from all rounds merged; the verdict and `ci_low`/`ci_high` use the median of the per-round ratios, which the slowest round moves less, so the two ratios can differ). The rounds table (`-o FILE.rounds.csv`) has `side,label,round,started_at,throughput_per_s,error_rate_pct,p50_ms,p90_ms,p95_ms,p99_ms,p999_ms,max_ms`. |
 | `--share-dir DIR` | | Write `report.html`, `poster.svg`, `og.svg`, `badge.svg`, `summary.md` and `result.json` for the comparison into DIR. |
 | `-q, --quiet` | | Print only the verdict line. |
 | `--live`, `--no-live` | on at a terminal | Live dashboard with running A/B medians, or the plain round lines. |
@@ -655,7 +664,7 @@ brench diff [A] [B] [-o text|json|md]
 
 - `brench last`: the newest run's report, its id and command line. `--open` writes the HTML report next to the history (`reports/run-<id>.html`) and opens it.
 - `brench again`: repeats the newest run (or RUN) with its saved command line, from the folder it ran in; the report's Baseline section (and `baseline` in `--json`) compares the new run with it. Secrets are never saved: a run that used `--bearer`, `-u`, a sensitive `-H` header or an inline `-b` body needs it again (`brench again --bearer "$TOKEN"`); brench names what is missing (exit 2).
-- `brench diff`: p50, p95, p99, rps and the error rate of two runs, each tested over the per-second windows. Default: the newest run against the run before it with the same target (and load shape when there is one); one argument compares it with the newest. A and B are history ids (a unique prefix is enough), `last`, `~N` (N runs before the newest) or result files. `-o json` gives `{kind: "brench.diff", a, b, comparison}` (`comparison` is a [BaselineComparison](../report-schema.md)).
+- `brench diff`: p50, p95, p99, rps and the error rate of two runs, each tested over the per-second windows. Default: the newest run against the run before it with the same target (and load shape when there is one); one argument compares it with the newest. A and B are history ids (a unique prefix is enough), `last`, `last~N` (N runs before the newest) or result files. `-o json` gives `{kind: "brench.diff", a, b, comparison}` (`comparison` is a [BaselineComparison](../report-schema.md)).
 
 Each takes `--history`/`--store-path FILE` to read another history, and `--no-color`.
 
@@ -665,7 +674,7 @@ Lists the named benchmarks of the project file (`./brench.yaml`, `.yml`, `.json`
 
 ## brench history
 
-`brench history` (or `history list [--last N|--all] [-o json]`) lists the newest runs of the run history: id, time, p99, rps, errors and target. `history show RUN [-o json|md|html] [--open] [-q]` prints one; `history rm RUN...` removes runs. RUN is an id from the list (a unique prefix is enough), `last` or `~N`.
+`brench history` (or `history list [--last N|--all] [-o json]`) lists the newest runs of the run history: id, time, p99, rps, errors and target. `history show RUN [-o json|md|html] [--open] [-q]` prints one; `history rm RUN...` removes runs. RUN is an id from the list (a unique prefix is enough), `last` or `last~N`.
 
 `brench history trend [TARGET]` reads the run history of `brench run`, `brench serve` and `brench mcp` and shows how one target's numbers moved from run to run: a table, a sparkline, the change of each step with its significance test (as `--baseline`), and a reading such as "p99 has risen 3 runs in a row, +18% since 12 Dec: the last change was a real slowdown (p = 0.011, medium confidence)". Only runs with the latest run's load shape are compared; others are listed. Without TARGET it lists the targets. Full guide: [Trends](trends.md).
 
@@ -737,7 +746,7 @@ brench gate --save-baseline out.json [--runs N] <run flags ...>
 | `--md PATH`, `--json PATH` | | PR-comment Markdown or JSON. `-` writes to stdout. |
 | `--ref S` | | Label stored in a saved baseline, for example a commit. |
 
-Every other flag is a `brench run` flag (`-f bench.yaml`, `-c`, `--rate`, ...) and applies to each run or round. The run flags that shape, write, upload or export one run's report are refused, as is the live view: `-o`, `--html`, `--csv`, `--junit`, `--share`, `--share-dir`, `--slo`, `--fail-on-regression`, `--history`, `--prometheus`, `--otlp`, `--influx`, `--metrics-*`, `-n`, `--stages`, `--live`, `--no-live` and `--no-keys`; shell completions leave them out. Exit codes: 0 no regression (or too noisy to judge, without `--fail-on-noise`), 1 regression, 2 usage error, 3 a run failed, 130 interrupted. Guide: [CI and load gates](ci.md).
+Every other flag is a `brench run` flag (`-f bench.yaml`, `-c`, `--rate`, ...) and applies to each run or round. The run flags that shape, write, upload or export one run's report are refused, as is the live view: `-o`, `--html`, `--csv`, `--junit`, `--share`, `--share-dir`, `--slo`, `--fail-on-regression`, `--history`, `--prometheus`, `--otlp`, `--influx`, `--metrics-*`, `-n`, `--stages`, `--dry-run`, `--once`, `--live`, `--no-live` and `--no-keys`; shell completions leave them out. Exit codes: 0 no regression (or too noisy to judge, without `--fail-on-noise`), 1 regression, 2 usage error, 3 a run failed, 130 interrupted. Guide: [CI and load gates](ci.md).
 
 ## brench find
 
@@ -759,16 +768,18 @@ Finds the highest fixed request rate the target sustains while meeting an SLO: s
 | `-o, --output F` | text | `json`, `md` or `text` to stdout, or a file ending in `.json` or `.md`. |
 | `--json PATH`, `--md PATH` | | The search as JSON or Markdown. `-` writes to stdout. |
 | `-q, --quiet` | | Print only the verdict. |
+| `--agents LIST` | | Send every step from these agents ([Distributed runs](../distributed.md)), which share its rate; each step dials them again. Each agent needs at least 1 req/s, so `--start` must be at least the number of agents and the search stops there. A step an agent did not finish stops the search (exit 3) instead of judging an incomplete step. `--agent-token`, `--agent-fingerprint`, `--agent-insecure` and `--agent-cmd` work as in `brench run`. |
 
 Every other flag is a request or connection flag of `brench run` (`-m`, `-H`, `-b`, TLS, `-c`/`--max-in-flight`, `--allow-private`, `-f`, ...). Refused: `--rate`, `--max-rate`, `-d`, `-n`, `--executor`, `--ramp`, `--stages`, `--html`, `--csv`, `--junit`, `--share`, `--share-dir`, `--baseline`, `--save-baseline`, `--fail-on-regression`, `--history`, `--github-summary`, `--live`, the metrics exporters; completions leave them out. Without `-c` or `--max-in-flight` up to 1,000 requests may be in flight.
 
-The steps go to stderr as they finish; the report (steps table, verdict, capacity model, notes) to stdout. The search stops early when half or more of a step's requests fail (the target is down, not slow) and when a failing step's findings say brench itself was the limit (`client-bottleneck`: its CPU over 85%, or it could not send on schedule); the verdict then says the target's limit is above what this machine can send. A failing step's reason comes from the run's findings (queueing, errors, where the p99 went); with fewer than 1,000 requests in the step, from time to first byte or the send queue. With 6 or more steps, a Universal Scalability Law fit of reached rate against requests in flight (Little's law: reached x mean service time) is shown when R² is at least 0.95 (see `capacity` in [Reading results](reading-results.md)).
+The steps go to stderr as they finish; the report (steps table, verdict, capacity model, notes) to stdout. The search stops early when half or more of a step's requests fail (the target is down, not slow) and when a failing step's findings say brench itself was the limit (`client-bottleneck`: its CPU over 85%, or it could not send on schedule) twice at the same rate: the first time the step is kept with `repeated: true`, judges nothing and the rate runs again, so one busy moment on the machine does not end the search; the verdict then says the target's limit is above what this machine can send. A failing step's reason comes from the run's findings (queueing, errors, where the p99 went); with fewer than 1,000 requests in the step, from time to first byte or the send queue. With 6 or more steps, a Universal Scalability Law fit of reached rate against requests in flight (Little's law: reached x mean service time) is shown when R² is at least 0.95 (see `capacity` in [Reading results](reading-results.md)).
 
-JSON (`-o json`): `{url, slo, start, max, stepSeconds, warmupSeconds, precision, status, sustainsRps, best?, fail?, steps[], verdict, caveats[], capacity?, error?, environment?}`; `status` is `found`, `at-max` (every rate up to `--max` passed), `none`, `client-limited`, `failed`, `cancelled` or `step-limit`; each step is `{n, rate, achievedRps, requests, p50Ms, p99Ms, errorPct, inFlight, clientCpuPct?, pass, checks[], why?, cause?, clientLimited?}`. Exit codes: 0 a rate met the SLO (also `at-max`, and `client-limited` above a passing rate), 1 no rate met it, 2 usage error, 3 a step could not run or the target failed from the first step, 130 interrupted.
+JSON (`-o json`): `{url, slo, start, max, stepSeconds, warmupSeconds, precision, status, sustainsRps, best?, fail?, steps[], verdict, caveats[], capacity?, error?, environment?, agents?, rateUnit}` (`rateUnit`: what the rates count, `req/s`, or `iterations/s` for a sequence scenario, where `--rate` schedules iterations and each sends every step; `rate`, `achievedRps` and `sustainsRps` are in it. `agents`: how many agents sent every step; with agents a step's `clientCpuPct` is the busiest agent's); `status` is `found`, `at-max` (every rate up to `--max` passed), `none`, `client-limited`, `failed`, `cancelled` or `step-limit`; each step is `{n, rate, achievedRps, requests, p50Ms, p99Ms, errorPct, inFlight, clientCpuPct?, pass, checks[], why?, cause?, clientLimited?, repeated?}`. Exit codes: 0 a rate met the SLO (also `at-max`, and `client-limited` above a passing rate), 1 no rate met it, 2 usage error, 3 a step could not run or the target failed from the first step, 130 interrupted.
 
 ```bash
 brench find http://127.0.0.1:8080/api --allow-private --slo 'p99<200ms,error-rate<1%'
 brench find https://staging.example.com/search --slo 'p95<100ms' --start 100 --max 5000 -o md
+brench find https://staging.example.com/ --slo 'p99<300ms' --agents ssh://load1,ssh://load2
 ```
 
 ## brench llm
@@ -829,6 +840,7 @@ Runs a Model Context Protocol server over stdin and stdout so coding agents can 
 | `--log-level L` | warn | `debug`, `info`, `warn` or `error`, on stderr. |
 | `--expand-env` | off | Fill `${env:NAME}` placeholders in `run_benchmark` arguments, for `--env-allow` names only. |
 | `--env-allow LIST` | | The variables `--expand-env` may read; required with it. Other names are refused. |
+| `--env-hosts LIST` | | The only hosts a filled-in call may send requests to (`host`, `host:port`, `*.domain`, IP); required with `--expand-env`. Calls to other hosts are refused before any variable is read. |
 
 Guide: [MCP and agents](mcp.md).
 
@@ -948,7 +960,7 @@ brench init ci jenkins -o -                            # print the Jenkinsfile
 brench init ci github --gate                           # an interleaved pull-request gate
 ```
 
-Writes a CI file that starts your service, polls it until it answers (30 s), runs brench with an SLO and keeps the reports: the [GitHub Action](ci.md#github-action) on GitHub (job summary, a PR comment, step outputs), and on GitLab, CircleCI and Jenkins `go install github.com/samanx10/brench@latest` then `brench run ... --junit --json --md --html` into `results/`, with the JUnit file published as test results. (The `ghcr.io/samanx10/brench` image is distroless, with no shell, so it cannot run a GitLab `script:`.) The target is `-f FILE`, else `brench.yaml`/`brench.yml`/`brench.json` in the current folder when there is one, else the URL (default `http://127.0.0.1:8080/health`). `--allow-private` is added when the target is loopback or a private address. An existing file is never overwritten without `--force`: print the job with `-o -` and merge it into your pipeline instead.
+Writes a CI file that starts your service, polls it until it answers (30 s), runs brench with an SLO and keeps the reports: the [GitHub Action](ci.md#github-action) on GitHub (job summary, a PR comment, step outputs), and on GitLab, CircleCI and Jenkins the release installed by [`scripts/install.sh`](../install.md) (SHA-256 checked, into `$HOME/.local/bin`) at the version in `BRENCH_VERSION`, `latest` until you pin one (`v0.2.0`), then `brench run ... --junit --json --md --html` into `results/`, with the JUnit file published as test results. On Jenkins the service is started in the same `sh` step as the run: Jenkins stops the processes a step started when that step ends. (The `ghcr.io/samanx10/brench` image is distroless, with no shell, so it cannot run a GitLab `script:`.) The target is `-f FILE`, else `brench.yaml`/`brench.yml`/`brench.json` in the current folder when there is one, else the URL (default `http://127.0.0.1:8080/health`). `--allow-private` is added when the target is loopback or a private address. An existing file is never overwritten without `--force`: print the job with `-o -` and merge it into your pipeline instead.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -1021,8 +1033,8 @@ One table for every command. `brench run` covers its shortcuts too (`brench URL`
 | Code | `brench run` | Other commands |
 |---|---|---|
 | 0 | The run finished and every assertion and SLO check passed, or there were none. | `vs`: the comparison ran, whatever the verdict. `gate`: no regression. `find`: a rate met the SLO. `validate`: every file is valid. `probe` / `--once`: every request got a response and every check passed. `--dry-run`, `--print-curl`: the plan was printed. |
-| 1 | The run finished and something it was asked to judge failed: an assertion or `--slo` check (also when `--abort-on-fail` stopped the run on it), a `--fail-on-regression` limit against `--baseline`, **every request failed** (the verdict names the top cause and what to check: a 401 means the auth header, connection refused means nothing listens on that port, an https URL to a plain-HTTP server means use `http://`), or **a `--check` failed on every response**. A check that fails on only some responses does not change the exit code; gate on it with `--slo checks>99%`. | `gate`: a regression was found. `find`: no rate met the SLO. `probe` / `--once`: a check failed or a request got no response. |
-| 2 | Usage or config error, including a target the safety rules block and a template that names a column, var or action that does not exist. | The same for every command; `validate`: a file is not valid. |
+| 1 | The run finished and something it was asked to judge failed: an assertion or `--slo` check (also when `--abort-on-fail` stopped the run on it), a `--fail-on-regression` limit against `--baseline`, **every request failed** (the verdict names the top cause and what to check: a 401 means the auth header, connection refused means nothing listens on that port, an https URL to a plain-HTTP server means use `http://`), or **a `--check` failed on every response**. A check that fails on only some responses does not change the exit code; gate on it with `--slo checks>99%`. | `gate`: a regression was found. `find`: no rate met the SLO. `probe` / `--once`: a check failed or a request got no response. `llm`: every request of the sweep failed. |
+| 2 | Usage or config error, including a target the safety rules block and a template that names a column, var or action that does not exist, and a gRPC `--method` the server (or `--proto`) does not have or a `--data` that does not fit its request message. | The same for every command; `validate`: a file is not valid. |
 | 3 | The run could not start or failed, an output file could not be written, or the target could not be reached: the connect check before the run failed, or the first 3 s were all connection errors and brench stopped the run (see `--no-preflight`). A distributed run where some agents did not report. | `vs`, `gate`: a target failed the connect check, or a round failed. `find`: a step could not run. Any command: an output file could not be written. |
 | 130 | Stopped with Ctrl-C (or `q` in the live view). The partial report is still printed and written. | The same; `vs` reports the finished rounds. |
 
@@ -1045,6 +1057,7 @@ brench completion powershell | Out-String | Invoke-Expression   # add to $PROFIL
 |---|---|---|
 | `ALLOW_PRIVATE` | false | Same as `--allow-private`. |
 | `BRENCH_ALLOW_PRIVATE` | false | The same under brench's own prefix (`1` or `true`); either one turns it on. A config file can say `allowPrivate: true` too. |
+| `ALLOW_LOOPBACK`, `BRENCH_ALLOW_LOOPBACK` | false | Same as `--allow-loopback`: this machine only. |
 | `MAX_WORKERS` | 1000 | Highest allowed concurrency. |
 | `MAX_DURATION_SECONDS` | 3600 | Longest allowed run, also the longest warmup. |
 | `MAX_REQUESTS_PER_SECOND` | 10000 | Highest allowed rate. |

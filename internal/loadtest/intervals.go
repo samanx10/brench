@@ -84,6 +84,7 @@ func (e *Engine) publishWindows(bound int64) {
 			acc.latency.quantiles([]float64{0.50, 0.95, 0.99}, q[:])
 			st.P50Ms, st.P95Ms, st.P99Ms = durMs(q[0]), durMs(q[1]), durMs(q[2])
 			st.MaxMs = durMs(acc.latency.Max())
+			st.HeatBand0, st.Heat = acc.latency.HeatBands()
 		}
 		if e.keepWinHist {
 			var enc EncodedHistogram

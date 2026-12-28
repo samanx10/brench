@@ -73,6 +73,7 @@ brench report result.json --badge docs/brench-badge.svg</code></pre>
 <tr><td><img src="docs/case-studies/p99-hiding/closed/badge.svg" alt="brench: p99 22.5ms @ 3.2k rps" width="194" height="20" loading="lazy" decoding="async"></td><td>The same server under a closed loop of 10 connections</td></tr>
 <tr><td><img src="docs/case-studies/is-it-faster/slower-12-rounds/badge.svg" alt="brench vs: v1 (10 ms) ≈ v2 (11 ms) at p99" width="258" height="20" loading="lazy" decoding="async"></td><td><a href="docs/case-studies/is-it-faster.html">Is it actually faster?</a>, 12 interleaved rounds</td></tr>
 </tbody></table></div>
+<p>The badge is red when the run missed its <code>slo</code> or failed an assertion, green only when every gate it set passed, and blue when it set none.</p>
 <p>A badge shows one number. Link it to the full report, or to the case study that explains the run, so readers can see how it was measured.</p>
 <h2 id="benchmarked-with-brench">Benchmarked with brench</h2>
 <p>If you use brench to measure your project, you can say so with a static badge. It shows no number, so it never goes stale:</p>

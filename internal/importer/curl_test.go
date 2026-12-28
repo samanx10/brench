@@ -2,7 +2,9 @@ package importer
 
 import (
 	"errors"
+	"io"
 	"mime/multipart"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -469,5 +471,43 @@ func TestParseCurlConfigFile(t *testing.T) {
 	}
 	if !reflect.DeepEqual(args, []string{"--max-time", "5", "--user-agent", "my agent", "-sS", "--url", "http://x/"}) {
 		t.Fatalf("%q", args)
+	}
+}
+
+// TestParseCurlFormQuotedAndTyped: -F reads a quoted file name after @
+// (a path with ; or ,) and a type with parameters, as curl does, and an
+// uploaded file's {{ is sent as written, not as a template.
+func TestParseCurlFormQuotedAndTyped(t *testing.T) {
+	fakeFiles[`dir\my;notes, v2.txt`] = "a {{uuid}} b"
+	defer delete(fakeFiles, `dir\my;notes, v2.txt`)
+	cases := []struct {
+		arg, value, file, ctype string
+	}{
+		// FileName applies filepath.Base: a backslash splits only on Windows.
+		{`n=@"dir\\my;notes, v2.txt";type=text/markdown`, `a {{"{{"}}uuid}} b`, filepath.Base(`dir\my;notes, v2.txt`), "text/markdown"},
+		{`n=@a.txt;type=text/plain;charset=utf-8`, "file body\n", "a.txt", "text/plain;charset=utf-8"},
+		{`n=@a.txt;type=text/plain;charset=utf-8;filename="x;y.txt"`, "file body\n", "x;y.txt", "text/plain;charset=utf-8"},
+		{`n="a;b"`, "a;b", "", ""},
+	}
+	for _, tc := range cases {
+		req, _, err := parseCmd(t, `curl -F '`+tc.arg+`' https://example.com/up`)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.arg, err)
+		}
+		ct := ""
+		for _, h := range req.Headers {
+			if h.Name == "Content-Type" {
+				ct = h.Value
+			}
+		}
+		_, boundary, _ := strings.Cut(ct, "boundary=")
+		p, err := multipart.NewReader(strings.NewReader(req.Body), boundary).NextPart()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.arg, err)
+		}
+		b, _ := io.ReadAll(p)
+		if string(b) != tc.value || p.FileName() != tc.file || p.Header.Get("Content-Type") != tc.ctype {
+			t.Errorf("%s: value %q file %q type %q", tc.arg, b, p.FileName(), p.Header.Get("Content-Type"))
+		}
 	}
 }

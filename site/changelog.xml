@@ -6,14 +6,81 @@
 <link rel="self" type="application/atom+xml" href="https://samanx10.github.io/brench/changelog.xml"/>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html"/>
 <id>https://samanx10.github.io/brench/changelog.xml</id>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <author><name>brench contributors</name><uri>https://github.com/samanx10/brench</uri></author>
 <icon>https://samanx10.github.io/brench/favicon-32.png</icon>
 <entry>
-<title>Unreleased: Added (Sprint 16)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 17)</title>
+<id>https://samanx10.github.io/brench/changelog.html#added-sprint-17</id>
+<link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-17"/>
+<updated>2026-12-28T00:00:00Z</updated>
+<content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;brench find&lt;/code&gt; runs across distributed agents (&lt;code&gt;--agents&lt;/code&gt;), in the web UI (a
+Find tab) and over MCP (&lt;code&gt;find_rate&lt;/code&gt;); MCP &lt;code&gt;run_benchmark&lt;/code&gt; takes &lt;code&gt;slo&lt;/code&gt;,
+&lt;code&gt;abortOnFail&lt;/code&gt; and &lt;code&gt;abortAfterSeconds&lt;/code&gt;.&lt;/li&gt;&lt;li&gt;&lt;code&gt;--allow-loopback&lt;/code&gt; / &lt;code&gt;ALLOW_LOOPBACK&lt;/code&gt;: allow only this machine
+(127.0.0.0/8, &lt;code&gt;::1&lt;/code&gt;, &lt;code&gt;localhost&lt;/code&gt;) without opening other private ranges.&lt;/li&gt;&lt;li&gt;&lt;code&gt;brench serve&lt;/code&gt;/&lt;code&gt;brench mcp&lt;/code&gt; &lt;code&gt;--env-hosts&lt;/code&gt;: &lt;code&gt;${env:NAME}&lt;/code&gt; values are filled
+only into requests to the listed hosts (required with &lt;code&gt;--expand-env&lt;/code&gt;);
+redirects to unlisted hosts are refused.&lt;/li&gt;&lt;li&gt;Checks: &lt;code&gt;notMatches&lt;/code&gt;; json checks and extract read &lt;code&gt;text/event-stream&lt;/code&gt;
+bodies; checks and extract read gzip/deflate bodies; MCP sessions that expire
+mid-run are renewed and counted (&lt;code&gt;sessionRenewals&lt;/code&gt;).&lt;/li&gt;&lt;li&gt;Go library: &lt;code&gt;bench.LoadFile&lt;/code&gt;, scenarios in &lt;code&gt;bench.Options&lt;/code&gt;, and an API
+compatibility test for the semver promise.&lt;/li&gt;&lt;li&gt;Imports: &lt;code&gt;.http&lt;/code&gt; multipart and time variables, Postman/JetBrains assertions
+as checks, Bruno folder headers/auth and multipart, httpie-style nested keys
+and &lt;code&gt;field@file&lt;/code&gt; uploads in request items, HAR skips preflight/blocked/cached
+entries (&lt;code&gt;--keep-*&lt;/code&gt; to keep them), and faker variables (all 118 Postman
+&lt;code&gt;$random*&lt;/code&gt;, JetBrains &lt;code&gt;$random.*&lt;/code&gt;, REST Client &lt;code&gt;$dotenv&lt;/code&gt;).&lt;/li&gt;&lt;li&gt;Templates: &lt;code&gt;fake &quot;KIND&quot;&lt;/code&gt; (100 kinds, seeded, example-only values),
+&lt;code&gt;randAlpha&lt;/code&gt;, &lt;code&gt;randHex&lt;/code&gt;, &lt;code&gt;randFloat&lt;/code&gt;, &lt;code&gt;timestamp&lt;/code&gt;, &lt;code&gt;now&lt;/code&gt;, &lt;code&gt;localNow&lt;/code&gt;.&lt;/li&gt;&lt;li&gt;Web UI: undo for deleting runs and setups (server-side trash), an exact
+latency heatmap from per-second band counts, the &lt;code&gt;--until-confident&lt;/code&gt; compare
+form, an optional &quot;Stop after&quot; request count.&lt;/li&gt;&lt;li&gt;Reports count what used to be silent: bodies cut at the size limit,
+check templates that failed, extracts that found nothing, and requests the
+HTTP/1.1 path resent on a reset connection (&lt;code&gt;resent&lt;/code&gt;), each with a finding.&lt;/li&gt;&lt;li&gt;&lt;code&gt;-o&lt;/code&gt; can be repeated; &lt;code&gt;last~N&lt;/code&gt; run references; &lt;code&gt;-n&lt;/code&gt; runs record their count
+(&lt;code&gt;test.config.requests&lt;/code&gt;) so trends and gates compare like with like.&lt;/li&gt;&lt;/ul&gt;
+</content>
+</entry>
+<entry>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 17)</title>
+<id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-17</id>
+<link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-17"/>
+<updated>2026-12-28T00:00:00Z</updated>
+<content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;--expand-env&lt;/code&gt; without &lt;code&gt;--env-hosts&lt;/code&gt; is a usage error (exit 2).&lt;/li&gt;&lt;li&gt;Exit 2 instead of running: &lt;code&gt;vs&lt;/code&gt;/&lt;code&gt;gate&lt;/code&gt; with &lt;code&gt;--dry-run&lt;/code&gt;/&lt;code&gt;--once&lt;/code&gt;;
+&lt;code&gt;-d 0&lt;/code&gt;, &lt;code&gt;duration: 0s&lt;/code&gt;, &lt;code&gt;vs --rounds 0|1|2&lt;/code&gt; (without &lt;code&gt;--until-confident&lt;/code&gt;);
+YAML fractions in whole-number fields; YAML &lt;code&gt;yes&lt;/code&gt;/&lt;code&gt;no&lt;/code&gt; booleans; a check
+template typo; &lt;code&gt;*&lt;/code&gt; in a json check path; a &lt;code&gt;{{.Vars.x}}&lt;/code&gt; only a later step
+extracts; gRPC unknown method or bad &lt;code&gt;--data&lt;/code&gt; (was 3); two outputs pointed at
+one file.&lt;/li&gt;&lt;li&gt;&lt;code&gt;POST /api/tests&lt;/code&gt;, &lt;code&gt;/api/find&lt;/code&gt;, &lt;code&gt;/api/compare&lt;/code&gt;, &lt;code&gt;/api/llm&lt;/code&gt; refuse unknown
+keys with 400; stopping a finished run answers 200 with its status.&lt;/li&gt;&lt;li&gt;&lt;code&gt;brench llm&lt;/code&gt; exits 1 when every request failed.&lt;/li&gt;&lt;li&gt;&lt;code&gt;equals: &quot;&quot;&lt;/code&gt; means the empty string (it used to mean &quot;exists&quot;).&lt;/li&gt;&lt;li&gt;&lt;code&gt;-n&lt;/code&gt; counts iterations without once (set-up) steps in a closed loop too.&lt;/li&gt;&lt;li&gt;Help text fits 80 columns, also when piped.&lt;/li&gt;&lt;li&gt;Comparison history, MCP report files and &lt;code&gt;--exec&lt;/code&gt; logs are 0600; more
+secrets are redacted in the run log, reports and error messages; imported URL
+logins and signature headers become &lt;code&gt;${env:}&lt;/code&gt; placeholders.&lt;/li&gt;&lt;li&gt;Imported env names keep camelCase word breaks (&lt;code&gt;ADMIN_TOKEN&lt;/code&gt;).&lt;/li&gt;&lt;li&gt;The web UI deletes without a confirm dialog (Undo instead).&lt;/li&gt;&lt;li&gt;Comparison CSV: &lt;code&gt;ratio_b_over_a&lt;/code&gt; is now &lt;code&gt;median_round_ratio_b_over_a&lt;/code&gt;
+(the median of per-round ratios), next to a new &lt;code&gt;merged_ratio_b_over_a&lt;/code&gt;
+(b / a); &lt;code&gt;POST /api/compare&lt;/code&gt; and MCP &lt;code&gt;compare_targets&lt;/code&gt; refuse fewer than 3
+rounds before any load, as the CLI does.&lt;/li&gt;&lt;li&gt;The API answers a wrong method with 405 and &lt;code&gt;Allow&lt;/code&gt;; MCP sends no response
+to a cancelled call (the partial run is still saved to history).&lt;/li&gt;&lt;/ul&gt;
+</content>
+</entry>
+<entry>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 17)</title>
+<id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-17</id>
+<link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-17"/>
+<updated>2026-12-28T00:00:00Z</updated>
+<content type="html">&lt;p&gt;Three rounds of bug hunting fixed more than 150 proven bugs, each with a test.
+Among them: &lt;code&gt;vs --dry-run&lt;/code&gt; and &lt;code&gt;gate --dry-run&lt;/code&gt; sent the whole load; the gate
+said PASS when it had too few runs to test; &lt;code&gt;-o a.json -o b.md&lt;/code&gt; dropped a
+file; checks read compressed bytes when &lt;code&gt;Accept-Encoding: gzip&lt;/code&gt; was set;
+sequence scenarios sent &lt;code&gt;&amp;lt;no value&amp;gt;&lt;/code&gt; for a value a later step extracts;
+&lt;code&gt;-n&lt;/code&gt; with burst arrivals sent fewer requests than asked; a ramp's live target
+and the Little's law warning ignored the ramp; rate advice counted requests
+instead of iterations in sequence scenarios; an unbuildable later step
+reported 292-year latencies; MCP ran two load tools at once; files with a
+UTF-8 BOM or UTF-16 (Windows) failed to load; &lt;code&gt;--print-curl&lt;/code&gt; could not send
+uploads; OpenAPI arrays and objects were serialized wrong; &lt;code&gt;.http&lt;/code&gt; Basic auth
+was sent unencoded; the API capped a rate-only run at 10 in flight; the badge
+stayed blue when the SLO failed; private IPv4 addresses in NAT64 form passed
+the private-address guard; Markdown let HTML through in names.&lt;/p&gt;
+</content>
+</entry>
+<entry>
+<title>0.2.0 - 2026-12-28: Added (Sprint 16)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-16</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-16"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;A dev loop.&lt;/strong&gt; Every CLI run (&lt;code&gt;run&lt;/code&gt;, &lt;code&gt;curl&lt;/code&gt;, &lt;code&gt;ws&lt;/code&gt;, &lt;code&gt;grpc&lt;/code&gt;, &lt;code&gt;run --agents&lt;/code&gt;) is saved to one run history that &lt;code&gt;serve&lt;/code&gt;, &lt;code&gt;mcp&lt;/code&gt; and &lt;code&gt;history&lt;/code&gt;
 share. &lt;code&gt;brench last [-o text|json|md|html] [--open]&lt;/code&gt; shows the newest run;
 &lt;code&gt;brench again [RUN] [flags]&lt;/code&gt; repeats a run (flags you add override the saved
@@ -81,10 +148,10 @@ sitemap, &lt;code&gt;llms.txt&lt;/code&gt;/&lt;code&gt;llms-full.txt&lt;/code&gt
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 16)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 16)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-16</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-16"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Exit 1 when every request failed&lt;/strong&gt;, or a &lt;code&gt;--check&lt;/code&gt; failed on every
 response (was 0). Checks that fail on only some responses do not change the
 exit code.&lt;/li&gt;&lt;li&gt;&lt;strong&gt;Exit 3 before any load&lt;/strong&gt; when a target's port refuses, its name does not
@@ -132,10 +199,10 @@ pages); &lt;code&gt;sitegen -check&lt;/code&gt; also checks absolute site URLs.&
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 16)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 16)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-16</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-16"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;The run log redacted flags but not request items: &lt;code&gt;Authorization:...&lt;/code&gt;,
 &lt;code&gt;password=...&lt;/code&gt; and &lt;code&gt;token==...&lt;/code&gt; would have been saved in
 &lt;code&gt;runs.commands.json&lt;/code&gt;; they are now redacted and &lt;code&gt;brench again&lt;/code&gt; asks for the
@@ -151,10 +218,10 @@ suggested &lt;code&gt;https://&lt;/code&gt;.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 15)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 15)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-15</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-15"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Trends: &quot;is my service getting slower?&quot;&lt;/strong&gt; &lt;code&gt;brench history trend [TARGET|--name N] [--metric p99|p50|rps|errors] [--last N] [-o text|json|csv|md]&lt;/code&gt; reads the run history as per-target series: runs are
 grouped by target and load shape, each step from one comparable run to
 the next is tested (the &lt;code&gt;--baseline&lt;/code&gt; test over per-second windows,
@@ -183,10 +250,10 @@ a shared runner; docs/maintainers.md &quot;CI notes&quot;.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 15)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 15)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-15</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-15"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;&lt;code&gt;brench gate&lt;/code&gt; refuses the run flags it used to ignore&lt;/strong&gt;: &lt;code&gt;--junit&lt;/code&gt;,
 &lt;code&gt;--share&lt;/code&gt;, &lt;code&gt;--share-dir&lt;/code&gt;, &lt;code&gt;--live&lt;/code&gt;, &lt;code&gt;--no-live&lt;/code&gt;, &lt;code&gt;--metrics-*&lt;/code&gt; and
 &lt;code&gt;--history&lt;/code&gt; (one message); its completions drop them and list gate's own
@@ -213,10 +280,10 @@ next save writes it).&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 15)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 15)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-15</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-15"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;net/http new-connection counts now match the server.&lt;/strong&gt; A connection
 dialled for one request and handed to another (net/http reports it as
 reused) was never counted as new and its DNS, connect and TLS samples were
@@ -230,10 +297,10 @@ race in the gate comment script (&lt;code&gt;scripts/gate/comment.sh&lt;/code&gt
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 14)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 14)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-14</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-14"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Comparison HTML report and CSV&lt;/strong&gt;: &lt;code&gt;brench vs -o html|csv|csv:metrics|csv:rounds|FILE.ext&lt;/code&gt;, &lt;code&gt;--html&lt;/code&gt;, &lt;code&gt;--csv&lt;/code&gt; (&lt;code&gt;FILE.rounds.csv&lt;/code&gt; for the rounds); &lt;code&gt;GET /api/compare/{id}/report.html&lt;/code&gt; and &lt;code&gt;/csv?kind=metrics|rounds&lt;/code&gt;; &lt;code&gt;POST /api/report.html&lt;/code&gt; and &lt;code&gt;/api/csv&lt;/code&gt; take a comparison too. The web Compare
 view gets &lt;strong&gt;Open report&lt;/strong&gt;, HTML report, CSV and Rounds CSV in its menu, and
 brench CPU per side.&lt;/li&gt;&lt;li&gt;&lt;strong&gt;&lt;code&gt;brench llm -o csv&lt;/code&gt;&lt;/strong&gt; (and &lt;code&gt;-o json|md|html|text&lt;/code&gt;, &lt;code&gt;-o FILE.ext&lt;/code&gt;,
@@ -252,10 +319,10 @@ a local no-publish dry run of the release.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 14)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 14)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-14</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-14"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Values in URL templates are escaped by place.&lt;/strong&gt; A value in a path
 segment is path-escaped (&lt;code&gt;/&lt;/code&gt; becomes &lt;code&gt;%2F&lt;/code&gt;), a value in a query key or
 value is query-escaped (&lt;code&gt;Ann Lee&lt;/code&gt; -&amp;gt; &lt;code&gt;Ann%20Lee&lt;/code&gt; in the path,
@@ -285,10 +352,10 @@ is for tests) and refuse tags that are not &lt;code&gt;vX...&lt;/code&gt;.&lt;/l
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 14)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 14)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-14</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-14"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;A proxy that answered CONNECT with a non-2xx status crashed brench (nil
 connection closed).&lt;/li&gt;&lt;li&gt;install.ps1 wrote the user PATH back expanded, freezing entries such as
 &lt;code&gt;%USERPROFILE%\AppData\Local\Microsoft\WindowsApps&lt;/code&gt;; it now keeps the raw
@@ -302,10 +369,10 @@ not written.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 13)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 13)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-13</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-13"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;&lt;code&gt;-n&lt;/code&gt; with &lt;code&gt;--stages&lt;/code&gt;&lt;/strong&gt;: rate stages end after N scheduled requests (a
 count above the stages' total is refused with that total); worker stages
 end at N or when the stages end, whichever comes first. Across agents too.&lt;/li&gt;&lt;li&gt;&lt;strong&gt;&lt;code&gt;--max-rate&lt;/code&gt; with worker stages&lt;/strong&gt; (or &lt;code&gt;requestsPerSecond&lt;/code&gt; next to worker
@@ -331,10 +398,10 @@ URL is accepted remotely (&lt;code&gt;env&lt;/code&gt; stays local only); agents
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 13)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 13)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-13</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-13"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;Paths in a config file (&lt;code&gt;tls.caFile/certFile/keyFile&lt;/code&gt;,
 &lt;code&gt;grpc.protoset/protoFiles/importPaths&lt;/code&gt;, &lt;code&gt;data.file&lt;/code&gt;) are relative to the
 config file, not the working directory (flag paths stay relative to the
@@ -355,10 +422,10 @@ files and CI are never wrapped); &lt;code&gt;--baseline&lt;/code&gt; is a report
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 13)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 13)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-13</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-13"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;--proxy&lt;/code&gt; bypassed the private-address guard (the dialer only saw the
 proxy).&lt;/li&gt;&lt;li&gt;History writes: another writer's save of the same size in the same clock
 tick looked unchanged and could be erased; change detection now uses the
@@ -372,10 +439,10 @@ names the load model (&quot;closed loop, 4 workers&quot;).&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 12)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 12)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-12</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-12"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Test data&lt;/strong&gt;: &lt;code&gt;--data users.csv&lt;/code&gt; (CSV, TSV, JSON, text) or &lt;code&gt;data:&lt;/code&gt; in a
 config feeds &lt;code&gt;{{.Data.column}}&lt;/code&gt;; &lt;code&gt;--data-mode sequential|random|unique|per-worker&lt;/code&gt;,
 &lt;code&gt;onEnd: wrap|stop&lt;/code&gt; (the run ends, &lt;code&gt;completed&lt;/code&gt;, when rows run out). Steps
@@ -407,10 +474,10 @@ columns to keep) and &lt;strong&gt;Checks&lt;/strong&gt; sections with Ctrl+/ no
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 12)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 12)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-12</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-12"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;brench serve&lt;/code&gt;'s &lt;code&gt;GET /metrics&lt;/code&gt; now publishes the same families and labels
 as &lt;code&gt;brench run --prometheus&lt;/code&gt; (&lt;code&gt;brench_requests_total{outcome=&quot;ok|failed&quot;,protocol,run?}&lt;/code&gt;,
 &lt;code&gt;brench_latency_seconds&lt;/code&gt; histogram, quantile gauges, &lt;code&gt;brench_checks_total&lt;/code&gt;,
@@ -424,20 +491,20 @@ listener's own address), whatever &lt;code&gt;--allowed-hosts&lt;/code&gt; and &
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 12)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 12)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-12</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-12"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;examples/data/users.csv&lt;/code&gt; was hidden by the &lt;code&gt;data/&lt;/code&gt; ignore rule, so
 &lt;code&gt;examples/data-login.yaml&lt;/code&gt; and its test had no data in a clone.&lt;/li&gt;&lt;li&gt;Generated man pages, completions and shell scripts are LF on every
 checkout (&lt;code&gt;.gitattributes&lt;/code&gt;), so &lt;code&gt;mangen -check&lt;/code&gt; passes in a Windows clone.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 11)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 11)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-11</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-11"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Worker stages&lt;/strong&gt;: &lt;code&gt;--stages 30s:10w,1m:50w,30s:0w&lt;/code&gt; shapes a closed loop's
 concurrency (&lt;code&gt;Stage.workers&lt;/code&gt;); windows carry the scheduled &lt;code&gt;workers&lt;/code&gt;
 (JSON, CSV column, HTML and web in-flight charts), and a &lt;code&gt;workers&lt;/code&gt; finding
@@ -458,10 +525,10 @@ field's note); a &lt;strong&gt;New LLM run&lt;/strong&gt; form; theme follows th
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 11)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 11)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-11</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-11"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;Second audit (&lt;code&gt;.agents/handoff/s11-recheck.md&lt;/code&gt;): an unauthenticated TCP
 peer no longer holds an agent's session slot; &lt;code&gt;vs&lt;/code&gt; targets' userinfo and
 query secrets are redacted (also in stored comparisons); error kinds no
@@ -483,10 +550,10 @@ start screen re-wrap on words below 80 columns.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Breaking and behaviour changes (Sprint 10)</title>
+<title>0.2.0 - 2026-12-28: Breaking and behaviour changes (Sprint 10)</title>
 <id>https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-10</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#breaking-and-behaviour-changes-sprint-10"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;&lt;code&gt;brench serve&lt;/code&gt; CORS is same-origin by default&lt;/strong&gt; (was &lt;code&gt;*&lt;/code&gt;). Writes
 (POST/PUT/DELETE) and WebSocket upgrades from another origin get 403, and a
 server on a loopback address refuses requests whose &lt;code&gt;Host&lt;/code&gt; is not loopback
@@ -511,10 +578,10 @@ does not resolve, refuses connections or fails TLS).&lt;/li&gt;&lt;li&gt;&lt;cod
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added (Sprint 10)</title>
+<title>0.2.0 - 2026-12-28: Added (Sprint 10)</title>
 <id>https://samanx10.github.io/brench/changelog.html#added-sprint-10</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added-sprint-10"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Reading a result, everywhere the same.&lt;/strong&gt; &lt;code&gt;internal/insights&lt;/code&gt; ranks
 findings (errors, timeouts, rate missed, queueing, stalls, saturation,
 connection churn, warm-up, few samples, SLO missed, ...), a trust level and
@@ -545,10 +612,10 @@ is missed.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed (Sprint 10 audit)</title>
+<title>0.2.0 - 2026-12-28: Fixed (Sprint 10 audit)</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed-sprint-10-audit</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed-sprint-10-audit"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;h1 client dropped Basic auth from URL credentials; h1 reused an idle
 connection holding unsolicited bytes.&lt;/li&gt;&lt;li&gt;OpenAPI specs fetched by URL could read local files through a &lt;code&gt;$ref&lt;/code&gt;
 (Windows drive paths); fan-out schemas no longer hang the import.&lt;/li&gt;&lt;li&gt;The interleaved gate passed a build that completed no request; &lt;code&gt;vs&lt;/code&gt; no
@@ -562,10 +629,10 @@ query values.&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Added</title>
+<title>0.2.0 - 2026-12-28: Added</title>
 <id>https://samanx10.github.io/brench/changelog.html#added</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#added"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;
 &lt;p&gt;&lt;strong&gt;HAR redirect folding.&lt;/strong&gt; &lt;code&gt;brench import har&lt;/code&gt; folds a recorded 3xx and the
 request the browser made to follow it into one step (&lt;code&gt;GET /welcome -&amp;gt; /home&lt;/code&gt;), at most two hops; &lt;code&gt;--keep-redirects&lt;/code&gt; keeps them apart.&lt;/p&gt;&lt;/li&gt;&lt;li&gt;
@@ -867,10 +934,10 @@ and govulncheck.&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Changed</title>
+<title>0.2.0 - 2026-12-28: Changed</title>
 <id>https://samanx10.github.io/brench/changelog.html#changed</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#changed"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;
 &lt;p&gt;Markdown and JUnit name round trips, calls and messages; distributed
 progress and agent lines use the protocol's rate. Tiny latencies print
@@ -922,10 +989,10 @@ URL and explains busy, reserved and invalid ports.&lt;/p&gt;&lt;/li&gt;&lt;/ul&g
 </content>
 </entry>
 <entry>
-<title>Unreleased: Fixed</title>
+<title>0.2.0 - 2026-12-28: Fixed</title>
 <id>https://samanx10.github.io/brench/changelog.html#fixed</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#fixed"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;
 &lt;p&gt;Engines given the same TLS config (tests, embedders) no longer race on
 net/http's ALPN setup: each run clones it.&lt;/p&gt;&lt;/li&gt;&lt;li&gt;
@@ -1015,10 +1082,10 @@ client.&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;
 </content>
 </entry>
 <entry>
-<title>Unreleased: Security</title>
+<title>0.2.0 - 2026-12-28: Security</title>
 <id>https://samanx10.github.io/brench/changelog.html#security</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#security"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;&lt;code&gt;brench serve&lt;/code&gt; history (and every API response about a run) keeps
 WebSocket messages, expect texts and gRPC request data as their size only,
 as &lt;code&gt;--json&lt;/code&gt; and share links already did; comparisons too. HTTP bodies are
@@ -1033,10 +1100,10 @@ only), and keep only the file name of a protoset path.&lt;/li&gt;&lt;li&gt;&lt;c
 </content>
 </entry>
 <entry>
-<title>Unreleased: Known limitations</title>
+<title>0.2.0 - 2026-12-28: Known limitations</title>
 <id>https://samanx10.github.io/brench/changelog.html#known-limitations</id>
 <link rel="alternate" type="text/html" href="https://samanx10.github.io/brench/changelog.html#known-limitations"/>
-<updated>2026-12-27T00:00:00Z</updated>
+<updated>2026-12-28T00:00:00Z</updated>
 <content type="html">&lt;ul&gt;&lt;li&gt;On Windows, timer wake-ups run about 0.3 to 0.6 ms late, so fixed-rate runs
 show a little more generator lateness than on Linux or macOS. Latency itself
 is timed with &lt;code&gt;QueryPerformanceCounter&lt;/code&gt; (see &lt;code&gt;docs/timing.md&lt;/code&gt;).&lt;/li&gt;&lt;li&gt;Sequential &lt;code&gt;brench gate&lt;/code&gt; (baseline files measured earlier) is still exposed to

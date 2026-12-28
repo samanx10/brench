@@ -240,7 +240,7 @@ To check the server by hand, the way a client talks to it:
 bash examples/mcp/smoke.sh
 ```
 
-It sends `initialize`, `tools/list` and one `run_benchmark` call (100 req/s for 5 s against the test server) over stdin, with a throwaway history file. Checked: it lists the seven tools (`run_benchmark`, `explain_result`, `compare_targets`, `benchmark_llm`, `check_regression`, `list_runs`, `get_run`) and returns a summary with p50/p99, the omission verdict and assertion results. Then ask your agent something like *"benchmark http://localhost:3000/health at 200 req/s for 30 s and tell me if p99 is under 50 ms"*. Setup for Claude Desktop, Cursor and Codex: [docs/agents.md](../docs/agents.md).
+It sends `initialize`, `tools/list` and one `run_benchmark` call (100 req/s for 5 s against the test server) over stdin, with a throwaway history file. Checked: it lists the eight tools (`run_benchmark`, `explain_result`, `compare_targets`, `find_rate`, `benchmark_llm`, `check_regression`, `list_runs`, `get_run`) and returns a summary with p50/p99, the omission verdict and assertion results. Then ask your agent something like *"benchmark http://localhost:3000/health at 200 req/s for 30 s and tell me if p99 is under 50 ms"*. Setup for Claude Desktop, Cursor and Codex: [docs/agents.md](../docs/agents.md).
 
 ## Load test an MCP server
 

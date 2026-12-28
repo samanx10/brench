@@ -62,7 +62,7 @@ func TestReportClosedScenario(t *testing.T) {
 	out := render(fixtureClosedScenario(), ReportOptions{})
 	assertPlain(t, out)
 	assertContains(t, out, "login-create-fetch (2 steps)", "20 connections (closed loop)", "service time: request sent to response",
-		"Steps", "login", "fetch", "closed-loop run", "--rate 46 shows it", "✓ all passed")
+		"Steps", "login", "fetch", "closed-loop run", "--rate 23 shows it", "✓ all passed")
 	for _, absent := range []string{"Distribution", "Per second", "Where the time went", "Dropped"} {
 		if strings.Contains(out, absent) {
 			t.Errorf("section %q should be skipped when its data is missing", absent)
@@ -297,9 +297,18 @@ func TestClosedLoopSuggestsARate(t *testing.T) {
 	r.Throughput = 2847
 	var b strings.Builder
 	RenderReport(&b, r, ReportOptions{})
-	want := "rerun at a fixed rate: --rate 1900 (about 70% of the 2,847 req/s reached)"
+	want := "rerun at a fixed rate: --rate 990 (about 70% of the 1,424 iterations/s reached)" // a 2-step sequence: --rate counts iterations
 	if !strings.Contains(strings.Join(strings.Fields(b.String()), " "), want) {
 		t.Fatalf("no concrete rate in:\n%s", b.String())
+	}
+	// nor does a run of a handful of requests (-n 1: one request over a
+	// millisecond is no rate the target sustained)
+	few := r
+	few.Metrics.TotalRequests, few.Metrics.SuccessfulRequests, few.Latency.Count = 1, 1, 1
+	b.Reset()
+	RenderReport(&b, few, ReportOptions{})
+	if strings.Contains(b.String(), "about 70%") || strings.Contains(b.String(), "shows it") {
+		t.Errorf("a one-request run suggests a rate:\n%s", b.String())
 	}
 	// a run that mostly failed gets no rate to rerun at
 	r.Metrics.FailedRequests = r.Metrics.TotalRequests

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // BrunoOptions controls `brench import bruno`.
@@ -36,6 +38,7 @@ var bruBlockStart = regexp.MustCompile(`^([A-Za-z][\w:-]*)\s*([{\[])\s*$`)
 // indented by two spaces, closed by } (or ]) at the start of a line.
 func parseBru(text string) (bruFile, error) {
 	f := bruFile{blocks: map[string]string{}}
+	text = string(textenc.Decode([]byte(text))) // a BOM from a Windows editor
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
@@ -122,7 +125,7 @@ func ImportBruno(dir string, o BrunoOptions) (APIResult, error) {
 			return res, fmt.Errorf("collection.bru: %v", err)
 		}
 		for _, kv := range coll.dict("vars:pre-request") {
-			vs.values[kv.Name] = kv.Value
+			vs.values[kv.Name] = bruProcessEnv(kv.Value)
 		}
 		for _, s := range []string{"script:pre-request", "script:post-response", "tests"} {
 			if strings.TrimSpace(coll.blocks[s]) != "" {
@@ -171,7 +174,7 @@ func ImportBruno(dir string, o BrunoOptions) (APIResult, error) {
 			return res, fmt.Errorf("environments/%s.bru: %v", o.Env, err)
 		}
 		for _, kv := range ef.dict("vars") {
-			vs.values[kv.Name] = kv.Value
+			vs.values[kv.Name] = bruProcessEnv(kv.Value)
 		}
 		secrets := 0
 		for _, l := range strings.Split(ef.blocks["vars:secret"], "\n") {
@@ -189,7 +192,7 @@ func ImportBruno(dir string, o BrunoOptions) (APIResult, error) {
 	}
 	if !o.ShowSecrets {
 		for k := range vs.values {
-			if sensitiveParam(k) {
+			if sensitiveParam(k) && !envOnly(vs.values[k]) {
 				vs.private[k] = true
 			}
 		}
@@ -197,7 +200,8 @@ func ImportBruno(dir string, o BrunoOptions) (APIResult, error) {
 
 	var reqs []apiRequest
 	var paths [][]string
-	if err := brunoWalk(dir, nil, coll, &reqs, &paths, &res); err != nil {
+	bw := &brunoWalker{root: dir, coll: coll, res: &res}
+	if err := bw.walk(dir, nil, nil, &reqs, &paths); err != nil {
 		return res, err
 	}
 	if o.Folder != "" {
@@ -246,14 +250,24 @@ type bruEntry struct {
 	f    bruFile
 }
 
-// brunoWalk adds the requests in dir (by seq, then name), then those in
-// its sub-folders (by folder seq, then name).
-func brunoWalk(dir string, path []string, coll bruFile, reqs *[]apiRequest, paths *[][]string, res *APIResult) error {
+// brunoWalker reads a collection's folders.
+type brunoWalker struct {
+	root string // the collection folder: file paths are relative to it
+	coll bruFile
+	res  *APIResult
+}
+
+// walk adds the requests in dir (by seq, then name), then those in its
+// sub-folders (by folder seq, then name). folders are the folder.bru files
+// from the top down to dir: their headers, auth and variables apply to the
+// requests inside.
+func (bw *brunoWalker) walk(dir string, path []string, folders []bruFile, reqs *[]apiRequest, paths *[][]string) error {
+	res := bw.res
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	var files, folders []bruEntry
+	var files, subs []bruEntry
 	for _, e := range ents {
 		n := e.Name()
 		full := filepath.Join(dir, n)
@@ -262,17 +276,21 @@ func brunoWalk(dir string, path []string, coll bruFile, reqs *[]apiRequest, path
 				continue
 			}
 			seq, name := 1<<30, n
+			var ff bruFile
 			if b, err := os.ReadFile(filepath.Join(full, "folder.bru")); err == nil {
-				if ff, err := parseBru(string(b)); err == nil {
+				if ff, err = parseBru(string(b)); err == nil {
 					if s, err := strconv.Atoi(ff.get("meta", "seq")); err == nil {
 						seq = s
 					}
 					if v := ff.get("meta", "name"); v != "" {
 						name = v
 					}
+				} else {
+					rel := strings.Join(append(append([]string(nil), path...), n, "folder.bru"), "/")
+					res.Notes = append(res.Notes, rel+": "+err.Error()+"; its headers and auth were not applied")
 				}
 			}
-			folders = append(folders, bruEntry{seq: seq, name: name, file: full})
+			subs = append(subs, bruEntry{seq: seq, name: name, file: full, f: ff})
 			continue
 		}
 		if !strings.HasSuffix(n, ".bru") || n == "collection.bru" || n == "folder.bru" {
@@ -307,31 +325,55 @@ func brunoWalk(dir string, path []string, coll bruFile, reqs *[]apiRequest, path
 		}
 	}
 	sort.SliceStable(files, less(files))
-	sort.SliceStable(folders, less(folders))
+	sort.SliceStable(subs, less(subs))
 	for _, e := range files {
 		name := e.name
 		if len(path) > 0 {
 			name = strings.Join(path, " / ") + " / " + name
 		}
-		r := brunoRequest(e.f, coll, name, res)
+		r := bw.request(e.f, folders, name)
 		*reqs = append(*reqs, r)
 		*paths = append(*paths, path)
 	}
-	for _, d := range folders {
-		if err := brunoWalk(d.file, append(append([]string(nil), path...), d.name), coll, reqs, paths, res); err != nil {
+	for _, d := range subs {
+		p := append(append([]string(nil), path...), d.name)
+		for _, s := range []string{"script:pre-request", "script:post-response", "tests"} {
+			if strings.TrimSpace(d.f.blocks[s]) != "" {
+				res.Unsupported = append(res.Unsupported, "folder "+strings.Join(p, "/")+": the "+s+" block was not imported; scripts do not run in brench")
+			}
+		}
+		if err := bw.walk(d.file, p, append(append([]bruFile(nil), folders...), d.f), reqs, paths); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// setHeader sets a header, replacing one of the same name: a request's
+// header wins over its folder's, a folder's over the collection's.
+func setHeader(hs []Header, name, value string) []Header {
+	for i, h := range hs {
+		if strings.EqualFold(h.Name, name) {
+			hs[i].Value = value
+			return hs
+		}
+	}
+	return append(hs, Header{name, value})
+}
+
 var bruHeaderRef = regexp.MustCompile(`^res\.(?:headers\[["']([^"']+)["']\]|headers\.([\w-]+)|getHeader\(["']([^"']+)["']\))$`)
 
 var bruEnvRef = regexp.MustCompile(`\{\{\s*process\.env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}`)
 
-func brunoRequest(f bruFile, coll bruFile, name string, res *APIResult) apiRequest {
+// bruProcessEnv turns {{process.env.NAME}} into the ${env:NAME} brench
+// reads (as {{$env.NAME}}, which the import translates), in requests and
+// in environment and collection variables alike.
+func bruProcessEnv(s string) string { return bruEnvRef.ReplaceAllString(s, "{{$$env.$1}}") }
+
+func (bw *brunoWalker) request(f bruFile, folders []bruFile, name string) apiRequest {
+	res, coll := bw.res, bw.coll
 	r := apiRequest{Name: name}
-	fix := func(s string) string { return bruEnvRef.ReplaceAllString(s, "{{$$env.$1}}") }
+	fix := bruProcessEnv
 	switch t := f.get("meta", "type"); t {
 	case "", "http":
 	case "graphql":
@@ -363,11 +405,10 @@ func brunoRequest(f bruFile, coll bruFile, name string, res *APIResult) apiReque
 		}
 		r.URL = base + "?" + strings.Join(parts, "&")
 	}
-	for _, kv := range coll.dict("headers") {
-		r.Headers = append(r.Headers, Header{kv.Name, fix(kv.Value)})
-	}
-	for _, kv := range f.dict("headers") {
-		r.Headers = append(r.Headers, Header{kv.Name, fix(kv.Value)})
+	for _, layer := range append(append([]bruFile{coll}, folders...), f) {
+		for _, kv := range layer.dict("headers") {
+			r.Headers = setHeader(r.Headers, kv.Name, fix(kv.Value))
+		}
 	}
 	setCT := func(ct string) {
 		if !pmHasHeader(r.Headers, "content-type") {
@@ -387,21 +428,43 @@ func brunoRequest(f bruFile, coll bruFile, name string, res *APIResult) apiReque
 		setCT("application/xml")
 	case "formUrlEncoded", "form-urlencoded":
 		var parts []string
+		r.Form = [][2]string{}
 		for _, kv := range f.dict("body:form-urlencoded") {
 			parts = append(parts, kv.Name+"="+fix(kv.Value))
+			r.Form = append(r.Form, [2]string{kv.Name, fix(kv.Value)})
 		}
 		r.Body, r.BodyKind = strings.Join(parts, "&"), "form"
 		setCT("application/x-www-form-urlencoded")
 	case "graphql":
 		r.Body = graphQLBody(f.blocks["body:graphql"] + "\n\n" + f.blocks["body:graphql:vars"])
 		setCT("application/json")
+	case "multipartForm", "multipart-form":
+		var parts []formPart
+		for _, kv := range f.dict("body:multipart-form") {
+			p, ok := bw.formPart(kv, name, fix)
+			if !ok {
+				r.Skip = fmt.Sprintf("multipart field %s: the file could not be read (see the note)", kv.Name)
+				return r
+			}
+			parts = append(parts, p)
+		}
+		bp, boundary := multipartBodyParts(parts)
+		r.BodyParts = bp
+		r.Headers = setHeader(r.Headers, "Content-Type", "multipart/form-data; boundary="+boundary)
 	default:
-		r.Skip = "body mode " + mode + " is not supported (json, text, xml, form-urlencoded and graphql are)"
+		r.Skip = "body mode " + mode + " is not supported (json, text, xml, form-urlencoded, multipart-form and graphql are)"
 		return r
 	}
 	auth, src := f.get(method, "auth"), f
 	if auth == "inherit" {
+		// The nearest folder with its own auth, else the collection.
 		auth, src = coll.get("auth", "mode"), coll
+		for i := len(folders) - 1; i >= 0; i-- {
+			if m := folders[i].get("auth", "mode"); m != "" && m != "inherit" {
+				auth, src = m, folders[i]
+				break
+			}
+		}
 	}
 	switch auth {
 	case "", "none", "inherit":
@@ -451,38 +514,174 @@ func brunoRequest(f bruFile, coll bruFile, name string, res *APIResult) apiReque
 		res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: post-response variable %s = %s was not imported (brench reads res.body.PATH and res.headers.NAME)", name, kv.Name, v))
 	}
 	for _, kv := range f.dict("assert") {
-		if kv.Name == "res.status" {
-			if f := strings.Fields(kv.Value); len(f) == 2 && (f[0] == "eq" || f[0] == "==") {
-				if _, err := strconv.Atoi(f[1]); err == nil {
-					r.Status = f[1]
-					continue
-				}
+		if st, c, ok := bruAssert(kv.Name, kv.Value); ok {
+			if st != "" {
+				r.Status = st
+			} else {
+				r.Checks = append(r.Checks, c)
 			}
+			continue
 		}
-		res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: assertion %s: %s was not imported (brench reads res.status: eq N; add check: rules for the rest)", name, kv.Name, kv.Value))
+		res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: assertion %s: %s was not imported (brench reads eq, gt, gte, lt, lte, in, contains, notContains, matches, startsWith, endsWith, isDefined and isUndefined on res.status, res.body..., res.headers... and res.responseTime)", name, kv.Name, kv.Value))
 	}
 	if t := strings.TrimSpace(f.blocks["script:post-response"]); t != "" {
 		if rest := readScript(strings.Split(t, "\n"), &r, "res.body", "res.getBody()"); len(rest) > 0 {
-			res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: %d post-response script %s not imported: %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 2)))
+			res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: %d post-response script %s not imported: %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 5)))
 		}
 	}
 	if t := strings.TrimSpace(f.blocks["tests"]); t != "" {
 		if rest := readScript(strings.Split(t, "\n"), &r, "res.body", "res.getBody()"); len(rest) > 0 {
-			res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: %d test %s not imported: %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 2)))
+			res.Unsupported = append(res.Unsupported, fmt.Sprintf("%s: %d test %s not imported: %s", name, len(rest), plural3(len(rest), "line was", "lines were"), firstLines(rest, 5)))
 		}
 	}
 	if t := strings.TrimSpace(f.blocks["script:pre-request"]); t != "" {
 		res.Unsupported = append(res.Unsupported, name+": the pre-request script was not imported; scripts do not run in brench")
 	}
-	if len(f.dict("vars:pre-request")) > 0 {
-		for _, kv := range f.dict("vars:pre-request") {
-			// Request variables: plain values, filled in like the others.
-			r.URL = strings.ReplaceAll(r.URL, "{{"+kv.Name+"}}", kv.Value)
-			r.Body = strings.ReplaceAll(r.Body, "{{"+kv.Name+"}}", kv.Value)
+	// Request variables, then the folders' (inner first): plain values,
+	// filled in like the others.
+	layers := []bruFile{f}
+	for i := len(folders) - 1; i >= 0; i-- {
+		layers = append(layers, folders[i])
+	}
+	for _, l := range layers {
+		for _, kv := range l.dict("vars:pre-request") {
+			ref, v := "{{"+kv.Name+"}}", fix(kv.Value)
+			r.URL = strings.ReplaceAll(r.URL, ref, v)
+			r.Body = strings.ReplaceAll(r.Body, ref, v)
+			for i := range r.BodyParts {
+				if !r.BodyParts[i].Literal {
+					r.BodyParts[i].Text = strings.ReplaceAll(r.BodyParts[i].Text, ref, v)
+				}
+			}
 			for i := range r.Headers {
-				r.Headers[i].Value = strings.ReplaceAll(r.Headers[i].Value, "{{"+kv.Name+"}}", kv.Value)
+				r.Headers[i].Value = strings.ReplaceAll(r.Headers[i].Value, ref, v)
 			}
 		}
 	}
 	return r
+}
+
+var (
+	bruFileRef  = regexp.MustCompile(`^@file\((.*)\)$`)
+	bruCTSuffix = regexp.MustCompile(`\s*@contentType\(([^)]*)\)\s*$`)
+)
+
+// formPart reads a body:multipart-form entry: text (`name: Ada`), a file
+// (`avatar: @file(files/a.png)`, relative to the collection folder), with
+// an optional @contentType(type). ok false when a file cannot be read.
+func (bw *brunoWalker) formPart(kv Header, name string, fix func(string) string) (formPart, bool) {
+	v := kv.Value
+	p := formPart{name: kv.Name}
+	if m := bruCTSuffix.FindStringSubmatch(v); m != nil {
+		p.ctype = strings.TrimSpace(m[1])
+		v = v[:len(v)-len(m[0])]
+	}
+	m := bruFileRef.FindStringSubmatch(strings.TrimSpace(v))
+	if m == nil {
+		p.value = fix(v)
+		return p, true
+	}
+	files := strings.Split(m[1], "|")
+	if len(files) > 1 {
+		bw.res.Notes = append(bw.res.Notes, fmt.Sprintf("%s: multipart field %s names %d files; brench sends the first", name, kv.Name, len(files)))
+	}
+	file := strings.TrimSpace(files[0])
+	full := file
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(bw.root, filepath.FromSlash(file))
+	}
+	b, err := os.ReadFile(full)
+	if err == nil && len(b) > 1<<20 {
+		err = fmt.Errorf("over 1 MiB")
+	}
+	if err != nil {
+		bw.res.Notes = append(bw.res.Notes, fmt.Sprintf("%s: multipart file %s: %v", name, file, err))
+		return p, false
+	}
+	p.value, p.isFile, p.filename = string(b), true, filepath.Base(full)
+	if p.ctype == "" {
+		p.ctype = guessType(full)
+	}
+	return p, true
+}
+
+// bruAssert reads one line of an assert block (`res.body.id: isDefined`,
+// `res.status: in 200,201`). A status assertion comes back as status, the
+// rest as a check.
+func bruAssert(subj, expr string) (status string, c models.Check, ok bool) {
+	op, arg, _ := strings.Cut(strings.TrimSpace(expr), " ")
+	arg = strings.TrimSpace(arg)
+	sub, ok := subject(subj, map[string]bool{"res.body": true, "res.getBody()": true})
+	if !ok {
+		return "", c, false
+	}
+	val := func() (string, bool) {
+		if v, ok := jsLiteral(arg); ok {
+			return v, true
+		}
+		if arg == "" || strings.ContainsAny(arg, "\"'`{}()") {
+			return "", false
+		}
+		return arg, true // Bruno also takes a bare word as text
+	}
+	switch op {
+	case "eq", "gt", "gte", "lt", "lte", "contains", "notContains":
+		v, ok := val()
+		if !ok {
+			return "", c, false
+		}
+		if sub.kind == "status" && op == "eq" {
+			if _, err := strconv.Atoi(v); err == nil {
+				return v, c, true
+			}
+			return "", c, false
+		}
+		c, ok = buildCheck(sub, op, v)
+		return "", c, ok
+	case "in":
+		if sub.kind != "status" {
+			return "", c, false
+		}
+		var codes []string
+		for _, x := range strings.Split(strings.Trim(arg, "[]"), ",") {
+			x = strings.Trim(strings.TrimSpace(x), `"'`)
+			if _, err := strconv.Atoi(x); err != nil {
+				return "", c, false
+			}
+			codes = append(codes, x)
+		}
+		c, ok = buildCheck(sub, "oneOf", strings.Join(codes, ","))
+		return "", c, ok
+	case "matches", "startsWith", "endsWith":
+		v, ok := val()
+		if !ok {
+			return "", c, false
+		}
+		switch op {
+		case "startsWith":
+			v = "^" + regexp.QuoteMeta(v)
+		case "endsWith":
+			v = regexp.QuoteMeta(v) + "$"
+		default:
+			if re, ok := regexLiteral(v); ok {
+				v = re
+			}
+			if _, err := regexp.Compile(v); err != nil {
+				return "", c, false
+			}
+		}
+		c, ok = buildCheck(sub, "matches", v)
+		return "", c, ok
+	case "isDefined", "isUndefined":
+		if arg != "" {
+			return "", c, false
+		}
+		o := "exists"
+		if op == "isUndefined" {
+			o = "absent"
+		}
+		c, ok = buildCheck(sub, o, "")
+		return "", c, ok
+	}
+	return "", c, false
 }

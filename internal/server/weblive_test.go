@@ -193,12 +193,14 @@ func TestWebStepsSkippedColumn(t *testing.T) {
 	}
 	script := `const html = (s, ...v) => s.reduce((o, x, i) => o + x + (i < v.length ? (Array.isArray(v[i]) ? v[i].join('') : v[i]) : ''), '');
 const fmtInt = (n) => String(n), lat = (v) => String(v), statusLabel = (c) => c;
+const extractNotes = () => [], notesMarkup = () => ''; // results.js count notes: TestWebCountNotesMatchRender
 ` + string(src[start:start+end+3]) + `
 const st = (name, skipped) => ({ name, requests: 10, failed: 0, latency: { p50: 1, p95: 2, p99: 3, max: 4 }, statusCodes: { 200: 10 }, ...(skipped === undefined ? {} : { skipped }) });
 const cfg = { scenario: { mode: 'weighted' } };
 const a = stepsMarkup({ cfg, steps: [st('login'), st('item')] });
 const b = stepsMarkup({ cfg, steps: [st('login'), st('item', 7)] });
-console.log([a.includes('Skipped'), b.includes('<th scope="col" class="r">Skipped</th>'), b.includes('data-label="Skipped">7<'), b.includes('data-label="Skipped">0<'), b.includes('not failures')].join(','));`
+const c = stepsMarkup({ cfg, steps: [st('init'), { ...st('call'), sessionRenewals: 2 }] });
+console.log([a.includes('Skipped'), b.includes('<th scope="col" class="r">Skipped</th>'), b.includes('data-label="Skipped">7<'), b.includes('data-label="Skipped">0<'), b.includes('not failures'), a.includes('MCP session'), c.includes('MCP session renewed 2 times')].join(','));`
 	path := filepath.Join(t.TempDir(), "steps.js")
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
@@ -207,7 +209,7 @@ console.log([a.includes('Skipped'), b.includes('<th scope="col" class="r">Skippe
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
-	if got := strings.TrimSpace(string(out)); got != "false,true,true,true,true" {
+	if got := strings.TrimSpace(string(out)); got != "false,true,true,true,true,false,true" {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -274,15 +276,20 @@ func TestWebHelpKeyboardPath(t *testing.T) {
 // The LLM form reads its levels like brench llm -c and shows the same run as a
 // terminal line (no API key, --allow-private only for a local endpoint).
 func TestWebLLMFormCli(t *testing.T) {
-	got := runWebFuncs(t, "llm.js", []string{"parseLevels", "llmCli"}, `
-console.log(JSON.stringify([parseLevels('1, 4,16'), parseLevels('1,x'), parseLevels(''), parseLevels('0,2'), parseLevels('2.5')]));
-console.log(llmCli({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2', concurrency: [1, 4, 16], durationSeconds: 10, maxTokens: 64, promptSet: 'short' }));
-console.log(llmCli({ baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini', concurrency: [1], requestsPerLevel: 20, prompt: "it's me", name: 'hosted run' }));
-console.log(llmCli({ baseUrl: '', model: '', concurrency: [] , durationSeconds: 30, maxTokens: 256, promptSet: 'medium' }));
+	got := runWebModule(t, `
+globalThis.MutationObserver = class { observe() {} disconnect() {} };
+const { parseLevels, llmCli } = await import('./js/llm.js');
+const out = [];
+const log = (x) => out.push(x);
+log(JSON.stringify([parseLevels('1, 4,16'), parseLevels('1,x'), parseLevels(''), parseLevels('0,2'), parseLevels('2.5')]));
+log(llmCli({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2', concurrency: [1, 4, 16], durationSeconds: 10, maxTokens: 64, promptSet: 'short' }));
+log(llmCli({ baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini', concurrency: [1], requestsPerLevel: 20, prompt: "it's me", name: 'hosted run' }));
+log(llmCli({ baseUrl: '', model: '', concurrency: [] , durationSeconds: 30, maxTokens: 256, promptSet: 'medium' }));
+process.stdout.write(out.join('\n'));
 `)
 	want := strings.Join([]string{
 		`[[1,4,16],null,null,null,null]`,
-		`brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 -c 1,4,16 -d 10s --max-tokens 64 --prompt-set short --allow-private`,
+		`brench llm --base-url http://127.0.0.1:11434/v1 --model llama3.2 -c 1,4,16 -d 10s --max-tokens 64 --prompt-set short --allow-loopback`,
 		`brench llm --base-url https://api.example.com/v1 --model gpt-4o-mini -n 20 --prompt 'it'\''s me' --name 'hosted run'`,
 		`brench llm --base-url URL --model NAME`,
 	}, "\n")

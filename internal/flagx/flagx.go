@@ -104,18 +104,21 @@ func Suggest(name string, known []string) []string {
 		return nil
 	}
 	type cand struct {
-		name string
-		dist int
+		name      string
+		dist, lev int // lev: the plain edit distance, to break ties
 	}
 	seen := map[string]bool{}
 	var cs []cand
 	for _, k := range known {
-		if seen[k] || len([]rune(k)) < 2 { // one-letter flags are too easy to "match"
+		// one-letter flags are too easy to "match"; the name as typed is not
+		// a suggestion for itself (it is known to another command)
+		if seen[k] || len([]rune(k)) < 2 || k == name {
 			continue
 		}
 		seen[k] = true
 		kn := norm(k)
-		d := Levenshtein(n, kn)
+		lev := Levenshtein(n, kn)
+		d := lev
 		switch {
 		case kn == n:
 			d = 0
@@ -124,18 +127,22 @@ func Suggest(name string, known []string) []string {
 		}
 		limit := max(1, len(n)/3)
 		if d <= limit {
-			cs = append(cs, cand{k, d})
+			cs = append(cs, cand{k, d, lev})
 		}
 	}
 	sort.SliceStable(cs, func(i, j int) bool {
 		if cs[i].dist != cs[j].dist {
 			return cs[i].dist < cs[j].dist
 		}
+		// --agent: --agents (one letter off) before --agent-cmd (a prefix)
+		if cs[i].lev != cs[j].lev {
+			return cs[i].lev < cs[j].lev
+		}
 		return cs[i].name < cs[j].name
 	})
 	var out []string
 	for _, c := range cs {
-		if len(out) == 2 || (len(out) > 0 && c.dist > cs[0].dist) {
+		if len(out) == 2 || (len(out) > 0 && (c.dist > cs[0].dist || c.lev > cs[0].lev+1)) {
 			break
 		}
 		out = append(out, c.name)

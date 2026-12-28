@@ -4,7 +4,7 @@ scenario:
   steps:
     - name: listEvents
       method: GET
-      url: https://eu.gen.example.com/events?since=2026-07-14T02%3A00%3A23Z&kind=b%2Cc
+      url: https://eu.gen.example.com/events?since=2026-07-14T02%3A00%3A23Z&kind=b,c
       headers:
         X-Trace: 5e535ad4-8297-469a-a44f-cbde5f33095f
       weight: 1

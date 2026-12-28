@@ -89,6 +89,7 @@ export function parseCheck(line) {
     case 'contains': case 'body': return { check: { contains: v } };
     case 'not-contains': case 'notcontains': return { check: { notContains: v } };
     case 'matches': case 'regex': return { check: { matches: v } };
+    case 'not-matches': case 'notmatches': return { check: { notMatches: v } };
     case 'header': {
       const t = v.indexOf('~');
       return { check: t < 0 ? { header: v.trim() } : { header: v.slice(0, t).trim(), contains: v.slice(t + 1) } };
@@ -103,7 +104,7 @@ export function parseCheck(line) {
       return { check: { maxMs: n } };
     }
   }
-  return { error: `"${s.slice(0, 60)}": unknown key "${k}" (use status, contains, not-contains, matches, header, json or max-ms, or a JSON object)` };
+  return { error: `"${s.slice(0, 60)}": unknown key "${k}" (use status, contains, not-contains, matches, not-matches, header, json or max-ms, or a JSON object)` };
 }
 
 /** A check as a line of the form: its --check form, else its JSON. */
@@ -139,5 +140,6 @@ export function checkLine(c) {
   if (c.contains !== undefined && only('contains')) return `contains=${c.contains}`;
   if (c.notContains !== undefined && only('notContains')) return `not-contains=${c.notContains}`;
   if (c.matches !== undefined && only('matches')) return `matches=${c.matches}`;
+  if (c.notMatches !== undefined && only('notMatches')) return `not-matches=${c.notMatches}`;
   return '';
 }

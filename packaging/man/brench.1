@@ -11,36 +11,36 @@ brench init then writes a config for your own service.
 
 Usage:
   brench <URL> [flags]          benchmark a URL (same as brench run)
-  brench probe URL [flags]      send one request, show the request, response and timings
+  brench probe URL [flags]      send one request, show it, its response, timings
   brench run [URL] [flags]      benchmark a URL or a config file
   brench curl \-\- curl ...       benchmark the request a curl command makes
-  brench import har|openapi F   make a config from a browser HAR or an OpenAPI spec
+  brench import KIND FILE       config from HAR, OpenAPI, .http, Postman, Bruno
   brench import mcp URL         make a config that calls an MCP server's tools
-  brench ws URL [flags]         benchmark a WebSocket server (echo, connect, subscribe)
+  brench ws URL [flags]         benchmark a WebSocket server (echo, subscribe)
   brench grpc HOST:PORT [flags] benchmark gRPC calls, unary or streaming
   brench gate [flags]           fail CI on a significant performance regression
-  brench find URL \-\-slo LIST    the highest rate the target sustains within an SLO
+  brench find URL \-\-slo LIST    the highest rate the target sustains in an SLO
   brench vs URL_A URL_B [flags] compare two targets, interleaved rounds
   brench serve [flags]          start the local web UI on http://127.0.0.1:8080
-  brench mcp [flags]            MCP server on stdio for coding agents (docs/agents.md)
+  brench mcp [flags]            MCP server on stdio for coding agents
   brench agent [flags]          load agent for distributed runs (run \-\-agents)
-  brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, ITL, tokens/s)
-  brench report <file> [flags]  posters, badges, HTML and Markdown from a saved result
+  brench llm [flags]            benchmark a streaming LLM endpoint (TTFT, tok/s)
+  brench report <file> [flags]  posters, badges, HTML, Markdown from a result
   brench last [\-\-open]          the newest run again (\-o json|md|html)
-  brench again [flags]          repeat the newest run (flags override) and compare
+  brench again [flags]          repeat the newest run (flags override), compare
   brench diff [A] [B]           compare two saved runs, with a significance test
   brench history [list|show|rm] every run brench saved, newest first
   brench history trend [TARGET] is a target getting slower? its runs over time
   brench ls                     the named benchmarks in ./brench.yaml
-  brench share <file> \-\-server URL  upload a result to a share server, get a link
+  brench share <file> \-\-server URL  upload a result, get a share link
   brench share\-server \-\-data DIR    self\-hosted share links with link previews
-  brench doctor [URL] [\-\-json]  check this machine (and target) for a trustworthy benchmark
-  brench init [URL]             answer a few questions, get a commented brench.yaml
-  brench validate [FILE...]     check config files without sending load (CI, pre\-commit)
-  brench schema                 print the JSON Schema of config files (editor autocomplete)
+  brench doctor [URL] [\-\-json]  is this machine (and target) fit to benchmark?
+  brench init [URL]             answer a few questions, get a brench.yaml
+  brench validate [FILE...]     check config files without sending load
+  brench schema                 the JSON Schema of config files (for editors)
   brench quickstart             a 5\-second demo on a built\-in server, explained
-  brench completion SHELL       shell completion for bash, zsh, fish or powershell
-  brench version [\-\-check]      print version information (\-\-check: is there a newer release?)
+  brench completion SHELL       completion for bash, zsh, fish or powershell
+  brench version [\-\-check]      version information (\-\-check: a newer release?)
   brench help [command|topic]   show help for a command or a topic
 
 Help topics (brench help TOPIC):
@@ -54,10 +54,10 @@ Help topics (brench help TOPIC):
 Examples:
   brench https://example.com \-c 50 \-d 10s        50 connections for 10 seconds
   brench https://example.com \-n 1000             1,000 requests, then stop
-  brench https://example.com \-\-rate 200 \-d 30s   200 requests/s on a fixed schedule
+  brench https://example.com \-\-rate 200 \-d 30s   200 requests/s, fixed schedule
   brench https://example.com \-\-slo 'p99<300ms,error\-rate<1%'   exit 1 if missed
-  brench https://localhost:8443/ \-\-allow\-private \-k  a local server with a self\-signed cert
-  brench run \-f examples/simple.yaml \-\-md \-      config file, Markdown summary to stdout
+  brench https://localhost:8443/ \-\-allow\-private \-k  local, self\-signed cert
+  brench run \-f examples/simple.yaml \-\-md \-      config file, Markdown to stdout
   brench serve                                   open the web UI
 
 Only benchmark systems you own or have permission to test. Private and loopback
@@ -150,7 +150,8 @@ report's per\-second chart shows the shape; an SLO judges the whole run.
 
 Examples:
   brench https://api.example.com/ \-\-stages 30s:200,2m:200,30s:0
-  brench https://api.example.com/ \-\-stages 20s:100,20s:200,20s:400 \-\-slo 'p99<300ms'
+  brench https://api.example.com/ \-\-stages 20s:100,20s:200,20s:400 \e
+      \-\-slo 'p99<300ms'
   brench https://api.example.com/ \-\-stages 30s:10w,1m:50w
 
 See also: brench help run (Load shape), docs/guide/cli.md
@@ -189,11 +190,13 @@ requests>N are judged at the end only. With \-\-agents the controller judges
 the merged numbers (step= checks at the end only).
 
 Examples:
-  brench https://api.example.com/ \-\-rate 200 \-d 1m \-\-slo 'p99<250ms,error\-rate<0.1%'
+  brench https://api.example.com/ \-\-rate 200 \-d 1m \e
+      \-\-slo 'p99<250ms,error\-rate<0.1%'
   brench https://api.example.com/ \-c 50 \-\-slo 'rps>1000' \-\-slo 'p95<100ms'
   brench https://api.example.com/ \-\-check status=200 \-\-slo 'checks>99%'
   brench \-f flow.yaml \-\-slo 'p99{step=login}<500ms,error\-rate{status=5xx}<0.1%'
-  brench https://api.example.com/ \-\-rate 500 \-d 10m \-\-slo 'error\-rate<1%' \-\-abort\-on\-fail
+  brench https://api.example.com/ \-\-rate 500 \-d 10m \-\-slo 'error\-rate<1%' \e
+      \-\-abort\-on\-fail
 
 Quote the list in your shell: < and > are redirections.
 See also: brench help checks, brench help baseline, brench gate
@@ -210,10 +213,11 @@ numbers stay comparable; to fail the run on its checks use \-\-slo 'checks>99%'.
   contains=TEXT           the body contains TEXT
   not\-contains=TEXT       the body does not contain TEXT
   matches=REGEX           the body matches the Go regular expression
+  not\-matches=REGEX       the body does not match it
   header=NAME             the header is present
   header=NAME~TEXT        its value contains TEXT
   json=PATH               the JSON path is present (data.id, items.0.price)
-  json=PATH=VALUE         its value equals VALUE
+  json=PATH=VALUE         its value equals VALUE (json=PATH= : the empty string)
   max\-ms=500              the request took at most 500 ms
 
 In a config file: check: [{status: 2xx}, {json: data.id}, {maxMs: 300}], at
@@ -222,9 +226,12 @@ response fails every check. Reports show a Checks table; JUnit has one test
 case per check.
 
 Examples:
-  brench https://api.example.com/items \-\-check status=200 \-\-check json=items.0.id
-  brench https://api.example.com/ \-\-check header=Content\-Type~json \-\-check max\-ms=300
-  brench https://api.example.com/ \-\-check not\-contains=error \-\-slo 'checks>99.9%'
+  brench https://api.example.com/items \-\-check status=200 \e
+      \-\-check json=items.0.id
+  brench https://api.example.com/ \-\-check header=Content\-Type~json \e
+      \-\-check max\-ms=300
+  brench https://api.example.com/ \-\-check not\-contains=error \e
+      \-\-slo 'checks>99.9%'
 
 See also: brench help data, brench help slo, docs/guide/config.md (Checks)
 .fi
@@ -254,7 +261,8 @@ agents.
 
 Examples:
   brench 'https://api.example.com/users/{{.Data.line}}' \-\-data ids.txt
-  brench https://api.example.com/login \-m POST \-\-data users.csv \-\-data\-mode unique \-b '{"email":"{{.Data.email}}"}'
+  brench https://api.example.com/login \-m POST \-\-data users.csv \e
+      \-\-data\-mode unique \-b '{"email":"{{.Data.email}}"}'
   brench run \-f examples/data\-login.yaml \-\-allow\-private
 
 See also: brench help checks, docs/guide/config.md (Test data)
@@ -280,9 +288,12 @@ brench report FILE \-\-prometheus\-textfile PATH writes a saved result for the
 node_exporter textfile collector.
 
 Examples:
-  brench https://api.example.com/ \-\-rate 200 \-d 5m \-\-prometheus 9464 \-\-metrics\-linger 30s
-  brench https://api.example.com/ \-d 10m \-\-otlp http://127.0.0.1:4318 \-\-metrics\-label env=staging
-  brench report out.json \-\-prometheus\-textfile /var/lib/node_exporter/brench.prom
+  brench https://api.example.com/ \-\-rate 200 \-d 5m \-\-prometheus 9464 \e
+      \-\-metrics\-linger 30s
+  brench https://api.example.com/ \-d 10m \-\-otlp http://127.0.0.1:4318 \e
+      \-\-metrics\-label env=staging
+  brench report out.json \e
+      \-\-prometheus\-textfile /var/lib/node_exporter/brench.prom
 
 See also: docs/guide/metrics.md, examples/grafana/
 .fi
@@ -297,8 +308,9 @@ the two runs were measured at different times). A missing FILE is a note, so
 a first CI run passes and \-\-save\-baseline creates it.
 
 \-\-fail\-on\-regression LIMITS exits 1 when a metric got worse by more than its
-limit: 10% (p50, p95, p99 and rps) or a list such as p99:10%,rps:\-5%,error\-rate:1
-(points). It needs \-\-baseline. A failed run is never saved as a baseline.
+limit: 10% (p50, p95, p99 and rps) or a list such as
+p99:10%,rps:\-5%,error\-rate:1 (points). It needs \-\-baseline. A failed run is
+never saved as a baseline.
 
 For a decision that holds up on noisy shared runners, brench gate
 \-\-baseline\-target URL measures both builds in alternating rounds.
@@ -306,7 +318,8 @@ For a decision that holds up on noisy shared runners, brench gate
 Examples:
   brench run \-f bench.yaml \-\-save\-baseline base.json
   brench run \-f bench.yaml \-\-baseline base.json \-\-fail\-on\-regression p99:10%
-  brench run \-f bench.yaml \-\-baseline base.json \-\-fail\-on\-regression 10% \-\-save\-baseline base.json
+  brench run \-f bench.yaml \-\-baseline base.json \-\-fail\-on\-regression 10% \e
+      \-\-save\-baseline base.json
 
 See also: brench help gate, docs/guide/ci.md
 .fi

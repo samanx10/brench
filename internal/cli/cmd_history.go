@@ -34,8 +34,9 @@ or STORE_PATH; a data/runs.json in the current folder (brench serve's old
 default) is still used when it exists. It keeps the newest 1000 runs
 (MAX_HISTORY). brench run --no-save or BRENCH_NO_SAVE=1 leaves a run out.
 
-RUN is an id from brench history list (a prefix is enough), last, or ~N
-(N runs before the newest). See also brench last, brench again, brench diff.
+RUN is an id from brench history list (a prefix is enough), last, or last~N
+(N runs before the newest; ~N too, where the shell leaves it). See also
+brench last, brench again, brench diff.
 
 history list flags:
       --last N            how many runs (default 20); --all for every run

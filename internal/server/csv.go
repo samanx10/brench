@@ -64,6 +64,7 @@ type postedBody struct {
 
 func (s *Server) postedResult(w http.ResponseWriter, r *http.Request) (postedBody, bool) {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use POST with a result JSON body"})
 		return postedBody{}, false
 	}
@@ -120,7 +121,7 @@ func redactLLM(run models.LLMRun) models.LLMRun {
 func (s *Server) handlePostCSV(w http.ResponseWriter, r *http.Request) {
 	if b, ok := s.postedResult(w, r); ok {
 		if b.llm != nil {
-			serveLLMCSV(w, *b.llm)
+			serveLLMCSV(w, r, *b.llm)
 			return
 		}
 		if b.cmp != nil {
@@ -146,7 +147,13 @@ func (s *Server) handlePostReport(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveLLMCSV answers an LLM run's levels as CSV (render.LLMLevelsCSV).
-func serveLLMCSV(w http.ResponseWriter, run models.LLMRun) {
+func serveLLMCSV(w http.ResponseWriter, r *http.Request, run models.LLMRun) {
+	// one table: no kind, or "levels"; anything else is refused like the
+	// unknown kind of a run or a comparison
+	if k := r.URL.Query().Get("kind"); k != "" && k != "levels" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown CSV kind %q: an LLM run has one table, levels", k)})
+		return
+	}
 	var buf bytes.Buffer
 	if err := render.LLMLevelsCSV(&buf, run); err != nil {
 		if errors.Is(err, render.ErrNoCSVData) {

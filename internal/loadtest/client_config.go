@@ -111,7 +111,7 @@ func ParseProxy(p string) (u *url.URL, fromEnv bool, err error) {
 
 // validateClientOptions checks tls, http and connection (ValidateConfig).
 // Resolve and connectTo destinations follow the private-address rule.
-func validateClientOptions(c models.TestConfig, allowPrivate bool) error {
+func validateClientOptions(c models.TestConfig, p addrPolicy) error {
 	proto := c.Protocol == models.ProtocolWebSocket || c.Protocol == models.ProtocolGRPC
 	if t := c.TLS; t != nil {
 		if c.Protocol == models.ProtocolGRPC && c.GRPC != nil && c.GRPC.Plaintext {
@@ -180,7 +180,7 @@ func validateClientOptions(c models.TestConfig, allowPrivate bool) error {
 	}
 	check := func(field, entry, to string) error {
 		host, _, _ := net.SplitHostPort(to)
-		if err := checkHost(host, allowPrivate); err != nil {
+		if err := checkHost(host, p); err != nil {
 			return fmt.Errorf("connection.%s %q: %w", field, entry, err)
 		}
 		return nil

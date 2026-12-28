@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,16 +44,24 @@ func (a *App) run(args []string) int {
 		return ExitUsage
 	}
 	if opts.printCurl {
-		return a.printCurl(cfg, opts.showSecrets)
+		return a.printCurl(cfg, opts)
+	}
+	if opts.set["body-limit"] && !opts.once {
+		fmt.Fprintln(a.stderr, "brench: --body-limit goes with --once (or brench probe): it sets how much of each body is shown")
+		return ExitUsage
+	}
+	if opts.set["body-limit"] && opts.bodyLimit < 0 {
+		fmt.Fprintln(a.stderr, "brench: --body-limit must be 0 (show all) or more bytes")
+		return ExitUsage
 	}
 	if opts.showSecrets {
 		fmt.Fprintln(a.stderr, "brench: --show-secrets goes with --print-curl (reports never hold secrets)")
 		return ExitUsage
 	}
-	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
+	if err := opts.info.fileWords(loadtest.ValidateConfig(cfg, limits)); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		if errors.Is(err, loadtest.ErrPrivateAddress) && a.baseConfig == nil {
-			a.privateRetry(args)
+			a.privateRetry(args, loadtest.AllowFlag(err))
 		}
 		return ExitUsage
 	}
@@ -59,6 +69,9 @@ func (a *App) run(args []string) int {
 	// Where things go. "-" sends a machine output to stdout; the human report
 	// then moves to stderr so the two never mix.
 	targets, err := opts.outputTargets()
+	if err == nil {
+		err = checkStepsTargets(targets, cfg)
+	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
@@ -136,11 +149,16 @@ func (a *App) run(args []string) int {
 	if keysOn {
 		eng.EnableControls()
 	}
-	if !a.preflightCheck(opts, limits.AllowPrivate, cfg) {
+	if !a.preflightCheck(opts, limits, cfg) {
 		return ExitRunFailed
 	}
 	started := time.Now()
 	if err := eng.Start(context.Background()); err != nil {
+		if hint, ok := grpcUsageError(err); ok {
+			// the server answered, the flags were wrong: a usage error
+			fmt.Fprintf(a.stderr, "brench: %v%s\n", err, hint)
+			return ExitUsage
+		}
 		fmt.Fprintf(a.stderr, "brench: run failed to start: %v\n", err)
 		if errors.Is(err, loadtest.ErrPrivateAddress) {
 			return ExitUsage // a target the safety rules block, like the URL check
@@ -272,6 +290,9 @@ loop:
 		RenderReport(human, res, ReportOptions{Color: color, Interrupted: interrupted && !stoppedByKey, Width: a.lineWidth(human), History: a.runHist, StoppedEarly: stoppedEarly})
 	}
 	a.printBaseline(human, res, opts.quiet && !a.compact)
+	if a.hideWrote != "" {
+		wrote = slices.DeleteFunc(wrote, func(p string) bool { return filepath.Dir(p) == a.hideWrote })
+	}
 	if len(wrote) > 0 {
 		a.printWrapped(a.stderr, "wrote "+strings.Join(wrote, ", "))
 	}
@@ -326,14 +347,36 @@ func isTerminal(w io.Writer) bool {
 	return st.Mode()&os.ModeCharDevice != 0
 }
 
-// privateRetry prints the same run with --allow-private, ready to copy, after
-// a blocked private or loopback target: a beginner testing their own
-// machine should not have to work out where the flag goes.
-func (a *App) privateRetry(args []string) {
+// privateRetry prints the same run with flag (--allow-loopback for this
+// machine, else --allow-private), ready to copy, after a blocked private or
+// loopback target: a beginner testing their own machine should not have to
+// work out where the flag goes. --allow-private replaces --allow-loopback.
+func (a *App) privateRetry(args []string, flag string) {
 	q := make([]string, 0, len(args)+3)
 	q = append(q, "brench", "run")
 	for _, x := range args {
+		if flag == "--allow-private" && (x == "--allow-loopback" || strings.HasPrefix(x, "--allow-loopback=")) {
+			continue
+		}
 		q = append(q, shellQuote(x))
 	}
-	fmt.Fprintf(a.stderr, "If the server is yours:\n  %s --allow-private\n", strings.Join(q, " "))
+	fmt.Fprintf(a.stderr, "If the server is yours:\n  %s %s\n", strings.Join(q, " "), flag)
+}
+
+// grpcUsageError reports a gRPC start error that is the user's flags, not
+// the run: --method names no method of the service (by reflection or
+// --proto), or --data does not fit the request message. Exit 2, as for
+// any other bad flag; a server that cannot be reached stays exit 3. The
+// engine words these errors in internal/loadtest/proto_grpc.go;
+// TestGRPCUsageErrors pins them.
+func grpcUsageError(err error) (hint string, ok bool) {
+	msg := err.Error()
+	switch {
+	case strings.HasPrefix(msg, "grpc: service ") && (strings.Contains(msg, " has no method ") || strings.HasSuffix(msg, " not found")),
+		strings.HasPrefix(msg, "grpc: ") && strings.HasSuffix(msg, " is not a service"):
+		return " (brench grpc HOST:PORT --list shows the methods)", true
+	case strings.HasPrefix(msg, "grpc: --data does not match "):
+		return " (brench grpc HOST:PORT --list shows a --data template)", true
+	}
+	return "", false
 }

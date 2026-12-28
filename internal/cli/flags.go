@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/samanx10/brench/internal/config"
 	"github.com/samanx10/brench/internal/flagx"
@@ -110,19 +115,22 @@ type runOptions struct {
 	noCIOutput    bool   // --no-ci-output
 
 	// More outputs.
-	output  string // -o/--output FORMAT or PATH
-	htmlOut string // --html PATH
-	csvOut  string // --csv PATH
+	output  string     // -o/--output FORMAT or PATH (the last one given)
+	outputs stringList // every -o, in order: -o r.json -o r.md writes both
+	htmlOut string     // --html PATH
+	csvOut  string     // --csv PATH
 
-	allowPrivate bool
-	printCurl    bool // --print-curl: print the request as a curl command and exit
-	showSecrets  bool // --show-secrets: with --print-curl, keep secret header values
-	quiet        bool
-	noColor      bool
-	live         bool // --live: draw the live dashboard (live.go)
-	noLive       bool // --no-live: never draw it
-	noKeys       bool // --no-keys: no live controls from the keyboard (live_keys.go)
-	noPreflight  bool // --no-preflight: no connect check, no early stop (preflight.go)
+	allowPrivate  bool
+	allowLoopback bool
+	printCurl     bool     // --print-curl: print the request as a curl command and exit
+	showSecrets   bool     // --show-secrets: with --print-curl, keep secret header values
+	uploadPaths   []string // field@file paths, in order: --print-curl prints them as -F name=@path
+	quiet         bool
+	noColor       bool
+	live          bool // --live: draw the live dashboard (live.go)
+	noLive        bool // --no-live: never draw it
+	noKeys        bool // --no-keys: no live controls from the keyboard (live_keys.go)
+	noPreflight   bool // --no-preflight: no connect check, no early stop (preflight.go)
 
 	// Metric export (metrics_export.go).
 	metrics metricsFlags
@@ -150,6 +158,12 @@ type runOptions struct {
 	// info is what loading the config found (set by testConfig when
 	// non-nil; parseRunArgs allocates it).
 	info *configInfo
+
+	// For the Go library (LoadFileRun): steps replace the config's
+	// scenario, and limitsEnv (when set) is where the safety limits are
+	// read instead of the getenv that fills ${env:NAME}.
+	steps     *models.Scenario
+	limitsEnv func(string) string
 
 	// set holds the canonical names of flags given explicitly (aliases resolved).
 	set map[string]bool
@@ -183,6 +197,9 @@ func parseSeconds(v string) (n int, rounded bool, err error) {
 			return 0, false, fmt.Errorf("must not be negative")
 		}
 		return i, false, nil
+	}
+	if f, err := strconv.ParseFloat(v, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
+		v += "s" // a number of seconds with a fraction: 1.5 is 1.5s
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
@@ -229,7 +246,13 @@ func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 			if errors.Is(err, flag.ErrHelp) {
 				return o, errHelp
 			}
-			return o, usageError{flagx.Explain(err, fs, append(extra, distFlagNames...)...)}
+			err = flagx.Explain(err, fs, append(extra, distFlagNames...)...)
+			var u *flagx.UnknownFlagError
+			if errors.As(err, &u) && slices.Contains(distFlagNames, u.Name) {
+				// vs and gate: --agents is known, just not here
+				err = fmt.Errorf("--%s is for brench run, find, ws, grpc and curl (distributed load); this command runs on this machine only", u.Name)
+			}
+			return o, usageError{err}
 		}
 		rest := fs.Args()
 		consumed := len(args) - len(rest)
@@ -257,7 +280,7 @@ func parseRunArgs(args []string, extra ...string) (runOptions, error) {
 	case 0:
 	case 1:
 		if o.set["url"] {
-			return o, usagef("URL given twice (%q and --url %q)", positional[0], o.url)
+			return o, usagef("URL given twice (%q and --url %q)", loadtest.RedactTarget(positional[0]), loadtest.RedactTarget(o.url))
 		}
 		o.url = positional[0]
 	default:
@@ -359,7 +382,7 @@ func newRunFlags(o *runOptions) (*flag.FlagSet, map[string]string) {
 	strVar(&o.dataFile, "data")
 	strVar(&o.dataMode, "data-mode")
 	valVar(&o.checks, "check")
-	strVar(&o.output, "output", "o")
+	valVar(&outputFlag{o}, "output", "o")
 	strVar(&o.htmlOut, "html")
 	strVar(&o.csvOut, "csv")
 	strVar(&o.baselinePath, "baseline")
@@ -369,6 +392,7 @@ func newRunFlags(o *runOptions) (*flag.FlagSet, map[string]string) {
 	strVar(&o.githubSummary, "github-summary")
 	boolVar(&o.noCIOutput, "no-ci-output")
 	boolVar(&o.allowPrivate, "allow-private")
+	boolVar(&o.allowLoopback, "allow-loopback")
 	boolVar(&o.printCurl, "print-curl")
 	boolVar(&o.showSecrets, "show-secrets")
 	boolVar(&o.quiet, "quiet", "q")
@@ -514,6 +538,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	if o.url != "" {
 		cfg.URL = o.url
 	}
+	if o.steps != nil {
+		cfg.Scenario = o.steps
+	}
 	if o.set["concurrency"] {
 		if o.concurrency < 1 {
 			return cfg, models.Limits{}, nil, usagef("--concurrency must be at least 1")
@@ -521,6 +548,10 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 		cfg.Workers = o.concurrency
 	}
 	if o.set["duration"] {
+		if o.duration.n < 1 {
+			// 0 would fall back to the default 10 s without a word
+			return cfg, models.Limits{}, nil, usagef("-d must be at least 1s: leave it out for the default 10s, or use -n N to stop after N requests")
+		}
 		cfg.DurationSeconds = o.duration.n
 		if o.duration.rounded {
 			notes = append(notes, fmt.Sprintf("duration rounded up to %ds (brench measures whole seconds)", o.duration.n))
@@ -556,7 +587,7 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 		if p, ok := strings.CutPrefix(o.body, "@"); ok && p != "" {
 			bodyPath = p
 			// -b @file, as curl -d @file.
-			data, err := os.ReadFile(p)
+			data, err := readInputFile(p)
 			if err != nil {
 				return cfg, models.Limits{}, nil, usagef("read -b @%s: %v (to send a body that starts with @, use --body-file)", p, err)
 			}
@@ -564,7 +595,7 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 		}
 	}
 	if o.set["body-file"] {
-		data, err := os.ReadFile(o.bodyFile)
+		data, err := readInputFile(o.bodyFile)
 		if err != nil {
 			return cfg, models.Limits{}, nil, usagef("read --body-file: %v", err)
 		}
@@ -572,6 +603,9 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 		bodyPath = o.bodyFile
 	}
 	if n := bodyContentType(&cfg, bodyPath, o.set["body"] || o.set["body-file"]); n != "" {
+		notes = append(notes, n)
+	}
+	if n := brokenJSONBodyNote(cfg.Body, bodyPath, o.set["body"]); n != "" {
 		notes = append(notes, n)
 	}
 	if o.set["timeout"] {
@@ -635,9 +669,16 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 		cfg.DurationSeconds = defaultDurationSeconds
 	}
 
-	limits := limitsFromEnv(getenv)
+	limitsEnv := getenv
+	if o.limitsEnv != nil {
+		limitsEnv = o.limitsEnv
+	}
+	limits := limitsFromEnv(limitsEnv)
 	if o.allowPrivate {
 		limits.AllowPrivate = true
+	}
+	if o.allowLoopback {
+		limits.AllowLoopback = true
 	}
 	if o.info != nil && o.info.allowPrivate && !limits.AllowPrivate {
 		limits.AllowPrivate = true
@@ -680,9 +721,24 @@ func (o runOptions) testConfig(getenv func(string) string) (models.TestConfig, m
 	if cfg.URL != "" && !strings.Contains(cfg.URL, "://") && !strings.HasPrefix(cfg.URL, "{{") && cfg.Protocol != models.ProtocolGRPC {
 		// (a URL that starts with a template gets the engine's answer: the
 		// host cannot come from a template)
-		return cfg, limits, nil, usagef("URL %q has no scheme; try https://%s", cfg.URL, cfg.URL)
+		if configLike(cfg.URL) {
+			return cfg, limits, nil, usagef("%s looks like a config file: brench run -f %s", cfg.URL, cfg.URL)
+		}
+		u := loadtest.RedactTarget(cfg.URL)
+		return cfg, limits, nil, usagef("URL %q has no scheme; try https://%s", u, u)
 	}
 	return cfg, limits, notes, nil
+}
+
+// configLike reports whether a word without a scheme names a config file
+// (brench run bench.yaml, as k6 run script.js): a .yaml, .yml or .json
+// name is a file far more often than a host.
+func configLike(s string) bool {
+	switch strings.ToLower(filepath.Ext(s)) {
+	case ".yaml", ".yml", ".json":
+		return !strings.Contains(s, "://")
+	}
+	return false
 }
 
 // effectiveExecutor applies the contract rule: "" means constant-rate when a
@@ -750,6 +806,13 @@ func bodyContentType(cfg *models.TestConfig, path string, fromFlags bool) string
 	}
 	ct := loadtest.ContentTypeForFile(path)
 	how := "by the file's extension"
+	if ct == "" && path != "" {
+		// An image, PDF or archive: its own type, never text/plain.
+		ct = mime.TypeByExtension(filepath.Ext(path))
+	}
+	if ct == "" && !utf8.ValidString(cfg.Body) {
+		ct, how = "application/octet-stream", "the body is binary"
+	}
 	if ct == "" {
 		ct = loadtest.SniffContentType(cfg.Body)
 		how = "the body is not JSON"
@@ -764,6 +827,27 @@ func bodyContentType(cfg *models.TestConfig, path string, fromFlags bool) string
 	return fmt.Sprintf("sending Content-Type: %s (%s); set it with -H 'Content-Type: ...'", ct, how)
 }
 
+// brokenJSONBodyNote warns about a -b body shaped like JSON that is not
+// JSON, such as {name:ada}: Windows PowerShell 5.1 drops the double quotes
+// inside an argument to a program, so -b '{"name":"ada"}' arrives that way
+// and would go out as invalid JSON with no word. A body with templates is
+// left alone (they make any text valid later).
+func brokenJSONBodyNote(body, path string, fromFlag bool) string {
+	b := strings.TrimSpace(body)
+	if !fromFlag || path != "" || len(b) < 2 || strings.Contains(b, "{{") {
+		return ""
+	}
+	object := b[0] == '{' && b[len(b)-1] == '}'
+	array := b[0] == '[' && b[len(b)-1] == ']'
+	if !object && !array {
+		return ""
+	}
+	if json.Valid([]byte(b)) {
+		return ""
+	}
+	return fmt.Sprintf("the body %s looks like JSON but is not valid JSON; Windows PowerShell 5.1 drops the double quotes inside arguments: write -b '{\\\"name\\\":1}' or use --body-file FILE", shortArg(b))
+}
+
 func hasHeader(h map[string]string, name string) bool {
 	for k := range h {
 		if strings.EqualFold(strings.TrimSpace(k), name) {
@@ -771,4 +855,49 @@ func hasHeader(h map[string]string, name string) bool {
 		}
 	}
 	return false
+}
+
+// outputFlag is -o/--output: repeatable (-o r.json -o r.html writes both),
+// and o.output keeps the last value for the commands that take one.
+type outputFlag struct{ o *runOptions }
+
+func (f *outputFlag) String() string {
+	if f.o == nil {
+		return ""
+	}
+	return f.o.output
+}
+
+func (f *outputFlag) Set(v string) error {
+	f.o.output = v
+	f.o.outputs = append(f.o.outputs, v)
+	return nil
+}
+
+// dropRefused takes the flags a command refuses (and their aliases) out of
+// an unknown-flag error's "did you mean": find suggested --no-live for
+// --no-save, then refused --no-live. own are the command's own flags,
+// kept even when a run flag of the same name is refused (gate --baseline).
+func dropRefused(err error, refused []string, own ...string) error {
+	var u *flagx.UnknownFlagError
+	if !errors.As(err, &u) {
+		return err
+	}
+	drop := map[string]bool{}
+	for _, f := range refused {
+		for _, n := range flagAliases(f) {
+			drop[n] = true
+		}
+	}
+	for _, f := range own {
+		delete(drop, f)
+	}
+	kept := u.Suggestions[:0:0]
+	for _, s := range u.Suggestions {
+		if !drop[s] {
+			kept = append(kept, s)
+		}
+	}
+	u.Suggestions = kept
+	return err
 }

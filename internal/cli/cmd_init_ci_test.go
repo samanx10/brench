@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,11 +34,11 @@ func TestInitCI(t *testing.T) {
 		{"github gate", []string{"github", "--gate"}, "", ".github/workflows/brench.yml",
 			[]string{"baseline-target: http://127.0.0.1:8080/health", "command: http://127.0.0.1:8081/health", "rounds: \"8\""}, true},
 		{"gitlab", []string{"gitlab", "https://staging.example.com/api", "--slo", "p99<250ms"}, "", ".gitlab-ci.yml",
-			[]string{"image: golang:1.27", "go install github.com/samanx10/brench@latest", "brench run https://staging.example.com/api -c 10 -d 30s --warmup 5s --slo 'p99<250ms' --junit results/brench.xml", "junit: results/brench.xml", "distroless"}, true},
+			[]string{"BRENCH_VERSION: latest", "install.sh | sh -s -- --version \"$BRENCH_VERSION\" --dir \"$HOME/.local/bin\"", "$HOME/.local/bin/brench run https://staging.example.com/api -c 10 -d 30s --warmup 5s --slo 'p99<250ms' --junit results/brench.xml", "junit: results/brench.xml", "distroless"}, true},
 		{"circleci", []string{"circleci", "-f", "brench.yaml"}, "url: http://127.0.0.1:9000/\n", ".circleci/config.yml",
-			[]string{"cimg/go:1.27", "background: true", "run -f brench.yaml --slo 'p99<500ms,error-rate<1%' --allow-private", "store_test_results"}, true},
+			[]string{"BRENCH_VERSION: latest", "scripts/install.sh | sh", "background: true", "run -f brench.yaml --slo 'p99<500ms,error-rate<1%' --allow-private", "store_test_results"}, true},
 		{"jenkins", []string{"jenkins"}, "", "Jenkinsfile",
-			[]string{"pipeline {", "junit allowEmptyResults: true, testResults: 'results/brench.xml'", "--allow-private"}, false},
+			[]string{"pipeline {", "BRENCH_VERSION = 'latest'", "scripts/install.sh | sh", "junit allowEmptyResults: true, testResults: 'results/brench.xml'", "--allow-private"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			chdirTemp(t)
@@ -62,11 +63,18 @@ func TestInitCI(t *testing.T) {
 					t.Errorf("missing %q in\n%s", w, b)
 				}
 			}
+			if strings.Contains(string(b), "go install") {
+				t.Errorf("CI files install the release, not go install:\n%s", b)
+			}
 			if tc.yaml {
 				var v map[string]any
 				if err := yaml.Unmarshal(b, &v); err != nil {
 					t.Fatalf("not YAML: %v\n%s", err, b)
 				}
+				checkCIShell(t, v)
+			}
+			if tc.file == "Jenkinsfile" {
+				checkJenkinsfile(t, string(b))
 			}
 			// Never overwritten without --force.
 			a, _, errb, _ = testApp(t)
@@ -164,5 +172,76 @@ func TestInitTemplates(t *testing.T) {
 	a, out, _, _ = testApp(t)
 	if code := a.Main([]string{"init", "--template", "list"}); code != ExitOK || !strings.Contains(out.String(), "scenario  log in") {
 		t.Fatalf("list: %d %s", code, out)
+	}
+}
+
+// checkCIShell finds every shell command in a CI YAML file (script: lists,
+// run: / command: values) and checks it with sh -n, when sh is installed:
+// a quote YAML ate or a broken pipe would fail on the runner.
+func checkCIShell(t *testing.T, v any) {
+	t.Helper()
+	var cmds []string
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, c := range x {
+				walk(k, c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(key, c)
+			}
+		case string:
+			if key == "script" || key == "run" || key == "command" {
+				cmds = append(cmds, x)
+			}
+		}
+	}
+	walk("", v)
+	if len(cmds) == 0 {
+		t.Fatal("no shell commands found")
+	}
+	for _, c := range cmds {
+		if strings.HasPrefix(strings.TrimSpace(c), "\"") && strings.Count(c, "\"")%2 == 1 {
+			t.Errorf("unbalanced quotes in %q", c)
+		}
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Log("sh not found: shell syntax not checked")
+		return
+	}
+	f := filepath.Join(t.TempDir(), "job.sh")
+	if err := os.WriteFile(f, []byte(strings.Join(cmds, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(sh, "-n", f).CombinedOutput(); err != nil {
+		t.Fatalf("sh -n: %v\n%s\n%s", err, out, strings.Join(cmds, "\n"))
+	}
+}
+
+// checkJenkinsfile: braces balance, and the service is started in the same
+// sh step as the load test (Jenkins ends a step's processes with the step).
+func checkJenkinsfile(t *testing.T, s string) {
+	t.Helper()
+	if strings.Count(s, "{") != strings.Count(s, "}") || strings.Count(s, "'''")%2 != 0 {
+		t.Fatalf("unbalanced Jenkinsfile:\n%s", s)
+	}
+	var steps []string
+	rest := s
+	for {
+		i := strings.Index(rest, "sh '''")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(rest[i+6:], "'''")
+		steps = append(steps, rest[i+6:i+6+j])
+		rest = rest[i+6+j+3:]
+	}
+	for _, st := range steps {
+		if strings.Contains(st, "start-my-service") && !strings.Contains(st, "brench run") {
+			t.Fatalf("the service starts in a step of its own, which Jenkins ends before the load test:\n%s", st)
+		}
 	}
 }

@@ -110,7 +110,8 @@ func sensitiveQuery(name string) bool {
 	case "key", "sig", "pwd", "pass", "auth", "code":
 		return true
 	}
-	for _, s := range []string{"token", "secret", "password", "passwd", "apikey", "api_key", "api-key", "signature", "credential", "session"} {
+	for _, s := range []string{"token", "secret", "password", "passwd", "apikey", "api_key", "api-key", "signature", "credential", "session",
+		"privatekey", "private_key", "private-key", "accesskey", "access_key", "access-key"} {
 		if strings.Contains(n, s) {
 			return true
 		}
@@ -132,6 +133,23 @@ func statusLikeCode(name, val string) bool {
 		}
 	}
 	return true
+}
+
+// RedactTarget is RedactURL for a target as typed, which may lack a scheme
+// (api.example.com/x, a gRPC host:port): a user:password@ before the first
+// / ? or # is replaced too. For quoting a target in an error message.
+func RedactTarget(raw string) string {
+	if strings.Contains(raw, "://") {
+		return RedactURL(raw)
+	}
+	end := strings.IndexAny(raw, "/?#")
+	if end < 0 {
+		end = len(raw)
+	}
+	if at := strings.LastIndex(raw[:end], "@"); at >= 0 {
+		raw = "redacted" + raw[at:]
+	}
+	return RedactURL(raw)
 }
 
 // RedactURL replaces the userinfo of raw (user:pass@) and the values of

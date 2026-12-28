@@ -78,6 +78,10 @@
 .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
 .cmp-form .seg { max-width: 520px; }
 .cmp-form .cmp-adv .field { max-width: 520px; }
+.cmp-seq { display: grid; gap: var(--s-2); }
+.cmp-seq .field { max-width: 240px; }
+.cmp-seq .hint { max-width: 72ch; }
+.cmp-seq code { white-space: nowrap; }
 
 /* ---------- LLM ---------- */
 .llm-why.is-bad { border-left: 3px solid var(--fail); }
@@ -387,3 +391,29 @@ html.dark .trust-list .is-good::marker { color: var(--d-ok); }
 .nines-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 1280px) { .nines-row { grid-template-columns: minmax(0, 1fr); } }
 .local-box code, .foot-links kbd { white-space: nowrap; }
+
+/* ---------- Find (brench find) ---------- */
+.find-target { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--s-3); }
+.find-more > summary { cursor: pointer; color: var(--ink-muted); font-size: var(--t-13); }
+.find-chart-wrap { width: 100%; overflow-x: auto; }
+.find-chart { display: block; width: 100%; min-width: 520px; max-width: 820px; height: auto; font-family: var(--font-mono); }
+.find-chart .grid { stroke: var(--grid); stroke-width: 1; }
+.find-chart .base { stroke: var(--line-strong); stroke-width: 1; }
+.find-chart .tick, .find-chart .axis, .find-chart .pt-n { fill: var(--ink-subtle); font-size: 11px; }
+.find-chart .axis { font-family: var(--font-sans); }
+.find-chart .slo { stroke: var(--warn-strong); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.find-chart .slo-l { fill: var(--warn-strong); font-size: 11px; font-family: var(--font-sans); }
+.find-chart .pt.pass circle { fill: var(--pass); stroke: var(--surface); stroke-width: 1.5; }
+.find-chart .pt.rep circle { fill: none; stroke: var(--ink-subtle); stroke-width: 1.5; }
+.find-chart .pt.fail path { stroke: var(--fail); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+.find-why { display: inline-grid; gap: 2px; vertical-align: top; }
+.find-notes { margin: 0; padding-left: var(--s-5); display: grid; gap: var(--s-2); max-width: 100ch; }
+@media (max-width: 520px) {
+  .find-target { grid-template-columns: 1fr; }
+  .find-new .grid2 { grid-template-columns: 1fr; }
+}
+
+/* count notes under a table: what a number hides (a cut body, an extract that found nothing, resent requests) */
+.cnotes { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: var(--s-2); }
+.cnotes li { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--t-13); line-height: 1.45; max-width: 100ch; overflow-wrap: anywhere; }
+.cnotes svg { width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--warn); }

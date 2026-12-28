@@ -23,6 +23,7 @@ import (
 
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/stats"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // Kind is the type of a brench JSON document.
@@ -45,7 +46,7 @@ type Doc struct {
 // Decode detects whether data is a run, a comparison or an LLM run and decodes
 // it. It also accepts the server's GET /api/tests/{id} wrapper ({"result": ...}).
 func Decode(data []byte) (Doc, error) {
-	data = bytes.TrimSpace(data)
+	data = bytes.TrimSpace(textenc.Decode(data))
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return Doc{}, fmt.Errorf("not a brench JSON report: %w", err)

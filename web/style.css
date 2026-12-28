@@ -493,6 +493,10 @@ dialog h2 { font-size: var(--t-16); margin-bottom: var(--s-2); }
 /* toast */
 .toast { position: fixed; left: 50%; bottom: var(--s-5); transform: translateX(-50%); z-index: var(--z-toast); background: var(--ink); color: var(--ink-inverse); padding: var(--s-2) var(--s-4); border-radius: var(--r-2); font-size: var(--t-13); box-shadow: var(--shadow-pop); max-width: calc(100vw - 32px); pointer-events: none; }
 .toast.err { background: var(--fail); color: oklch(0.99 0 0); }
+.toast.has-act { pointer-events: auto; display: flex; align-items: center; gap: var(--s-3); }
+.toast-act { flex: none; font: inherit; font-weight: 600; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--r-1, 4px); padding: 2px var(--s-3); min-height: 32px; cursor: pointer; }
+.toast-act:hover { background: color-mix(in oklch, currentColor 14%, transparent); }
+.toast-act:focus-visible { outline: 2px solid var(--ink-inverse); outline-offset: 2px; }
 
 .foot { max-width: 1480px; margin: 0 auto; padding: var(--s-6) var(--s-5) var(--s-8); font-size: var(--t-12); color: var(--ink-muted); display: flex; gap: var(--s-4); flex-wrap: wrap; justify-content: space-between; }
 

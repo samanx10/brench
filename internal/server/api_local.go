@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,11 +35,21 @@ import (
 // server stops; it is never saved. A server started with --allow-private
 // (or ALLOW_PRIVATE=true) keeps it: the page cannot turn that off.
 
-// runLimits are the limits a new run gets: the server's own, with private
-// targets allowed when the page turned them on.
+// Scopes the page may turn on (localTargets).
+const (
+	scopeOff      int32 = 0
+	scopeLoopback int32 = 1 // this machine only, as --allow-loopback
+	scopePrivate  int32 = 2 // every private address, as --allow-private
+)
+
+// runLimits are the limits a new run gets: the server's own, widened by what
+// the page turned on.
 func (s *Server) runLimits() models.Limits {
 	l := s.limits
-	if s.localTargets.Load() {
+	switch s.localTargets.Load() {
+	case scopeLoopback:
+		l.AllowLoopback = true
+	case scopePrivate:
 		l.AllowPrivate = true
 	}
 	return l
@@ -87,16 +98,39 @@ func (s *Server) restartCommand() string {
 	return cmd
 }
 
+// restartLoopbackCommand is restartCommand with --allow-loopback instead.
+func (s *Server) restartLoopbackCommand() string {
+	return strings.Replace(s.restartCommand(), "--allow-private", "--allow-loopback", 1)
+}
+
 // localTargetsState is the body of both GET and POST /api/local-targets,
 // and the "localTargets" object in /api/capabilities.
 func (s *Server) localTargetsState(r *http.Request) map[string]any {
+	l := s.runLimits()
+	scope := ""
+	switch {
+	case l.AllowPrivate:
+		scope = "private"
+	case l.AllowLoopback:
+		scope = "loopback"
+	}
 	st := map[string]any{
-		"allowed": s.runLimits().AllowPrivate,
+		// allowed: every private and local address (as --allow-private)
+		"allowed": l.AllowPrivate,
+		// loopback: this machine's addresses (127.0.0.1, ::1, localhost)
+		"loopback": l.AllowPrivate || l.AllowLoopback,
+		// scope: "", "loopback" or "private", what runs may reach now
+		"scope": scope,
 		// fromFlag: started with --allow-private; the page cannot change it
 		"fromFlag": s.limits.AllowPrivate,
+		// loopbackFromFlag: started with --allow-loopback; the page may
+		// still allow the private network for the session
+		"loopbackFromFlag": s.limits.AllowLoopback && !s.limits.AllowPrivate,
 		// session: turned on from the page, until the server stops
-		"session": s.localTargets.Load() && !s.limits.AllowPrivate,
+		"session": s.localTargets.Load() != scopeOff && !s.limits.AllowPrivate,
 		"restart": s.restartCommand(),
+		// restartLoopback: the narrower restart, this machine only
+		"restartLoopback": s.restartLoopbackCommand(),
 	}
 	if why := s.localToggleRefusal(r); why != "" || s.limits.AllowPrivate {
 		st["toggle"] = false
@@ -116,15 +150,30 @@ func (s *Server) handleLocalTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	case http.MethodPost:
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use GET or POST"})
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 		return
 	}
 	var body struct {
 		Allow *bool `json:"allow"`
+		// Scope: "loopback" (this machine only) or "private" (every private
+		// address; the default, as before scopes existed)
+		Scope string `json:"scope"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.Allow == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `send {"allow": true} or {"allow": false}`})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `send {"allow": true, "scope": "loopback"} (this machine only), {"allow": true, "scope": "private"} or {"allow": false}`})
 		return
+	}
+	want := scopeOff
+	if *body.Allow {
+		switch strings.ToLower(strings.TrimSpace(body.Scope)) {
+		case "", "private":
+			want = scopePrivate
+		case "loopback":
+			want = scopeLoopback
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf(`scope %q is not one of "loopback" (this machine only) or "private" (every private address)`, body.Scope)})
+			return
+		}
 	}
 	if s.limits.AllowPrivate {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "brench serve was started with --allow-private, so local targets stay allowed until it stops", "state": s.localTargetsState(r)})
@@ -134,10 +183,13 @@ func (s *Server) handleLocalTargets(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": why, "restart": s.restartCommand()})
 		return
 	}
-	if s.localTargets.Swap(*body.Allow) != *body.Allow {
-		if *body.Allow {
+	if s.localTargets.Swap(want) != want {
+		switch want {
+		case scopePrivate:
 			slog.Warn("local and private targets allowed from the web UI until brench serve stops", "peer", r.RemoteAddr)
-		} else {
+		case scopeLoopback:
+			slog.Warn("loopback targets (this machine only) allowed from the web UI until brench serve stops", "peer", r.RemoteAddr)
+		default:
 			slog.Info("local and private targets blocked again from the web UI")
 		}
 	}

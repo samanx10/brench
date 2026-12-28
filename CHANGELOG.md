@@ -8,8 +8,84 @@ files stay readable.
 
 ## [Unreleased]
 
-Nothing has been tagged yet. Everything below is planned to ship as **v0.2.0**,
-the first release of brench under this name.
+## [0.2.0] - 2026-12-28
+
+The first release of brench under this name.
+
+### Added (Sprint 17)
+
+- `brench find` runs across distributed agents (`--agents`), in the web UI (a
+  Find tab) and over MCP (`find_rate`); MCP `run_benchmark` takes `slo`,
+  `abortOnFail` and `abortAfterSeconds`.
+- `--allow-loopback` / `ALLOW_LOOPBACK`: allow only this machine
+  (127.0.0.0/8, `::1`, `localhost`) without opening other private ranges.
+- `brench serve`/`brench mcp` `--env-hosts`: `${env:NAME}` values are filled
+  only into requests to the listed hosts (required with `--expand-env`);
+  redirects to unlisted hosts are refused.
+- Checks: `notMatches`; json checks and extract read `text/event-stream`
+  bodies; checks and extract read gzip/deflate bodies; MCP sessions that expire
+  mid-run are renewed and counted (`sessionRenewals`).
+- Go library: `bench.LoadFile`, scenarios in `bench.Options`, and an API
+  compatibility test for the semver promise.
+- Imports: `.http` multipart and time variables, Postman/JetBrains assertions
+  as checks, Bruno folder headers/auth and multipart, httpie-style nested keys
+  and `field@file` uploads in request items, HAR skips preflight/blocked/cached
+  entries (`--keep-*` to keep them), and faker variables (all 118 Postman
+  `$random*`, JetBrains `$random.*`, REST Client `$dotenv`).
+- Templates: `fake "KIND"` (100 kinds, seeded, example-only values),
+  `randAlpha`, `randHex`, `randFloat`, `timestamp`, `now`, `localNow`.
+- Web UI: undo for deleting runs and setups (server-side trash), an exact
+  latency heatmap from per-second band counts, the `--until-confident` compare
+  form, an optional "Stop after" request count.
+- Reports count what used to be silent: bodies cut at the size limit,
+  check templates that failed, extracts that found nothing, and requests the
+  HTTP/1.1 path resent on a reset connection (`resent`), each with a finding.
+- `-o` can be repeated; `last~N` run references; `-n` runs record their count
+  (`test.config.requests`) so trends and gates compare like with like.
+
+### Breaking and behaviour changes (Sprint 17)
+
+- `--expand-env` without `--env-hosts` is a usage error (exit 2).
+- Exit 2 instead of running: `vs`/`gate` with `--dry-run`/`--once`;
+  `-d 0`, `duration: 0s`, `vs --rounds 0|1|2` (without `--until-confident`);
+  YAML fractions in whole-number fields; YAML `yes`/`no` booleans; a check
+  template typo; `*` in a json check path; a `{{.Vars.x}}` only a later step
+  extracts; gRPC unknown method or bad `--data` (was 3); two outputs pointed at
+  one file.
+- `POST /api/tests`, `/api/find`, `/api/compare`, `/api/llm` refuse unknown
+  keys with 400; stopping a finished run answers 200 with its status.
+- `brench llm` exits 1 when every request failed.
+- `equals: ""` means the empty string (it used to mean "exists").
+- `-n` counts iterations without once (set-up) steps in a closed loop too.
+- Help text fits 80 columns, also when piped.
+- Comparison history, MCP report files and `--exec` logs are 0600; more
+  secrets are redacted in the run log, reports and error messages; imported URL
+  logins and signature headers become `${env:}` placeholders.
+- Imported env names keep camelCase word breaks (`ADMIN_TOKEN`).
+- The web UI deletes without a confirm dialog (Undo instead).
+- Comparison CSV: `ratio_b_over_a` is now `median_round_ratio_b_over_a`
+  (the median of per-round ratios), next to a new `merged_ratio_b_over_a`
+  (b / a); `POST /api/compare` and MCP `compare_targets` refuse fewer than 3
+  rounds before any load, as the CLI does.
+- The API answers a wrong method with 405 and `Allow`; MCP sends no response
+  to a cancelled call (the partial run is still saved to history).
+
+### Fixed (Sprint 17)
+
+Three rounds of bug hunting fixed more than 150 proven bugs, each with a test.
+Among them: `vs --dry-run` and `gate --dry-run` sent the whole load; the gate
+said PASS when it had too few runs to test; `-o a.json -o b.md` dropped a
+file; checks read compressed bytes when `Accept-Encoding: gzip` was set;
+sequence scenarios sent `<no value>` for a value a later step extracts;
+`-n` with burst arrivals sent fewer requests than asked; a ramp's live target
+and the Little's law warning ignored the ramp; rate advice counted requests
+instead of iterations in sequence scenarios; an unbuildable later step
+reported 292-year latencies; MCP ran two load tools at once; files with a
+UTF-8 BOM or UTF-16 (Windows) failed to load; `--print-curl` could not send
+uploads; OpenAPI arrays and objects were serialized wrong; `.http` Basic auth
+was sent unencoded; the API capped a rate-only run at 10 in flight; the badge
+stayed blue when the SLO failed; private IPv4 addresses in NAT64 form passed
+the private-address guard; Markdown let HTML through in names.
 
 ### Added (Sprint 16)
 
@@ -1114,4 +1190,5 @@ the first release of brench under this name.
   were always exact.
 - Controller and agents must run the same brench version (agent protocol v2).
 
-[Unreleased]: https://github.com/samanx10/brench/commits/main
+[Unreleased]: https://github.com/samanx10/brench/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/samanx10/brench/releases/tag/v0.2.0

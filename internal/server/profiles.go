@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/samanx10/brench/internal/models"
 )
@@ -136,6 +137,12 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name required"})
 			return
 		}
+		if p.Name == "." || p.Name == ".." {
+			// /api/profiles/.. is cleaned to / before it gets here: such a
+			// setup could never be loaded or deleted
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name cannot be . or .."})
+			return
+		}
 		if len(p.Name) > 64 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name too long"})
 			return
@@ -161,7 +168,7 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 		ps.mu.Unlock()
 		writeJSON(w, http.StatusCreated, p)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
 }
 
@@ -185,7 +192,8 @@ func (s *Server) handleProfileByName(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p)
 	case http.MethodDelete:
 		ps.mu.Lock()
-		if _, ok := ps.m[name]; !ok {
+		p, ok := ps.m[name]
+		if !ok {
 			ps.mu.Unlock()
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "profile not found"})
 			return
@@ -193,8 +201,10 @@ func (s *Server) handleProfileByName(w http.ResponseWriter, r *http.Request) {
 		ps.deleteLocked(name)
 		ps.persistLocked()
 		ps.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+		// kept for undoWindow: Undo, or a reload, can bring it back
+		s.trash.put(trashItem{kind: trashSetup, id: name, name: name, setup: &p})
+		writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "undoSeconds": int(undoWindow / time.Second)})
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodDelete)
 	}
 }

@@ -29,6 +29,14 @@ func (a *App) printCompact(w io.Writer, r models.FinalResult, color bool) {
 	}
 	fmt.Fprintf(w, "  change vs %s (%s confidence):\n", r.Baseline.Source, r.Baseline.Confidence)
 	writeDiffRows(w, s, *r.Baseline, "before", "now")
+	// the other notes are the long confidence explanations brench diff
+	// prints; a change of load (an edited config between two --watch runs)
+	// makes every number above incomparable, so that one is always said
+	for _, n := range r.Baseline.Notes {
+		if strings.Contains(n, "different load") {
+			a.printWrapped(w, "  note: "+n)
+		}
+	}
 }
 
 // writeDiffRows writes a comparison as an aligned table: metric, the two

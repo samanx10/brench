@@ -20,7 +20,8 @@ your machine.
 Flags:
   \-d, \-\-duration D   how long to measure (default 5s)
   \-r, \-\-rate N       requests per second on a fixed schedule (default 200)
-      \-\-stall\-ms MS  how long the demo server pauses every 2 s (default 200; 0 = never)
+      \-\-stall\-ms MS  how long the demo server pauses every 2 s (default 200;
+                     0 = never)
       \-\-both         also run the same server closed\-loop (10 connections,
                      each waits for its answer) and compare the two p99s:
                      coordinated omission, measured
@@ -33,7 +34,7 @@ Exit codes: 0 done, 2 bad flags, 3 the demo could not run.
 
 Examples:
   brench quickstart                     5 seconds at 200 req/s, explained
-  brench quickstart \-\-both              the same server closed\-loop too: compare the p99s
+  brench quickstart \-\-both              closed\-loop too: compare the p99s
   brench quickstart \-r 500 \-\-stall\-ms 0 \-\-json demo.json
 
 Next: brench init (a config for your own service), brench doctor URL.

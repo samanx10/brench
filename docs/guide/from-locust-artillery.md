@@ -74,7 +74,7 @@ In weighted mode a step that uses `{{.Vars.token}}` waits until its user has run
 | `-r 5` (users started per second) | `--ramp 10s` / `rampUpSeconds: 10` | brench takes the ramp time, not a rate: users ÷ spawn rate. |
 | `-t 5m` | `-d 5m` | Locust's clock includes the ramp; brench's `-d` is the measured time after any `--warmup`. |
 | `--headless` | the default | `brench serve` is the web UI. |
-| `-H https://api.example.com` | full URLs in each step | |
+| `-H https://api.example.com` | `baseUrl: https://api.example.com` and paths in each step | |
 | `@task(3)` | `weight: 3` in a weighted scenario | |
 | `wait_time = between(1, 2)` | `thinkTimeMs: 1500` (sequence mode) | A fixed pause, not a random one. |
 | `constant_throughput(1)` per user | `--max-rate N` (total) | A throttle on the closed loop. For a schedule, use `--rate`. |
@@ -84,7 +84,7 @@ In weighted mode a step that uses `{{.Vars.token}}` waits until its user has run
 | `--csv out` | `--csv out.csv` (per second), `-o csv:steps` (per step) | |
 | `--html report.html` | `--html report.html` | |
 | `--master` / `--worker` | `--agents ssh://host1,ssh://host2` | [Distributed load](distributed.md). |
-| `--exit-code-on-error` (1 when any request failed) | `--slo 'error-rate<1%'` | brench exits 1 only when an SLO or assertion you set fails. |
+| `--exit-code-on-error` (1 when any request failed) | `--slo 'error-rate<1%'` | Without a budget brench exits 1 only when every request failed (or a check failed on every response). |
 | Test data (`csv` module in Python) | `--data users.csv`, `{{.Data.email}}` | |
 
 ## From Artillery
@@ -136,7 +136,7 @@ scenario:
 
 | Artillery | brench | Notes |
 |---|---|---|
-| `config.target` + relative `url` | a full URL in every step | |
+| `config.target` + relative `url` | `baseUrl` + a path in every step | |
 | `phases: [{duration, arrivalRate}]` | `stages: [{durationSeconds, rate}]` or `--rate` | One iteration (the whole sequence) per arrival. |
 | `rampTo` | the next stage's `rate` | Stages move linearly from the previous rate. |
 | `arrivalCount: 100` over a phase | `-n 100` with `--rate` | |
@@ -147,8 +147,8 @@ scenario:
 | `capture: {json: "$.token", as: token}` | `extract: {token: token}` | Also `header:`, `cookie:`, `regex:`. |
 | `think: 1` | `thinkTimeMs: 1000` | |
 | `payload: {path, fields}` | `data: {file: users.csv}` | Column names come from the CSV header row. |
-| `config.environments` + `-e staging` | one config file per environment, or `${env:NAME}` in URLs' paths, headers and bodies | The host of a URL cannot be a template. |
-| `--env-file .env` | your shell, CI secrets, or `env $(cat .env) brench ...` | brench never reads `.env` files by itself. |
+| `config.environments` + `-e staging` | `environments:` + `-e staging` | Each environment can set its own `baseUrl`, `vars` and headers ([Config files](config.md#environments)). The host of a URL cannot be a template. |
+| `--env-file .env` | `--env-file .env` | Fills `${env:NAME}` in the config; your environment wins. brench never reads a `.env` file you did not name. |
 | `ensure` thresholds (`http.response_time.p99: 250`) | `slo: "p99<250ms"` | |
 | legacy `ensure.maxErrorRate: 1` | `slo: "error-rate<1%"` | |
 | `expect` plugin (`statusCode`, `hasProperty`, ...) | `check:` (`status`, `json`, `header`, `contains`, ...) | Built in, no plugin. |
@@ -167,7 +167,7 @@ scenario:
 - **No setup for the whole test.** `once: true` runs a step once per virtual user (Locust `on_start`); Artillery's `before` (once for the whole test) has no equivalent.
 - **No code.** No Python tasks, no Artillery processor functions, no conditionals or loops in a flow.
 - **One load model per run.** No mix of Locust user classes with different wait times, and no several Artillery scenarios each running whole flows at their own weights.
-- **No random think time.** `baseUrl` (Artillery `target`), named `environments` picked with `-e NAME` (Artillery `environments`) and `--env-file FILE` for `${env:NAME}` values do exist ([Config files](config.md#environments)); brench never reads a `.env` file on its own.
+- **No random think time.** `thinkTimeMs` is a fixed pause.
 - **No changing users while a run is going** (Locust's web UI and keys). Stop and start again, or use stages.
 
 ## Next

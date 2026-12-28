@@ -30,6 +30,9 @@ func TestFindUsage(t *testing.T) {
 		{[]string{"find", "http://127.0.0.1:1/", "--allow-private", "--slo", "p99<1s", "--step-duration"}, "flag --step-duration needs a value"},
 		{[]string{"find", "http://127.0.0.1:1/", "--allow-private", "--slo", "p99<1s", "--stpe-duration", "5s"}, "step-duration"},
 		{[]string{"find", "http://127.0.0.1:1/", "--slo", "p99<1s"}, "allow-private"},
+		{[]string{"find", "http://127.0.0.1:1/", "--allow-private", "--slo", "p99<1s", "--start", "2", "--agents", "127.0.0.1:1,127.0.0.1:2,127.0.0.1:3"}, "--start 2 is below 3 req/s, the lowest rate 3 agents can share"},
+		{[]string{"find", "http://127.0.0.1:1/", "--allow-private", "--slo", "p99<1s", "--agents", "127.0.0.1:1", "--agent-insecure", "--agent-fingerprint", "sha256:" + strings.Repeat("ab", 32)}, "--agent-insecure turns TLS off"},
+		{[]string{"find", "http://127.0.0.1:1/", "--allow-private", "--slo", "p99<1s", "--agents"}, "flag --agents needs a value"},
 	}
 	for _, tc := range cases {
 		a, out, errb := gateApp()
@@ -91,4 +94,88 @@ func TestFindAgainstServer(t *testing.T) {
 	if !strings.Contains(errb.String(), "brench find: "+srv.URL) || !strings.Contains(errb.String(), "Verdict: Sustains") {
 		t.Errorf("stderr:\n%s", errb)
 	}
+}
+
+// find --agents: every step comes from the agents (two in-process TLS
+// agents), the result says so and the search still brackets the knee.
+func TestFindWithAgents(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs several 1 s distributed steps")
+	}
+	var mu sync.Mutex
+	var seen []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		now := time.Now()
+		seen = append(seen, now)
+		for len(seen) > 0 && now.Sub(seen[0]) > time.Second {
+			seen = seen[1:]
+		}
+		slow := len(seen) > 120
+		mu.Unlock()
+		if slow {
+			time.Sleep(300 * time.Millisecond)
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	a1, fp1 := tlsTestAgent(t, "127.0.0.1:0")
+	a2, fp2 := tlsTestAgent(t, "127.0.0.1:0")
+	a, out, errb := gateApp()
+	code := a.Main([]string{"find", srv.URL, "--allow-private", "--slo", "p99<150ms", "--start", "40", "--max", "400",
+		"--step-duration", "1s", "--warmup", "1s", "--precision", "20%", "-o", "json",
+		"--agents", a1 + "#" + fp1 + "," + a2 + "#" + fp2, "--agent-token", "t"})
+	if code != ExitOK {
+		t.Fatalf("exit %d\n%s", code, errb)
+	}
+	var r find.Result
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if r.Status != find.StatusFound || r.Sustains < 20 || r.Sustains > 160 || r.Agents != 2 {
+		t.Fatalf("status %s sustains %d agents %d steps %+v", r.Status, r.Sustains, r.Agents, r.Steps)
+	}
+	if r.Environment == nil || len(r.Environment.Agents) != 2 {
+		t.Fatalf("environment %+v: want the two agents of the last step", r.Environment)
+	}
+	if !strings.Contains(errb.String(), "from 2 agents") || !strings.Contains(errb.String(), "the same --agents") {
+		t.Errorf("stderr does not say the steps came from 2 agents:\n%s", errb)
+	}
+}
+
+// A dead agent stops the search at the first step with exit 3, and does not
+// blame the target.
+func TestFindWithDeadAgent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	defer srv.Close()
+	ln := httptest.NewUnstartedServer(nil).Listener // a port nobody accepts on once closed
+	dead := ln.Addr().String()
+	ln.Close()
+	a, out, errb := gateApp()
+	code := a.Main([]string{"find", srv.URL, "--allow-private", "--slo", "p99<150ms", "--start", "10",
+		"--step-duration", "1s", "--warmup", "0s", "--agents", dead, "--agent-token", "t", "--agent-insecure"})
+	if code != ExitRunFailed {
+		t.Fatalf("exit %d, want 3\n%s\n%s", code, out, errb)
+	}
+	if !strings.Contains(out.String()+errb.String(), "The search stopped") {
+		t.Errorf("no plain stop verdict:\n%s\n%s", out, errb)
+	}
+}
+
+// find, vs and gate never suggest a flag they then refuse: find suggested
+// --no-live for --no-save, then refused --no-live.
+func TestNoRefusedFlagSuggested(t *testing.T) {
+	for _, args := range [][]string{
+		{"find", "http://127.0.0.1:1/", "--slo", "p99<1s", "--no-save"},
+		{"find", "http://127.0.0.1:1/", "--slo", "p99<1s", "--no-liv"},
+		{"vs", "http://a.example/", "http://b.example/", "--no-sav"},
+		{"gate", "--baseline", "b.json", "--dry-ru"},
+	} {
+		a, _, errb, _ := testApp(t)
+		if code := a.Main(args); code != ExitUsage || !strings.Contains(errb.String(), "unknown flag") || strings.Contains(errb.String(), "did you mean") {
+			t.Errorf("%v: exit %d, %q", args, code, errb.String())
+		}
+	}
+	// a flag the command takes is still suggested
+	usage(t, "did you mean --step-duration?", "find", "http://127.0.0.1:1/", "--slo", "p99<1s", "--step-duraton", "5s")
 }

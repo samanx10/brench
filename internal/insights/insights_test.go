@@ -236,7 +236,7 @@ func TestStallAndTail(t *testing.T) {
 	r = openRun()
 	r.ServiceTime.P50, r.ServiceTime.P99 = 1, 6
 	r.Phases.TTFB.P99 = 5.8
-	mustFind(t, Analyze(r), "tail", Info, "Slow tail: p99 is 6.0x p50")
+	mustFind(t, Analyze(r), "tail", Info, "Slow tail: service time p99 is 6.0x p50 (6.00 ms vs 1.00 ms)")
 	c := closedRun()
 	c.Latency.P50, c.Latency.P99 = 1, 30
 	rep = Analyze(c)
@@ -494,4 +494,33 @@ func TestReportJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil || back.Findings[0].Severity != Critical {
 		t.Errorf("round trip: %v %+v", err, back.Findings)
 	}
+}
+
+// A fixed rate past what the target sustains: its queue grows, each second
+// slower than the last with more in flight. The tail is that queue, not a
+// stall. Measured shape: scripts/target /cap?ms=5&slots=8 a little past
+// its 1,600 req/s, where early requests are fast and late ones queue.
+func TestTargetQueueIsNotAStall(t *testing.T) {
+	r := openRun()
+	r.ServiceTime.P50, r.ServiceTime.P99 = 6, 240
+	r.Latency.P99 = 250
+	r.Phases.TTFB.P99 = 238
+	for i := range r.Intervals {
+		r.Intervals[i].P50Ms = 5 + 8*float64(i)
+		r.Intervals[i].P99Ms = 10 + 9*float64(i)
+		r.Intervals[i].InFlight = int64(8 + 2*i)
+	}
+	rep := Analyze(r)
+	mustFind(t, rep, "target-queue", Warning, "The target queued requests: service time p99 is 40x its p50 (240 ms vs 6.00 ms) as its queue grew",
+		"p50 rose from", "not a stall", "brench find")
+	mustNot(t, rep, "stall")
+	// A pause the target recovers from (flat seconds, same tail) stays a stall.
+	mustFind(t, Analyze(withStall(openRun())), "stall", Warning, "The target stalled")
+}
+
+func withStall(r models.FinalResult) models.FinalResult {
+	r.ServiceTime.P50, r.ServiceTime.P99 = 6, 240
+	r.Latency.P99 = 250
+	r.Phases.TTFB.P99 = 238
+	return r
 }

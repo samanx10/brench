@@ -23,7 +23,7 @@ Every `brench run` flag works and forms the **shared base config**: executor, ra
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--rounds N` | 6 | Rounds per side. |
+| `--rounds N` | 6 | Rounds per side, 3 or more (fewer is refused, except with `--until-confident`, where it is the rounds per look). |
 | `--round D` | 10s | Load per side in one round: `10s`, `1m` or plain seconds. |
 | `--label-a S`, `--label-b S` | A, B | Names for the two sides in every report. |
 | `--alpha X` | 0.05 | Significance level. A difference needs a p-value below this. |
@@ -90,6 +90,8 @@ Metrics compared: p50, p95, p99, p99.9, throughput and error rate. For latency a
 
 Each side's headline numbers come from **merging the histograms of all its rounds**, not from averaging the rounds. The per-round values are kept for the statistical test and shown as dots in the web UI.
 
+So the ratio is not always the two headline numbers divided: one slow round pulls a merged tail percentile such as p99.9 up a lot, but moves the median of the per-round ratios little. In one run p99.9 read A 9.103 ms, B 16.247 ms (merged, B / A 1.78) with a median round ratio of 0.72. The CSV has both columns: `merged_ratio_b_over_a` and `median_round_ratio_b_over_a`; the verdict, the CI and `--min-change` use the median round ratio.
+
 `brench vs` exits with 0 whenever the comparison ran, whatever the verdict. It exits 2 on a usage error, 3 when a round failed or an output could not be written, and 130 when interrupted (finished rounds are still reported). To fail a build on a regression, use [`brench gate`](ci.md).
 
 ## JSON output
@@ -101,7 +103,7 @@ Each side's headline numbers come from **merging the histograms of all its round
 | `schemaVersion`, `id`, `name`, `createdAt`, `status` | Identity and lifecycle, as for a run. |
 | `config` | `base` (the shared run config), `targetA`, `targetB`, `labelA`, `labelB`, `rounds`, `roundSeconds`, `alpha`, `minChange`, and with `--until-confident` `untilConfident` and `maxRounds`. |
 | `a`, `b` | Each side: `label`, `target`, `result` (a full run report with all rounds merged) and `rounds` (per-round `index`, `startedAt`, `throughput`, `errorRate`, `latency`). |
-| `metrics` | One entry per metric: `name`, `unit`, `lowerIsBetter`, `a`, `b`, `ratio` (B / A), `ciLow`, `ciHigh`, `p`, `significant`, `better`, and the per-round values `roundsA`, `roundsB`. |
+| `metrics` | One entry per metric: `name`, `unit`, `lowerIsBetter`, `a`, `b` (merged values), `ratio` (the median of the per-round B / A ratios, not `b / a`), `ciLow`, `ciHigh`, `p`, `significant`, `better`, and the per-round values `roundsA`, `roundsB`. |
 | `verdict` | The one-sentence verdict. |
 | `winner` | `"a"`, `"b"`, or `""` for no significant difference. |
 | `environment` | brench and Go version, OS, architecture and CPUs. |

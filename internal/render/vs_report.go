@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/csv"
 	"io"
+	"math"
 	"strconv"
 	"time"
 
@@ -75,15 +76,28 @@ const (
 var VsCSVTables = []string{CSVMetrics, CSVRounds}
 
 // VsMetricsCSVHeader is the header row of the metrics table: a and b are the
-// merged values in the metric's unit, ratio_b_over_a the median of the
-// per-round ratios with its bootstrap 95% CI, p the Mann–Whitney U p-value,
-// better "a", "b" or empty (no significant difference).
-var VsMetricsCSVHeader = []string{"metric", "unit", "lower_is_better", "a", "b", "ratio_b_over_a", "ci_low", "ci_high", "p", "significant", "better"}
+// merged values in the metric's unit (all rounds' histograms merged),
+// merged_ratio_b_over_a is b / a, median_round_ratio_b_over_a the median of
+// the per-round ratios that the verdict uses, with its bootstrap 95% CI, p
+// the Mann–Whitney U p-value, better "a", "b" or empty (no significant
+// difference). The two ratios differ: a tail percentile of merged rounds is
+// pulled by the slowest round, the median of rounds is not.
+var VsMetricsCSVHeader = []string{"metric", "unit", "lower_is_better", "a", "b", "merged_ratio_b_over_a",
+	"median_round_ratio_b_over_a", "ci_low", "ci_high", "p", "significant", "better"}
 
 // VsRoundsCSVHeader is the header row of the rounds table: one row per round
 // of each side, in the order the rounds ran per side. Times are
 // milliseconds, error_rate_pct a percentage of the round's requests.
 var VsRoundsCSVHeader = []string{"side", "label", "round", "started_at", "throughput_per_s", "error_rate_pct", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "p999_ms", "max_ms"}
+
+// mergedRatio is b / a rounded like the median ratio (4 decimals), empty
+// when a is zero (no ratio).
+func mergedRatio(a, b float64) string {
+	if a == 0 || math.IsNaN(a) || math.IsNaN(b) {
+		return ""
+	}
+	return csvFloat(math.Round(b/a*10000) / 10000)
+}
 
 // VsCSV writes a comparison table (CSVMetrics or CSVRounds) as CSV.
 func VsCSV(w io.Writer, c models.Comparison, table string) error {
@@ -96,7 +110,7 @@ func VsCSV(w io.Writer, c models.Comparison, table string) error {
 		_ = cw.Write(VsMetricsCSVHeader)
 		for _, m := range c.Metrics {
 			_ = cw.Write([]string{csvText(m.Name), csvText(m.Unit), strconv.FormatBool(m.LowerIsBetter), csvFloat(m.A), csvFloat(m.B),
-				csvFloat(m.Ratio), csvFloat(m.CILow), csvFloat(m.CIHigh), csvFloat(m.P), strconv.FormatBool(m.Significant), csvText(m.Better)})
+				mergedRatio(m.A, m.B), csvFloat(m.Ratio), csvFloat(m.CILow), csvFloat(m.CIHigh), csvFloat(m.P), strconv.FormatBool(m.Significant), csvText(m.Better)})
 		}
 	case CSVRounds:
 		if len(c.A.Rounds)+len(c.B.Rounds) == 0 {

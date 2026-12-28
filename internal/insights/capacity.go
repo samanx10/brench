@@ -39,6 +39,17 @@ const (
 	// CapacityMaxExtrapolation: a peak beyond this many times the highest
 	// concurrency measured is not predicted.
 	CapacityMaxExtrapolation = 4.0
+	// CapacityFallLevels and CapacityFallShare: a measured fall-off is at
+	// least this many load levels past the best one, each this share or
+	// more under its throughput.
+	CapacityFallLevels = 2
+	CapacityFallShare  = 0.05
+	// CapacityPlateauLevels and CapacityPlateauSpan: without a fall-off,
+	// a peak is named only on a measured plateau: at least this many
+	// levels within CapacityFallShare of the best throughput, the most in
+	// flight among them at least this many times the fewest.
+	CapacityPlateauLevels = 3
+	CapacityPlateauSpan   = 1.5
 )
 
 // tailPart is one part of the latency difference between the slowest 1%
@@ -120,7 +131,7 @@ func ruleTailCause(c *ctx) []Finding {
 	case "ttfb":
 		f.Next = "The target took the time before answering: profile or trace it during a rerun (GC pauses, locks, a slow query or dependency)."
 	case "queue":
-		f.Next = fmt.Sprintf("Requests waited for a free sender because the target answered too slowly for this rate: lower --rate (try --rate %d) or find the highest rate that meets your objective with brench find.", niceRate(c.r.Throughput*0.8))
+		f.Next = fmt.Sprintf("Requests waited for a free sender because the target answered too slowly for this rate: lower --rate (try --rate %d) or find the highest rate that meets your objective with brench find.", niceRate(c.rateOf(c.r.Throughput)*0.8))
 	case "connect":
 		f.Next = "New connections cost the tail: check the target keeps connections alive, and add --warmup 5s so connections are open before measuring."
 	case "transfer":
@@ -166,28 +177,58 @@ func ruleLittle(c *ctx) []Finding {
 		return one(Finding{ID: "littles-law", Severity: Info, score: inflight / float64(capN),
 			Title: fmt.Sprintf("Close to the in-flight cap: about %.0f of %d requests in flight", inflight, capN),
 			Detail: fmt.Sprintf("By Little's law, requests in flight = throughput x mean service time: %s req/s x %s = %.0f, against a cap of %d. "+
-				"A little more latency and brench will drop scheduled requests because every sender is busy.", fmtRate(c.r.Throughput), fmtMs(st.Avg), inflight, capN),
+				"A little more latency and brench will drop scheduled %s because every sender is busy.", fmtRate(c.r.Throughput), fmtMs(st.Avg), inflight, capN, SlotNoun(c.r)),
 			Next: fmt.Sprintf("Before a higher --rate, raise the cap (--max-in-flight %d).", int(math.Ceil(inflight*2)))})
 	}
-	workers := c.cfg.Workers
-	if workers <= 0 || c.cfg.RequestsPerSecond > 0 || hasThinkTime(c.cfg) || c.r.Latency.Avg <= 0 {
+	// Live controls changed the workers mid-run: there is no one count.
+	if c.cfg.Workers <= 0 || c.cfg.RequestsPerSecond > 0 || hasThinkTime(c.cfg) || c.r.Latency.Avg <= 0 || len(c.r.Segments) > 0 {
 		return nil
 	}
+	workers := runningWorkers(c.cfg, c.r.DurationSec)
 	inflight := c.r.Throughput * c.r.Latency.Avg / 1000
-	busy := inflight / float64(workers)
+	busy := inflight / workers
 	if busy >= LittleBusyMin || busy <= 0 {
 		return nil
 	}
 	f := Finding{ID: "littles-law", Severity: Warning, Trust: TrustMedium, score: 1 - busy,
 		Title: fmt.Sprintf("Workers waited on the target only %.0f%% of the time: brench set the pace", 100*busy),
-		Detail: fmt.Sprintf("By Little's law, requests in flight = throughput x mean latency: %s req/s x %s = %.1f on average, but %d workers ran. "+
+		Detail: fmt.Sprintf("By Little's law, requests in flight = throughput x mean latency: %s req/s x %s = %.1f on average, but %s. "+
 			"The other %.0f%% of the time a worker was inside brench (building the request, reading and recording the response, waiting for a CPU), "+
-			"so this throughput is the client's limit, not the target's.", fmtRate(c.r.Throughput), fmtMs(c.r.Latency.Avg), inflight, workers, 100*(1-busy)),
-		Next: fmt.Sprintf("Measure the target at a fixed rate below this (--rate %d), or spread the load over more machines with --agents.", niceRate(c.r.Throughput*0.7))}
+			"so this throughput is the client's limit, not the target's.", fmtRate(c.r.Throughput), fmtMs(c.r.Latency.Avg), inflight, workersText(workers, c.cfg.Workers), 100*(1-busy)),
+		Next: fmt.Sprintf("Measure the target at a fixed rate below this (--rate %d), or spread the load over more machines with --agents.", niceRate(c.rateOf(c.r.Throughput)*0.7))}
 	if cpu := c.clientCPU(); cpu > 0 {
 		f.Detail += fmt.Sprintf(" brench used %.0f%% of the CPU it may use.", cpu)
 	}
 	return one(f)
+}
+
+// runningWorkers is how many closed-loop workers ran on average over the
+// measured window of durSec seconds. A ramp starts worker i at
+// ramp*i/workers from the run start (warmup included), so a ramp that
+// reaches into the measured window runs fewer than all of them there.
+func runningWorkers(cfg models.TestConfig, durSec float64) float64 {
+	n := cfg.Workers
+	ramp, w := float64(cfg.RampUpSeconds), float64(cfg.WarmupSeconds)
+	if ramp <= w || durSec <= 0 {
+		return float64(n)
+	}
+	end := w + durSec
+	var sum float64
+	for i := 0; i < n; i++ {
+		if start := ramp * float64(i) / float64(n); start < end {
+			sum += end - math.Max(start, w)
+		}
+	}
+	return sum / durSec
+}
+
+// workersText says how many workers ran: "64 workers ran", or "48
+// workers ran on average (--ramp)" when a ramp ran fewer.
+func workersText(avg float64, all int) string {
+	if avg >= float64(all) {
+		return fmt.Sprintf("%d workers ran", all)
+	}
+	return fmt.Sprintf("%.0f workers ran on average (--ramp)", avg)
 }
 
 func hasThinkTime(cfg models.TestConfig) bool {
@@ -214,7 +255,8 @@ func (c *ctx) clientCPU() float64 {
 
 // ruleCapacity fits the Universal Scalability Law to a run whose load
 // changed (stages or a ramp): one point per second, concurrency from the
-// scheduled workers (closed loop) or the requests in flight (fixed rate).
+// scheduled workers (closed-loop stages) or the requests in flight (fixed
+// rate, and a closed-loop --ramp, which records no scheduled workers).
 func ruleCapacity(c *ctx) []Finding {
 	if c.total == 0 || (len(c.cfg.Stages) == 0 && c.cfg.RampUpSeconds == 0) {
 		return nil
@@ -225,7 +267,10 @@ func ruleCapacity(c *ctx) []Finding {
 			continue
 		}
 		n := float64(iv.InFlight)
-		if !c.open {
+		if !c.open && iv.Workers > 0 {
+			// worker stages: the workers scheduled in the window. A plain
+			// --ramp records none; there every worker waits on its request,
+			// so the requests in flight are the workers running.
 			n = iv.Workers
 		}
 		if n > 0 {
@@ -250,6 +295,17 @@ func CapacityFinding(pts []stats.USLPoint, next string) (Finding, bool) {
 		return Finding{}, false
 	}
 	peak := u.PeakN > 0 && u.PeakN <= CapacityMaxExtrapolation*u.MaxN
+	// A peak is claimed only from measured data: throughput fell at two
+	// or more levels past the best one measured (a fall-off), or held
+	// flat over several levels (a plateau). One noisy
+	// level (a queue hiccup in an open-loop sweep, whose N is a
+	// consequence of the rate) must not make the model say "peaks" at a
+	// throughput nobody measured.
+	bestN, bestX := measuredBest(pts)
+	fell := fallsOff(pts, bestN, bestX)
+	if peak && !fell && !plateau(pts, bestX) {
+		peak = false
+	}
 	if !peak && u.Sigma < CapacityMinSigma {
 		return Finding{}, false
 	}
@@ -257,9 +313,9 @@ func CapacityFinding(pts []stats.USLPoint, next string) (Finding, bool) {
 	model := fmt.Sprintf("A Universal Scalability Law fit over %d load levels (R² %.2f): contention σ = %.3f, coherency κ = %.5f, %s req/s per request in flight at low load.",
 		u.Points, u.R2, u.Sigma, u.Kappa, fmtRate(u.Lambda))
 	caveat := fmt.Sprintf(" A model of the levels measured (up to %.0f in flight), not a measurement: confirm it with a run near the prediction.", u.MaxN)
-	if peak && u.PeakN < u.MaxN && !fallsPast(pts, u) {
+	if peak && !fell {
 		// Measured past the peak and throughput held: a ceiling, not a cliff.
-		f.Title = fmt.Sprintf("Capacity model: throughput stops growing near %.0f in flight, at about %s req/s", u.PeakN, fmtRate(u.PeakX))
+		f.Title = fmt.Sprintf("Capacity model: throughput stops growing near %.0f in flight, at about %s req/s measured", u.PeakN, fmtRate(bestX))
 		f.Detail = model + " Past that point throughput held in the levels measured rather than falling: read it as a ceiling, where more load only adds latency." + caveat
 		f.Next = fmt.Sprintf("Keep concurrency near or below %.0f (connection pools, worker counts, --max-in-flight); more adds latency, not throughput.", u.PeakN)
 	} else if peak {
@@ -324,17 +380,65 @@ func TailLine(tc *models.TailCause) string {
 	return fmt.Sprintf("%s vs %s typical: %s", fmtMs(tc.Tail.LatencyMs), fmtMs(tc.Typical.LatencyMs), strings.Join(said, ", "))
 }
 
-// fallsPast says whether measured throughput fell past the fitted peak:
-// the levels at 1.5x the peak's concurrency or more average at least 5%
-// under the peak.
-func fallsPast(pts []stats.USLPoint, u stats.USL) bool {
-	var sum float64
-	n := 0
-	for _, p := range pts {
-		if p.N >= 1.5*u.PeakN {
-			sum += p.X
-			n++
+// measuredBest is the level (N, mean X) with the highest throughput
+// measured.
+func measuredBest(pts []stats.USLPoint) (n, x float64) {
+	for _, l := range levels(pts) {
+		if l.X > x {
+			n, x = l.N, l.X
 		}
 	}
-	return n > 0 && sum/float64(n) <= 0.95*u.PeakX
+	return n, x
+}
+
+// fallsOff says whether measured throughput fell past the best level: at
+// least CapacityFallLevels levels with more in flight average at least
+// CapacityFallShare under the best.
+func fallsOff(pts []stats.USLPoint, bestN, bestX float64) bool {
+	k := 0
+	for _, l := range levels(pts) {
+		if l.N > bestN && l.X <= (1-CapacityFallShare)*bestX {
+			k++
+		}
+	}
+	return k >= CapacityFallLevels
+}
+
+// plateau says whether throughput held near its best over a range of
+// load levels (see CapacityPlateauLevels).
+func plateau(pts []stats.USLPoint, bestX float64) bool {
+	k := 0
+	lo, hi := math.Inf(1), 0.0
+	for _, l := range levels(pts) {
+		if l.X >= (1-CapacityFallShare)*bestX {
+			k++
+			lo, hi = math.Min(lo, l.N), math.Max(hi, l.N)
+		}
+	}
+	return k >= CapacityPlateauLevels && hi >= CapacityPlateauSpan*lo
+}
+
+// levels averages the points per load level (N to 0.1, as stats.FitUSL
+// groups them).
+func levels(pts []stats.USLPoint) []stats.USLPoint {
+	sum := map[float64]float64{}
+	cnt := map[float64]int{}
+	var keys []float64
+	for _, p := range pts {
+		if p.N <= 0 || math.IsNaN(p.X) || math.IsInf(p.X, 0) {
+			continue
+		}
+		k := math.Round(p.N*10) / 10
+		if cnt[k] == 0 {
+			keys = append(keys, k)
+		}
+		sum[k] += p.X
+		cnt[k]++
+	}
+	sort.Float64s(keys)
+	out := make([]stats.USLPoint, len(keys))
+	for i, k := range keys {
+		out[i] = stats.USLPoint{N: k, X: sum[k] / float64(cnt[k])}
+	}
+	return out
 }

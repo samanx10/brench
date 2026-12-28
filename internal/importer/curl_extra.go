@@ -37,15 +37,22 @@ func parseForm(v string, literal bool, readFile func(string) ([]byte, error), no
 		return p, nil
 	}
 	// Split off ;type= / ;filename= options. A quoted value keeps its semicolons.
+	// A file name after @ or < may be quoted, as curl reads it:
+	// name=@"a;b.txt";type=x, with \" and \\ inside.
 	val, opts := rest, ""
-	if strings.HasPrefix(rest, `"`) {
-		if end := strings.Index(rest[1:], `"`); end >= 0 {
-			val, opts = rest[1:end+1], rest[end+2:]
-		}
-	} else if i := strings.Index(rest, ";"); i >= 0 {
-		val, opts = rest[:i], rest[i:]
+	prefix := ""
+	if len(rest) > 1 && (rest[0] == '@' || rest[0] == '<') && rest[1] == '"' {
+		prefix, rest = rest[:1], rest[1:]
 	}
-	for _, o := range strings.Split(opts, ";") {
+	if q, after, ok := cutQuoted(rest); ok {
+		val, opts = prefix+q, after
+	} else if i := strings.Index(rest, ";"); i >= 0 {
+		val, opts = prefix+rest[:i], rest[i:]
+	} else {
+		val = prefix + rest
+	}
+	lastType := false
+	for _, o := range splitFormOpts(opts) {
 		o = strings.TrimSpace(o)
 		if o == "" {
 			continue
@@ -53,14 +60,24 @@ func parseForm(v string, literal bool, readFile func(string) ([]byte, error), no
 		k, ov, _ := strings.Cut(o, "=")
 		switch strings.ToLower(k) {
 		case "type":
-			p.ctype = ov
+			p.ctype, lastType = ov, true
+			continue
 		case "filename":
-			p.filename = strings.Trim(ov, `"`)
+			if q, _, ok := cutQuoted(ov); ok {
+				ov = q
+			}
+			p.filename = ov
 		case "headers", "encoder":
 			note(fmt.Sprintf("-F ;%s= ignored", strings.ToLower(k)))
 		default:
+			if lastType {
+				// curl reads type=text/plain;charset=utf-8 as one type.
+				p.ctype += ";" + o
+				continue
+			}
 			return formPart{}, fmt.Errorf("-F %q: unknown option ;%s (curl knows type, filename, headers, encoder)", v, k)
 		}
+		lastType = false
 	}
 	switch {
 	case strings.HasPrefix(val, "@"):
@@ -89,6 +106,49 @@ func parseForm(v string, literal bool, readFile func(string) ([]byte, error), no
 		p.value = val
 	}
 	return p, nil
+}
+
+// splitFormOpts splits ;a=b;c="d;e" at the semicolons outside quotes.
+func splitFormOpts(s string) []string {
+	var out []string
+	start, quoted := 0, false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if quoted {
+				i++
+			}
+		case '"':
+			quoted = !quoted
+		case ';':
+			if !quoted {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, s[start:])
+}
+
+// cutQuoted reads a double-quoted word at the start of s, with \" and \\
+// escapes, and returns it and what follows the closing quote.
+func cutQuoted(s string) (word, after string, ok bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", "", false
+	}
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\\'):
+			b.WriteByte(s[i+1])
+			i++
+		case c == '"':
+			return b.String(), s[i+1:], true
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return "", "", false
 }
 
 // guessType is curl's small extension table for file uploads.
@@ -155,6 +215,40 @@ func multipartBody(parts []formPart) (body, boundary string) {
 	}
 	b.WriteString("--" + boundary + "--\r\n")
 	return b.String(), boundary
+}
+
+// multipartBodyParts is multipartBody for bodies whose text values hold
+// {{variables}}: the part headers and file contents are literal pieces,
+// the text values are filled in per request. The boundary is derived from
+// the parts as written.
+func multipartBodyParts(parts []formPart) ([]bodyPart, string) {
+	_, boundary := multipartBody(parts)
+	var out []bodyPart
+	add := func(text string, literal bool) {
+		if n := len(out); n > 0 && out[n-1].Literal == literal {
+			out[n-1].Text += text
+			return
+		}
+		out = append(out, bodyPart{Text: text, Literal: literal})
+	}
+	for _, p := range parts {
+		var h strings.Builder
+		h.WriteString("--" + boundary + "\r\n")
+		h.WriteString(`Content-Disposition: form-data; name="` + quoteMIME(p.name) + `"`)
+		if p.isFile || p.filename != "" {
+			h.WriteString(`; filename="` + quoteMIME(p.filename) + `"`)
+		}
+		h.WriteString("\r\n")
+		if p.ctype != "" {
+			h.WriteString("Content-Type: " + p.ctype + "\r\n")
+		}
+		h.WriteString("\r\n")
+		add(h.String(), true)
+		add(p.value, p.isFile)
+		add("\r\n", true)
+	}
+	add("--"+boundary+"--\r\n", true)
+	return out, boundary
 }
 
 func quoteMIME(s string) string {

@@ -121,6 +121,7 @@ func (e *Engine) buildResult() models.FinalResult {
 		}
 	}
 	fr.Omission = buildOmission(test.Config.Executor, t, fr.Metrics.DroppedIterations)
+	slotWording(fr.Omission, test.Config)
 	fr.StatusCodes = t.status
 	fr.Errors = t.errors
 	fr.Phases = t.phases.stats()
@@ -139,6 +140,7 @@ func (e *Engine) buildResult() models.FinalResult {
 	fr.Steps = t.stepStats(e.rec.stepNames)
 	fr.Exemplars = t.exemplars.exemplars(e.rec.stepNames)
 	fr.ServerTiming = t.serverTiming.report()
+	fr.Resent = t.resent
 	fr.Checks = t.checkStats(e.plan.checks)
 	fr.Data = e.dataReports(measured)
 	fr.Intervals = e.intervalsCopy(finished)

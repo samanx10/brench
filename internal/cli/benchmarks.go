@@ -78,7 +78,7 @@ func readProjectData(path string, data []byte) (*project, error) {
 	if err := yaml.Unmarshal(data, &root); err != nil || len(root.Content) == 0 {
 		return nil, nil // not ours to explain: the ordinary loader reports it
 	}
-	doc := root.Content[0]
+	doc := inlineAliases(root.Content[0])
 	if doc.Kind != yaml.MappingNode {
 		return nil, nil
 	}
@@ -100,7 +100,7 @@ func readProjectData(path string, data []byte) (*project, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var check projectDoc
-	if err := dec.Decode(&check); err != nil && !errors.Is(err, io.EOF) {
+	if err := allowXKeys(dec.Decode(&check), "configDoc"); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("config file %s: %s", path, explainYAMLError(err))
 	}
 	p := &project{path: path, defaults: defaults, entries: map[string]*yaml.Node{}}
@@ -223,7 +223,9 @@ func lenientConfig(path string, data []byte, isJSON bool, getenv func(string) st
 	if n, _, e := parseSeconds(string(doc.Duration)); e == nil && cfg.DurationSeconds == 0 {
 		cfg.DurationSeconds = n
 	}
-	if base := strings.TrimRight(doc.BaseURL, "/"); base != "" && !strings.Contains(base, "${") {
+	// an unset ${env:NAME} in baseUrl shows as written ("${env:API}/items"),
+	// not as a bare path that hides where the run would go
+	if base := strings.TrimRight(doc.BaseURL, "/"); base != "" {
 		if strings.HasPrefix(cfg.URL, "/") {
 			cfg.URL = base + cfg.URL
 		}
@@ -279,7 +281,16 @@ func (a *App) resolveBenchmark(o *runOptions) error {
 	o.bench, o.url, o.configPath = word, "", path
 	o.project = p
 	a.benchName = word
+	a.benchFile = absPath(path)
 	return nil
+}
+
+// absPath is p made absolute (p itself when that fails).
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }
 
 // isBenchmarkName reports whether word names a benchmark of the project file

@@ -133,7 +133,28 @@ func Headline(r Report) string {
 	if m, ok := pick(StatusImprovement); ok {
 		return "no regression; current is " + changeWords(m) + " than baseline" + atMetric(m)
 	}
+	if untested(r) {
+		// Nothing could be tested, so "no metric changed by more than 25%"
+		// would be false whenever one did.
+		return fmt.Sprintf("no regression found, but none could be: %d baseline and %d current %s are too few to test (3 or more a side, 5 or more to reach significance)",
+			r.BaselineRuns, r.CurrentRuns, samplesWord(r))
+	}
 	return fmt.Sprintf("no regression: no gated metric changed by more than %s", pct(r.Options.MaxRegression))
+}
+
+// untested reports whether every gated metric had too few runs to test.
+func untested(r Report) bool {
+	gated := 0
+	for _, m := range r.Metrics {
+		if !m.Gated {
+			continue
+		}
+		gated++
+		if m.Status != StatusTooFewRuns {
+			return false
+		}
+	}
+	return gated > 0
 }
 
 func samplesWord(r Report) string {

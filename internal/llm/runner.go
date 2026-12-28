@@ -31,7 +31,9 @@ const (
 type Options struct {
 	APIKey       string // sent as a Bearer token, never stored or printed
 	AllowPrivate bool
-	NoUsage      bool // do not send stream_options.include_usage
+	// AllowLoopback allows this machine only (--allow-loopback).
+	AllowLoopback bool
+	NoUsage       bool // do not send stream_options.include_usage
 	// Progress, if set, is called after every finished request.
 	Progress func(level, done int, concurrency int)
 	// Observe, if set, gets every finished request (live dashboards, live.go).
@@ -41,11 +43,17 @@ type Options struct {
 
 // Validate normalises cfg and checks it against the limits and safety rules.
 func Validate(cfg *models.LLMConfig, allowPrivate bool) error {
+	return ValidateWith(cfg, models.Limits{AllowPrivate: allowPrivate})
+}
+
+// ValidateWith is Validate with the address rule of limits (AllowPrivate,
+// or AllowLoopback for this machine only).
+func ValidateWith(cfg *models.LLMConfig, limits models.Limits) error {
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if cfg.BaseURL == "" {
 		return errors.New("no server given: pass --base-url with the OpenAI-compatible API root, for example --base-url http://127.0.0.1:11434/v1 (Ollama) or http://127.0.0.1:8000/v1 (vLLM)")
 	}
-	if err := loadtest.ValidateTargetURL(cfg.BaseURL, allowPrivate); err != nil {
+	if err := loadtest.ValidateTargetFor(cfg.BaseURL, limits); err != nil {
 		return err
 	}
 	if cfg.Model == "" {
@@ -245,7 +253,7 @@ func classify(ctx context.Context, err error) string {
 // are kept and the run is marked "cancelled".
 func Run(ctx context.Context, cfg models.LLMConfig, opt Options) models.LLMRun {
 	run := models.LLMRun{SchemaVersion: models.SchemaVersion, CreatedAt: time.Now().UTC(), Config: cfg, Status: "running", Environment: loadtest.Environment()}
-	if err := Validate(&run.Config, opt.AllowPrivate); err != nil {
+	if err := ValidateWith(&run.Config, models.Limits{AllowPrivate: opt.AllowPrivate, AllowLoopback: opt.AllowLoopback}); err != nil {
 		run.Status, run.Error = "failed", err.Error()
 		return run
 	}
@@ -271,7 +279,7 @@ func Run(ctx context.Context, cfg models.LLMConfig, opt Options) models.LLMRun {
 	}
 	client := opt.Client
 	if client == nil {
-		client = loadtest.NewGuardedClient(opt.AllowPrivate, maxC, time.Duration(cfg.TimeoutSeconds)*time.Second)
+		client = loadtest.NewGuardedClientFor(models.Limits{AllowPrivate: opt.AllowPrivate, AllowLoopback: opt.AllowLoopback}, maxC, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	}
 	q := &requester{client: client, url: cfg.BaseURL + "/chat/completions", body: raw, apiKey: opt.APIKey, prompt: prompt}
 	var checks []SLOCheck

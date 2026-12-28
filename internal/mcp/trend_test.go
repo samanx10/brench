@@ -44,3 +44,39 @@ func TestGetRunAndExplainReadTheTrend(t *testing.T) {
 		t.Errorf("first run has a trend finding: %s", r.Structured)
 	}
 }
+
+// The short ids brench history list prints (the last 8 digits of a CLI
+// run's id, the first 8 characters otherwise) name a run here too; one that
+// matches two runs is refused.
+func TestGetRunTakesTheShortID(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runs.json")
+	st, err := store.NewFileStore(path, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"cli-1798443519613758100", "cli-1798443519999958100", "cli-1798443519612345678"} {
+		r := models.FinalResult{SchemaVersion: 2, Throughput: 100, SuccessRate: 100, Metrics: models.MetricsSnapshot{TotalRequests: 100}}
+		r.Test.ID, r.Test.Status = id, models.StatusCompleted
+		r.Test.CreatedAt = time.Date(2026, 12, 10+i, 9, 0, 0, 0, time.UTC)
+		r.Test.Config = models.TestConfig{Method: "GET", URL: "http://127.0.0.1:1/api", Workers: 10, DurationSeconds: 10}
+		if err := st.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := startInProcess(t, Options{Limits: models.DefaultLimits(), StorePath: path})
+	for _, tool := range []string{"get_run", "explain_result"} {
+		if r := c.tool(tool, map[string]any{"id": "12345678"}); r.IsError || !strings.Contains(string(r.Structured), "cli-1798443519612345678") {
+			t.Errorf("%s by short id: %s", tool, r.Content[0].Text)
+		}
+	}
+	if r := c.tool("get_run", map[string]any{"id": "13758100"}); r.IsError {
+		t.Errorf("get_run by short id: %s", r.Content[0].Text)
+	}
+	if r := c.tool("get_run", map[string]any{"id": "99958100"}); r.IsError {
+		t.Errorf("get_run by short id: %s", r.Content[0].Text)
+	}
+	if r := c.tool("get_run", map[string]any{"id": "nope1234"}); !r.IsError || !strings.Contains(r.Content[0].Text, "no run with id") {
+		t.Errorf("unknown short id: %+v", r)
+	}
+}

@@ -87,6 +87,8 @@ process.stdout.write(JSON.stringify({
   llmHref: l.llmExportItems({ ...llm, id: 'llm-1' }, true)[0].href,
   tie: c.compareNext(tie).map((n) => n.id + (n.patch && n.patch.rounds ? '=' + n.patch.rounds : '')).join(','),
   won: c.compareNext(won).map((n) => n.id + (n.side ? '=' + n.side : '')).join(','),
+  seqMax: c.compareNext({ ...tie, sequential: { stopped: 'max-rounds', maxRounds: 30 } }).map((n) => n.id + (n.patch && n.patch.maxRounds ? '=' + n.patch.maxRounds : '')).join(','),
+  seqEq: c.compareNext({ ...tie, sequential: { stopped: 'equivalent', maxRounds: 30 } }).map((n) => n.id).join(','),
 }));`)
 	var r map[string]string
 	if err := json.Unmarshal([]byte(got), &r); err != nil {
@@ -104,6 +106,8 @@ process.stdout.write(JSON.stringify({
 		"llmHref":   "/api/llm/llm-1/report.html?download=1",
 		"tie":       "more=6,load",
 		"won":       "again,load=b",
+		"seqMax":    "more=60,load",
+		"seqEq":     "again,load",
 	}
 	for k, w := range want {
 		if r[k] != w {

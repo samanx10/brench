@@ -414,7 +414,10 @@ func mcpConfig(o MCPOptions, srv MCPServer, tools []mcpTool, spaced bool) (model
 
 // resultCheck passes when the body holds a JSON-RPC result member: a
 // response has either result or error, so it fails on a JSON-RPC error. It
-// is a pattern rather than a json check so that it also reads an SSE body.
+// reads an SSE body as well as a JSON one. It is a pattern rather than a
+// json check (json checks read SSE answers too) because a pattern needs no
+// JSON parse per call and still matches a large tool result that the
+// response body limit cut short, where the JSON would not parse.
 // Quotes inside a JSON string are escaped (\"result\"), so text that only
 // mentions "result" does not match.
 func resultCheck() models.Check {

@@ -30,9 +30,9 @@ throughput and errorRate) can fail the gate, and their p\-values are adjusted
 together with the Holm\-Bonferroni correction, so an unchanged build fails at
 most alpha of the time however many metrics are gated. p95 and p99 are
 reported but not gated by default: they scatter more from run to run, and
-the report warns when one of them would have failed on its own. If nothing regressed but p50 scatters more than
-\-\-max\-noise, the result is "too noisy to judge" (exit 0 with a warning, or 1
-with \-\-fail\-on\-noise).
+the report warns when one of them would have failed on its own. If nothing
+regressed but p50 scatters more than \-\-max\-noise, the result is "too noisy to
+judge" (exit 0 with a warning, or 1 with \-\-fail\-on\-noise).
 
 Interleaved flags:
       \-\-baseline\-target URL   URL of the baseline build (for example the base
@@ -44,15 +44,19 @@ Interleaved flags:
                               \-\-duration
 
 Gate flags:
-      \-\-baseline PATH         baseline file (repeatable; brench run \-\-json files also work)
+      \-\-baseline PATH         baseline file (repeatable; brench run \-\-json files
+                              also work)
       \-\-baseline\-url URL      download the baseline over HTTP(S)
       \-\-current PATH          current runs instead of running (repeatable)
       \-\-runs N                runs to make when benchmarking (default 5, the
                               minimum that can be significant at alpha 0.05
                               over the 3 default gated metrics)
-      \-\-save\-baseline PATH    run N times and write a baseline file, no comparison
-      \-\-max\-regression F      relative change that fails (default 0.10 = 10%; "10%" works)
-      \-\-max\-error\-increase F  error rate increase in percentage points that fails (default 1)
+      \-\-save\-baseline PATH    run N times and write a baseline file, no
+                              comparison
+      \-\-max\-regression F      relative change that fails (default 0.10 = 10%;
+                              "10%" works)
+      \-\-max\-error\-increase F  error rate increase in percentage points that
+                              fails (default 1)
       \-\-alpha F               significance level (default 0.05) for the whole
                               gate: an unchanged build fails at most this often
       \-\-metrics LIST          metrics that can fail the gate (default
@@ -63,7 +67,8 @@ Gate flags:
       \-\-fail\-on\-noise         exit 1 when the result is too noisy to judge
       \-\-json PATH             write the gate report as JSON (\- for stdout)
       \-\-md PATH               write a Markdown PR comment (\- for stdout)
-      \-\-ref S                 label stored in a saved baseline (for example a commit)
+      \-\-ref S                 label stored in a saved baseline (for example a
+                              commit)
       \-\-github\-summary FILE   append the Markdown report to FILE (default
                               $GITHUB_STEP_SUMMARY inside GitHub Actions)
       \-\-no\-ci\-output          no job summary, step outputs or annotations in CI
@@ -77,14 +82,18 @@ uses the same configuration. Refused: run's report and export flags (\-o,
 
 Exit codes: 0 no regression (or too noisy without \-\-fail\-on\-noise),
 1 regression (or too noisy with \-\-fail\-on\-noise), 2 usage error, 3 a run failed
-or a target could not be reached (the connect check before the first run; nothing
-was sent; \-\-no\-preflight skips it).
+or a target could not be reached (the connect check before the first run;
+nothing was sent; \-\-no\-preflight skips it).
 
 Examples:
-  brench gate \-\-baseline\-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ \-\-allow\-private \-c 10 \-d 5s
-  brench gate \-\-save\-baseline base.json https://staging.example.com/api \-\-rate 200 \-d 10s
-  brench gate \-\-baseline base.json https://staging.example.com/api \-\-rate 200 \-d 10s \-\-md \- >> "$GITHUB_STEP_SUMMARY"
-  brench gate \-\-baseline base.json \-\-current cur1.json \-\-current cur2.json \-\-metrics p50,p99
+  brench gate \-\-baseline\-target http://127.0.0.1:3000/ http://127.0.0.1:3001/ \e
+      \-\-allow\-private \-c 10 \-d 5s
+  brench gate \-\-save\-baseline base.json https://staging.example.com/api \e
+      \-\-rate 200 \-d 10s
+  brench gate \-\-baseline base.json https://staging.example.com/api \-\-rate 200 \e
+      \-d 10s \-\-md \- >> "$GITHUB_STEP_SUMMARY"
+  brench gate \-\-baseline base.json \-\-current cur1.json \-\-current cur2.json \e
+      \-\-metrics p50,p99
 .fi
 .SH SEE ALSO
 .BR brench (1)

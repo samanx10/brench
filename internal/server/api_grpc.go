@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -34,10 +35,11 @@ type grpcDiscoverRequest struct {
 // POST carries headers (metadata) for servers that list their methods only
 // to authenticated clients: in a body, not the URL, so they stay out of
 // proxy and access logs. With brench serve --expand-env their ${env:NAME}
-// placeholders are filled from --env-allow, as for a run.
+// placeholders are filled from --env-allow, as for a run, when the target
+// is in --env-hosts.
 func (s *Server) handleGRPCMethods(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 		return
 	}
 	if !s.allow("grpc-discover:"+clientIP(r), 30) {
@@ -54,6 +56,12 @@ func (s *Server) handleGRPCMethods(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.config.ExpandEnv && len(req.Headers) > 0 {
 			cfg := models.TestConfig{Headers: req.Headers}
+			if envexpand.Uses(cfg) {
+				if err := envexpand.CheckGRPCTarget("target", req.Target, s.config.EnvHosts, envHostsFlag); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+			}
 			if err := s.expandEnv(&cfg); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return

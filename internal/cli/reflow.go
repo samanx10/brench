@@ -41,7 +41,7 @@ func reflow(text string, width int) string {
 		}
 		// A prose line cut mid-sentence (at 74 columns) carries on in the
 		// next line: re-wrap the sentence as one, not line by line.
-		if isCommand(l) {
+		if isCommand(l) || (i > 0 && continuesCommand(lines[i-1])) {
 			out = append(out, l) // a command stays whole so it can be copied
 			continue
 		}
@@ -101,10 +101,20 @@ func textColumn(l string) int {
 	return col
 }
 
-// isCommand: a line that is one brench command line (copied as a whole).
+// isCommand: a line that is one brench command line, or a modeline to
+// paste (# yaml-language-server: ...), copied as a whole.
 func isCommand(l string) bool {
 	t := strings.TrimSpace(tui.StripANSI(l))
+	if strings.HasPrefix(t, "# yaml-language-server:") {
+		return true
+	}
 	return strings.HasPrefix(t, "brench ") && isProse(l) && strings.Contains(t, " -")
+}
+
+// continuesCommand: l ends in a shell line continuation, so the next line
+// is the rest of a command and stays whole too.
+func continuesCommand(l string) bool {
+	return strings.HasSuffix(strings.TrimRight(tui.StripANSI(l), " "), " \\")
 }
 
 // isProse: no column gap (two spaces) after the indent.
@@ -303,14 +313,19 @@ func splitWords(cs []rcell) []string {
 
 // reflowUnits are words that never start a line after a number: "184 ms"
 // stays together.
-var reflowUnits = map[string]bool{"ms": true, "ms.": true, "ms,": true, "ms)": true, "s": true, "s.": true, "s,": true, "s)": true,
-	"µs": true, "req/s": true, "req/s.": true, "msg/s": true, "calls/s": true, "KB": true, "MB": true, "GB": true, "B": true,
+var reflowUnits = map[string]bool{"ms": true, "s": true, "µs": true, "us": true, "req/s": true, "msg/s": true, "calls/s": true,
+	"iterations/s": true, "tok/s": true, "KB": true, "MB": true, "GB": true, "B": true, "KiB": true, "MiB": true,
+}
+
+// isUnit: w is a unit, with any closing punctuation after it ("ms);").
+func isUnit(w string) bool {
+	return reflowUnits[strings.TrimRight(tui.StripANSI(w), ".,;:)]!?")]
 }
 
 func keepUnits(words []string) []string {
 	out := words[:0:0]
 	for _, w := range words {
-		if n := len(out); n > 0 && reflowUnits[tui.StripANSI(w)] {
+		if n := len(out); n > 0 && isUnit(w) {
 			p := tui.StripANSI(out[n-1])
 			if p != "" && p[len(p)-1] >= '0' && p[len(p)-1] <= '9' {
 				out[n-1] += " " + w
@@ -325,6 +340,7 @@ func keepUnits(words []string) []string {
 // listMarker: t starts with a list bullet (·, -, *, •, !, ✓, ✗, ⚠). The
 // first rune, not the first byte: most bullets are more than one byte.
 func listMarker(t string) bool {
-	r, _ := utf8.DecodeRuneInString(t)
-	return strings.ContainsRune("!·-*•✓✗⚠", r)
+	r, n := utf8.DecodeRuneInString(t)
+	// a marker and a space: "- item", not a flag ("-f - reads stdin")
+	return strings.ContainsRune("!·-*•✓✗⚠", r) && strings.HasPrefix(t[n:], " ")
 }

@@ -209,10 +209,10 @@ process.stdout.write(JSON.stringify(out));`)
 	if err := json.Unmarshal([]byte(got), &r); err != nil {
 		t.Fatalf("%v\n%s", err, got)
 	}
-	if r.Plain != "brench run http://127.0.0.1:18090/ --rate 50 -d 10s --warmup 2s --allow-private" {
+	if r.Plain != "brench run http://127.0.0.1:18090/ --rate 50 -d 10s --warmup 2s --allow-loopback" {
 		t.Errorf("plain: %s", r.Plain)
 	}
-	if !strings.HasPrefix(r.Gated, "brench run -f brench.json --allow-private") {
+	if !strings.HasPrefix(r.Gated, "brench run -f brench.json --allow-loopback") {
 		t.Errorf("gated: %s", r.Gated)
 	}
 	if !strings.Contains(r.Grpc, "brench grpc api.example.com:443 --method pkg.S/M") || !strings.Contains(r.Grpc, "--connections 4") {

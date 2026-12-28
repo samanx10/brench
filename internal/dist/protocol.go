@@ -85,6 +85,12 @@ const (
 	// virtual user. An older agent would pick them by weight, so the
 	// controller refuses it.
 	CapOnce = "once1"
+	// CapRampShare: the agent runs a constant-rate config with a ramp
+	// (rampUpSeconds) as one share of the run's ramped schedule
+	// (Message.Share), so the agents' slots together are exactly one
+	// machine's ramp. The controller splits the rate per agent, as before,
+	// when an agent lacks it (each then ramps its own part).
+	CapRampShare = "rampshare1"
 )
 
 // Message types.

@@ -112,6 +112,8 @@ func TestBaseURLAndVars(t *testing.T) {
 		"env in base set":      {text: "baseUrl: ${env:API:-http://127.0.0.1:9000}\nurl: /x\n", env: map[string]string{"API": "https://prod.example"}, want: "https://prod.example/x"},
 		"var in body":          {text: "url: https://a.example/\nvars: {who: ann}\nbody: '{\"u\":\"{{.Vars.who}}\"}'\n", want: "https://a.example/"},
 		"var from env":         {text: "url: https://a.example/{{.Vars.k}}\nvars: {k: \"${env:K}\"}\n", env: map[string]string{"K": "v1"}, want: "https://a.example/v1"},
+		"var in bare path":     {text: "baseUrl: https://a.example/v1\nurl: items/{{.Vars.q}}?q={{.Vars.q}}\nvars: {q: \"a&b c/d\"}\n", want: "https://a.example/v1/items/a&b%20c%2Fd?q=a%26b+c%2Fd"},
+		"var in query only":    {text: "baseUrl: https://a.example\nurl: \"?x={{.Vars.q}}\"\nvars: {q: \"a&b\"}\n", want: "https://a.example?x=a%26b"},
 		"other vars untouched": {text: "url: https://a.example/{{.Vars.other}}/{{.Vars.k}}\nvars: {k: x}\n", want: "https://a.example/{{.Vars.other}}/x"},
 		"duration forms":       {text: "url: https://a.example/\nduration: 1m30s\ntimeout: 5\nwarmup: 2s\nrampUp: 1s\n", want: "https://a.example/"},
 		"path without base":    {text: "url: /health\n", want: `url "/health" is a path: add baseUrl`},
@@ -122,7 +124,13 @@ func TestBaseURLAndVars(t *testing.T) {
 		"base with query":      {text: "baseUrl: https://a.example/?x=1\n", want: "leave the query out"},
 		"grpc base":            {text: "protocol: grpc\nbaseUrl: https://a.example\n", want: "baseUrl is for HTTP and WebSocket"},
 		"both durations":       {text: "url: https://a.example/\nduration: 10s\ndurationSeconds: 10\n", want: "duration and durationSeconds set the same thing"},
+		"fraction in workers":  {text: "url: https://a.example/\nworkers: 1.5\n", want: `line 2: "1.5" should be a whole number`},
+		"fraction in a step":   {text: "scenario:\n  steps:\n    - url: https://a.example/\n      weight: 2.5\n", want: `line 4: "2.5" should be a whole number`},
+		"fraction of seconds":  {text: "url: https://a.example/\nduration: 1.5\n", want: "https://a.example/"},
 		"bad duration":         {text: "url: https://a.example/\nduration: soon\n", want: `duration: "soon" is not a duration`},
+		"zero duration":        {text: "url: https://a.example/\nduration: 0s\n", want: `duration: "0s" is zero, which would run the 10s default`},
+		"zero timeout":         {text: "url: https://a.example/\ntimeout: 0\n", want: `timeout: "0" is zero`},
+		"zero warmup is none":  {text: "url: https://a.example/\nwarmup: 0s\n", want: "https://a.example/"},
 		"var also extracted":   {text: "vars: {token: x}\nscenario:\n  steps:\n    - url: https://a.example/\n      name: login\n      extract: {token: data.token}\n", want: `vars.token: scenario.steps[0] (login) also extracts "token"`},
 		"bad var name":         {text: "url: https://a.example/\nvars: {a-b: x}\n", want: "vars.a-b: a var name is letters"},
 		"unset env in var":     {text: "url: https://a.example/\nvars: {k: \"${env:NOPE}\"}\n", want: "vars.k: ${env:NOPE} is used but"},
@@ -143,6 +151,10 @@ func TestBaseURLAndVars(t *testing.T) {
 				t.Fatalf("url = %q, want %q", cfg.URL, tc.want)
 			}
 		})
+	}
+	chk, err := loadText(t, "url: https://a.example/\nvars: {who: ann}\ncheck: [{notContains: \"{{.Vars.who}}\"}, {contains: \"{{.Vars.who}}\"}]\n", loadOptions{})
+	if err != nil || chk.Check[0].NotContains != "ann" || chk.Check[1].Contains != "ann" {
+		t.Fatalf("vars in checks: %v %+v", err, chk.Check)
 	}
 	cfg, err := loadText(t, "url: https://a.example/\nvars: {who: ann}\nbody: '{\"u\":\"{{.Vars.who}}\"}'\nduration: 1m30s\ntimeout: 5\n", loadOptions{})
 	if err != nil || cfg.Body != `{"u":"ann"}` || cfg.DurationSeconds != 90 || cfg.TimeoutSeconds != 5 {
@@ -283,6 +295,120 @@ func TestSubstituteVars(t *testing.T) {
 		got, err := substituteVars(tc.in, vars, tc.url)
 		if err != nil || got != tc.want {
 			t.Errorf("substituteVars(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+// YAML anchors, aliases and merge keys keep their meaning in environments
+// and benchmarks, which are merged node by node.
+func TestAnchorsInEnvironmentsAndBenchmarks(t *testing.T) {
+	text := "url: https://a.example/\nheaders: &h {X-A: \"1\"}\nworkers: 2\nenvironments:\n" +
+		"  e1:\n    headers: *h\n    workers: 4\n" +
+		"  e2: &e2\n    workers: 6\n    timeout: 3s\n" +
+		"  e3: *e2\n" +
+		"  e4:\n    <<: *e2\n    workers: 7\n"
+	for env, want := range map[string]int{"e1": 4, "e3": 6, "e4": 7} {
+		cfg, err := loadText(t, text, loadOptions{env: env})
+		if err != nil {
+			t.Fatalf("-e %s: %v", env, err)
+		}
+		if cfg.Workers != want || cfg.Headers["X-A"] != "1" {
+			t.Errorf("-e %s: workers %d headers %v, want %d and X-A", env, cfg.Workers, cfg.Headers, want)
+		}
+		if env == "e4" && cfg.TimeoutSeconds != 3 {
+			t.Errorf("-e e4: the merged timeout was lost: %d", cfg.TimeoutSeconds)
+		}
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "brench.yaml")
+	proj := "url: https://a.example/\nheaders: &h {X-A: \"1\"}\nbenchmarks:\n  b1: &b1 {workers: 2, headers: *h}\n  b2: *b1\n"
+	if err := os.WriteFile(p, []byte(proj), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := readProject(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []string{"b1", "b2"} {
+		cfg, err := pr.config(b, loadOptions{getenv: func(string) string { return "" }})
+		if err != nil || cfg.Workers != 2 || cfg.Headers["X-A"] != "1" {
+			t.Errorf("benchmark %s: %v workers %d headers %v", b, err, cfg.Workers, cfg.Headers)
+		}
+	}
+}
+
+// Top-level x-* keys hold YAML anchors, as in docker compose: ignored, in
+// YAML and JSON (with every other error still on its line). Anywhere else
+// they are still unknown fields.
+func TestXKeysHoldAnchors(t *testing.T) {
+	cfg, err := loadText(t, "x-common: &common\n  workers: 3\n  durationSeconds: 2\nx-auth: &auth\n  Authorization: Bearer t\nurl: https://a.example/\n<<: *common\nheaders: *auth\n", loadOptions{})
+	if err != nil || cfg.Workers != 3 || cfg.DurationSeconds != 2 || cfg.Headers["Authorization"] != "Bearer t" {
+		t.Fatalf("anchors: %+v %v", cfg, err)
+	}
+	if cfg, err := loadText(t, "{\n  \"x-a\": {\"k\": [1, 2]},\n  \"url\": \"https://a.example/\",\n  \"x-b\": 2\n}\n", loadOptions{}); err != nil || cfg.URL != "https://a.example/" {
+		t.Fatalf("json x- keys: %+v %v", cfg, err)
+	}
+	for text, want := range map[string]string{
+		"{\n  \"x-a\": 1,\n  \"url\": \"https://a.example/\",\n  \"workers\": 1.5\n}\n": "line 4: workers should be a whole number",
+		"x-a: 1\nurl: https://a.example/\nworker: 2\n":                                  `line 3: unknown field "worker"`,
+		"url: https://a.example/\nheaders:\n  x-a: 1\ntls:\n  x-b: 1\n":                 `line 5: unknown field "x-b" (x- keys, for YAML anchors, are ignored only at the top level)`,
+	} {
+		if _, err := loadText(t, text, loadOptions{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error %v, want %q", text, err, want)
+		}
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "brench.yaml")
+	if err := os.WriteFile(p, []byte("x-auth: &auth\n  Authorization: Bearer t\nbenchmarks:\n  a:\n    url: https://a.example/\n    headers: *auth\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := readProject(p)
+	if err != nil || pr == nil {
+		t.Fatalf("project: %v", err)
+	}
+	if cfg, err := pr.config("a", loadOptions{}); err != nil || cfg.Headers["Authorization"] != "Bearer t" {
+		t.Fatalf("project benchmark: %+v %v", cfg, err)
+	}
+}
+
+// A YAML 1.1 word for a boolean (yes, y, on) is refused: yaml.v3 read it as
+// true, while YAML 1.2, JSON, the schema and editors read it as text. A
+// number or true/false as a header value is kept as written.
+func TestYAMLBooleansAreTrueOrFalse(t *testing.T) {
+	for _, v := range []string{"yes", "Y", "on", "no", "off"} {
+		if _, err := loadText(t, "url: https://a.example/\nallowPrivate: "+v+"\n", loadOptions{}); err == nil || !strings.Contains(err.Error(), `line 2: "`+v+`" should be true or false`) {
+			t.Errorf("allowPrivate: %s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"true", "false", "True"} {
+		if _, err := loadText(t, "url: https://a.example/\nallowPrivate: "+v+"\n", loadOptions{}); err != nil {
+			t.Errorf("allowPrivate: %s: %v", v, err)
+		}
+	}
+	cfg, err := loadText(t, "url: https://a.example/\nheaders:\n  X-Id: 5\n  X-F: 1.50\n  X-B: true\n", loadOptions{})
+	if err != nil || cfg.Headers["X-Id"] != "5" || cfg.Headers["X-F"] != "1.50" || cfg.Headers["X-B"] != "true" {
+		t.Fatalf("header values: %v %v", cfg.Headers, err)
+	}
+}
+
+// A limit error names the key the file used: duration: 2h is "duration in
+// a config file", not durationSeconds (which the file never wrote).
+func TestLimitErrorsNameTheFileKey(t *testing.T) {
+	dir := t.TempDir()
+	for body, want := range map[string]string{
+		"duration: 2h\n":               "(--duration/-d, duration in a config file)",
+		"durationSeconds: 7200\n":      "(--duration/-d, durationSeconds in a config file)",
+		"timeout: 2h\n":                "(--timeout, timeout in a config file)",
+		"rampUp: 30s\nduration: 10s\n": "(--ramp, rampUp in a config file)",
+	} {
+		p := filepath.Join(dir, "c.yaml")
+		if err := os.WriteFile(p, []byte("url: https://a.example/\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		usage(t, want, "run", "-f", p)
+		a, out, _, _ := testApp(t)
+		if code := a.Main([]string{"validate", p}); code != ExitUsage || !strings.Contains(out.String(), want) {
+			t.Errorf("validate %q: exit %d\n%s", body, code, out)
 		}
 	}
 }

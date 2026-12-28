@@ -89,6 +89,8 @@ func TestTrendsAPI(t *testing.T) {
 		"/api/trends?target=x&metric=p42":     400,
 		"/api/trends?target=x&last=0":         400,
 		"/api/trends/compare?a=run-000a&b=zz": 404,
+		"/api/trends/compare?a=run-000a":      400,
+		"/api/trends/compare":                 400,
 	} {
 		if w := get(t, s, path); w.Code != code {
 			t.Errorf("%s: %d, want %d", path, w.Code, code)

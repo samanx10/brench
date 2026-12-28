@@ -39,6 +39,9 @@ func TestDistRequestsAtARateInterleave(t *testing.T) {
 	if fr.TargetRPS != 100 {
 		t.Fatalf("target %v, want 100", fr.TargetRPS)
 	}
+	if fr.Test.Config.Requests != 250 {
+		t.Fatalf("config requests %d, want the run's -n 250", fr.Test.Config.Requests)
+	}
 	for i, a := range res.Agents {
 		want := []string{"125 of 250 requests at 100/s (slot 1 of every 2)", "125 of 250 requests at 100/s (slot 2 of every 2)"}[i]
 		if a.Schedule != want || a.Requests != 125 {

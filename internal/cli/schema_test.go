@@ -15,7 +15,7 @@ import (
 
 // schemaCheck is a small JSON Schema evaluator for the keywords
 // ConfigSchema uses (type, properties, additionalProperties,
-// patternProperties, items, enum, pattern). It returns the first problem.
+// patternProperties, propertyNames, items, enum, pattern). It returns the first problem.
 func schemaCheck(s map[string]any, v any, at string) error {
 	if t, ok := s["type"]; ok && !typeMatches(t, v) {
 		return fmt.Errorf("%s: %T does not match type %v", at, v, t)
@@ -43,6 +43,13 @@ func schemaCheck(s map[string]any, v any, at string) error {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		if pn, ok := s["propertyNames"].(map[string]any); ok {
+			for _, k := range keys {
+				if err := schemaCheck(pn, k, at+" key "+k); err != nil {
+					return err
+				}
+			}
+		}
 		for _, k := range keys {
 			if ps, ok := props[k].(map[string]any); ok {
 				if err := schemaCheck(ps, v[k], at+"."+k); err != nil {
@@ -211,6 +218,7 @@ func TestSchemaRefusesWhatBrenchRefuses(t *testing.T) {
 		"environments:\n  a:\n    environments: {}\n",
 		"duration: soon\n",
 		"workers: ten\n",
+		"workers: 1.5\n",
 		"tls: {minVersion: \"1.4\"}\n",
 	} {
 		if err := schemaCheck(s, toJSONValue(t, []byte(doc), false), "doc"); err == nil {
@@ -263,5 +271,25 @@ func TestGeneratedConfigsStartWithSchemaLine(t *testing.T) {
 	}
 	if err := schemaCheck(loadSchema(t), toJSONValue(t, out.Bytes(), false), "import"); err != nil {
 		t.Fatalf("schema refuses the imported config: %v", err)
+	}
+}
+
+// What brench refuses for a fraction the schema refuses too, and both take
+// a fraction of a second.
+func TestSchemaAndLoaderAgreeOnNumbers(t *testing.T) {
+	s := loadSchema(t)
+	for doc, ok := range map[string]bool{
+		"url: https://a.example/\nworkers: 1.5\n":           false,
+		"url: https://a.example/\nrequestsPerSecond: 2.5\n": false,
+		"url: https://a.example/\nduration: 1.5\n":          true,
+		"url: https://a.example/\nvars: {a-b: x}\n":         false,
+		"url: https://a.example/\nvars: {a_b: x}\n":         true,
+		"url: https://a.example/\ntimeout: 2\n":             true,
+	} {
+		_, lerr := loadText(t, doc, loadOptions{})
+		serr := schemaCheck(s, toJSONValue(t, []byte(doc), false), "doc")
+		if (lerr == nil) != ok || (serr == nil) != ok {
+			t.Errorf("%q: loader %v, schema %v, want ok=%v", doc, lerr, serr, ok)
+		}
 	}
 }

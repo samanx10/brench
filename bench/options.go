@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -96,6 +97,59 @@ type Options struct {
 	// Logger receives the engine's log lines (run started, run finished,
 	// drain warnings). Nil: they are discarded.
 	Logger *slog.Logger
+
+	// Steps make the run a scenario: each iteration sends one step picked
+	// by Weight (the default) or, with Sequence, every step in order, so a
+	// value one step extracts ({{.Vars.token}}) reaches the next. URL is
+	// then the URL of a step that leaves its own empty; Headers go with
+	// every step. Result.Steps has each step's numbers.
+	Steps []Step
+	// Sequence runs every step of Steps in order on each iteration (login,
+	// create, fetch) instead of picking one by weight. Each iteration starts
+	// with no extracted values, except those of Once steps.
+	Sequence bool
+	// Cookies gives each virtual user a cookie jar for Steps: a Set-Cookie
+	// is sent back on later requests. With Sequence the jar is emptied at
+	// the start of each iteration (unless a Once step filled it).
+	Cookies bool
+
+	// file is the run a config file describes (LoadFile); the fields above
+	// override it where they are set.
+	file *fileRun
+}
+
+// Step is one request of a scenario (Options.Steps).
+type Step struct {
+	// Name labels the step in Result.Steps (default "METHOD path").
+	Name string
+	// Method defaults to GET.
+	Method string
+	// URL may use brench templates, including values earlier steps
+	// extracted: {{.Vars.NAME}}. Empty: Options.URL.
+	URL string
+	// Headers are added to Options.Headers for this step.
+	Headers map[string]string
+	// Body is sent with the step. A step with neither Method nor Body sends
+	// Options.Body.
+	Body string
+	// Weight is the step's share of iterations when Sequence is off
+	// (default 1).
+	Weight int
+	// Extract maps a name to where its value comes from in the response:
+	// a JSON path (data.token, items.0.id), header:NAME, cookie:NAME or
+	// regex:PATTERN (first capture group). Later steps read it as
+	// {{.Vars.NAME}}.
+	Extract map[string]string
+	// ThinkTime is a pause after the step (Sequence only; whole
+	// milliseconds).
+	ThinkTime time.Duration
+	// Once runs the step once per virtual user, before its other steps: a
+	// login whose token the other steps use. Its requests are counted in
+	// its own Result.Steps entry.
+	Once bool
+	// Checks are response checks for this step, in Options.Checks form;
+	// Options.Checks apply to every step as well.
+	Checks []string
 }
 
 // ParseSLO checks an SLO spec such as "p99<50ms,errors<1%" without running
@@ -111,6 +165,21 @@ func ParseSLO(spec string) (string, error) {
 	return sloSpec(checks), nil
 }
 
+// checkNumbers refuses negative counts and durations.
+func (o Options) checkNumbers() error {
+	switch {
+	case o.Rate < 0:
+		return fmt.Errorf("bench: Rate is %d: use 0 (closed loop) or a positive number of requests per second", o.Rate)
+	case o.Concurrency < 0:
+		return fmt.Errorf("bench: Concurrency is %d: use 0 for the default or a positive number", o.Concurrency)
+	case o.Requests < 0:
+		return fmt.Errorf("bench: Requests is %d: use 0 (no count) or a positive number", o.Requests)
+	case o.Duration < 0 || o.Warmup < 0 || o.Timeout < 0:
+		return errors.New("bench: Duration, Warmup and Timeout must not be negative")
+	}
+	return nil
+}
+
 // wholeSeconds rounds a positive duration up to whole seconds.
 func wholeSeconds(d time.Duration) int {
 	if d <= 0 {
@@ -123,17 +192,8 @@ func wholeSeconds(d time.Duration) int {
 func (o Options) testConfig() (models.TestConfig, models.Limits, error) {
 	limits := models.DefaultLimits()
 	limits.AllowPrivate = o.AllowPrivate
-	if o.Rate < 0 {
-		return models.TestConfig{}, limits, fmt.Errorf("bench: Rate is %d: use 0 (closed loop) or a positive number of requests per second", o.Rate)
-	}
-	if o.Concurrency < 0 {
-		return models.TestConfig{}, limits, fmt.Errorf("bench: Concurrency is %d: use 0 for the default or a positive number", o.Concurrency)
-	}
-	if o.Requests < 0 {
-		return models.TestConfig{}, limits, fmt.Errorf("bench: Requests is %d: use 0 (no count) or a positive number", o.Requests)
-	}
-	if o.Duration < 0 || o.Warmup < 0 || o.Timeout < 0 {
-		return models.TestConfig{}, limits, errors.New("bench: Duration, Warmup and Timeout must not be negative")
+	if err := o.checkNumbers(); err != nil {
+		return models.TestConfig{}, limits, err
 	}
 	cfg := models.TestConfig{
 		Name:              o.Name,
@@ -165,6 +225,14 @@ func (o Options) testConfig() (models.TestConfig, models.Limits, error) {
 		}
 		cfg.Check = append(cfg.Check, c)
 	}
+	sc, err := o.scenario()
+	if err != nil {
+		return cfg, limits, err
+	}
+	cfg.Scenario = sc
+	if sc == nil && (o.Sequence || o.Cookies) {
+		return cfg, limits, errors.New("bench: Sequence and Cookies go with Steps")
+	}
 	switch {
 	case o.Duration > 0:
 		cfg.DurationSeconds = wholeSeconds(o.Duration)
@@ -194,7 +262,72 @@ func (o Options) testConfig() (models.TestConfig, models.Limits, error) {
 		}
 		return cfg, limits, libError(err)
 	}
+	// A template typo ({{.Vars.tokn}}) is an error now, not a run that
+	// sends "<no value>", as in brench run.
+	if err := loadtest.CheckTemplates(cfg, nil); err != nil {
+		return cfg, limits, fmt.Errorf("bench: %w", err)
+	}
 	return cfg, limits, nil
+}
+
+// scenario turns Steps into the engine's scenario (nil without steps).
+func (o Options) scenario() (*models.Scenario, error) {
+	if len(o.Steps) == 0 {
+		return nil, nil
+	}
+	sc := &models.Scenario{Mode: models.ScenarioWeighted, Cookies: o.Cookies}
+	if o.Sequence {
+		sc.Mode = models.ScenarioSequence
+	}
+	for i, st := range o.Steps {
+		at := fmt.Sprintf("bench: Steps[%d]", i)
+		if st.Name != "" {
+			at += " (" + st.Name + ")"
+		}
+		if st.URL == "" && o.URL == "" {
+			return nil, fmt.Errorf("%s: no URL: set the step's URL or Options.URL", at)
+		}
+		if st.Weight < 0 {
+			return nil, fmt.Errorf("%s: Weight is %d: use 0 for the default (1) or a positive number", at, st.Weight)
+		}
+		if st.ThinkTime < 0 {
+			return nil, fmt.Errorf("%s: ThinkTime must not be negative", at)
+		}
+		ms := st.ThinkTime.Milliseconds()
+		if st.ThinkTime%time.Millisecond != 0 {
+			ms++
+		}
+		m := models.Step{
+			Name:        st.Name,
+			Method:      strings.ToUpper(st.Method),
+			URL:         cmp.Or(st.URL, o.URL),
+			Body:        st.Body,
+			Weight:      max(1, st.Weight),
+			ThinkTimeMs: int(ms),
+			Once:        st.Once,
+		}
+		if len(st.Headers) > 0 {
+			m.Headers = make(map[string]string, len(st.Headers))
+			for k, v := range st.Headers {
+				m.Headers[k] = v
+			}
+		}
+		if len(st.Extract) > 0 {
+			m.Extract = make(map[string]string, len(st.Extract))
+			for k, v := range st.Extract {
+				m.Extract[k] = v
+			}
+		}
+		for _, c := range st.Checks {
+			pc, err := loadtest.ParseCheckFlag(c)
+			if err != nil {
+				return nil, fmt.Errorf("%s: Checks: %w", at, err)
+			}
+			m.Check = append(m.Check, pc)
+		}
+		sc.Steps = append(sc.Steps, m)
+	}
+	return sc, nil
 }
 
 // cliRef matches the CLI flag notes in engine messages, such as

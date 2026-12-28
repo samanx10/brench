@@ -81,6 +81,10 @@ func TestWatchRerunsOnChange(t *testing.T) {
 	if strings.Count(o, "brench: GET") != 2 || !strings.Contains(o, "change vs run ") || !strings.Contains(o, "p99") {
 		t.Errorf("stdout:\n%s", o)
 	}
+	// the edit changed the load (1 worker, then 2): the change says so
+	if !strings.Contains(o, "note: The baseline used different load") || !strings.Contains(o, "2 workers") {
+		t.Errorf("no load-change note:\n%s", o)
+	}
 	if e := errb.String(); !strings.Contains(e, "bench.yaml changed, running again") || !strings.Contains(e, "watch: stopped") {
 		t.Errorf("stderr:\n%s", e)
 	}
@@ -108,5 +112,30 @@ func TestWatchSnapshotSkipsOutputs(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "b.go"), []byte("y"), 0o600)
 	if ch := changed(snap, ws.snapshot()); len(ch) != 1 || !strings.HasSuffix(ch[0], "b.go") {
 		t.Fatalf("changed = %v", ch)
+	}
+}
+
+// --watch reruns when anything the run reads changes: the env file, the
+// data file of a step, TLS files, as well as the config.
+func TestWatchTargetsCoverWhatTheRunReads(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeTestFiles(t, dir, map[string]string{
+		"run.yaml":  "url: https://a.example/{{.Data.id}}\ndata: {file: top.csv}\ntls: {caFile: ca.pem}\nscenario:\n  steps:\n    - url: https://a.example/s/{{.Data.n}}\n      data: {file: step.csv}\n",
+		"top.csv":   "id\n1\n",
+		"step.csv":  "n\n1\n",
+		"ca.pem":    "x",
+		"stage.env": "A=1\n",
+	})
+	a, _, _, _ := testApp(t)
+	ws, err := a.watchTargets(loopOptions{}, []string{"-f", "run.yaml", "--env-file", "stage.env"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(ws.roots, " ")
+	for _, want := range []string{"run.yaml", "stage.env", "top.csv", "step.csv", "ca.pem"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("--watch does not watch %s: %s", want, got)
+		}
 	}
 }

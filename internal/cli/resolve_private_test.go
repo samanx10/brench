@@ -17,14 +17,22 @@ func TestResolveToPrivateAddressIsRefusedUpFront(t *testing.T) {
 }
 
 // A blocked loopback target is followed by the same command with
-// --allow-private, ready to copy.
+// --allow-loopback (enough for this machine), ready to copy; a private
+// network target under --allow-loopback gets --allow-private in its place.
 func TestPrivateTargetPrintsRetry(t *testing.T) {
 	a, _, errb, _ := testApp(t)
 	if code := a.Main([]string{"http://127.0.0.1:19849/a?b=1&c=2", "-d", "1s"}); code != ExitUsage {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
-	want := "If the server is yours:\n  brench run 'http://127.0.0.1:19849/a?b=1&c=2' -d 1s --allow-private\n"
+	want := "If the server is yours:\n  brench run 'http://127.0.0.1:19849/a?b=1&c=2' -d 1s --allow-loopback\n"
 	if !strings.Contains(errb.String(), want) {
 		t.Fatalf("no retry line in %q", errb.String())
+	}
+	a, _, errb, _ = testApp(t)
+	if code := a.Main([]string{"http://10.0.0.1/", "--allow-loopback", "-d", "1s"}); code != ExitUsage {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if want := "If the server is yours:\n  brench run http://10.0.0.1/ -d 1s --allow-private\n"; !strings.Contains(errb.String(), want) {
+		t.Fatalf("no private retry line in %q", errb.String())
 	}
 }

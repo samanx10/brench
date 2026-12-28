@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
 	"github.com/samanx10/brench/internal/slo"
 )
 
@@ -34,7 +35,7 @@ func writeMarkdown(w io.Writer, r models.FinalResult, history []models.FinalResu
 	md.responses(r)
 	md.phases(r.Phases)
 	md.stream(r.Stream)
-	md.steps(r.Steps)
+	md.steps(r.Steps, scenarioMode(r))
 	md.checks(r.Checks)
 	md.data(r.Data)
 	md.footer(r)
@@ -49,10 +50,11 @@ type mdWriter struct {
 
 func (m *mdWriter) p(format string, args ...any) { fmt.Fprintf(m.b, format+"\n", args...) }
 
-// cell escapes text for a table cell.
+// cell escapes text for a table cell, or a heading or quote line. Names
+// come from the config (run, step and check names, error text): < and >
+// are escaped so a renderer that allows inline HTML shows them as text.
 func cell(s string) string {
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return strings.ReplaceAll(s, "\n", " ")
+	return strings.NewReplacer("|", `\|`, "\n", " ", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 // code wraps s in a code span that survives backticks inside it.
@@ -185,14 +187,14 @@ func (m *mdWriter) slo(r *models.SLOResult) {
 	m.p("| Check | Actual | Result |")
 	m.p("|---|---|---|")
 	for _, c := range r.Checks {
-		res, actual := "✅ met", strconv.FormatFloat(c.Actual, 'f', -1, 64)+c.Unit
+		res, actual := "✅ met", strconv.FormatFloat(c.Actual, 'f', -1, 64)+slo.ShowUnit(c.Unit)
 		if !c.Pass {
 			res = "❌ missed"
 		}
 		if !c.Measured {
 			actual = "not measured"
 		}
-		m.p("| `%s %s %s%s` | %s | %s |", slo.Label(c.Metric, c.Step, c.Status), c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), c.Unit, actual, res)
+		m.p("| `%s %s %s%s` | %s | %s |", slo.Label(c.Metric, c.Step, c.Status), c.Op, strconv.FormatFloat(c.Threshold, 'f', -1, 64), slo.ShowUnit(c.Unit), actual, res)
 	}
 	m.p("")
 }
@@ -299,6 +301,10 @@ func (m *mdWriter) responses(r models.FinalResult) {
 		}
 		m.p("")
 	}
+	if n := share.ResentNote(r); n != "" {
+		m.b.WriteString(share.MarkdownNotes([]string{n}))
+		m.p("")
+	}
 	m.p("</details>")
 	m.p("")
 }
@@ -321,7 +327,7 @@ func (m *mdWriter) phases(ph *models.PhaseStats) {
 		m.p("| %s | %s | %s | %s |", row.name, fmtMs(row.l.P50), fmtMs(row.l.P99), fmtInt(row.l.Count))
 	}
 	m.p("")
-	m.p("%s new connections, %.1f%% of requests reused one.", fmtInt(ph.NewConns), ph.ConnReusePct)
+	m.p("%s, %.1f%% of requests reused one.", countOf(ph.NewConns, "new connection"), ph.ConnReusePct)
 	m.p("")
 	m.p("</details>")
 	m.p("")
@@ -379,12 +385,16 @@ func (m *mdWriter) segments(r models.FinalResult) {
 		if g.Latency != nil {
 			p50, p95, p99 = fmtMs(g.Latency.P50), fmtMs(g.Latency.P95), fmtMs(g.Latency.P99)
 		}
-		m.p("| %s | %s | %s | %s | %s | %s | %s |", span, cell(g.Label), fmtRate(g.Throughput), fmtPct(g.ErrorRate), p50, p95, p99)
+		errs := fmtPct(g.ErrorRate)
+		if g.Requests == 0 {
+			errs = "-" // a paused load sent nothing
+		}
+		m.p("| %s | %s | %s | %s | %s | %s | %s |", span, cell(g.Label), fmtRate(g.Throughput), errs, p50, p95, p99)
 	}
 	m.p("")
 }
 
-func (m *mdWriter) steps(steps []models.StepStats) {
+func (m *mdWriter) steps(steps []models.StepStats, mode string) {
 	if len(steps) == 0 {
 		return
 	}
@@ -407,6 +417,14 @@ func (m *mdWriter) steps(steps []models.StepStats) {
 			row += " " + fmtInt(st.Skipped) + " |"
 		}
 		m.p("%s", row)
+	}
+	if line := sessionRenewalsLine(steps); line != "" {
+		m.p("")
+		m.p("%s.", line)
+	}
+	if ns := share.ExtractNotes(steps, mode); len(ns) > 0 {
+		m.p("")
+		m.b.WriteString(share.MarkdownNotes(ns))
 	}
 	m.p("")
 	m.p("</details>")
@@ -438,6 +456,10 @@ func (m *mdWriter) checks(cs []models.CheckStat) {
 		m.p("| %s | %s | %s | %s | %s |", mark, cell(checkLabel(c)), fmtInt(c.Passes), fmtInt(c.Fails), fmtCheckPct(checkPct(c), c.Fails))
 	}
 	m.p("")
+	if ns := share.CheckNotes(cs); len(ns) > 0 {
+		m.b.WriteString(share.MarkdownNotes(ns))
+		m.p("")
+	}
 	m.p("</details>")
 	m.p("")
 }

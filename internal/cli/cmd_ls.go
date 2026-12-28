@@ -39,7 +39,8 @@ Run one with brench run NAME (or brench NAME); flags still override it.
 Flags:
   -f, --config FILE       the project file (default: ./brench.yaml, .yml, .json)
   -o, --output F          text (default) or json
-      --names             only the names, one per line (for scripts and completion)
+      --names             only the names, one per line (for scripts and
+                          completion)
       --no-color          no ANSI colours (also: NO_COLOR=1)
 
 Examples:
@@ -131,7 +132,7 @@ func (a *App) ls(args []string) int {
 		}
 		r.Target = methodURL(cfg)
 		r.Load = benchLoad(cfg)
-		if e, ok := lastRunOf(entries, n, cfg); ok {
+		if e, ok := lastRunOf(entries, n, cfg, absPath(path)); ok {
 			r.LastRun, r.LastAt = trend.ShortID(e.Run.Test.ID), e.Run.Test.CreatedAt.Local().Format("2006-01-02 15:04")
 			r.P99, r.RPS = sane(e.Run.Latency.P99), sane(e.Run.Throughput)
 		}
@@ -161,7 +162,11 @@ func (a *App) ls(args []string) int {
 		}
 		fmt.Fprintf(a.stdout, "  %s  %s  %s  %s\n", padRight(r.Name, wn), padRight(r.Target, wt), padRight(r.Load, wl), last)
 	}
-	fmt.Fprintf(a.stdout, "\nRun one: brench run %s\n", p.names[0])
+	if file != "" {
+		fmt.Fprintf(a.stdout, "\nRun one: brench run -f %s %s\n", shellQuote(path), p.names[0])
+	} else {
+		fmt.Fprintf(a.stdout, "\nRun one: brench run %s\n", p.names[0])
+	}
 	return ExitOK
 }
 
@@ -191,12 +196,16 @@ func benchLoad(c models.TestConfig) string {
 	return fmt.Sprintf("%s, %ds", load, d)
 }
 
-// lastRunOf is the newest run of benchmark name in the history: saved as
-// that benchmark, or a run with its name and target.
-func lastRunOf(entries []runLogEntry, name string, cfg models.TestConfig) (runLogEntry, bool) {
+// lastRunOf is the newest run of benchmark name of the project file
+// (absolute) in the history: saved as that benchmark of that file, or (a
+// run saved without its file) a run with its name and target.
+func lastRunOf(entries []runLogEntry, name string, cfg models.TestConfig, project string) (runLogEntry, bool) {
 	for _, e := range entries {
-		if e.Meta.Benchmark == name {
-			return e, true
+		if e.Meta.Benchmark == name && e.Meta.Project != "" {
+			if samePath(e.Meta.Project, project) {
+				return e, true
+			}
+			continue
 		}
 		if e.Run.Test.Config.Name == name && e.Run.Test.Config.URL == cfg.URL {
 			return e, true

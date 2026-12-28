@@ -139,11 +139,22 @@ func TestVsExec(t *testing.T) {
 	t.Setenv("BRENCH_TEST_HELPER_ADDR", addr)
 	a, _, errb, _ := loopApp(t, nil)
 	// one server for both targets
-	code := a.Main([]string{"vs", "http://" + addr + "/a", "http://" + addr + "/b", "--rounds", "1", "--round", "1s", "-c", "1", "-q", "--exec", helperCommand(), "--exec-log", filepath.Join(t.TempDir(), "s.log")})
+	code := a.Main([]string{"vs", "http://" + addr + "/a", "http://" + addr + "/b", "--rounds", "3", "--round", "1s", "-c", "1", "-q", "--exec", helperCommand(), "--exec-log", filepath.Join(t.TempDir(), "s.log")})
 	if code != ExitOK {
 		t.Fatalf("vs --exec: %d %s", code, errb)
 	}
 	if !strings.Contains(errb.String(), "loopback targets are allowed") || !strings.Contains(errb.String(), "exec: stopped pid") {
 		t.Errorf("stderr: %s", errb)
+	}
+}
+
+// Two brench processes with --exec at once must not share a log file.
+func TestExecLogPathPerProcess(t *testing.T) {
+	p := execLogPath("server")
+	if !strings.HasSuffix(p, fmt.Sprintf("server-%d.log", os.Getpid())) {
+		t.Fatalf("log path %s does not name this process", p)
+	}
+	if execLogPath("server-a") == execLogPath("server-b") {
+		t.Fatal("vs sides share a log")
 	}
 }

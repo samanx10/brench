@@ -34,9 +34,11 @@ MAX_DURATION_SECONDS and private\-address blocking); a controller cannot raise
 them. See docs/distributed.md.
 
 Examples:
-  brench run https://api.example.com/ \-\-rate 2000 \-d 1m \-\-agents ssh://load1,ssh://load2
-  brench agent \-\-listen 127.0.0.1:7070 \-\-token "$BRENCH_AGENT_TOKEN" \-\-tls\-cert agent.pem \-\-tls\-key agent\-key.pem
-  brench run https://api.example.com/ \-c 100 \-\-agents 10.0.0.5:7070#sha256:AB12... \-\-agent\-token "$BRENCH_AGENT_TOKEN"
+  brench run https://example.com/ \-\-rate 2000 \-d 1m \-\-agents ssh://l1,ssh://l2
+  brench agent \-\-listen 127.0.0.1:7070 \-\-token "$BRENCH_AGENT_TOKEN" \e
+      \-\-tls\-cert agent.pem \-\-tls\-key agent\-key.pem
+  brench run \-c 100 \-\-agents 10.0.0.5:7070#sha256:AB12... \e
+      https://api.example.com/ \-\-agent\-token "$BRENCH_AGENT_TOKEN"
 .fi
 .SH SEE ALSO
 .BR brench (1)

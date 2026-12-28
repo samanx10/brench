@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -260,6 +261,33 @@ components:
 		email := post.Body[strings.Index(post.Body, "<email>")+7 : strings.Index(post.Body, "</email>")]
 		if !regexp.MustCompile(`^user\d+@example\.com$`).MatchString(email) {
 			t.Fatalf("email %q", email)
+		}
+	}
+}
+
+// TestGenDiscriminatorAndReadOnly: a generated body names its type in the
+// discriminator property (the mapping key, else the schema name), and
+// leaves out readOnly properties even when they are required (that
+// applies to responses). Before, petType was a random word the server
+// would refuse and the readOnly id was sent.
+func TestGenDiscriminatorAndReadOnly(t *testing.T) {
+	data, err := os.ReadFile("testdata/discriminator.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, skipped, err := ImportOpenAPI(data, OpenAPIOptions{Methods: []string{"POST"}})
+	if err != nil || len(skipped) != 0 {
+		t.Fatal(err, skipped)
+	}
+	want := map[string]string{"/pets": `"petType":"Cat"`, "/pets3": `"petType":"kitty"`}
+	for _, st := range cfg.Scenario.Steps {
+		if strings.Contains(st.Body, `"id"`) || strings.Contains(st.Body, "createdAt") {
+			t.Errorf("%s sends a readOnly property: %s", st.URL, st.Body)
+		}
+		for path, w := range want {
+			if strings.HasSuffix(st.URL, path) && !strings.Contains(st.Body, w) {
+				t.Errorf("%s body %s, want %s", path, st.Body, w)
+			}
 		}
 	}
 }

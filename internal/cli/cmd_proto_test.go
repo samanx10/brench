@@ -275,3 +275,50 @@ func TestGRPCReflectionSendsHeaders(t *testing.T) {
 		t.Fatal("the authorization metadata landed in the JSON report")
 	}
 }
+
+// The dev-loop guide says ws and grpc take --no-save and --exec like run;
+// both were "unknown flag".
+func TestWSTakesLoopFlags(t *testing.T) {
+	srv := httptest.NewServer(prototarget.WSHandler(time.Now()))
+	defer srv.Close()
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/echo"
+	a, _, errb, hist := loopApp(t, nil)
+	if code := a.Main([]string{"ws", u, "--message", "ping", "-n", "3", "-c", "1", "--allow-private", "-q", "--no-save"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	if _, err := os.Stat(hist); err == nil {
+		t.Error("--no-save: the ws run was saved")
+	}
+	// --wait-for parses (and is checked) like run's: it needs --exec
+	a, _, errb, _ = loopApp(t, nil)
+	if code := a.Main([]string{"ws", u, "--message", "ping", "-n", "3", "--allow-private", "-q", "--wait-for", "127.0.0.1:1"}); code != ExitUsage || strings.Contains(errb.String(), "unknown flag") {
+		t.Fatalf("--wait-for: exit %d: %s", code, errb)
+	}
+}
+
+// An unknown --method or a --data that does not fit the request message is
+// a usage error (exit 2) with a pointer to --list, not "run failed to
+// start" (exit 3): the server answered, the flags were wrong.
+func TestGRPCUsageErrors(t *testing.T) {
+	addr := grpcTestServer(t)
+	protoDir := writeTargetProto(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--method", "brench.target.Target/Nope"}, "grpc: service brench.target.Target has no method Nope (brench grpc HOST:PORT --list shows the methods)"},
+		{[]string{"--method", "brench.nope.Svc/Echo"}, "grpc: service brench.nope.Svc not found (brench grpc HOST:PORT --list"},
+		{[]string{"--method", "brench.target.Target/Echo", "--data", `{"nope": 1}`}, "grpc: --data does not match brench.target.EchoRequest"},
+	} {
+		args := append([]string{"grpc", addr, "--plaintext", "--allow-private", "-n", "1", "--no-save", "--proto", filepath.Join(protoDir, "api", "target.proto"), "--import-path", protoDir}, tc.args...)
+		a, _, errb, _ := testApp(t)
+		if code := a.Main(args); code != ExitUsage || !strings.Contains(errb.String(), tc.want) || strings.Contains(errb.String(), "failed to start") {
+			t.Errorf("%v: exit %d, stderr %q, want %q", tc.args, code, errb.String(), tc.want)
+		}
+	}
+	// a server that is not there is still the run failing (exit 3)
+	a, _, errb, _ := testApp(t)
+	if code := a.Main([]string{"grpc", "127.0.0.1:1", "--plaintext", "--allow-private", "-n", "1", "--no-save", "--method", "brench.target.Target/Echo"}); code != ExitRunFailed {
+		t.Errorf("no server: exit %d, stderr %q", code, errb.String())
+	}
+}

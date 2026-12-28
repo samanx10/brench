@@ -52,7 +52,7 @@ func (d *dnsTable) lookup(_ context.Context, host string) ([]net.IPAddr, error) 
 func ttlGuard(t *testing.T, proxy string) (*proxyGuard, *dnsTable, *time.Time) {
 	t.Helper()
 	pu, _ := url.Parse(proxy)
-	g := newProxyGuard(pu, (&net.Dialer{}).DialContext, nil, nil)
+	g := newProxyGuard(pu, (&net.Dialer{}).DialContext, nil, nil, addrPolicy{})
 	d := &dnsTable{m: map[string][]string{}}
 	g.lookup = d.lookup
 	clock := time.Unix(1_000_000, 0)

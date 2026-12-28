@@ -33,7 +33,8 @@ It takes every brench run flag for the request (-X, -H, -b, --bearer, --data,
 --env-file). With no URL and no -f it uses brench.yaml in this folder.
 
 Flags (besides the run flags):
-      --body-limit N      show at most N bytes of each body (default 2048; 0 = all)
+      --body-limit N      show at most N bytes of each body (default 2048;
+                          0 = all)
   -o, --output json       print the request(s) and response(s) as JSON
 
 Exit codes: 0 every request got a response and every check passed,
@@ -41,7 +42,8 @@ Exit codes: 0 every request got a response and every check passed,
 
 Examples:
   brench probe https://api.example.com/health
-  brench probe https://api.example.com/orders -X POST -b @order.json --bearer "$TOKEN"
+  brench probe https://api.example.com/orders -X POST -b @order.json \
+      --bearer "$TOKEN"
   brench probe http://127.0.0.1:8080/ --allow-private --check status=200
   brench probe -e staging                      the scenario in brench.yaml, once
 `
@@ -203,6 +205,9 @@ func (a *App) writeOnce(w io.Writer, steps []loadtest.ProbeStep, h hider, limit 
 				mark = paint("31", "FAIL")
 			}
 			fmt.Fprintf(w, "  check    %s  %s\n", mark, h.hide(c.Name))
+			if c.Why != "" {
+				fmt.Fprintf(w, "           %s\n", paint("33", c.Why))
+			}
 		}
 		if st.Status == 401 || st.Status == 403 {
 			fmt.Fprintln(w, "  hint     the server refused the credentials: check the Authorization header or token (--bearer, -H, ${env:NAME})")
@@ -211,7 +216,7 @@ func (a *App) writeOnce(w io.Writer, steps []loadtest.ProbeStep, h hider, limit 
 			fmt.Fprintln(w)
 		}
 	}
-	fmt.Fprintln(w, "Nothing was recorded. Drop --once to run the load test.")
+	fmt.Fprintln(w, "Nothing was recorded. brench run (without --once) runs the load test.")
 }
 
 func timingText(t loadtest.ProbeTimings) string {
@@ -352,7 +357,11 @@ func onceJSON(steps []loadtest.ProbeStep, h hider, limit int) map[string]any {
 			}
 		}
 		for _, c := range st.Checks {
-			j.Checks = append(j.Checks, map[string]any{"name": h.hide(c.Name), "passed": c.Passed})
+			jc := map[string]any{"name": h.hide(c.Name), "passed": c.Passed}
+			if c.Why != "" {
+				jc["why"] = c.Why
+			}
+			j.Checks = append(j.Checks, jc)
 			ok = ok && c.Passed
 		}
 		ok = ok && st.Err == ""

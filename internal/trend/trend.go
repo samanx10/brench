@@ -121,10 +121,10 @@ func Target(r models.FinalResult) string {
 }
 
 // Shape is a run's load shape in words: "constant rate 200/s, 10 workers,
-// 30s". Two runs of one target are compared only when their shapes match.
+// 30s", or "closed loop, 10 workers, 500 requests" for a -n run. Two runs of one target are compared only when their shapes match.
 func Shape(r models.FinalResult) string {
 	c := r.Test.Config
-	s := gate.LoadText(c) + fmt.Sprintf(", %ds", c.DurationSeconds)
+	s := gate.LoadText(c) + ", " + gate.LengthText(c)
 	if len(c.Stages) > 0 {
 		s += fmt.Sprintf(", %d stages", len(c.Stages))
 	}

@@ -8,9 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/samanx10/brench/internal/envexpand"
+	"github.com/samanx10/brench/internal/hostlist"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
 )
@@ -64,6 +66,10 @@ type Options struct {
 	// them as written. The CLI sets an allowlist lookup only with
 	// --expand-env --env-allow.
 	EnvLookup envexpand.Lookup
+	// EnvHosts are the only hosts a call whose arguments use ${env:NAME} may
+	// send requests to (--env-hosts); a call to another host is refused
+	// before any variable is read. Required with EnvLookup.
+	EnvHosts *hostlist.List
 	// Redact strips secrets (auth headers, bodies) before a result is stored,
 	// written or returned. Optional but the CLI always sets it.
 	Redact func(models.FinalResult) models.FinalResult
@@ -83,6 +89,12 @@ type Server struct {
 
 	storeMu sync.Mutex
 	mem     *store.FileStore // used when StorePath is ""
+
+	// loadMu guards loading: the tool whose load is running ("" when
+	// none). One load at a time, as in brench serve: two runs on one
+	// machine measure each other.
+	loadMu  sync.Mutex
+	loading string
 }
 
 // New builds a server with the standard tool set.
@@ -124,6 +136,9 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 	Annotations map[string]any `json:"annotations,omitempty"`
 	run         handler
+	// load: the tool sends load (run_benchmark, find_rate,
+	// compare_targets, benchmark_llm) and takes the one load slot.
+	load bool
 }
 
 func (s *Server) register(t *tool) { s.tools[t.Name] = t }
@@ -137,7 +152,7 @@ func (s *Server) toolList() []*tool {
 	return out
 }
 
-var order = []string{"run_benchmark", "explain_result", "compare_targets", "benchmark_llm", "check_regression", "list_runs", "get_run"}
+var order = []string{"run_benchmark", "explain_result", "compare_targets", "find_rate", "benchmark_llm", "check_regression", "list_runs", "get_run"}
 
 func toolOrder(name string) int {
 	for i, n := range order {
@@ -152,12 +167,21 @@ func toolOrder(name string) int {
 type callContext struct {
 	conn          *conn
 	progressToken json.RawMessage
+	sent          bool    // a progress notification went out
+	last          float64 // its progress value
 }
 
+// progress sends notifications/progress. MCP requires the value to grow
+// with every notification, so one that does not (a run past its planned
+// time while it drains) is not sent.
 func (c *callContext) progress(done, total float64, msg string) {
 	if c == nil || c.conn == nil || len(c.progressToken) == 0 {
 		return
 	}
+	if c.sent && done <= c.last {
+		return
+	}
+	c.sent, c.last = true, done
 	p := map[string]any{"progressToken": c.progressToken, "progress": done, "message": msg}
 	if total > 0 {
 		p["total"] = total
@@ -174,7 +198,7 @@ func (s *Server) callTool(ctx context.Context, c *conn, raw json.RawMessage) (an
 		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, errInvalidParams("tools/call: %v", err)
+		return nil, errInvalidParams(`tools/call: params %s, like {"name": "list_runs", "arguments": {}}`, jsonProblem(err))
 	}
 	t, ok := s.tools[p.Name]
 	if !ok {
@@ -183,7 +207,16 @@ func (s *Server) callTool(ctx context.Context, c *conn, raw json.RawMessage) (an
 	if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
 		p.Arguments = json.RawMessage("{}")
 	}
-	res, err := t.run(ctx, &callContext{conn: c, progressToken: p.Meta.ProgressToken}, p.Arguments)
+	var res toolResult
+	var err error
+	if t.load && !s.takeLoad(t.Name) {
+		err = fmt.Errorf("%s is running: brench runs one load at a time so two runs do not measure each other on this machine; call this tool again when it has returned", s.loadingNow())
+	} else {
+		if t.load {
+			defer s.freeLoad()
+		}
+		res, err = t.run(ctx, &callContext{conn: c, progressToken: p.Meta.ProgressToken}, p.Arguments)
+	}
 	if err != nil {
 		// Tool failures are results with isError, so the model can read and react.
 		var ae argError
@@ -207,6 +240,28 @@ func (s *Server) callTool(ctx context.Context, c *conn, raw json.RawMessage) (an
 	return out, nil
 }
 
+func (s *Server) takeLoad(name string) bool {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	if s.loading != "" {
+		return false
+	}
+	s.loading = name
+	return true
+}
+
+func (s *Server) freeLoad() {
+	s.loadMu.Lock()
+	s.loading = ""
+	s.loadMu.Unlock()
+}
+
+func (s *Server) loadingNow() string {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	return orDefault(s.loading, "another benchmark")
+}
+
 // argError marks a bad tool argument (reported as a tool error, not a protocol error).
 type argError struct{ msg string }
 
@@ -220,7 +275,12 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	dec := json.NewDecoder(bytesReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
-		return argErrorf("%v", err)
+		// callTool prefixes "invalid arguments: "
+		msg := jsonProblem(err)
+		if strings.HasPrefix(msg, "must be ") { // the arguments themselves
+			msg = "need " + strings.TrimPrefix(msg, "must be ")
+		}
+		return argErrorf("%s", msg)
 	}
 	return nil
 }

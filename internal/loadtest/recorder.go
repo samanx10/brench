@@ -1,6 +1,7 @@
 package loadtest
 
 import (
+	"maps"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -31,7 +32,11 @@ type requestRecord struct {
 	proto bool
 	// checks are the request's check outcomes (true = passed), for the
 	// plan's checks checkBase, checkBase+1, ...; nil without checks.
-	checks    []bool
+	checks   []bool
+	checkWhy []uint8 // per check: why a failed one failed (checkWhy*)
+	// resent: the direct HTTP/1.1 path sent the request again after its
+	// connection failed with the request written and no response byte.
+	resent    bool
 	checkBase int
 	// trace: the request's trace ids (TestConfig.Trace), nil without.
 	trace *traceIDs
@@ -69,6 +74,7 @@ type shard struct {
 	errors        map[string]int64
 	lateStarts    int64
 	backlogged    int64
+	resent        int64
 	maxQueueDelay time.Duration
 	steps         []stepAcc  // per scenario step, nil for single-URL runs
 	checks        []checkAcc // per check of the plan (plan.checks), nil without
@@ -90,7 +96,7 @@ type shard struct {
 }
 
 // checkAcc counts one response check.
-type checkAcc struct{ pass, fail int64 }
+type checkAcc struct{ pass, fail, cut, tmpl int64 }
 
 // initChecks gives every shard room for n checks. Call it before any
 // request is recorded.
@@ -107,7 +113,9 @@ func (r *recorder) initChecks(n int) {
 type stepAcc struct {
 	latency    Histogram
 	ok, failed int64
-	skipped    int64 // weighted picks deferred: a value the step uses was not set yet
+	skipped    int64            // weighted picks deferred: a value the step uses was not set yet
+	renewals   int64            // expired MCP sessions: the user ran its set-up again
+	misses     map[string]int64 // extract variables that found nothing, by name
 	status     map[int]int64
 	errors     map[string]int64
 }
@@ -117,6 +125,13 @@ func (a *stepAcc) merge(o *stepAcc) {
 	a.ok += o.ok
 	a.failed += o.failed
 	a.skipped += o.skipped
+	a.renewals += o.renewals
+	for k, v := range o.misses {
+		if a.misses == nil {
+			a.misses = map[string]int64{}
+		}
+		a.misses[k] += v
+	}
 	for k, v := range o.status {
 		a.status[k] += v
 	}
@@ -202,6 +217,9 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 	if rec.backlogged {
 		sh.backlogged++
 	}
+	if rec.resent {
+		sh.resent++
+	}
 	if queue > sh.maxQueueDelay {
 		sh.maxQueueDelay = queue
 	}
@@ -224,6 +242,14 @@ func (r *recorder) record(sh *shard, rec *requestRecord) {
 				sh.checks[k].pass++
 			} else {
 				sh.checks[k].fail++
+				if j < len(rec.checkWhy) {
+					switch rec.checkWhy[j] {
+					case checkWhyCut:
+						sh.checks[k].cut++
+					case checkWhyTemplate:
+						sh.checks[k].tmpl++
+					}
+				}
 			}
 		}
 	}
@@ -258,6 +284,30 @@ func (r *recorder) skip(sh *shard, step int) {
 	sh.mu.Lock()
 	if step >= 0 && step < len(sh.steps) {
 		sh.steps[step].skipped++
+	}
+	sh.mu.Unlock()
+}
+
+// extractMiss counts a response of step in which extract variable name
+// found nothing. Measured window only.
+func (r *recorder) extractMiss(sh *shard, step int, name string) {
+	sh.mu.Lock()
+	if step >= 0 && step < len(sh.steps) {
+		a := &sh.steps[step]
+		if a.misses == nil {
+			a.misses = map[string]int64{}
+		}
+		a.misses[name]++
+	}
+	sh.mu.Unlock()
+}
+
+// renewal counts an expired MCP session seen on step: the virtual user
+// runs its set-up again. Measured window only.
+func (r *recorder) renewal(sh *shard, step int) {
+	sh.mu.Lock()
+	if step >= 0 && step < len(sh.steps) {
+		sh.steps[step].renewals++
 	}
 	sh.mu.Unlock()
 }
@@ -369,6 +419,7 @@ type totals struct {
 	phases        phaseAcc
 	lateStarts    int64
 	backlogged    int64
+	resent        int64
 	maxQueueDelay time.Duration
 	lateWindow    int64
 	steps         []stepAcc
@@ -388,6 +439,7 @@ func (r *recorder) totals() *totals {
 		t.phases.merge(&sh.phases)
 		t.lateStarts += sh.lateStarts
 		t.backlogged += sh.backlogged
+		t.resent += sh.resent
 		t.maxQueueDelay = max(t.maxQueueDelay, sh.maxQueueDelay)
 		t.lateWindow += sh.lateWindow
 		for i := range t.steps {
@@ -399,6 +451,8 @@ func (r *recorder) totals() *totals {
 		for i := range sh.checks {
 			t.checks[i].pass += sh.checks[i].pass
 			t.checks[i].fail += sh.checks[i].fail
+			t.checks[i].cut += sh.checks[i].cut
+			t.checks[i].tmpl += sh.checks[i].tmpl
 		}
 		t.exemplars.merge(&sh.exemplars)
 		if sh.serverTiming != nil {
@@ -431,6 +485,10 @@ func (t *totals) stepStats(names []string) []models.StepStats {
 			StatusCodes: a.status,
 			Skipped:     a.skipped,
 		}
+		out[i].SessionRenewals = a.renewals
+		if len(a.misses) > 0 {
+			out[i].ExtractMisses = maps.Clone(a.misses)
+		}
 		if len(a.errors) > 0 {
 			out[i].Errors = a.errors
 		}
@@ -447,6 +505,7 @@ func (t *totals) checkStats(names []models.CheckStat) []models.CheckStat {
 	for i := range out {
 		if i < len(t.checks) {
 			out[i].Passes, out[i].Fails = t.checks[i].pass, t.checks[i].fail
+			out[i].Cut, out[i].TemplateErrors = t.checks[i].cut, t.checks[i].tmpl
 		}
 	}
 	return out

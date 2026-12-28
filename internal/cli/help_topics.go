@@ -31,7 +31,8 @@ report's per-second chart shows the shape; an SLO judges the whole run.
 
 Examples:
   brench https://api.example.com/ --stages 30s:200,2m:200,30s:0
-  brench https://api.example.com/ --stages 20s:100,20s:200,20s:400 --slo 'p99<300ms'
+  brench https://api.example.com/ --stages 20s:100,20s:200,20s:400 \
+      --slo 'p99<300ms'
   brench https://api.example.com/ --stages 30s:10w,1m:50w
 
 See also: brench help run (Load shape), docs/guide/cli.md
@@ -69,11 +70,13 @@ requests>N are judged at the end only. With --agents the controller judges
 the merged numbers (step= checks at the end only).
 
 Examples:
-  brench https://api.example.com/ --rate 200 -d 1m --slo 'p99<250ms,error-rate<0.1%'
+  brench https://api.example.com/ --rate 200 -d 1m \
+      --slo 'p99<250ms,error-rate<0.1%'
   brench https://api.example.com/ -c 50 --slo 'rps>1000' --slo 'p95<100ms'
   brench https://api.example.com/ --check status=200 --slo 'checks>99%'
   brench -f flow.yaml --slo 'p99{step=login}<500ms,error-rate{status=5xx}<0.1%'
-  brench https://api.example.com/ --rate 500 -d 10m --slo 'error-rate<1%' --abort-on-fail
+  brench https://api.example.com/ --rate 500 -d 10m --slo 'error-rate<1%' \
+      --abort-on-fail
 
 Quote the list in your shell: < and > are redirections.
 See also: brench help checks, brench help baseline, brench gate
@@ -89,10 +92,11 @@ numbers stay comparable; to fail the run on its checks use --slo 'checks>99%'.
   contains=TEXT           the body contains TEXT
   not-contains=TEXT       the body does not contain TEXT
   matches=REGEX           the body matches the Go regular expression
+  not-matches=REGEX       the body does not match it
   header=NAME             the header is present
   header=NAME~TEXT        its value contains TEXT
   json=PATH               the JSON path is present (data.id, items.0.price)
-  json=PATH=VALUE         its value equals VALUE
+  json=PATH=VALUE         its value equals VALUE (json=PATH= : the empty string)
   max-ms=500              the request took at most 500 ms
 
 In a config file: check: [{status: 2xx}, {json: data.id}, {maxMs: 300}], at
@@ -101,9 +105,12 @@ response fails every check. Reports show a Checks table; JUnit has one test
 case per check.
 
 Examples:
-  brench https://api.example.com/items --check status=200 --check json=items.0.id
-  brench https://api.example.com/ --check header=Content-Type~json --check max-ms=300
-  brench https://api.example.com/ --check not-contains=error --slo 'checks>99.9%'
+  brench https://api.example.com/items --check status=200 \
+      --check json=items.0.id
+  brench https://api.example.com/ --check header=Content-Type~json \
+      --check max-ms=300
+  brench https://api.example.com/ --check not-contains=error \
+      --slo 'checks>99.9%'
 
 See also: brench help data, brench help slo, docs/guide/config.md (Checks)
 `
@@ -132,7 +139,8 @@ agents.
 
 Examples:
   brench 'https://api.example.com/users/{{.Data.line}}' --data ids.txt
-  brench https://api.example.com/login -m POST --data users.csv --data-mode unique -b '{"email":"{{.Data.email}}"}'
+  brench https://api.example.com/login -m POST --data users.csv \
+      --data-mode unique -b '{"email":"{{.Data.email}}"}'
   brench run -f examples/data-login.yaml --allow-private
 
 See also: brench help checks, docs/guide/config.md (Test data)
@@ -157,9 +165,12 @@ brench report FILE --prometheus-textfile PATH writes a saved result for the
 node_exporter textfile collector.
 
 Examples:
-  brench https://api.example.com/ --rate 200 -d 5m --prometheus 9464 --metrics-linger 30s
-  brench https://api.example.com/ -d 10m --otlp http://127.0.0.1:4318 --metrics-label env=staging
-  brench report out.json --prometheus-textfile /var/lib/node_exporter/brench.prom
+  brench https://api.example.com/ --rate 200 -d 5m --prometheus 9464 \
+      --metrics-linger 30s
+  brench https://api.example.com/ -d 10m --otlp http://127.0.0.1:4318 \
+      --metrics-label env=staging
+  brench report out.json \
+      --prometheus-textfile /var/lib/node_exporter/brench.prom
 
 See also: docs/guide/metrics.md, examples/grafana/
 `
@@ -173,8 +184,9 @@ the two runs were measured at different times). A missing FILE is a note, so
 a first CI run passes and --save-baseline creates it.
 
 --fail-on-regression LIMITS exits 1 when a metric got worse by more than its
-limit: 10% (p50, p95, p99 and rps) or a list such as p99:10%,rps:-5%,error-rate:1
-(points). It needs --baseline. A failed run is never saved as a baseline.
+limit: 10% (p50, p95, p99 and rps) or a list such as
+p99:10%,rps:-5%,error-rate:1 (points). It needs --baseline. A failed run is
+never saved as a baseline.
 
 For a decision that holds up on noisy shared runners, brench gate
 --baseline-target URL measures both builds in alternating rounds.
@@ -182,7 +194,8 @@ For a decision that holds up on noisy shared runners, brench gate
 Examples:
   brench run -f bench.yaml --save-baseline base.json
   brench run -f bench.yaml --baseline base.json --fail-on-regression p99:10%
-  brench run -f bench.yaml --baseline base.json --fail-on-regression 10% --save-baseline base.json
+  brench run -f bench.yaml --baseline base.json --fail-on-regression 10% \
+      --save-baseline base.json
 
 See also: brench help gate, docs/guide/ci.md
 `
@@ -235,7 +248,8 @@ recorded (test.config.arrivalSeed); --seed N fixes it.
 
 Examples:
   brench https://api.example.com/ --rate 200 -d 1m --trace
-  brench https://api.example.com/ --rate 200 --trace-url 'https://jaeger.example.com/trace/{trace_id}'
+  brench https://api.example.com/ --rate 200 \
+      --trace-url 'https://jaeger.example.com/trace/{trace_id}'
   brench https://api.example.com/ --rate 500 -d 2m --arrival poisson
   brench https://api.example.com/ --rate 500 -d 2m --arrival burst:50
 

@@ -162,6 +162,7 @@
 <li><a href="#how-it-searches">How it searches</a></li>
 <li><a href="#why-a-step-failed">Why a step failed</a></li>
 <li><a href="#when-the-answer-is-brench-not-the-target">When the answer is &#34;brench, not the target&#34;</a></li>
+<li><a href="#from-several-machines">From several machines</a></li>
 <li><a href="#the-capacity-model">The capacity model</a></li>
 <li><a href="#honest-limits">Honest limits</a></li>
 </ul></nav>
@@ -187,12 +188,16 @@ Verdict: Sustains 181 req/s at p99 51.4 ms; at 187 req/s p99 was 263 ms (want
 <p>A failing step names the check that missed ("p99 was 410 ms (want &lt; 200 ms)") and the reason from its findings: requests queued, errors (with the most common kind), a stall, or where its slowest requests' time went (server wait, new connections, queueing; see <code>tail-cause</code> in <a href="reading-results.html">Reading results</a>).</p>
 <h2 id="when-the-answer-is-brench-not-the-target">When the answer is "brench, not the target"</h2>
 <p>The search stops instead of guessing when:</p>
-<ul><li>half or more of a step's requests fail: the target is down or refusing, not slow;</li><li>a failing step shows <strong>brench itself</strong> was the limit (its CPU above 85%, or it could not send on schedule). The verdict then says the target's limit is <em>above</em> what this machine can send. Rerun from a faster machine, or measure fixed rates with <code>brench run --agents</code>.</li></ul>
+<ul><li>half or more of a step's requests fail: the target is down or refusing, not slow;</li><li>a failing step shows <strong>brench itself</strong> was the limit (its CPU above 85%, or it could not send on schedule) twice at the same rate. The first time, the step is marked "run again" and repeated, so one busy moment on this machine (another program, a late timer) does not end the search. The verdict then says the target's limit is <em>above</em> what this machine can send. Rerun from a faster machine, or spread every step over several machines with <code>--agents</code>.</li></ul>
 <p>The <code>cpu</code> column is brench's own CPU share during each step; a note names the busiest step when it was over 85%.</p>
+<h2 id="from-several-machines">From several machines</h2>
+<p>When one machine cannot send enough, <code>--agents</code> sends every step from <a href="reference/distributed.html">agents</a> that share its rate, with the same search and verdict:</p>
+<pre><code class="language-bash">brench find https://staging.example.com/api --slo 'p99&lt;200ms' --agents ssh://load1,ssh://load2</code></pre>
+<p>Each step dials the agents again and merges their histograms. Every agent needs at least 1 req/s, so the lowest rate tried is the number of agents. The <code>cpu</code> column is the busiest agent's. A step an agent did not finish stops the search with exit 3: its merged numbers would blame the target for a share nobody sent.</p>
 <h2 id="the-capacity-model">The capacity model</h2>
-<p>With 6 or more steps, brench fits Gunther's <strong>Universal Scalability Law</strong> to reached rate against requests in flight (Little's law: rate x mean service time) and shows it only when it explains at least 95% of the variance: where throughput peaks, or the ceiling contention puts on it. It is a model of the steps measured, not a measurement; the report says how far it extrapolates.</p>
+<p>With 6 or more steps, brench fits Gunther's <strong>Universal Scalability Law</strong> to reached rate against requests in flight (Little's law: rate x mean service time) and shows it only when it explains at least 95% of the variance: where throughput peaks, or the ceiling contention puts on it. It is a model of the steps measured, not a measurement; the report says how far it extrapolates. A peak is named only when the steps show it: throughput falling at two or more steps past the best one, or holding flat over several; one step that queued for a moment (in a sweep, requests in flight follow the rate, they do not set it) is not a fall-off.</p>
 <h2 id="honest-limits">Honest limits</h2>
-<ul><li>One client machine, short steps: a rate that passes 10 s may still fail over an hour (memory, GC, caches filling). The verdict prints the command to confirm it: <code>brench run URL --rate N -d 5m --slo '...'</code>.</li><li>Without <code>-c</code> or <code>--max-in-flight</code>, up to 1,000 requests may be in flight, so the cap is not what fails a step.</li><li>Exit codes: 0 a rate met the SLO, 1 none did, 2 usage error, 3 a step could not run, 130 interrupted.</li></ul>
+<ul><li>One client machine (or the same agents), short steps: a rate that passes 10 s may still fail over an hour (memory, GC, caches filling). The verdict prints the command to confirm it: <code>brench run URL --rate N -d 5m --slo '...'</code>.</li><li>Without <code>-c</code> or <code>--max-in-flight</code>, up to 1,000 requests may be in flight, so the cap is not what fails a step.</li><li>Exit codes: 0 a rate met the SLO, 1 none did, 2 usage error, 3 a step could not run, 130 interrupted.</li></ul>
 <p>Every flag: <a href="cli.html#brench-find">CLI reference</a>.</p>
 </article>
 <aside class="doc-actions" aria-label="About this page">

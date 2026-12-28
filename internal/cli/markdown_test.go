@@ -107,3 +107,19 @@ func TestMarkdownAndJUnitSpeakTheProtocol(t *testing.T) {
 		t.Fatalf("junit:\n%s", j)
 	}
 }
+
+// An expired MCP session that brench renewed is said in the terminal and
+// Markdown step sections, and not otherwise.
+func TestReportsSayMCPSessionRenewals(t *testing.T) {
+	fr := fixtureClosedScenario()
+	for _, out := range []string{render(fr, ReportOptions{}), markdown(t, fr)} {
+		if strings.Contains(out, "MCP session") {
+			t.Fatal("renewal line without renewals")
+		}
+	}
+	fr.Steps[1].SessionRenewals = 1
+	fr.Steps[0].SessionRenewals = 11
+	want := "MCP session renewed 12 times: a step got 404 for its Mcp-Session-Id (session expired), so that user ran its once steps again; the 404s count as failed"
+	assertContains(t, render(fr, ReportOptions{}), want)
+	assertContains(t, markdown(t, fr), want+".")
+}

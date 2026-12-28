@@ -238,6 +238,7 @@ func (a *App) report(args []string) int {
 	}
 	code := ExitOK
 	wrote := false
+	var files []string // written, for one "wrote ..." line as brench run prints
 	for _, out := range outs {
 		if out.path == "" {
 			continue
@@ -246,6 +247,8 @@ func (a *App) report(args []string) int {
 		if err := a.writeOutput(out.path, out.render); err != nil {
 			fmt.Fprintf(a.stderr, "brench: %v\n", writeErr(out.flag, out.path, err))
 			code = ExitRunFailed
+		} else if out.path != "-" {
+			files = append(files, out.path)
 		}
 	}
 	if o.shareDir != "" {
@@ -263,7 +266,12 @@ func (a *App) report(args []string) int {
 		if err := a.writePromTextfile(o, doc); err != nil {
 			fmt.Fprintf(a.stderr, "brench: --prometheus-textfile %s: %v\n", o.promTextfile, err)
 			code = ExitRunFailed
+		} else if o.promTextfile != "-" {
+			files = append(files, o.promTextfile)
 		}
+	}
+	if len(files) > 0 {
+		fmt.Fprintf(a.stderr, "wrote %s\n", strings.Join(files, ", "))
 	}
 	if o.site != "" {
 		wrote = true

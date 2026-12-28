@@ -1,6 +1,8 @@
 // brench web UI entry point.
 import { $, html, render, icon, toast } from './util.js';
 import { redrawAll } from './charts.js';
+import { localAllows, isLoopbackHost } from './local.js';
+import { offerRecentUndo } from './undo.js';
 import { initConfig, collectConfig, validate, setRunning, applyConfig, renderEmpty, redactedParts, refreshLocal, isPrivateHost } from './config.js';
 import { capabilities } from './share.js';
 import { renderReport, destroyCharts } from './report.js';
@@ -11,6 +13,7 @@ import './keys.js'; // shortcuts, help dialog and command palette (self-containe
 import './help.js';
 import { initCompare, enterCompare, openComparison, showComparison } from './compare.js';
 import { initLlm, enterLlm, openLlm, showLlm } from './llm.js';
+import { initFind, enterFind, openFind, showFind } from './find.js';
 import { mountShare } from './share.js';
 import { initFooter } from './support.js';
 
@@ -48,7 +51,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
 });
 
 // ---------- tabs ----------
-const tabs = [$('tab-run'), $('tab-compare'), $('tab-llm'), $('tab-history')];
+const tabs = [$('tab-run'), $('tab-compare'), $('tab-llm'), $('tab-history'), $('tab-find')];
 function selectTab(tab, focus = false) {
   tabs.forEach((t) => {
     const on = t === tab;
@@ -62,6 +65,7 @@ function selectTab(tab, focus = false) {
   if (tab.id === 'tab-history') loadHistory();
   else if (tab.id === 'tab-compare') enterCompare();
   else if (tab.id === 'tab-llm') enterLlm();
+  else if (tab.id === 'tab-find') enterFind();
   else requestAnimationFrame(redrawAll);
 }
 tabs.forEach((t, i) => {
@@ -142,11 +146,11 @@ async function start() {
   // them, instead of sending a request the server will refuse.
   const caps = await capabilities();
   const lt = caps && caps.localTargets;
-  const local = [cfg.url, ...((cfg.scenario && cfg.scenario.steps) || []).map((st) => st.url)].find((u) => u && isPrivateHost(u));
-  if (lt && !lt.allowed && local) {
+  const local = [cfg.url, ...((cfg.scenario && cfg.scenario.steps) || []).map((st) => st.url)].find((u) => u && isPrivateHost(u) && !localAllows(lt, u));
+  if (lt && local) {
     let host = local; try { host = new URL(/^[a-z]+:\/\//i.test(local) ? local : `grpc://${local}`).host; } catch { /* keep the text */ }
     live = null;
-    errorView(main, 'The run did not start.', `${host} is on this machine or a private network, and this brench server blocks those until you allow them.`, { onRetry: start });
+    errorView(main, 'The run did not start.', `${host} is ${isLoopbackHost(local) ? 'on this machine' : 'on a private network'}, and this brench server blocks ${isLoopbackHost(local) ? 'it' : 'those'} until you allow ${isLoopbackHost(local) ? 'it' : 'them'}.`, { onRetry: start, target: local });
     announce('Run did not start: local targets are blocked.');
     reveal(main.querySelector('#err-alert'));
     return;
@@ -213,8 +217,10 @@ initHistory($('history'), (result) => {
   },
 });
 initCompare($('compare'), { announce });
+offerRecentUndo();
 initFooter();
 initLlm($('llm'));
+initFind($('find'));
 
 // ---------- dev fixtures: ?fixture=report-v2 (add &live=1 to replay it live) ----------
 const params = new URLSearchParams(location.search);
@@ -225,6 +231,7 @@ if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
     // comparison and llm fixtures open in their own views
     if (Array.isArray(d.metrics) && d.a && d.b) { emptyState(); selectTab($('tab-compare')); showComparison(d, { banner, fixture: true }); return; }
     if (Array.isArray(d.levels)) { emptyState(); selectTab($('tab-llm')); showLlm(d, { banner, fixture: true }); return; }
+    if (d.result && Array.isArray(d.result.steps)) { emptyState(); selectTab($('tab-find')); showFind(d, { fixture: true }); return; }
     applyConfig(d.test && d.test.config);
     if (params.get('live') === '1') {
       live = new LiveRun(main, d.test.config, { onFinal: (res) => { showReport(res, { banner, reportLink: false, onRerun: null }); }, announce });
@@ -233,12 +240,13 @@ if (fx && /^[a-z0-9-]{1,40}$/.test(fx)) {
   }).catch((e) => errorView(main, 'Fixture not loaded.', e.message));
 } else {
   emptyState();
-  // deep links: ?view=compare|llm|history, with &id= for one comparison or llm run
+  // deep links: ?view=compare|find|llm|history, with &id= for one comparison, search or llm run
   const view = params.get('view'), vid = params.get('id');
   const trendLink = parseTrendsHash(location.hash);
   if (trendLink) { openTrends(trendLink); selectTab($('tab-history')); }
   else if (view === 'compare') { selectTab($('tab-compare')); if (vid) openComparison(vid); }
   else if (view === 'llm') { selectTab($('tab-llm')); if (vid) openLlm(vid); }
+  else if (view === 'find') { selectTab($('tab-find')); if (vid) openFind(vid); }
   else if (view === 'history') selectTab($('tab-history'));
 }
 viewReady = true;

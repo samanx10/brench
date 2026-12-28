@@ -191,3 +191,20 @@ func assertDropsAreTail(t *testing.T, fr models.FinalResult, perWindow int64) {
 		}
 	}
 }
+
+// The live target rate (the live dashboard's "target", the Prometheus
+// brench_target_rate gauge) follows a --ramp as it follows stages: 1 s
+// into a 4 s ramp to 100/s the schedule asks for 25/s, not 100.
+func TestLiveTargetFollowsRamp(t *testing.T) {
+	cfg := models.TestConfig{RequestsPerSecond: 100, RampUpSeconds: 4, Executor: models.ExecutorConstantRate}
+	e := &Engine{sched: newRateSchedule(100, 4*time.Second)}
+	e.runStart = time.Now()
+	for _, tc := range []struct {
+		at   time.Duration
+		want float64
+	}{{0, 0}, {time.Second, 25}, {3 * time.Second, 75}, {4 * time.Second, 100}, {10 * time.Second, 100}} {
+		if got := e.liveTargetRPS(cfg, e.runStart.Add(tc.at)); got != tc.want {
+			t.Errorf("%v into the ramp: target %v, want %v", tc.at, got, tc.want)
+		}
+	}
+}

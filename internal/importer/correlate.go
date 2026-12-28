@@ -39,6 +39,8 @@ func (c Correlation) String() string {
 type harResponse struct {
 	Status      int     `json:"status"`
 	RedirectURL string  `json:"redirectURL"`
+	Error       string  `json:"_error"` // Chrome: why no response came (net::ERR_BLOCKED_BY_CLIENT)
+	ViaWorker   bool    `json:"_fetchedViaServiceWorker"`
 	Headers     []harNV `json:"headers"`
 	Cookies     []harNV `json:"cookies"`
 	Content     struct {

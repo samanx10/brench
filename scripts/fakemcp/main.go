@@ -2,7 +2,9 @@
 // transport, for testing and demonstrating brench import mcp. It speaks
 // JSON-RPC 2.0 on POST /mcp, issues and checks Mcp-Session-Id (unless
 // -stateless), checks MCP-Protocol-Version, and answers as JSON or, with
-// -sse, as a text/event-stream. Its tools:
+// -sse, as a text/event-stream. With -expire-after N a session ends after
+// N tool calls: the next request with it gets 404, as a server that expires
+// sessions answers. Its tools:
 //
 //	echo        {text}      returns the text (required argument)
 //	add         {a, b}      returns a+b (required numbers)
@@ -36,6 +38,9 @@ type Config struct {
 	SSE       bool          // answer requests as text/event-stream
 	Slow      time.Duration // the slow tool's default sleep
 	PageSize  int           // tools per tools/list page (0 = all on one page)
+	// ExpireAfter ends a session after this many tools/call requests (0:
+	// never): the next request with it gets 404.
+	ExpireAfter int
 }
 
 // Versions are the protocol revisions the server accepts; the first is
@@ -48,6 +53,7 @@ type Stats struct {
 	Calls      map[string]int // tools/call per tool
 	Sessions   int            // sessions open now
 	Rejected   int            // requests refused (bad session, header or shape)
+	Expired    int            // sessions ended by ExpireAfter
 }
 
 // Server is the fake.
@@ -55,12 +61,13 @@ type Server struct {
 	cfg      Config
 	mu       sync.Mutex
 	sessions map[string]bool // id -> initialized notification seen
+	used     map[string]int  // id -> tools/call requests (ExpireAfter)
 	stats    Stats
 }
 
 // New returns a server.
 func New(cfg Config) *Server {
-	return &Server{cfg: cfg, sessions: map[string]bool{}, stats: Stats{Calls: map[string]int{}}}
+	return &Server{cfg: cfg, sessions: map[string]bool{}, used: map[string]int{}, stats: Stats{Calls: map[string]int{}}}
 }
 
 // Stats returns a copy of the counters.
@@ -179,6 +186,16 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		_, ok := s.sessions[id]
 		if ok && req.Method == "notifications/initialized" {
 			s.sessions[id] = true
+		}
+		if ok && req.Method == "tools/call" && s.cfg.ExpireAfter > 0 {
+			if s.used[id] >= s.cfg.ExpireAfter {
+				delete(s.sessions, id)
+				delete(s.used, id)
+				s.stats.Expired++
+				ok = false
+			} else {
+				s.used[id]++
+			}
 		}
 		s.mu.Unlock()
 		if !ok {
@@ -340,14 +357,18 @@ func main() {
 	sse := flag.Bool("sse", false, "answer requests as text/event-stream")
 	slow := flag.Duration("slow", 50*time.Millisecond, "the slow tool's default sleep")
 	page := flag.Int("page-size", 0, "tools per tools/list page (0 = all)")
+	expire := flag.Int("expire-after", 0, "end a session after N tool calls; the next request with it gets 404 (0 = never)")
 	flag.Parse()
-	s := New(Config{Stateless: *stateless, SSE: *sse, Slow: *slow, PageSize: *page})
+	s := New(Config{Stateless: *stateless, SSE: *sse, Slow: *slow, PageSize: *page, ExpireAfter: *expire})
 	mode := "stateful"
 	if *stateless {
 		mode = "stateless"
 	}
 	if *sse {
 		mode += ", SSE answers"
+	}
+	if *expire > 0 {
+		mode += fmt.Sprintf(", sessions expire after %d tool calls", *expire)
 	}
 	fmt.Fprintf(os.Stderr, "fakemcp: http://%s/mcp (%s)\n", *addr, mode)
 	srv := &http.Server{Addr: *addr, Handler: s, ReadHeaderTimeout: 5 * time.Second}

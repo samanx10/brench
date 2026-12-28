@@ -122,6 +122,9 @@ func Compare(ctx context.Context, o CompareOptions) (*Comparison, error) {
 	if o.Round < 0 {
 		return nil, errors.New("bench: CompareOptions.Round must not be negative")
 	}
+	if o.Load.file != nil || len(o.Load.Steps) > 0 {
+		return nil, errors.New("bench: Compare sends one request shape to A and B: Load cannot come from LoadFile or have Steps")
+	}
 	load := o.Load
 	load.URL = o.A
 	load.Requests = 0

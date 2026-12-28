@@ -124,7 +124,7 @@ func Verdict(a, b models.VsSide, ms []models.VsMetric, alpha float64) (winner, s
 	if s := failureVerdict(a, b, ms); s != "" {
 		return "", s
 	}
-	if n < 3 {
+	if n < MinCompareRounds {
 		return "", fmt.Sprintf("Not enough rounds to compare: %d per side, at least 3 are needed (6 is the default).", n)
 	}
 	label := map[string]string{"a": a.Label, "b": b.Label}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/samanx10/brench/internal/flagx"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"gopkg.in/yaml.v3"
 )
 
 const validateHelp = `Usage:
@@ -229,41 +231,23 @@ func (a *App) validateData(name string, data []byte, o validateOpts, envFile map
 			units = append(units, unit{"", env})
 		}
 	}
-	missing := missingEnv(data, a.getenv, envFile)
+	// Placeholders without a default that nothing sets; each unit reports
+	// the ones it uses (another environment's secret is not this one's).
+	candidates := missingEnv(data, a.getenv, envFile)
 	var out []validateResult
 	for _, u := range units {
 		env := u.env
 		r := validateResult{File: name, Environment: env, Benchmark: u.bench}
-		getenv := a.getenv
-		if len(missing) > 0 {
-			if !o.allowMissing {
-				where := "your environment"
-				if envFile != nil {
-					where += " or --env-file"
-				}
-				them := "them"
-				if len(missing) == 1 {
-					them = "it"
-				}
-				r.Errors = append(r.Errors, validateError{Message: fmt.Sprintf("not set in %s: %s (set %s, use --env-file, give a default as ${env:NAME:-value}, or pass --allow-missing-env)", where, strings.Join(missing, ", "), them)})
-				out = append(out, r)
-				continue
+		used := map[string]bool{}
+		getenv := func(n string) string {
+			if v := a.getenv(n); v != "" {
+				return v
 			}
-			r.Warnings = append(r.Warnings, "not set, checked with a stand-in value: "+strings.Join(missing, ", "))
-			getenv = func(n string) string {
-				if v := a.getenv(n); v != "" {
-					return v
-				}
-				if _, ok := envFile[n]; ok {
-					return ""
-				}
-				for _, m := range missing {
-					if m == n {
-						return "brench-validate"
-					}
-				}
-				return ""
+			if slices.Contains(candidates, n) {
+				used[n] = true
+				return "brench-validate"
 			}
+			return ""
 		}
 		ro := runOptions{configPath: name, envName: env, allowPrivate: true, set: map[string]bool{}, info: &configInfo{}}
 		lo := loadOptions{env: env, file: envFile, getenv: getenv, info: ro.info}
@@ -281,11 +265,33 @@ func (a *App) validateData(name string, data []byte, o validateOpts, envFile map
 			err = terr
 			if err == nil {
 				limits.AllowPrivate = true // nothing is sent: a local target is fine here
-				err = loadtest.ValidateConfig(full, limits)
+				err = ro.info.fileWords(loadtest.ValidateConfig(full, limits))
 			}
 			if err == nil {
 				_, err = ro.engineSetup(full) // data and TLS files
 			}
+		}
+		missing := make([]string, 0, len(used))
+		for n := range used {
+			missing = append(missing, n)
+		}
+		sort.Strings(missing)
+		switch {
+		case len(missing) > 0 && !o.allowMissing:
+			// (other errors may come from the stand-in value: this one first)
+			where := "your environment"
+			if envFile != nil {
+				where += " or --env-file"
+			}
+			them := "them"
+			if len(missing) == 1 {
+				them = "it"
+			}
+			r.Errors = []validateError{{Message: fmt.Sprintf("not set in %s: %s (set %s, use --env-file, give a default as ${env:NAME:-value}, or pass --allow-missing-env)", where, strings.Join(missing, ", "), them)}}
+			out = append(out, r)
+			continue
+		case len(missing) > 0:
+			r.Warnings = append(r.Warnings, "not set, checked with a stand-in value: "+strings.Join(missing, ", "))
 		}
 		if err != nil {
 			r.Errors = append(r.Errors, splitErrors(err, name)...)
@@ -311,7 +317,7 @@ func dirOf(name string) string {
 // variable is set neither in the environment nor in the env file.
 func missingEnv(data []byte, getenv func(string) string, file map[string]string) []string {
 	var out []string
-	for _, m := range placeholderRE.FindAllStringSubmatch(string(data), -1) {
+	for _, m := range placeholderRE.FindAllStringSubmatch(configValues(data), -1) {
 		if m[2] != "" { // a default or a message: not missing
 			continue
 		}
@@ -323,6 +329,30 @@ func missingEnv(data []byte, getenv func(string) string, file map[string]string)
 	}
 	sort.Strings(out)
 	return dedupe(out)
+}
+
+// configValues is the text of every value (and key) of a YAML or JSON
+// config, without its comments: brench init writes commented examples such
+// as "#   Authorization: ${env:TOKEN}", which a run never reads. A file that
+// does not parse is returned whole (the parse error is reported anyway).
+func configValues(data []byte) string {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil {
+		return string(data)
+	}
+	var b strings.Builder
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			b.WriteString(n.Value)
+			b.WriteByte('\n')
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(&doc)
+	return b.String()
 }
 
 var placeholderRE = regexp.MustCompile(`(?:^|[^$])\$\{env:([A-Za-z_][A-Za-z0-9_]*)(:[-?])?`)

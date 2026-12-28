@@ -3,6 +3,7 @@ package loadtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -68,6 +69,8 @@ type sender struct {
 	// jarNames holds the names of the cookies the jar holds (any host or
 	// path), for steps that need a cookie (Step.NeedsCookies).
 	jarNames map[string]bool
+	// tooBig: a render since newRequest began was over MaxBodyBytes
+	tooBig bool
 	// static[i] is a ready request for step i when nothing in it changes
 	// per request (no template, no cookie jar); built on first use.
 	static []*http.Request
@@ -81,6 +84,9 @@ type sender struct {
 	rows            []map[string]string
 	js              jsonCache // the response body decoded once (extract, checks)
 	checkRes        []bool    // the current request's check outcomes
+	checkWhy        []uint8   // why each failed (checkWhyCut, checkWhyTemplate)
+	missed          []string  // extract variables the last response did not have
+	bodyCut         bool      // s.body holds only the first MaxResponseBodyBytes
 
 	// onceDone: this virtual user's once steps (plan.once) all succeeded.
 	// onceVars keeps what they extracted, for sequence mode, which clears
@@ -272,6 +278,9 @@ func (s *sender) iteration(intended time.Time, measured bool) {
 		if !s.exec(i, intended, measured) || s.ctx.Err() != nil {
 			return
 		}
+		if len(p.once) > 0 && !s.onceDone {
+			return // the MCP session expired: the next iteration sets the user up again
+		}
 		if tt := p.steps[i].thinkTime; tt > 0 && !sleepUntil(s.ctx, clock.Now().Add(tt)) {
 			return
 		}
@@ -330,9 +339,16 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 		s.lastFailed = true
 		if measured {
 			now := clock.Now()
+			if intended.IsZero() { // a later step: due when it was built
+				intended = now
+			}
 			s.rec.phases = phaseTimes{d: [numPhases]time.Duration{-1, -1, -1, -1, -1}}
 			s.checkAll(i, st, nil, 0)
-			s.finish(i, intended, now, now, 0, "invalid request")
+			cat := "invalid request"
+			if errors.Is(err, errRenderLimit) {
+				cat = errCatRenderLimit
+			}
+			s.finish(i, intended, now, now, 0, cat)
 		}
 		return true
 	}
@@ -343,8 +359,11 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 	if intended.IsZero() {
 		intended = start
 	}
-	if s.h1 != nil && s.e.client.Timeout > 0 {
-		s.h1.deadline = time.Now().Add(s.e.client.Timeout)
+	if s.h1 != nil {
+		s.h1.resent = 0
+		if s.e.client.Timeout > 0 {
+			s.h1.deadline = time.Now().Add(s.e.client.Timeout)
+		}
 	}
 	resp, err := s.client.Do(req)
 	status, errCat := 0, ""
@@ -372,6 +391,16 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 	end := clock.Now()
 	s.state.busy.Store(false)
 	s.lastFailed = errCat != "" || !isSuccess(status)
+	if status == http.StatusNotFound && st.mcpSession && s.onceDone && len(s.e.plan.once) > 0 {
+		// The server no longer knows the session this request carried
+		// (MCP Streamable HTTP: a 404 to a request with Mcp-Session-Id).
+		// The 404 stays a failed request; this user runs its once steps
+		// (initialize) again before its next request, once per expiry.
+		s.onceDone = false
+		if measured {
+			s.e.rec.renewal(s.sh, i)
+		}
+	}
 
 	s.st = s.st[:0]
 	if measured && errCat == "" {
@@ -383,7 +412,13 @@ func (s *sender) exec(i int, intended time.Time, measured bool) bool {
 		s.js.reset(s.body)
 	}
 	if errCat == "" && (len(st.extract) > 0 || st.extractor != "") {
+		s.missed = s.missed[:0]
 		s.extract(st, resp.Header)
+		if measured {
+			for _, name := range s.missed {
+				s.e.rec.extractMiss(s.sh, i, name)
+			}
+		}
 	}
 	if measured {
 		if len(st.checks) > 0 {
@@ -416,7 +451,7 @@ func (s *sender) checkAll(i int, st *preparedStep, r *checkResp, latency time.Du
 		s.checkRes = make([]bool, n)
 	}
 	s.checkRes = s.checkRes[:n]
-	in := checkInput{failed: r == nil, latency: latency, body: s.body, json: &s.js}
+	in := checkInput{failed: r == nil, latency: latency, body: s.body, json: &s.js, cut: s.bodyCut}
 	if r != nil {
 		in.status, in.header = r.status, r.header
 	}
@@ -425,8 +460,12 @@ func (s *sender) checkAll(i int, st *preparedStep, r *checkResp, latency time.Du
 		s.fillTemplateData(i, st)
 		in.render = s.renderCopy
 	}
+	if cap(s.checkWhy) < n {
+		s.checkWhy = make([]uint8, n)
+	}
+	s.checkWhy = s.checkWhy[:n]
 	for j := range st.checks {
-		s.checkRes[j] = st.checks[j].eval(&in)
+		s.checkRes[j], s.checkWhy[j] = st.checks[j].evalWhy(&in)
 	}
 }
 
@@ -457,9 +496,14 @@ func (s *sender) finish(step int, intended, start, end time.Time, status int, er
 		r.trace = &s.tp
 	}
 	r.st = s.st
-	r.checks, r.checkBase = nil, 0
+	r.checks, r.checkWhy, r.checkBase = nil, nil, 0
+	r.resent = false
+	if s.h1 != nil {
+		r.resent = s.h1.resent > 0
+		s.h1.resent = 0
+	}
 	if st := &s.e.plan.steps[step]; len(st.checks) > 0 && !r.proto {
-		r.checks, r.checkBase = s.checkRes[:len(st.checks)], st.checkBase
+		r.checks, r.checkWhy, r.checkBase = s.checkRes[:len(st.checks)], s.checkWhy[:len(st.checks)], st.checkBase
 	}
 	s.e.rec.record(s.sh, r)
 }
@@ -478,8 +522,14 @@ func (s *sender) readBody(resp *http.Response, keep bool) error {
 	}
 	var buf bytes.Buffer
 	buf.Grow(4096)
-	_, err := buf.ReadFrom(io.LimitReader(resp.Body, limit))
-	s.body = buf.Bytes()
+	n, err := buf.ReadFrom(io.LimitReader(resp.Body, limit+1))
+	s.bodyCut = n > limit
+	if s.bodyCut {
+		buf.Truncate(int(limit))
+	}
+	var dcut bool
+	s.body, dcut = decodeContentCut(resp.Header, buf.Bytes(), limit)
+	s.bodyCut = s.bodyCut || dcut
 	return err
 }
 
@@ -494,28 +544,39 @@ func (s *sender) extract(st *preparedStep, h http.Header) {
 		case extractJSON:
 			v, ok := s.js.get()
 			if !ok {
+				s.missed = append(s.missed, x.name)
 				continue
 			}
 			if x.multi {
 				if vals := lookupAll(v, x.path, nil); len(vals) > 0 {
 					s.vars[x.name] = vals
+				} else {
+					s.missed = append(s.missed, x.name)
 				}
 				continue
 			}
 			if val, found := lookupPath(v, x.path); found {
 				s.vars[x.name] = jsonString(val)
+			} else {
+				s.missed = append(s.missed, x.name)
 			}
 		case extractHeader:
 			if val := h.Get(x.header); val != "" {
 				s.vars[x.name] = val
+			} else {
+				s.missed = append(s.missed, x.name)
 			}
 		case extractCookie:
 			if val, found := responseCookie(h, x.header); found {
 				s.vars[x.name] = val
+			} else {
+				s.missed = append(s.missed, x.name)
 			}
 		case extractRegex:
 			if m := x.re.FindSubmatch(s.body); m != nil {
 				s.vars[x.name] = string(m[len(m)-1])
+			} else {
+				s.missed = append(s.missed, x.name)
 			}
 		}
 	}
@@ -546,6 +607,7 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 	if st.templated() {
 		s.fillTemplateData(i, st)
 	}
+	s.tooBig = false
 	rawURL := st.url
 	if st.urlTmpl != nil {
 		rawURL = s.render(st.urlTmpl, st.url)
@@ -588,6 +650,9 @@ func (s *sender) newRequest(i int, st *preparedStep) (*http.Request, error) {
 		req.Host = s.render(st.hostTmpl, "")
 	case st.host != "":
 		req.Host = st.host
+	}
+	if s.tooBig {
+		return nil, errRenderLimit
 	}
 	return req, nil
 }
@@ -727,16 +792,33 @@ func (s *sender) dataRow(i int, st *preparedStep) map[string]string {
 }
 
 // renderCopy is render for a check value: a copy, since s.buf is reused.
-func (s *sender) renderCopy(t *template.Template, raw string) string {
-	return strings.Clone(s.render(t, raw))
-}
-
-// render executes t; on error the raw text is sent, as older versions did.
-func (s *sender) render(t *template.Template, raw string) string {
+// ok is false when the template failed while it ran (the check fails).
+func (s *sender) renderCopy(t *template.Template, raw string) (string, bool) {
 	t = s.own(t)
 	s.buf.Reset()
 	s.uw = urlWriter{buf: &s.buf}
 	if err := t.Execute(&s.uw, s.data); err != nil {
+		return raw, false
+	}
+	return strings.Clone(s.buf.String()), true
+}
+
+// render executes t; on error the raw text is sent, as older versions did.
+// Output over MaxBodyBytes stops the render (raw is returned, so a check
+// on it fails) and sets tooBig: newRequest then fails the request instead
+// of sending it.
+func (s *sender) render(t *template.Template, raw string) string {
+	t = s.own(t)
+	s.buf.Reset()
+	s.uw = urlWriter{buf: &s.buf}
+	if s.e != nil {
+		s.uw.max = s.e.limits.MaxBodyBytes
+	}
+	if err := t.Execute(&s.uw, s.data); err != nil {
+		if errors.Is(err, errRenderLimit) {
+			s.tooBig = true
+			s.buf.Reset()
+		}
 		return raw
 	}
 	return s.buf.String()

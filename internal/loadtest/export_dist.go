@@ -177,6 +177,7 @@ func MergeWindows(agents []AgentWindows, limit int) []models.IntervalStat {
 		hists[g].quantiles([]float64{0.50, 0.95, 0.99}, q[:])
 		o.P50Ms, o.P95Ms, o.P99Ms = durMs(q[0]), durMs(q[1]), durMs(q[2])
 		o.MaxMs = durMs(hists[g].Max())
+		o.HeatBand0, o.Heat = hists[g].HeatBands()
 	}
 	return out
 }

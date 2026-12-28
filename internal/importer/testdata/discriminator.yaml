@@ -1,0 +1,62 @@
+openapi: 3.0.3
+info: {title: disc, version: "1"}
+servers: [{url: "https://pets.example.com"}]
+paths:
+  /pets:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/Cat'
+                - $ref: '#/components/schemas/Dog'
+              discriminator:
+                propertyName: petType
+      responses: {"201": {description: ok}}
+  /pets2:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Pet'}
+      responses: {"201": {description: ok}}
+  /pets3:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/Cat'
+                - $ref: '#/components/schemas/Dog'
+              discriminator:
+                propertyName: petType
+                mapping: {kitty: '#/components/schemas/Cat', doggo: '#/components/schemas/Dog'}
+      responses: {"201": {description: ok}}
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [petType, id]
+      properties:
+        petType: {type: string}
+        id: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time, readOnly: true}
+        name: {type: string, nullable: true}
+      discriminator: {propertyName: petType}
+    Cat:
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+        - type: object
+          properties:
+            huntingSkill: {type: string, enum: [clueless, lazy]}
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+        - type: object
+          properties:
+            packSize: {type: integer, minimum: 0}

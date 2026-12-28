@@ -25,6 +25,8 @@ Regenerate it when you rerun the benchmark, so the number never goes stale. `--b
 | ![brench: p99 22.5ms @ 3.2k rps](../case-studies/p99-hiding/closed/badge.svg) | The same server under a closed loop of 10 connections |
 | ![brench vs: v1 (10 ms) ≈ v2 (11 ms) at p99](../case-studies/is-it-faster/slower-12-rounds/badge.svg) | [Is it actually faster?](../case-studies/is-it-actually-faster.md), 12 interleaved rounds |
 
+The badge is red when the run missed its `slo` or failed an assertion, green only when every gate it set passed, and blue when it set none.
+
 A badge shows one number. Link it to the full report, or to the case study that explains the run, so readers can see how it was measured.
 
 ## Benchmarked with brench

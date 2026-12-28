@@ -39,6 +39,10 @@ type VsFrame struct {
 	A, B          []VsRound
 	Stopping      bool
 	Done          bool
+	// Sequential (--until-confident): Rounds is the most rounds per side and
+	// Looks the lines of the looks taken so far (compare.LookInfo.Line).
+	Sequential bool
+	Looks      []string
 }
 
 // RenderVs draws one frame of the live comparison dashboard.
@@ -51,6 +55,9 @@ func RenderVs(f VsFrame, o Options) string {
 	blank := func() { lines = append(lines, "") }
 
 	badge := p.cyan(fmt.Sprintf("● round %d/%d", max(f.Round, 1), f.Rounds))
+	if f.Sequential {
+		badge = p.cyan(fmt.Sprintf("● round %d of up to %d", max(f.Round, 1), f.Rounds))
+	}
 	switch {
 	case f.Done:
 		badge = p.bold("■ done")
@@ -74,6 +81,9 @@ func RenderVs(f VsFrame, o Options) string {
 		frac = math.Min(f.Elapsed/f.Total, 1)
 	}
 	right := fmt.Sprintf("%3.0f%%  %s / %s · %s left", math.Floor(frac*100+1e-9), fmtClock(f.Elapsed), fmtClock(f.Total), fmtClock(math.Max(f.Total-f.Elapsed, 0)))
+	if f.Sequential { // the total is the most it can take
+		right = fmt.Sprintf("%3.0f%%  %s / at most %s", math.Floor(frac*100+1e-9), fmtClock(f.Elapsed), fmtClock(f.Total))
+	}
 	full, empty := bar(frac, max(in-visible(right)-2, 10))
 	add(p.cyan(full) + p.dim(empty) + "  " + right)
 
@@ -134,6 +144,26 @@ func RenderVs(f VsFrame, o Options) string {
 			hi = math.Max(hi, r.P99)
 		}
 		add(padR("p99 by round", lw) + la + " " + p.magenta(scaled(p99s(f.A), hi)) + "   " + lb + " " + p.blue(scaled(p99s(f.B), hi)))
+	}
+	// --until-confident: each look's test, newest last (at most the last 3)
+	if f.Sequential {
+		blank()
+		if len(f.Looks) == 0 {
+			add(p.label("looks") + "  " + p.dim(truncate("p99 is tested after each batch of rounds; it stops at the first clear look", in-7)))
+		}
+		from := max(0, len(f.Looks)-3)
+		for i, l := range f.Looks[from:] {
+			lead := "       "
+			if i == 0 {
+				lead = p.label("looks") + "  "
+			}
+			for j, part := range wrapWords(l, max(in-9, 20)) {
+				if j > 0 {
+					lead = "         "
+				}
+				add(lead + part)
+			}
+		}
 	}
 	blank()
 	note := "running medians only · the verdict (Mann–Whitney U, bootstrap CI) comes last"
@@ -205,4 +235,30 @@ func scaled(vals []float64, hi float64) string {
 		b.WriteRune(blocks[min(max(i, 0), len(blocks)-1)])
 	}
 	return b.String()
+}
+
+// wrapWords breaks plain text into lines of at most n columns at spaces (a
+// word longer than n is cut).
+func wrapWords(s string, n int) []string {
+	var out []string
+	line := ""
+	for _, w := range strings.Fields(s) {
+		switch {
+		case line == "":
+			line = w
+		case visible(line)+1+visible(w) <= n:
+			line += " " + w
+		default:
+			out = append(out, line)
+			line = w
+		}
+		for r := []rune(line); len(r) > n; r = []rune(line) {
+			out = append(out, string(r[:n]))
+			line = string(r[n:])
+		}
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
 }

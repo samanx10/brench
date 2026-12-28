@@ -202,7 +202,7 @@ brench https://api.example.com/items --rate 200 -d 30s --json report.json --html
 <tr><td><code>report -every=1s</code></td><td>the live dashboard, <code>--csv</code> per-second windows</td><td></td></tr>
 <tr><td><code>plot</code></td><td><code>--html report.html</code></td><td>Latency over time and more, in one self-contained file.</td></tr>
 <tr><td><code>encode</code> to CSV</td><td><code>--csv out.csv</code> (per-second), <code>-o csv:steps</code> (per step)</td><td>brench does not keep one row per request.</td></tr>
-<tr><td><code>vegeta/lib</code> (Go library)</td><td>none</td><td>brench is a CLI.</td></tr>
+<tr><td><code>vegeta/lib</code> (Go library)</td><td><code>github.com/samanx10/brench/bench</code></td><td><code>bench.Run</code> from any Go program, <code>brenchtest</code> inside <code>go test</code> (<a href="go-library.html">Go library</a>).</td></tr>
 </tbody></table></div>
 <h3 id="a-targets-file-becomes-a-scenario">A targets file becomes a scenario</h3>
 <pre><code class="language-text"># vegeta targets.txt
@@ -227,7 +227,7 @@ scenario:
 <h2 id="what-brench-does-differently">What brench does differently</h2>
 <ul><li><strong>Latency from the schedule, measured.</strong> vegeta's README says it "avoids nasty Coordinated Omission"; brench's fixed-rate runs measure each request from when it was due and print the service time next to it, so the report shows how much of the tail was queueing ("Coordinated omission" section, <code>omission</code> in the JSON).</li><li><strong>Dropped, not late.</strong> When <code>--max-in-flight</code> requests are already open, a new arrival is counted as dropped and the report says so, rather than silently sending fewer requests.</li><li><strong>Warmup excluded:</strong> <code>--warmup 10s</code>.</li><li><strong>A plain-English reading</strong> at the end of each report, a versus test (<code>brench vs A B</code>) and a CI gate (<code>brench gate</code>) with statistics.</li><li><strong>Safety.</strong> Private and loopback targets need <code>--allow-private</code>.</li></ul>
 <h2 id="what-brench-does-not-do">What brench does not do</h2>
-<ul><li><strong>No pipes of per-request results.</strong> There is no binary results stream to <code>tee</code>, merge or re-encode; brench writes a summary report (JSON, CSV per second, HTML, Markdown, JUnit).</li><li><strong>No arbitrary rate units</strong> (<code>-rate=10/1m</code>) and no <code>hdrplot</code> output.</li><li><strong>No Go library.</strong></li><li><strong>No dynamic targets from stdin</strong> (<code>-lazy</code>). Use <code>--data</code> with templates for per-request values.</li></ul>
+<ul><li><strong>No pipes of per-request results.</strong> There is no binary results stream to <code>tee</code>, merge or re-encode; brench writes a summary report (JSON, CSV per second, HTML, Markdown, JUnit).</li><li><strong>No arbitrary rate units</strong> (<code>-rate=10/1m</code>) and no <code>hdrplot</code> output.</li><li><strong>No dynamic targets from stdin</strong> (<code>-lazy</code>). Use <code>--data</code> with templates for per-request values.</li></ul>
 <h2 id="next">Next</h2>
 <ul><li><a href="recipes.html">Recipes</a>, <a href="config.html">Config files</a>, <a href="reading-results.html">Reading results</a>.</li></ul>
 </article>

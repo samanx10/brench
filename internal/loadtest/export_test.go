@@ -103,7 +103,7 @@ func TestMergePartialsSumsSkippedSteps(t *testing.T) {
 		}
 		p := &Partial{Status: models.StatusCompleted, DurationSec: 1, OK: okA + okB, Steps: []PartialStep{
 			{Name: "login", OK: okA, Latency: ha.Encode(), StatusCodes: map[int]int64{200: okA}, Skipped: skipA},
-			{Name: "item", OK: okB, Latency: hb.Encode(), StatusCodes: map[int]int64{200: okB}, Skipped: skipB},
+			{Name: "item", OK: okB, Latency: hb.Encode(), StatusCodes: map[int]int64{200: okB}, Skipped: skipB, Renewals: skipB / 2},
 		}}
 		data, err := json.Marshal(p)
 		if err != nil {
@@ -124,6 +124,9 @@ func TestMergePartialsSumsSkippedSteps(t *testing.T) {
 	}
 	if got := fr.Steps[0]; got.Name != "login" || got.Skipped != 0 || got.Requests != 11 {
 		t.Errorf("login: %+v", got)
+	}
+	if got := fr.Steps[1]; got.SessionRenewals != 5 {
+		t.Errorf("item: session renewals %d, want 3+2", got.SessionRenewals)
 	}
 	if got := fr.Steps[1]; got.Name != "item" || got.Skipped != 11 || got.Requests != 70 {
 		t.Errorf("item: skipped %d requests %d, want 11 and 70", got.Skipped, got.Requests)

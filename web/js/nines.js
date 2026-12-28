@@ -3,8 +3,9 @@
 // both on the same input):
 //   - Latency by percentile (Gil Tene's "nines" chart): x is how many nines
 //     (-log10(1 - F)), so 90%, 99%, 99.9% get equal room, y is latency.
-//   - Latency heatmap: seconds across, log latency bands up, count per cell, from
-//     the sampled requests.
+//   - Latency heatmap: seconds across, log latency bands up, count per cell: from
+//     the engine's per-second histograms (intervals[].heat, every request) when the
+//     report has them, else from the sampled requests.
 
 /** nines(F): -log10(1-F); for F >= 1 the last resolvable nine, log10(n). */
 export function nines(f, n) {
@@ -63,5 +64,50 @@ export function heatBins(samples, durationSec) {
   }
   return { cols, rows, colSec, e0, e1, perDecade, max, plotted: s.length, cells };
 }
+/**
+ * heatFromIntervals(series, durationSec): the same grid as heatBins, from the
+ * engine's per-second band counts (intervals[].heat / heatBand0: band k holds
+ * [10^(k/4), 10^((k+1)/4)) ms). Every request is counted, so it is exact; plotted
+ * is the number of requests and exact is true. null when a window with requests
+ * has no counts (older reports, inexact distributed seconds) or no request was made.
+ */
+export function heatFromIntervals(series, durationSec) {
+  const ivs = (series || []).filter((x) => x && x.requests > 0);
+  if (!ivs.length) return null;
+  let lo = Infinity, hi = -Infinity, total = 0;
+  for (const iv of ivs) {
+    if (!Array.isArray(iv.heat) || !iv.heat.length) return null;
+    const b0 = iv.heatBand0 || 0;
+    let sum = 0;
+    iv.heat.forEach((n, i) => { if (n > 0) { lo = Math.min(lo, b0 + i); hi = Math.max(hi, b0 + i); sum += n; } });
+    if (sum !== iv.requests) return null;
+    total += sum;
+  }
+  const perDecade = 4;
+  const e0 = Math.floor(lo / perDecade);
+  let e1 = Math.ceil((hi + 1) / perDecade);
+  if (e1 <= e0) e1 = e0 + 1;
+  const rows = (e1 - e0) * perDecade;
+  let tmax = durationSec || 0;
+  for (const iv of series) tmax = Math.max(tmax, iv.t || 0);
+  const colSec = tmax > 120 ? Math.ceil(tmax / 120) : 1;
+  const cols = Math.max(1, Math.ceil(tmax / colSec));
+  const cells = new Int32Array(cols * rows);
+  let max = 0;
+  for (const iv of ivs) {
+    const w = Math.max(0, Math.ceil((iv.t || 0) - 1e-9) - 1); // the window: t is its end
+    const c = Math.min(cols - 1, Math.floor(w / colSec));
+    const b0 = iv.heatBand0 || 0;
+    iv.heat.forEach((n, i) => {
+      if (!(n > 0)) return;
+      const r = Math.min(rows - 1, Math.max(0, b0 + i - e0 * perDecade));
+      const v = (cells[c * rows + r] += n);
+      if (v > max) max = v;
+    });
+  }
+  return { cols, rows, colSec, e0, e1, perDecade, max, plotted: total, cells, exact: true };
+}
+/** The report's heatmap: exact from the per-second counts, else from the samples. */
+export const heatFor = (series, samples, durationSec) => heatFromIntervals(series, durationSec) || heatBins(samples, durationSec);
 /** Cell opacity: 0.12 + 0.88 * sqrt(count / max), so one request still shows. */
 export const heatAlpha = (count, max) => (count > 0 && max > 0 ? 0.12 + 0.88 * Math.sqrt(count / max) : 0);

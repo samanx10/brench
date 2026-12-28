@@ -1,0 +1,186 @@
+pkg bench, const DefaultConcurrency = 10
+pkg bench, const DefaultDuration = 10 * time.Second
+pkg bench, const DefaultRequestsCap = 60 * time.Second
+pkg bench, const StatusCancelled = models.StatusCancelled
+pkg bench, const StatusCompleted = models.StatusCompleted
+pkg bench, const StatusFailed = models.StatusFailed
+pkg bench, func Compare(context.Context, CompareOptions) (*Comparison, error)
+pkg bench, func FormatLatency(time.Duration) string
+pkg bench, func LoadFile(string, FileOptions) (Options, error)
+pkg bench, func ParseSLO(string) (string, error)
+pkg bench, func Run(context.Context, Options) (*Result, error)
+pkg bench, method (*Comparison) JSON() ([]byte, error)
+pkg bench, method (*Comparison) Metric(string) (ComparedMetric, bool)
+pkg bench, method (*Comparison) Regressions() []ComparedMetric
+pkg bench, method (*Comparison) WriteJSON(io.Writer) error
+pkg bench, method (*Result) ChecksPassRate() (float64, bool)
+pkg bench, method (*Result) EvaluateSLO(string) (*SLOResult, error)
+pkg bench, method (*Result) JSON() ([]byte, error)
+pkg bench, method (*Result) String() string
+pkg bench, method (*Result) TopErrors(int) []string
+pkg bench, method (*Result) WriteJSON(io.Writer) error
+pkg bench, method (*SLOResult) Failed() []SLOCheck
+pkg bench, type CheckResult struct
+pkg bench, type CheckResult struct, Fails int64
+pkg bench, type CheckResult struct, Name string
+pkg bench, type CheckResult struct, Passes int64
+pkg bench, type CompareOptions struct
+pkg bench, type CompareOptions struct, A string
+pkg bench, type CompareOptions struct, Alpha float64
+pkg bench, type CompareOptions struct, B string
+pkg bench, type CompareOptions struct, LabelA string
+pkg bench, type CompareOptions struct, LabelB string
+pkg bench, type CompareOptions struct, Load Options
+pkg bench, type CompareOptions struct, MinChange float64
+pkg bench, type CompareOptions struct, Round time.Duration
+pkg bench, type CompareOptions struct, Rounds int
+pkg bench, type ComparedMetric struct
+pkg bench, type ComparedMetric struct, A float64
+pkg bench, type ComparedMetric struct, B float64
+pkg bench, type ComparedMetric struct, Better string
+pkg bench, type ComparedMetric struct, CIHigh float64
+pkg bench, type ComparedMetric struct, CILow float64
+pkg bench, type ComparedMetric struct, LowerIsBetter bool
+pkg bench, type ComparedMetric struct, Name string
+pkg bench, type ComparedMetric struct, P float64
+pkg bench, type ComparedMetric struct, Ratio float64
+pkg bench, type ComparedMetric struct, Significant bool
+pkg bench, type ComparedMetric struct, Unit string
+pkg bench, type Comparison struct
+pkg bench, type Comparison struct, A *Result
+pkg bench, type Comparison struct, B *Result
+pkg bench, type Comparison struct, Metrics []ComparedMetric
+pkg bench, type Comparison struct, Status string
+pkg bench, type Comparison struct, Verdict string
+pkg bench, type Comparison struct, Winner string
+pkg bench, type FileOptions struct
+pkg bench, type FileOptions struct, Benchmark string
+pkg bench, type FileOptions struct, Env string
+pkg bench, type FileOptions struct, EnvFile string
+pkg bench, type FileOptions struct, Getenv func(string) string
+pkg bench, type FileOptions struct, NoWarmup bool
+pkg bench, type Latency struct
+pkg bench, type Latency struct, Max time.Duration
+pkg bench, type Latency struct, Mean time.Duration
+pkg bench, type Latency struct, Min time.Duration
+pkg bench, type Latency struct, P50 time.Duration
+pkg bench, type Latency struct, P90 time.Duration
+pkg bench, type Latency struct, P95 time.Duration
+pkg bench, type Latency struct, P99 time.Duration
+pkg bench, type Latency struct, P999 time.Duration
+pkg bench, type Options struct
+pkg bench, type Options struct, AllowPrivate bool
+pkg bench, type Options struct, Body string
+pkg bench, type Options struct, Checks []string
+pkg bench, type Options struct, Concurrency int
+pkg bench, type Options struct, Cookies bool
+pkg bench, type Options struct, Duration time.Duration
+pkg bench, type Options struct, Headers map[string]string
+pkg bench, type Options struct, Logger *slog.Logger
+pkg bench, type Options struct, Method string
+pkg bench, type Options struct, Name string
+pkg bench, type Options struct, Rate int
+pkg bench, type Options struct, Requests int64
+pkg bench, type Options struct, SLO string
+pkg bench, type Options struct, Seed *uint64
+pkg bench, type Options struct, Sequence bool
+pkg bench, type Options struct, Steps []Step
+pkg bench, type Options struct, TLSConfig *tls.Config
+pkg bench, type Options struct, Timeout time.Duration
+pkg bench, type Options struct, URL string
+pkg bench, type Options struct, Warmup time.Duration
+pkg bench, type Result struct
+pkg bench, type Result struct, Checks []CheckResult
+pkg bench, type Result struct, ClientCPU float64
+pkg bench, type Result struct, CorrectedForCO bool
+pkg bench, type Result struct, Dropped int64
+pkg bench, type Result struct, Duration time.Duration
+pkg bench, type Result struct, ErrorRate float64
+pkg bench, type Result struct, Errors map[string]int64
+pkg bench, type Result struct, Executor string
+pkg bench, type Result struct, Failed int64
+pkg bench, type Result struct, Latency Latency
+pkg bench, type Result struct, RPS float64
+pkg bench, type Result struct, Requests int64
+pkg bench, type Result struct, SLO *SLOResult
+pkg bench, type Result struct, ServiceTime *Latency
+pkg bench, type Result struct, Status string
+pkg bench, type Result struct, StatusCodes map[int]int64
+pkg bench, type Result struct, Steps []StepResult
+pkg bench, type Result struct, Succeeded int64
+pkg bench, type Result struct, TargetRPS float64
+pkg bench, type SLOCheck struct
+pkg bench, type SLOCheck struct, Actual float64
+pkg bench, type SLOCheck struct, Measured bool
+pkg bench, type SLOCheck struct, Metric string
+pkg bench, type SLOCheck struct, Op string
+pkg bench, type SLOCheck struct, Pass bool
+pkg bench, type SLOCheck struct, Text string
+pkg bench, type SLOCheck struct, Threshold float64
+pkg bench, type SLOCheck struct, Unit string
+pkg bench, type SLOResult struct
+pkg bench, type SLOResult struct, Checks []SLOCheck
+pkg bench, type SLOResult struct, Pass bool
+pkg bench, type SLOResult struct, Spec string
+pkg bench, type Step struct
+pkg bench, type Step struct, Body string
+pkg bench, type Step struct, Checks []string
+pkg bench, type Step struct, Extract map[string]string
+pkg bench, type Step struct, Headers map[string]string
+pkg bench, type Step struct, Method string
+pkg bench, type Step struct, Name string
+pkg bench, type Step struct, Once bool
+pkg bench, type Step struct, ThinkTime time.Duration
+pkg bench, type Step struct, URL string
+pkg bench, type Step struct, Weight int
+pkg bench, type StepResult struct
+pkg bench, type StepResult struct, Errors map[string]int64
+pkg bench, type StepResult struct, Failed int64
+pkg bench, type StepResult struct, Latency Latency
+pkg bench, type StepResult struct, Name string
+pkg bench, type StepResult struct, Requests int64
+pkg bench, type StepResult struct, Skipped int64
+pkg bench, type StepResult struct, StatusCodes map[int]int64
+pkg bench/brenchtest, const DefaultDuration = 2 * time.Second
+pkg bench/brenchtest, const DefaultRound = time.Second
+pkg bench/brenchtest, const DefaultRounds = 6
+pkg bench/brenchtest, const RaceEnabled = false
+pkg bench/brenchtest, const RaceEnabled = true
+pkg bench/brenchtest, const ReportDirEnv = "BRENCH_REPORT_DIR"
+pkg bench/brenchtest, const ShortDuration = time.Second
+pkg bench/brenchtest, const ShortRounds = 4
+pkg bench/brenchtest, func AllowPrivate() Option
+pkg bench/brenchtest, func AssertChecksPass(testing.TB, *bench.Result) bool
+pkg bench/brenchtest, func AssertErrorRateBelow(testing.TB, *bench.Result, float64) bool
+pkg bench/brenchtest, func AssertLatencyBelow(testing.TB, *bench.Result, string, time.Duration) bool
+pkg bench/brenchtest, func AssertNoErrors(testing.TB, *bench.Result) bool
+pkg bench/brenchtest, func AssertNoRegression(testing.TB, *bench.Comparison, ...string) bool
+pkg bench/brenchtest, func AssertP99Below(testing.TB, *bench.Result, time.Duration) bool
+pkg bench/brenchtest, func AssertRPSAtLeast(testing.TB, *bench.Result, float64) bool
+pkg bench/brenchtest, func AssertSLO(testing.TB, *bench.Result, string) bool
+pkg bench/brenchtest, func Body(string) Option
+pkg bench/brenchtest, func Check(...string) Option
+pkg bench/brenchtest, func Compare(testing.TB, any, any, ...Option) *bench.Comparison
+pkg bench/brenchtest, func Concurrency(int) Option
+pkg bench/brenchtest, func Duration(time.Duration) Option
+pkg bench/brenchtest, func FullInShort() Option
+pkg bench/brenchtest, func Header(string, string) Option
+pkg bench/brenchtest, func Labels(string, string) Option
+pkg bench/brenchtest, func Method(string) Option
+pkg bench/brenchtest, func Path(string) Option
+pkg bench/brenchtest, func Rate(int) Option
+pkg bench/brenchtest, func Requests(int64) Option
+pkg bench/brenchtest, func RequireSLO(testing.TB, *bench.Result, string)
+pkg bench/brenchtest, func Round(time.Duration) Option
+pkg bench/brenchtest, func Rounds(int) Option
+pkg bench/brenchtest, func Run(testing.TB, any, ...Option) *bench.Result
+pkg bench/brenchtest, func RunFile(testing.TB, string, bench.FileOptions, ...Option) *bench.Result
+pkg bench/brenchtest, func SLO(string) Option
+pkg bench/brenchtest, func Sequence() Option
+pkg bench/brenchtest, func SkipInShort() Option
+pkg bench/brenchtest, func Steps(...bench.Step) Option
+pkg bench/brenchtest, func TLS() Option
+pkg bench/brenchtest, func Timeout(time.Duration) Option
+pkg bench/brenchtest, func Warmup(time.Duration) Option
+pkg bench/brenchtest, func With(func(*bench.Options)) Option
+pkg bench/brenchtest, type Option func(*config)

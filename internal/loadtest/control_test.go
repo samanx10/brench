@@ -355,9 +355,81 @@ func TestSegmentsFromWindows(t *testing.T) {
 	if len(segs) != 3 || segs[1].Windows != 0 || segs[1].Label != "rate 2/s" || segs[2].FromSec != 3 {
 		t.Fatalf("segments %+v", segs)
 	}
+	// A rate set while paused is an event at that time, but the load only
+	// changes at the resume: one paused segment, then the new rate.
+	segs = segments(cfg, []models.ControlEvent{
+		{AtSec: 1.2, Action: ControlPause},
+		{AtSec: 3.4, Action: ControlRate, Rate: 250},
+		{AtSec: 5.6, Action: ControlResume, Rate: 250},
+	}, iv(8), nil)
+	if len(segs) != 3 || segs[1].Label != "paused" || segs[1].FromSec != 2 || segs[1].ToSec != 5 || segs[2].Label != "rate 250/s" || segs[2].FromSec != 6 {
+		t.Fatalf("rate while paused: segments %+v", segs)
+	}
 	if segments(cfg, []models.ControlEvent{{AtSec: 1, Action: ControlStop}}, iv(3), nil) != nil {
 		t.Fatal("a stop alone makes no segments")
 	}
+}
+
+// A rate (or workers) set while paused is recorded when it is set, not only
+// at the resume: the report says when the user chose it.
+func TestControlRateWhilePausedIsRecorded(t *testing.T) {
+	srv := okServer(t)
+	e := controlEngine(t, models.TestConfig{URL: srv.URL, DurationSeconds: 4, RequestsPerSecond: 100, Workers: 10, TimeoutSeconds: 5})
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := e.Control(ControlPause, 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	st, err := e.Control(ControlRate, 150, "test")
+	if err != nil || st.State != ControlPaused || st.Rate != 150 {
+		t.Fatalf("rate while paused: %+v %v", st, err)
+	}
+	if ev := e.controlEvents(); len(ev) != 2 || ev[1].Action != ControlRate || ev[1].Rate != 150 {
+		t.Fatalf("events before resume: %+v (the rate change must be recorded when it is set)", ev)
+	}
+	time.Sleep(time.Second)
+	if _, err := e.Control(ControlResume, 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, e, 15*time.Second)
+	fr := e.FinalResult()
+	if len(fr.Controls) != 3 || fr.Controls[2].Action != ControlResume || fr.Controls[2].Rate != 150 {
+		t.Fatalf("controls %+v", fr.Controls)
+	}
+	for _, s := range fr.Segments {
+		if s.Label == "paused" && s.Requests != 0 {
+			t.Fatalf("paused segment sent %d: %+v", s.Requests, fr.Segments)
+		}
+	}
+	if last := fr.Segments[len(fr.Segments)-1]; last.Label != "rate 150/s" {
+		t.Fatalf("segments %+v", fr.Segments)
+	}
+}
+
+// Closed loop: workers set while paused are recorded at once too.
+func TestControlWorkersWhilePausedIsRecorded(t *testing.T) {
+	srv := okServer(t)
+	e := controlEngine(t, models.TestConfig{URL: srv.URL, DurationSeconds: 3, Workers: 4, TimeoutSeconds: 5})
+	time.Sleep(1200 * time.Millisecond)
+	if _, err := e.Control(ControlPause, 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Control(ControlWorkers, 2, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if ev := e.controlEvents(); len(ev) != 2 || ev[1].Action != ControlWorkers || ev[1].Workers != 2 {
+		t.Fatalf("events: %+v", ev)
+	}
+	if got := e.workerCap.Load(); got != 0 {
+		t.Fatalf("worker cap %d while paused, want 0", got)
+	}
+	if _, err := e.Control(ControlResume, 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.workerCap.Load(); got != 2 {
+		t.Fatalf("worker cap %d after resume, want 2", got)
+	}
+	waitDone(t, e, 15*time.Second)
 }
 
 func slowServer(t *testing.T, d time.Duration) *httptest.Server {

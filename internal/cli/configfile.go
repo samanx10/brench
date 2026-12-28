@@ -16,6 +16,7 @@ import (
 
 	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/textenc"
 
 	"gopkg.in/yaml.v3"
 )
@@ -69,6 +70,7 @@ func loadConfigReader(r io.Reader, o loadOptions) (models.TestConfig, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return models.TestConfig{}, fmt.Errorf("-f - reads the config from stdin, but stdin was empty: pipe one in (cat brench.yaml | brench run -f -)")
 	}
+	data = textenc.Decode(data)
 	return loadConfigData(stdinName, data, isJSONConfig("", data), ".", o)
 }
 
@@ -86,6 +88,9 @@ func isJSONConfig(path string, data []byte) bool {
 }
 
 func readConfigFile(path string) ([]byte, error) {
+	if isDir(path) {
+		return nil, fmt.Errorf("config file %s is a directory: give the path of a file inside it", path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -93,7 +98,7 @@ func readConfigFile(path string) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("cannot read config file %s: %w", path, err)
 	}
-	return data, nil
+	return textenc.Decode(data), nil
 }
 
 // loadConfigData decodes, expands and resolves a config. name is the file
@@ -224,16 +229,131 @@ func lenGap(a, b string) int {
 
 func unknownField(name string) string {
 	msg := fmt.Sprintf("unknown field %q", name)
+	if strings.HasPrefix(name, "x-") {
+		return msg + " (x- keys, for YAML anchors, are ignored only at the top level)"
+	}
 	if s := suggestField(name); s != "" && s != name {
 		return msg + fmt.Sprintf(" (did you mean %q?)", s)
 	}
 	return msg + " (see docs/guide for the config fields)"
 }
 
+// allowXKeys drops, from a YAML decode error, the unknown-field errors for
+// top-level x-* keys (in type topType): like docker compose, a config may
+// hold YAML anchors under x-common: &common and use them below with
+// <<: *common. It returns nil when nothing else was wrong. yaml.v3 decodes
+// every other field before it reports a TypeError, so the result is whole.
+func allowXKeys(err error, topType string) error {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return err
+	}
+	var rest []string
+	for _, e := range te.Errors {
+		m := yamlXKey.FindStringSubmatch(e)
+		if m != nil && m[2] == topType {
+			continue
+		}
+		rest = append(rest, e)
+	}
+	if len(rest) == 0 {
+		return nil
+	}
+	return &yaml.TypeError{Errors: rest}
+}
+
 var (
+	yamlXKey    = regexp.MustCompile(`^line \d+: field x-\S* not found in type (\S+\.)?(\S+)$`)
 	yamlUnknown = regexp.MustCompile(`^line (\d+): field (\S+) not found in type \S+$`)
 	yamlType    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+) `(.*)` into (\\S+)$")
 )
+
+// checkWholeNumbers refuses a YAML number with a fraction where the config
+// wants a whole number (workers: 1.5): yaml.v3 would cut it to 1 without a
+// word, where a JSON config is refused. It also refuses YAML 1.1 words for
+// a boolean (allowPrivate: yes, y, on): yaml.v3 reads them as true, but
+// YAML 1.2, JSON, the schema and editors read them as text, so the file
+// would mean one thing to brench and another to every other tool.
+func checkWholeNumbers(n *yaml.Node, t reflect.Type) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if n == nil {
+		return nil
+	}
+	if n.Kind == yaml.DocumentNode {
+		for _, c := range n.Content {
+			if err := checkWholeNumbers(c, t); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		if n.Kind == yaml.ScalarNode && n.Tag != "!!bool" && n.Tag != "!!null" {
+			return fmt.Errorf("line %d: %q should be true or false", n.Line, n.Value)
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if n.Kind == yaml.ScalarNode && n.Tag == "!!float" {
+			return fmt.Errorf("line %d: %q should be a whole number", n.Line, n.Value)
+		}
+	case reflect.Slice, reflect.Array:
+		if n.Kind == yaml.SequenceNode {
+			for _, c := range n.Content {
+				if err := checkWholeNumbers(c, t.Elem()); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Map:
+		if n.Kind == yaml.MappingNode {
+			for i := 1; i < len(n.Content); i += 2 {
+				if err := checkWholeNumbers(n.Content[i], t.Elem()); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Struct:
+		if n.Kind != yaml.MappingNode {
+			return nil
+		}
+		fields := yamlFields(t)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if ft, ok := fields[n.Content[i].Value]; ok {
+				if err := checkWholeNumbers(n.Content[i+1], ft); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// yamlFields maps the YAML keys of a struct (inline structs included) to
+// their field types.
+func yamlFields(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag := f.Tag.Get("yaml")
+		name, opts, _ := strings.Cut(tag, ",")
+		if strings.Contains(opts, "inline") {
+			for k, v := range yamlFields(f.Type) {
+				out[k] = v
+			}
+			continue
+		}
+		if !f.IsExported() || name == "-" {
+			continue
+		}
+		if name == "" {
+			name = strings.ToLower(f.Name)
+		}
+		out[name] = f.Type
+	}
+	return out
+}
 
 // explainYAMLError rewrites yaml.v3 errors, which name Go types, into
 // field-level advice.

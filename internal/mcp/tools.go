@@ -9,10 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/store"
+	"github.com/samanx10/brench/internal/trend"
 )
 
 // JSON Schema helpers (draft 2020-12 subset; what MCP clients render).
@@ -82,6 +84,11 @@ func (s *Server) registerAll() {
 			"trace":             boolean("Send a W3C traceparent header with every request and return the trace ids of the slowest and failed requests (exemplars in the full report)."),
 			"traceUrl":          str("Link template for exemplar trace ids, {trace_id} replaced, e.g. https://jaeger.example.com/trace/{trace_id}. Implies trace."),
 			"assertions":        assertionsSchema(),
+			"slo": str("Service-level checks judged on the finished run, like brench run --slo: comma-separated, e.g. \"p99<200ms,error-rate<1%\". " +
+				"Metrics: p50 p90 p95 p99 p999 avg min max (ms, s or us), error-rate, success-rate, checks (%), rps, requests, failed, dropped; {step=NAME} and {status=503 or 5xx} filters. " +
+				"The result's slo says met or missed with one line per check."),
+			"abortOnFail":       boolean("Stop the run as soon as an slo check has clearly failed (enough requests, or a count that can only grow), after abortAfterSeconds of the measured window; the numbers then cover the part that ran and the result's aborted says why. Needs slo."),
+			"abortAfterSeconds": integer(fmt.Sprintf("Measured seconds before abortOnFail may stop the run (default %d; 0 judges from the first second). Implies abortOnFail.", int(loadtest.DefaultAbortAfter.Seconds())), 0, l.MaxDurationSeconds),
 			"scenario": map[string]any{
 				"type":        "object",
 				"description": "Multi-step scenario: {mode: \"weighted\" or \"sequence\", steps: [{name, url, method, headers, body, weight, extract, thinkTimeMs, data, check}]}. Same shape as a brench config file.",
@@ -93,7 +100,7 @@ func (s *Server) registerAll() {
 			"check": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "object"},
-				"description": "Response checks on every request (steps take their own as steps[].check): each one of {status: \"200\"|\"2xx\"|\"200,201\"}, {header: NAME, contains|matches|equals}, {json: PATH, equals|exists|lt|lte|gt|gte}, {contains|notContains|matches} on the body, {maxMs: N}. Counted per check in the result (checks); a failed check does not fail the request. Gate with slo checks>99%.",
+				"description": "Response checks on every request (steps take their own as steps[].check): each one of {status: \"200\"|\"2xx\"|\"200,201\"}, {header: NAME, contains|notContains|matches|notMatches|equals}, {json: PATH, equals|exists|lt|lte|gt|gte|contains|notContains|matches|notMatches}, {contains|notContains|matches|notMatches} on the body, {maxMs: N}. Counted per check in the result (checks); a failed check does not fail the request. Gate with slo checks>99%.",
 			},
 			"tls": obj(map[string]any{
 				"insecure":   boolean("Skip certificate checks (self-signed test servers only; the run then cannot detect an impostor)."),
@@ -119,6 +126,7 @@ func (s *Server) registerAll() {
 		}),
 		Annotations: map[string]any{"title": "Run an HTTP benchmark", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
 		run:         s.runBenchmark,
+		load:        true,
 	})
 	s.register(&tool{
 		Name:  "explain_result",
@@ -127,7 +135,7 @@ func (s *Server) registerAll() {
 			"trust (high/medium/low, with why), ranked findings with severity and suggested next steps, and the slo outcome when the run had one. Give exactly one of: id (a run in history), " +
 			"path (a report JSON written by `brench run --json`), or report (the report object itself).",
 		InputSchema: obj(map[string]any{
-			"id":     str("Run id from run_benchmark or list_runs."),
+			"id":     str("Run id from run_benchmark or list_runs, or the short id brench history list prints."),
 			"path":   str("Path to a brench report JSON file (schema v2, from --json or reportPath)."),
 			"report": map[string]any{"type": "object", "description": "A brench report object (FinalResult, schema v2)."},
 		}),
@@ -151,7 +159,7 @@ func (s *Server) registerAll() {
 		Title:       "Get one saved run",
 		Description: "Fetch one run from history by id. Returns the concise summary by default; set full:true for the complete report (histogram, intervals, phases, samples), which can be large.",
 		InputSchema: obj(map[string]any{
-			"id":   str("Run id."),
+			"id":   str("Run id, or the short id brench history list prints."),
 			"full": boolean("Return the full report instead of the summary."),
 		}, "id"),
 		Annotations: map[string]any{"title": "Get one saved run", "readOnlyHint": true, "openWorldHint": false},
@@ -164,11 +172,12 @@ func (s *Server) registerAll() {
 			"(Mann-Whitney U, bootstrap CI of the median ratio). Returns a verdict like 'B is 2.9x faster at p99 (95% CI 2.7x-3.1x)' or 'no significant difference'. " +
 			"Use it instead of two run_benchmark calls whenever the question is 'which is faster'. Blocks for about 2 x rounds x roundSeconds.",
 		InputSchema: obj(map[string]any{
-			"targetA":           str("First URL (the baseline)."),
-			"targetB":           str("Second URL (the candidate)."),
-			"labelA":            str("Short name for A (default 'A')."),
-			"labelB":            str("Short name for B (default 'B')."),
-			"rounds":            integer("Rounds per side (default 6).", 2, 50),
+			"targetA": str("First URL (the baseline)."),
+			"targetB": str("Second URL (the candidate)."),
+			"labelA":  str("Short name for A (default 'A')."),
+			"labelB":  str("Short name for B (default 'B')."),
+			"rounds": integer("Rounds per side (default 6): at least 3, or the rounds per look (1 or more) with untilConfident.",
+				1, 50),
 			"roundSeconds":      integer("Seconds per round (default 10).", 1, l.MaxDurationSeconds),
 			"requestsPerSecond": integer("Fixed rate for both sides (recommended).", 0, l.MaxRPS),
 			"workers":           integer("Closed-load workers when no rate is set.", 1, l.MaxWorkers),
@@ -185,6 +194,7 @@ func (s *Server) registerAll() {
 		}, "targetA", "targetB"),
 		Annotations: map[string]any{"title": "Compare two targets", "readOnlyHint": false, "openWorldHint": true},
 		run:         s.compareTargets,
+		load:        true,
 	})
 	s.register(&tool{
 		Name:  "benchmark_llm",
@@ -208,6 +218,20 @@ func (s *Server) registerAll() {
 		}, "baseUrl", "model"),
 		Annotations: map[string]any{"title": "Benchmark an LLM endpoint", "readOnlyHint": false, "openWorldHint": true},
 		run:         s.benchmarkLLM,
+		load:        true,
+	})
+	s.register(&tool{
+		Name:  "find_rate",
+		Title: "Find the highest rate under an SLO",
+		Description: "brench find: the highest fixed request rate the target sustains while meeting an SLO. Short constant-rate steps (latency from each request's scheduled send time, so queueing counts) " +
+			"double from start until one misses the slo or reaches under 95% of its rate, then the gap between the last pass and the first fail is halved until it is within precision. " +
+			"Returns status (found, at-max, none, client-limited, failed, cancelled, step-limit), sustainsRps, every step (rate, achievedRps, p50Ms, p99Ms, errorPct, inFlight, clientCpuPct, pass, why, cause), " +
+			"a verdict that names why the failing step failed, caveats and a capacity model when it fits. The same JSON as brench find -o json. " +
+			"Blocks for about (warmupSeconds + stepSeconds) x steps: 2-3 minutes with the defaults; one progress notification per step. Only test systems the user owns or may test.",
+		InputSchema: findSchema(l),
+		Annotations: map[string]any{"title": "Find the highest rate under an SLO", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},
+		run:         s.findRate,
+		load:        true,
 	})
 	s.register(&tool{
 		Name:  "check_regression",
@@ -226,6 +250,33 @@ func (s *Server) registerAll() {
 	})
 }
 
+// lookupRun finds a run by its full id or by the short id brench history
+// list and the web UI print (trend.ShortID), so an id copied from the CLI
+// works here too. many > 1 means the short id is ambiguous.
+func lookupRun(st *store.FileStore, id string) (r models.FinalResult, ok bool, many int) {
+	if r, ok = st.Get(id); ok {
+		return r, true, 1
+	}
+	for off := 0; ; off += 200 {
+		page, total, err := st.List(200, off)
+		if err != nil {
+			return r, false, 0
+		}
+		for _, x := range page {
+			if trend.ShortID(x.Test.ID) == id {
+				if many == 0 {
+					r = x
+				}
+				many++
+			}
+		}
+		if off+len(page) >= total || len(page) == 0 {
+			break
+		}
+	}
+	return r, many == 1, many
+}
+
 // loadReport resolves one of id / path / inline report.
 func (s *Server) loadReport(id, path string, inline json.RawMessage) (models.FinalResult, error) {
 	n := 0
@@ -241,8 +292,12 @@ func (s *Server) loadReport(id, path string, inline json.RawMessage) (models.Fin
 	switch {
 	case id != "":
 		var ok bool
-		if err := s.withStore(func(st *store.FileStore) error { r, ok = st.Get(id); return nil }); err != nil {
+		var many int
+		if err := s.withStore(func(st *store.FileStore) error { r, ok, many = lookupRun(st, id); return nil }); err != nil {
 			return r, err
+		}
+		if many > 1 {
+			return r, argErrorf("id %q matches %d runs in history; give the full id from list_runs", id, many)
 		}
 		if !ok {
 			return r, fmt.Errorf("no run with id %q in history (%s); use list_runs", id, orDefault(s.opts.StorePath, "memory"))
@@ -265,8 +320,17 @@ func (s *Server) loadReport(id, path string, inline json.RawMessage) (models.Fin
 		}
 		inline = b
 	}
+	// An LLM run or a comparison also carries schemaVersion, and would read
+	// as a run with no requests.
+	var probe struct {
+		Levels json.RawMessage `json:"levels"`
+		A      json.RawMessage `json:"a"`
+	}
+	if json.Unmarshal(inline, &probe) == nil && ((len(probe.Levels) > 0 && probe.Levels[0] == '[') || (len(probe.A) > 0 && probe.A[0] == '{')) {
+		return r, argErrorf("this is an LLM run or a comparison, not a run report: its verdict field already says what it found")
+	}
 	if err := json.Unmarshal(inline, &r); err != nil {
-		return r, argErrorf("not a brench report: %v", err)
+		return r, argErrorf("not a brench report: %s", jsonProblem(err))
 	}
 	if r.SchemaVersion == 0 && r.Test.ID == "" {
 		return r, argErrorf("not a brench report (no schemaVersion or test.id)")
@@ -287,7 +351,7 @@ func (s *Server) explainResult(_ context.Context, _ *callContext, raw json.RawMe
 	if err != nil {
 		return toolResult{}, err
 	}
-	ex := ExplainWith(r, s.history())
+	ex := ExplainWith(toolWords(r), s.history())
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\nTrust: %s", ex.Headline, ex.Verdict, ex.Trust)
 	if ex.TrustWhy != "" {
@@ -393,7 +457,7 @@ func (s *Server) getRun(_ context.Context, _ *callContext, raw json.RawMessage) 
 		r = s.opts.Redact(r)
 	}
 	sum := summarize(r, false, false)
-	sum.Findings = ExplainWith(r, s.history()).Findings
+	sum.Findings = ExplainWith(toolWords(r), s.history()).Findings
 	if a.Full {
 		b, _ := json.Marshal(r)
 		return toolResult{Structured: r, Text: string(b)}, nil
@@ -433,6 +497,12 @@ func (s *Server) compareTargets(ctx context.Context, _ *callContext, raw json.Ra
 	}
 	if s.opts.Comparer == nil {
 		return toolResult{}, notWired("compare_targets (brench vs)")
+	}
+	if a.Rounds < 0 || a.Rounds > 50 {
+		return toolResult{}, argErrorf("rounds %d is out of range: use 3-50 (6 is the default)", a.Rounds)
+	}
+	if err := compare.CheckRounds(a.Rounds, a.UntilConfident); err != nil {
+		return toolResult{}, argErrorf("%v", err)
 	}
 	limits := s.callLimits(a.AllowPrivate)
 	if a.Rounds <= 0 {

@@ -4,7 +4,7 @@ Answers to the questions people ask first, and fixes for the errors they hit fir
 
 ## "private/internal IP addresses are blocked"
 
-brench refuses loopback, private and link-local targets unless you say they are yours. Blocked are `127.0.0.0/8` and `::1`, `0.0.0.0/8` and `::`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10` (shared/CGNAT, Tailscale), `fc00::/7`, `169.254/16`, `fe80::/10`, `localhost` and any name ending in `.localhost`. Host names are resolved before the run and checked again when connecting and on every redirect, so a public name that points at a private address is blocked too.
+brench refuses loopback, private and link-local targets unless you say they are yours. Blocked are `127.0.0.0/8` and `::1`, `0.0.0.0/8` and `::`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10` (shared/CGNAT, Tailscale), `fc00::/7`, `169.254/16`, `fe80::/10`, `64:ff9b:1::/48` (local NAT64), IPv6 addresses that carry one of these IPv4 addresses (NAT64 `64:ff9b::10.0.0.1`, IPv4-mapped `::ffff:10.0.0.1`, IPv4-compatible `::10.0.0.1`), `localhost` and any name ending in `.localhost`. Host names are resolved before the run and checked again when connecting and on every redirect, so a public name that points at a private address is blocked too.
 
 If the target is yours, add `--allow-private` (or set `ALLOW_PRIVATE=true`):
 
@@ -78,6 +78,8 @@ A percentile needs enough requests behind it. Below 1,000 requests the p99.9 is 
 
 - `go install` puts `brench.exe` in `%USERPROFILE%\go\bin`. Add it to `PATH` if `brench` is not found.
 - Quote URLs that contain `&` in both PowerShell and cmd: `brench "http://127.0.0.1:18090/stall?every=2&for=500" --allow-private --rate 1000`.
+- Windows PowerShell 5.1 drops the double quotes inside an argument it passes to a program, so `-b '{"name":"ada"}'` arrives as `{name:ada}` (brench warns that it is not valid JSON). Escape them, `-b '{\"name\":\"ada\"}'`, use `--body-file body.json` or request items (`name=ada`), or PowerShell 7.3 or newer.
+- Files saved by Windows PowerShell 5.1 (`>` and `Out-File` write UTF-16) or with a UTF-8 byte order mark (Notepad, `-Encoding utf8`) read fine as configs, reports, baselines and imports. Data files (`--data`) must be UTF-8.
 - Ctrl-C works as on other systems: once to stop and still get the report, twice to quit.
 - Colours are used only when the output is a terminal; set `NO_COLOR=1` to turn them off.
 - Latency is timed with `QueryPerformanceCounter` (0.1 µs steps), because Go's own clock on Windows moves in 0.3-1 ms steps. Timer wake-ups are still about 0.3-0.6 ms late, so fixed-rate runs show a little more generator lateness than on Linux or macOS. Details in [timing.md](../timing.md).

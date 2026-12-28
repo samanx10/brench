@@ -143,7 +143,7 @@ func TestRunFrameFromLiveView(t *testing.T) {
 func TestVsLiveDashboard(t *testing.T) {
 	a1, b1 := target(t), target(t)
 	a, out, errb, _ := ttyApp(t, true, true, nil)
-	code := a.Main([]string{"vs", a1.URL, b1.URL, "--allow-private", "-c", "2", "--rounds", "2", "--round", "1s", "--label-a", "old", "--label-b", "new"})
+	code := a.Main([]string{"vs", a1.URL, b1.URL, "--allow-private", "-c", "2", "--rounds", "3", "--round", "1s", "--label-a", "old", "--label-b", "new"})
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errb)
 	}
@@ -282,5 +282,29 @@ func TestDistFrameShowsStreamRows(t *testing.T) {
 	}
 	if f = distFrame(cfg, dist.Live{Phase: "measure"}, time.Now()); f.Stream != nil {
 		t.Fatal("no stream counters, no stream rows")
+	}
+}
+
+// The distributed dashboard's target follows the agents' live target, which
+// follows --ramp: 1 s into a 4 s ramp to 100/s two agents ask for 25/s, and
+// the frame must not show 100/s (a ramping run "falling behind").
+func TestDistFrameTargetFollowsRamp(t *testing.T) {
+	cfg := models.TestConfig{URL: "http://127.0.0.1:1/", Method: "GET", Workers: 10, DurationSeconds: 10,
+		Executor: models.ExecutorConstantRate, RequestsPerSecond: 100, RampUpSeconds: 4, MaxInFlight: 100}
+	start := time.Now().Add(-time.Second)
+	l := dist.Live{Phase: "measure", StartAt: start, TargetRPS: 25, RPS: 24, Agents: []dist.AgentLive{
+		{Label: "agent 1", Status: "measure", RPS: 12, Target: 12.5},
+		{Label: "agent 2", Status: "measure", RPS: 12, Target: 12.5},
+	}}
+	if f := distFrame(cfg, l, time.Now()); f.TargetRPS != 25 {
+		t.Fatalf("target %v 1 s into the ramp, want 25 (the agents' live target)", f.TargetRPS)
+	}
+	l.TargetRPS = 0
+	if f := distFrame(cfg, l, time.Now()); f.TargetRPS != 0 {
+		t.Fatalf("target %v at the start of a ramp, want none shown", f.TargetRPS)
+	}
+	cfg.RampUpSeconds = 0
+	if f := distFrame(cfg, dist.Live{Phase: "starting"}, time.Now()); f.TargetRPS != 100 {
+		t.Fatalf("target %v before the agents report, want the configured 100", f.TargetRPS)
 	}
 }

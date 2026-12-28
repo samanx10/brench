@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -67,7 +66,7 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		s.handleCreateCompare(w, r)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
 }
 
@@ -78,13 +77,18 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cfg models.VsConfig
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err := dec.Decode(&cfg); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+	// load settings go in "base": a top-level "requestsPerSecond" was
+	// dropped and the comparison ran closed-loop
+	if err := decodeStart(w, r, &cfg, map[string]any{"base": models.TestConfig{}}); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	b := &cfg.Base
 	if err := s.refuseEnv(cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := compare.CheckRounds(cfg.Rounds, cfg.UntilConfident); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -98,6 +102,7 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Workers == 0 {
 		b.Workers = 10
+		defaultMaxInFlight(b, s.limits)
 	}
 	if err := loadtest.CheckRemoteConfig(cfg.Base); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -120,9 +125,19 @@ func (s *Server) handleCreateCompare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.drainingLocked() {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errDraining})
+		return
+	}
 	if busy := s.activeCompareLocked(); busy != "" {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "another comparison is already running", "activeCompareId": busy})
+		return
+	}
+	if s.findRunning != "" {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a find search is running", "activeFindId": s.findRunning})
 		return
 	}
 	cs.active = runner
@@ -180,8 +195,8 @@ func listItem(c models.Comparison) models.Comparison {
 
 func (s *Server) handleListCompares(w http.ResponseWriter, r *http.Request) {
 	limit, offset := 50, 0
-	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 200 {
-		limit = n
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, maxListLimit)
 	}
 	if n, err := strconv.Atoi(r.URL.Query().Get("offset")); err == nil && n > 0 {
 		offset = n
@@ -263,7 +278,7 @@ func (s *Server) handleCompareByID(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		route(w, r, action, map[string][]string{"": {http.MethodGet, http.MethodDelete}, "report.html": {http.MethodGet}, "csv": {http.MethodGet}, "stop": {http.MethodPost}})
 	}
 }
 

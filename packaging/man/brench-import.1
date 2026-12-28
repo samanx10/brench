@@ -21,7 +21,8 @@ the environment when it loads the file.
 
 Common flags:
   \-o, \-\-output PATH       write the config here instead of stdout
-      \-\-name S            name for the run (default: the file name, or info.title)
+      \-\-name S            name for the run (default: the file name, or
+                          info.title)
       \-\-max\-steps N       most steps to keep (default and maximum 20)
 
 har: one scenario step per request, in order (sequence mode), with the pause
@@ -31,22 +32,31 @@ the browser made before the next request as thinkTimeMs.
                               weighted by how often it was recorded (values are
                               still chained; a step waits until the step that
                               produces its value has run for that user)
-      \-\-include\-host H        keep only this host and its subdomains (repeat, or a,b)
+      \-\-include\-host H        keep only this host and its subdomains (repeat, or
+                              a,b)
       \-\-exclude\-static        leave out images, CSS, scripts, fonts and media
                               (default true; \-\-exclude\-static=false keeps them)
       \-\-keep\-browser\-headers  keep sec\-ch\-*, sec\-fetch\-* and similar headers
       \-\-no\-dedupe             keep repeated identical requests (sequence mode)
       \-\-no\-think\-time         no pauses between steps
-      \-\-keep\-redirects        keep a recorded 3xx and the request that followed it
-                              as two steps; by default they are one step (named
-                              "GET /a \-> /b"), since brench follows redirects itself
+      \-\-keep\-redirects        keep a recorded 3xx and the request that followed
+                              it as two steps; by default they are one step
+                              (named "GET /a \-> /b"), since brench follows
+                              redirects itself
+      \-\-keep\-preflight        keep CORS preflights (OPTIONS the browser sent
+                              itself)
+      \-\-keep\-failed           keep requests that got no response (status 0:
+                              blocked, cancelled or failed in the browser)
+      \-\-keep\-cached           keep requests the browser answered from its cache
+                              or a service worker (the server never saw them)
       \-\-no\-checks             no status checks; by default each step checks that
                               it gets the status the recording got
-      \-\-no\-correlate          send recorded values as they are; by default a value
-                              a response produced (JSON field, header, Set\-Cookie,
-                              hidden input) and a later request sent back becomes
-                              an extract rule and {{.Vars.NAME}}, and cookies go to
-                              a per\-user cookie jar (cookies: true)
+      \-\-no\-correlate          send recorded values as they are; by default a
+                              value a response produced (JSON field, header,
+                              Set\-Cookie, hidden input) and a later request sent
+                              back becomes an extract rule and {{.Vars.NAME}},
+                              and cookies go to a per\-user cookie jar (cookies:
+                              true)
 
 openapi (Swagger 2.0, OpenAPI 3.0 and 3.1): one weighted step per operation.
 The spec may be a file or an http(s) URL (fetched with the run's safety rules:
@@ -54,14 +64,15 @@ private and loopback addresses need \-\-allow\-private; $refs on the spec's own
 host are fetched too).
       \-\-methods LIST          operations to import (default GET; e.g. GET,POST)
       \-\-base\-url URL          target instead of servers[0]
-      \-\-param NAME=VALUE      value for a path, query or header parameter (repeat);
-                              beats examples and defaults in the spec
+      \-\-param NAME=VALUE      value for a path, query or header parameter
+                              (repeat); beats examples and defaults in the spec
       \-\-seed N                seed for values generated from schemas (default 0;
                               the same seed gives the same config)
       \-\-no\-generate           never invent values: skip operations whose
                               parameters or body have no example
-      \-\-allow\-remote\-refs     fetch $refs to http(s) URLs (off by default; private
-                              and loopback addresses also need \-\-allow\-private)
+      \-\-allow\-remote\-refs     fetch $refs to http(s) URLs (off by default;
+                              private and loopback addresses also need
+                              \-\-allow\-private)
       \-\-allow\-private         fetch the spec or $refs from private and loopback
                               addresses
   Swagger 2.0 is read too (host, basePath, schemes, body/formData parameters,
@@ -86,7 +97,8 @@ from a variable with a value: a request whose host stays a variable is skipped.
   http (VS Code REST Client and JetBrains HTTP Client: .http, .rest):
       \-\-env NAME              environment from http\-client.env.json and
                               http\-client.private.env.json next to the file, or
-                              REST Client's environments in .vscode/settings.json
+                              REST Client's environments in
+                              .vscode/settings.json
       \-\-env\-file FILE         public environment file to use instead
       \-\-private\-env\-file FILE private environment file; its values are never
                               written out, they become ${env:NAME} placeholders
@@ -105,15 +117,18 @@ notification as once steps (each virtual user opens its own session; the
 Mcp\-Session\-Id is extracted and sent back), then one "tools/call NAME" step
 per tool. Each tool step checks status 2xx, a JSON\-RPC result (not an error)
 and no "isError": true. Private and loopback addresses need \-\-allow\-private.
-      \-\-args FILE             arguments per tool, JSON or YAML: {echo: {text: hi}};
-                              values may hold templates ({{randInt 1 100}});
-                              tools with required arguments and no entry are skipped
-      \-\-tools LIST            tools to call (default: every tool), such as echo,add
+      \-\-args FILE             arguments per tool, JSON or YAML:
+                              {echo: {text: hi}}; values may hold templates
+                              ({{randInt 1 100}}); tools with required
+                              arguments and no entry are skipped
+      \-\-tools LIST            tools to call (default: every tool), such as
+                              echo,add
       \-\-weight NAME=N         a tool's weight (default 1; repeat)
       \-\-include\-destructive   also call tools marked destructiveHint: true
   \-H, \-\-header 'K: V'         send a header at import and in the config (repeat)
       \-\-bearer TOKEN          Authorization: Bearer TOKEN, the same way
-      \-\-show\-secrets          keep auth values instead of ${env:NAME} placeholders
+      \-\-show\-secrets          keep auth values instead of ${env:NAME}
+                              placeholders
       \-\-protocol\-version V    protocol revision to ask for (default 2025\-06\-18)
       \-\-allow\-private         connect to private and loopback addresses
 
@@ -121,7 +136,8 @@ Examples:
   brench import http api.http \-\-env dev \-o api.yaml
   brench import postman shop.json \-e staging.json \-o shop.yaml
   brench import har checkout.har \-\-include\-host api.example.com \-o checkout.yaml
-  brench import openapi openapi.yaml \-\-base\-url https://staging.example.com \-o api.yaml
+  brench import openapi openapi.yaml \-\-base\-url https://staging.example.com \e
+      \-o api.yaml
   brench run \-f api.yaml \-c 20 \-d 30s
 .fi
 .SH SEE ALSO

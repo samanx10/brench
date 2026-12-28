@@ -194,6 +194,21 @@ func (s rateSchedule) rateAt(t time.Duration) (float64, bool) {
 	return 0, false
 }
 
+// countEnd is when the measured window of a schedule cut after limit slots
+// (limit >= 1) ends: when the first slot due later than slot limit-1 would
+// have been due. With burst arrivals the slots after the limit can share
+// the last slot's instant; ending the window there would leave the last
+// group's counted slots unsent (and not dropped either). math.MaxInt64 when
+// no slot is due later.
+func (s rateSchedule) countEnd(limit int64) time.Duration {
+	last := s.fullAt(limit - 1)
+	for k := limit; ; k++ {
+		if t := s.fullAt(k); t > last || t == math.MaxInt64 {
+			return t
+		}
+	}
+}
+
 // CountDuration is how long the measured window of a constant-rate run of
 // cfg lasts when it sends n measured requests (SetMaxRequests): from the
 // end of the warmup until slot n+1 would have been due. Not a whole number
@@ -207,7 +222,7 @@ func CountDuration(cfg models.TestConfig, n int64) time.Duration {
 	s.arr = newArrival(cfg.Arrival, arrivalSeed(cfg.ArrivalSeed, false, 0))
 	warm := time.Duration(cfg.WarmupSeconds) * time.Second
 	first := s.fullCountBefore(warm)
-	end := s.fullAt(first + n)
+	end := s.countEnd(first + n)
 	if end == math.MaxInt64 {
 		if len(s.segs) > 0 && n > 0 && s.fullAt(first+n-1) != math.MaxInt64 {
 			// n is every slot the stages have left: the run is the stages.

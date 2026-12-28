@@ -69,7 +69,7 @@ func (p *progress) start() {
 	r := models.FinalResult{Test: models.Test{Config: p.cfg}, Stream: p.stream}
 	measure := "measuring " + fmtSeconds(p.duration)
 	if p.count > 0 {
-		measure = fmt.Sprintf("%s %s (at most %s)", fmtInt(p.count), plural(int(min(p.count, 2)), "request", "requests"), fmtSeconds(p.duration))
+		measure = fmt.Sprintf("%s (at most %s)", countText(p.cfg, p.count), fmtSeconds(p.duration))
 	}
 	parts := append(loadParts(r), measure)
 	if p.cfg.AbortOnFail && p.cfg.SLO != "" {

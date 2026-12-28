@@ -17,8 +17,23 @@ import (
 // `brench init ci github|gitlab|circleci|jenkins` writes a CI file that
 // starts the service, waits for it and runs brench with an SLO, keeping
 // the reports. GitHub uses this repository's action; the others install
-// brench with go install (the ghcr.io image is distroless: no shell for a
-// script step).
+// the release with scripts/install.sh (checksum-verified), at the version
+// in BRENCH_VERSION: "latest" until the user pins one. The ghcr.io image is
+// distroless (no shell for a script step), so it is not used.
+
+// ciInstallURL is the install script the CI files fetch.
+const ciInstallURL = "https://raw.githubusercontent.com/samanx10/brench/main/scripts/install.sh"
+
+// ciInstall is the shell command that installs brench into
+// $HOME/.local/bin (no root needed), at $BRENCH_VERSION.
+const ciInstall = `curl -fsSL ` + ciInstallURL + ` | sh -s -- --version "$BRENCH_VERSION" --dir "$HOME/.local/bin"`
+
+// ciBrench is the installed binary, called by its path: $HOME/.local/bin is
+// not on every image's PATH.
+const ciBrench = `$HOME/.local/bin/brench`
+
+// ciPin is the comment next to BRENCH_VERSION.
+const ciPin = "pin a release (v0.2.0) so every run uses the same brench"
 
 var ciProviders = []struct{ name, file, about string }{
 	{"github", ".github/workflows/brench.yml", "GitHub Actions, with the brench action (job summary, PR comment)"},
@@ -360,16 +375,20 @@ func ciGitLab(o ciOpts) string {
 	var b strings.Builder
 	b.WriteString(ciHeader(o, "#"))
 	b.WriteString(`# The brench image (ghcr.io/samanx10/brench) is distroless, with no shell, so
-# a script: job cannot use it; this job installs brench with Go instead.
+# a script: job cannot use it; this job installs the release instead
+# (scripts/install.sh checks its SHA-256). Any image with sh, curl and tar
+# works: use the one your service runs in.
 load-test:
   stage: test
-  image: golang:1.27
+  image: buildpack-deps:bookworm-curl
+  variables:
+    BRENCH_VERSION: latest   # ` + ciPin + `
   script:
-    - go install github.com/samanx10/brench@latest
+    - ` + ciInstall + `
     - ` + o.startCmd() + o.startComment() + `
     - ` + o.waitCmd() + `
     - mkdir -p results
-    - brench ` + o.runArgs("results") + `
+    - ` + ciBrench + ` ` + o.runArgs("results") + `
   artifacts:
     when: always
     paths: [results/]
@@ -386,12 +405,14 @@ func ciCircle(o ciOpts) string {
 jobs:
   load-test:
     docker:
-      - image: cimg/go:1.27
+      - image: cimg/base:current   # any image with sh, curl and tar
+    environment:
+      BRENCH_VERSION: latest   # ` + ciPin + `
     steps:
       - checkout
       - run:
           name: install brench
-          command: go install github.com/samanx10/brench@latest
+          command: ` + ciInstall + `
       - run:
           name: start the service
           command: ` + strings.TrimSuffix(o.startCmd(), " &") + o.startComment() + `
@@ -401,7 +422,7 @@ jobs:
           command: ` + o.waitCmd() + `
       - run:
           name: load test
-          command: mkdir -p results && "$(go env GOPATH)/bin/brench" ` + o.runArgs("results") + `
+          command: mkdir -p results && ` + ciBrench + ` ` + o.runArgs("results") + `
       - store_test_results:
           path: results
       - store_artifacts:
@@ -417,29 +438,29 @@ workflows:
 func ciJenkins(o ciOpts) string {
 	var b strings.Builder
 	b.WriteString(ciHeader(o, "//"))
-	b.WriteString(`// Needs Go on the agent for go install (or put a brench release on its PATH).
+	b.WriteString(`// Needs sh, curl and tar on the agent: installs the brench release into
+// $HOME/.local/bin (scripts/install.sh checks its SHA-256).
 pipeline {
   agent any
+  environment {
+    BRENCH_VERSION = 'latest'   // ` + ciPin + `
+  }
   stages {
     stage('install brench') {
       steps {
-        sh 'go install github.com/samanx10/brench@latest'
-      }
-    }
-    stage('start the service') {
-      steps {
-        // TODO: start your service in the background
-        sh '''
-          ` + o.startCmd() + `
-          ` + o.waitCmd() + `
-        '''
+        sh '` + ciInstall + `'
       }
     }
     stage('load test') {
       steps {
+        // One sh step: Jenkins stops the processes a step started when the
+        // step ends, so a service started in an earlier step would be gone.
+        // TODO: start your service in the background
         sh '''
+          ` + o.startCmd() + `
+          ` + o.waitCmd() + `
           mkdir -p results
-          "$(go env GOPATH)/bin/brench" ` + o.runArgs("results") + `
+          ` + ciBrench + ` ` + o.runArgs("results") + `
         '''
       }
     }

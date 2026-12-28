@@ -22,6 +22,5 @@ scenario:
 # env: SID, TOKEN
 # chained email = email of step 1 -> step 2 body
 # note: {{sid}}, {{token}} have no value in the file or the environment (environments: local, prod): they became ${env:NAME} placeholders
-# not imported: Login: assertion res.body.ok: eq true was not imported (brench reads res.status: eq N; add check: rules for the rest)
 # not imported: Users / Get user: 1 post-response script line was not imported: console.log(res.body);
 # not imported: Users / Create user: the pre-request script was not imported; scripts do not run in brench

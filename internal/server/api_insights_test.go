@@ -101,6 +101,14 @@ func TestPostInsightsReadsAnyResult(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("bad body: %d", w.Code)
 	}
+	// an LLM run or a comparison is not read as an empty run ("no requests")
+	for _, body := range []string{`{"id":"llm-1","status":"completed","levels":[{"concurrency":1,"requests":5}]}`, `{"id":"cmp-1","a":{"label":"A"},"b":{"label":"B"},"metrics":[]}`} {
+		w = httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/insights", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "LLM run or a comparison") {
+			t.Errorf("%.30s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/insights", nil))
 	if w.Code != http.StatusMethodNotAllowed {

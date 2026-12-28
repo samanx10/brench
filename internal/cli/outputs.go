@@ -12,6 +12,7 @@ import (
 	"github.com/samanx10/brench/internal/baseline"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	share "github.com/samanx10/brench/internal/render"
 )
 
 // writeOutput writes data to path, or to stdout when path is "-". Missing
@@ -108,7 +109,11 @@ func WriteJUnit(w io.Writer, r models.FinalResult) error {
 			SystemOut: fmt.Sprintf("%d passed, %d failed", c.Passes, c.Fails)}
 		if c.Fails > 0 {
 			msg := fmt.Sprintf("%d of %d failed (%s passed)", c.Fails, c.Passes+c.Fails, fmtCheckPct(checkPct(c), c.Fails))
-			cc.Failure = &junitFailure{Message: msg, Text: msg}
+			text := msg
+			if n := share.CheckNote(c); n != "" {
+				text += "\n" + n // why: a cut body or a failed template
+			}
+			cc.Failure = &junitFailure{Message: msg, Text: text}
 			suite.Failures++
 		}
 		suite.Tests++
@@ -201,20 +206,10 @@ func methodURL(c models.TestConfig) string {
 	return m + " " + c.URL
 }
 
-// sensitiveHeader reports whether a header value must not be written to reports.
-func sensitiveHeader(name string) bool {
-	n := strings.ToLower(name)
-	switch n {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie":
-		return true
-	}
-	for _, s := range []string{"token", "secret", "key", "password", "auth", "session"} {
-		if strings.Contains(n, s) {
-			return true
-		}
-	}
-	return false
-}
+// sensitiveHeader reports whether a header value must not be written to
+// reports or history: the same rule brench serve uses (Authorization,
+// cookies, and names with token, key, secret, signature, csrf, ...).
+func sensitiveHeader(name string) bool { return loadtest.SensitiveHeader(name) }
 
 const redacted = "[redacted]"
 

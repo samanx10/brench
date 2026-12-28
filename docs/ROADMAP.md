@@ -33,7 +33,11 @@ they exist in the code; until then they live here. Dates are targets, not promis
   and `brench import openapi` with `${env:NAME}` secrets, exact per-second
   percentiles across agents, pacing on by default only on Windows, CI green
   on Linux, macOS and Windows.
-- **Sprints 6-10** (local branches, not yet released): share links, HAR
+- **Sprints 11-17**, released together as v0.2.0: load shapes, client
+  options, CI gates, metrics, test data, install, trends, config files and the
+  dev loop, imports, a Go library, find and traces, live controls, a new site,
+  and three rounds of bug hunting before release (see the CHANGELOG).
+- **Sprints 6-10**: share links, HAR
   replay, WebSocket and gRPC, a faster HTTP/1.1 path, one reading of a result
   (`internal/insights`), `--slo`/`--stages`/TLS flags, a beginner path
   (`quickstart`, `init`, `doctor URL`) and a security audit. Details under

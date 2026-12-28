@@ -14,7 +14,7 @@ import (
 // TestConfig.check the API accepts, parse --check lines like the CLI, and
 // "Copy CLI" emits --check flags (inline rows need the config file).
 func TestWebDataAndChecks(t *testing.T) {
-	lines := []string{"status=2xx", "json=data.id", "json=data.ok=true", "contains=welcome back", "not-contains=error", "header=Content-Type~json", "max-ms=500ms", "matches=id\":\\d+"}
+	lines := []string{"status=2xx", "json=data.id", "json=data.ok=true", "contains=welcome back", "not-contains=error", "header=Content-Type~json", "max-ms=500ms", "matches=id\":\\d+", "not-matches=(?i)error"}
 	lj, _ := json.Marshal(lines)
 	got := runWebModule(t, `
 const d = await import('./js/datachecks.js');

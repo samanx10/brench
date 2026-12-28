@@ -44,6 +44,7 @@
       <button class="tab" role="tab" id="tab-compare" aria-controls="view-compare" aria-selected="false" tabindex="-1">Compare</button>
       <button class="tab" role="tab" id="tab-llm" aria-controls="view-llm" aria-selected="false" tabindex="-1">LLM</button>
       <button class="tab" role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1">History</button>
+      <button class="tab" role="tab" id="tab-find" aria-controls="view-find" aria-selected="false" tabindex="-1">Find</button>
     </nav>
     <div class="topbar-actions">
       <button class="btn btn-ghost" id="curlBtn" type="button" title="Fill the form from a curl command"><svg aria-hidden="true"><use href="#i-term"/></svg><span class="btn-txt">Import curl</span></button>
@@ -118,7 +119,8 @@
                 <label class="field" data-help="throttle"><span id="throttleLbl">Throttle (req/s)</span><input id="throttle" type="number" min="0" max="10000" value="0"><span class="hint">0 = as fast as the workers can go.</span></label>
               </div>
               <div class="grid2">
-                <label class="field" data-help="duration"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="10"><span class="hint">Measured window.</span></label>
+                <label class="field" data-help="duration"><span>Duration (s)</span><input id="duration" type="number" min="1" max="3600" value="10"><span class="hint" id="durationHint">Measured window.</span></label>
+                <label class="field" data-help="requests"><span>Stop after <span class="muted">(optional)</span></span><input id="requests" type="number" min="1" step="1" inputmode="numeric" placeholder="requests" aria-describedby="requestsHint"><span class="hint" id="requestsHint">Requests, then stop.</span></label>
                 <label class="field" data-help="warmup"><span>Warmup (s)</span><input id="warmup" type="number" min="0" max="600" value="2"><span class="hint">Runs first, never counted.</span></label>
                 <label class="field" data-help="rampUp"><span>Ramp-up (s)</span><input id="rampUp" type="number" min="0" max="3600" value="0"><span class="hint" id="rampHint">Rate climbs from 0 to target.</span></label>
                 <label class="field" data-help="timeout"><span>Timeout (s)</span><input id="timeout" type="number" min="1" max="60" value="10"><span class="hint">Slower requests fail as timeout.</span></label>
@@ -197,7 +199,7 @@
             <div class="sect-body">
               <label class="field" data-help="checks"><span>Response checks <span class="muted">(one per line)</span></span>
                 <textarea id="checks" rows="4" class="mono" autocomplete="off" spellcheck="false" placeholder="status=2xx&#10;json=data.id&#10;contains=welcome&#10;max-ms=500" aria-describedby="checksHint"></textarea>
-                <span class="hint" id="checksHint">Like brench run --check KEY=VALUE: status, contains, not-contains, matches, header=Name~text, json=path or json=path=value, max-ms, or a JSON object for more options. A failed check is not a failed request; gate on them with an SLO such as checks&gt;99%.</span></label>
+                <span class="hint" id="checksHint">Like brench run --check KEY=VALUE: status, contains, not-contains, matches, not-matches, header=Name~text, json=path or json=path=value, max-ms, or a JSON object for more options. A failed check is not a failed request; gate on them with an SLO such as checks&gt;99%.</span></label>
             </div>
           </details>
 
@@ -260,6 +262,10 @@
 
   <section id="view-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
     <div class="history" id="compare"></div>
+  </section>
+
+  <section id="view-find" role="tabpanel" aria-labelledby="tab-find" hidden>
+    <div class="history" id="find"></div>
   </section>
 
   <section id="view-llm" role="tabpanel" aria-labelledby="tab-llm" hidden>

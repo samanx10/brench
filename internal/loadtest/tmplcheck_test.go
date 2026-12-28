@@ -44,6 +44,25 @@ func TestCheckTemplates(t *testing.T) {
 		{"vars extracted later", models.TestConfig{URL: "http://x/", Scenario: steps(
 			models.Step{URL: "http://x/a/{{.Vars.id}}"},
 			models.Step{URL: "http://x/b", Extract: map[string]string{"id": "id"}})}, ""},
+		{"sequence: extracted later", models.TestConfig{URL: "http://x/", Scenario: &models.Scenario{Mode: models.ScenarioSequence, Steps: []models.Step{
+			{Name: "item", URL: "http://x/a/{{.Vars.id}}"},
+			{Name: "login", URL: "http://x/b", Extract: map[string]string{"id": "id"}}}}},
+			`scenario step 0 (item): {{.Vars.id}} in the URL: no earlier step extracts "id" (step 1 (login) does, after this one; sequence mode starts each iteration with no values), so it would send "<no value>"`},
+		{"sequence: extracted before", models.TestConfig{URL: "http://x/", Scenario: &models.Scenario{Mode: models.ScenarioSequence, Steps: []models.Step{
+			{URL: "http://x/b", Extract: map[string]string{"id": "id"}},
+			{URL: "http://x/a/{{.Vars.id}}"}}}}, ""},
+		{"sequence: later once step", models.TestConfig{URL: "http://x/", Scenario: &models.Scenario{Mode: models.ScenarioSequence, Steps: []models.Step{
+			{URL: "http://x/a/{{.Vars.id}}"},
+			{URL: "http://x/b", Once: true, Extract: map[string]string{"id": "id"}}}}}, ""},
+		{"weighted: own extract only", models.TestConfig{URL: "http://x/", Scenario: steps(
+			models.Step{URL: "http://x/a/{{.Vars.id}}", Extract: map[string]string{"id": "id"}},
+			models.Step{URL: "http://x/c"})},
+			`only this step extracts "id", after its request`},
+		{"once steps in order", models.TestConfig{URL: "http://x/", Scenario: steps(
+			models.Step{Name: "a", URL: "http://x/a/{{.Vars.id}}", Once: true},
+			models.Step{Name: "b", URL: "http://x/b", Once: true, Extract: map[string]string{"id": "id"}},
+			models.Step{URL: "http://x/c/{{.Vars.id}}"})},
+			`no earlier step extracts "id" (step 1 (b) does, but once steps run first, in order)`},
 		{"step data", models.TestConfig{URL: "http://x/", Scenario: steps(
 			models.Step{URL: "http://x/a/{{.Data.qty}}", Data: &models.DataSource{File: "users.csv"}})}, ""},
 	} {

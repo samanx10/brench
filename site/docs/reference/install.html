@@ -195,7 +195,7 @@ analytics.</p>
 <th>Environment variable</th>
 <th>What it does</th>
 </tr></thead><tbody>
-<tr><td><code>--version TAG</code></td><td><code>BRENCH_VERSION</code></td><td>install that release (<code>v0.2.0</code>) instead of the latest</td></tr>
+<tr><td><code>--version TAG</code></td><td><code>BRENCH_VERSION</code></td><td>install that release (<code>v0.2.0</code>) instead of the latest (<code>latest</code>, or nothing, is the latest)</td></tr>
 <tr><td><code>--dir DIR</code></td><td><code>BRENCH_INSTALL_DIR</code></td><td>install into <code>DIR</code></td></tr>
 <tr><td><code>--sudo</code></td><td></td><td>use <code>sudo</code> when <code>DIR</code> is not writable (for <code>/usr/local/bin</code>)</td></tr>
 <tr><td><code>--dry-run</code></td><td></td><td>print the release, download URLs and target path; download and change nothing</td></tr>
@@ -237,7 +237,7 @@ follows redirects itself, one at a time, and refuses any that leaves https.</p>
 <th>Environment variable</th>
 <th>What it does</th>
 </tr></thead><tbody>
-<tr><td><code>-Version TAG</code></td><td><code>BRENCH_VERSION</code></td><td>install that release instead of the latest</td></tr>
+<tr><td><code>-Version TAG</code></td><td><code>BRENCH_VERSION</code></td><td>install that release instead of the latest (<code>latest</code>, or nothing, is the latest)</td></tr>
 <tr><td><code>-Dir DIR</code></td><td><code>BRENCH_INSTALL_DIR</code></td><td>install into <code>DIR</code></td></tr>
 <tr><td><code>-AddToPath</code></td><td><code>BRENCH_ADD_TO_PATH=1</code></td><td>add <code>DIR</code> to the user PATH without asking</td></tr>
 <tr><td><code>-NoPath</code></td><td></td><td>never touch PATH and do not ask</td></tr>

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/textenc"
 )
 
 // HTTPFileOptions controls `brench import http`.
@@ -71,7 +72,7 @@ func ImportHTTPFile(data []byte, o HTTPFileOptions) (APIResult, error) {
 	}
 	if !o.ShowSecrets {
 		for k := range vs.values {
-			if sensitiveParam(k) && !vs.private[k] {
+			if sensitiveParam(k) && !vs.private[k] && !envOnly(vs.values[k]) {
 				vs.private[k] = true // a secret-looking value is a placeholder too
 			}
 		}
@@ -163,7 +164,7 @@ func parseHTTPFile(text string, o HTTPFileOptions) (reqs []apiRequest, fileVars 
 				if n := len(f); n > 1 && strings.HasPrefix(strings.ToUpper(f[n-1]), "HTTP/") {
 					f = f[:n-1]
 				}
-				r.URL = strings.Join(f, "")
+				r.URL = strings.Join(f, " ") // a space in it is sent encoded (%20), as the clients do
 				r.Where = fmt.Sprintf("request %d", len(reqs)+1)
 				if r.Name != "" {
 					r.Where += " (" + r.Name + ")"
@@ -175,7 +176,10 @@ func parseHTTPFile(text string, o HTTPFileOptions) (reqs []apiRequest, fileVars 
 					continue
 				}
 				if len(r.Headers) == 0 && (l[0] == ' ' || l[0] == '\t') {
-					r.URL += t // a query on the next lines: ?a=1 / &b=2
+					if f := strings.Fields(t); len(f) > 1 && strings.HasPrefix(strings.ToUpper(f[len(f)-1]), "HTTP/") {
+						t = strings.Join(f[:len(f)-1], " ")
+					}
+					r.URL += t // a query on the next lines (?a=1 / &b=2), each line trimmed
 					continue
 				}
 				if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
@@ -188,7 +192,14 @@ func parseHTTPFile(text string, o HTTPFileOptions) (reqs []apiRequest, fileVars 
 					body = append(body, l)
 					continue
 				}
-				r.Headers = append(r.Headers, Header{strings.TrimSpace(name), strings.TrimSpace(val)})
+				h := Header{strings.TrimSpace(name), strings.TrimSpace(val)}
+				if strings.EqualFold(h.Name, "authorization") && len(h.Value) > 6 && strings.EqualFold(h.Value[:6], "basic ") {
+					// user:password or user password, not yet base64 (which
+					// never holds a colon or a space): the clients encode it.
+					h.Value = "Basic " + strings.TrimSpace(h.Value[6:])
+					r.PlainBasic = strings.ContainsAny(h.Value[6:], ": ")
+				}
+				r.Headers = append(r.Headers, h)
 			case 2:
 				switch {
 				case strings.HasPrefix(t, "> {%"):
@@ -215,19 +226,46 @@ func parseHTTPFile(text string, o HTTPFileOptions) (reqs []apiRequest, fileVars 
 		if r.Method == "" {
 			r.Method = "GET"
 		}
-		// Body: trailing blank lines are not part of it.
-		for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
-			body = body[:len(body)-1]
+		// Body: trailing blank lines are not part of it, nor comment lines
+		// after a blank line (a comment about the next request, before its ###).
+		trimBlank := func() {
+			for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
+				body = body[:len(body)-1]
+			}
+		}
+		trimBlank()
+		isComment := func(l string) bool {
+			t := strings.TrimSpace(l)
+			return strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//")
+		}
+		j := len(body)
+		for j > 0 && isComment(body[j-1]) {
+			j--
+		}
+		if j < len(body) && (j == 0 || strings.TrimSpace(body[j-1]) == "") {
+			body = body[:j]
+			trimBlank()
 		}
 		r.Body = strings.Join(body, "\n")
-		if p, ok := strings.CutPrefix(strings.TrimSpace(r.Body), "<"); ok && len(body) == 1 && !strings.HasPrefix(p, ">") {
+		switch p, single := strings.CutPrefix(strings.TrimSpace(r.Body), "<"); {
+		case single && len(body) == 1 && !strings.HasPrefix(p, ">"):
 			r.Body = readBodyFile(strings.TrimSpace(p), o, &r)
-		} else if len(body) > 1 && strings.HasPrefix(strings.TrimSpace(body[0]), "< ") {
-			r.Skip = "the body mixes text and < file includes (multipart with files); write the body out or use brench curl -F"
-		} else {
+		case multipartType(r.Headers):
+			r.Body, r.BodyParts = "", multipartParts(body, o, &r)
+		case formType(r.Headers) && len(body) > 1:
+			// A form body may go over several lines (name=a / &b=c):
+			// REST Client trims and joins them.
+			var b strings.Builder
+			for _, bl := range body {
+				b.WriteString(strings.TrimSpace(bl))
+			}
+			r.Body = b.String()
+		case len(body) > 1 && strings.HasPrefix(strings.TrimSpace(body[0]), "< "):
+			r.Skip = "the body mixes text and < file includes; write the body out, or send it as multipart/form-data with a Content-Type header"
+		default:
 			for _, bl := range body {
 				if strings.HasPrefix(strings.TrimSpace(bl), "< ") {
-					r.Skip = "the body includes a file inside a multipart part (< file); write it out or use brench curl -F"
+					r.Skip = "the body includes a file (< file) but is not multipart/form-data; write it out or add the multipart Content-Type header"
 					break
 				}
 			}
@@ -250,7 +288,7 @@ func parseHTTPFile(text string, o HTTPFileOptions) (reqs []apiRequest, fileVars 
 		if len(handler) > 0 {
 			rest := readScript(handler, &r, "response.body")
 			if len(rest) > 0 {
-				unsupported = append(unsupported, fmt.Sprintf("%s: the response handler is JavaScript; brench reads only client.global.set(NAME, response.body.PATH) and status checks, the rest was not imported: %s", r.Where, firstLines(rest, 2)))
+				unsupported = append(unsupported, fmt.Sprintf("%s: the response handler is JavaScript; brench reads client.global.set(NAME, response.body.PATH) and client.assert on the status, a header, the body or a JSON value; not imported: %s", r.Where, firstLines(rest, 5)))
 			}
 		}
 		if external != "" {
@@ -358,11 +396,25 @@ func graphQLBody(body string) string {
 // readBodyFile reads `< ./body.json` (or `<@ ./body.json`, whose variables are
 // filled in), relative to the .http file. A file bigger than 1 MiB is refused.
 func readBodyFile(spec string, o HTTPFileOptions, r *apiRequest) string {
-	withVars := strings.HasPrefix(spec, "@")
+	b, vars, skip := readIncluded(spec, o)
+	if skip != "" {
+		r.Skip = skip
+		return ""
+	}
+	if !vars {
+		r.BodyKind = "literal" // sent as it is: variables in it are not filled in
+	}
+	return b
+}
+
+// readIncluded reads the file a `< path` or `<@ path` line names; vars is
+// true for <@ (its {{variables}} are filled in). skip says why it cannot be
+// read.
+func readIncluded(spec string, o HTTPFileOptions) (content string, vars bool, skip string) {
+	vars = strings.HasPrefix(spec, "@")
 	spec = strings.TrimSpace(strings.TrimPrefix(spec, "@"))
 	if strings.Contains(spec, "{{") {
-		r.Skip = "the body file's path holds a variable; write the path out"
-		return ""
+		return "", false, "the body file's path holds a variable; write the path out"
 	}
 	p := spec
 	if !filepath.IsAbs(p) && o.Path != "" {
@@ -370,17 +422,64 @@ func readBodyFile(spec string, o HTTPFileOptions, r *apiRequest) string {
 	}
 	b, err := o.ReadFile(p)
 	if err != nil {
-		r.Skip = fmt.Sprintf("the body file %s: %v", spec, err)
-		return ""
+		return "", false, fmt.Sprintf("the body file %s: %v", spec, err)
 	}
 	if len(b) > 1<<20 {
-		r.Skip = fmt.Sprintf("the body file %s is over 1 MiB", spec)
-		return ""
+		return "", false, fmt.Sprintf("the body file %s is over 1 MiB", spec)
 	}
-	if !withVars {
-		r.BodyKind = "literal" // sent as it is: variables in it are not filled in
+	return string(b), vars, ""
+}
+
+// multipartType reports whether the request's Content-Type is multipart.
+func formType(hs []Header) bool {
+	for _, h := range hs {
+		if strings.EqualFold(h.Name, "content-type") {
+			return strings.HasPrefix(strings.ToLower(strings.TrimSpace(h.Value)), "application/x-www-form-urlencoded")
+		}
 	}
-	return string(b)
+	return false
+}
+
+func multipartType(hs []Header) bool {
+	for _, h := range hs {
+		if strings.EqualFold(h.Name, "content-type") {
+			return strings.HasPrefix(strings.ToLower(strings.TrimSpace(h.Value)), "multipart/")
+		}
+	}
+	return false
+}
+
+// multipartParts builds a multipart body as both clients send it: the lines
+// joined with CRLF (the multipart line ending), and a `< file` line inside a
+// part replaced by the file's content, sent as it is (`<@ file` fills in its
+// variables).
+func multipartParts(lines []string, o HTTPFileOptions, r *apiRequest) []bodyPart {
+	var parts []bodyPart
+	add := func(text string, literal bool) {
+		if n := len(parts); n > 0 && parts[n-1].Literal == literal {
+			parts[n-1].Text += text
+			return
+		}
+		parts = append(parts, bodyPart{Text: text, Literal: literal})
+	}
+	for i, l := range lines {
+		if i > 0 {
+			add("\r\n", true)
+		}
+		t := strings.TrimSpace(l)
+		if p, ok := strings.CutPrefix(t, "<"); ok && !strings.HasPrefix(p, ">") && (strings.HasPrefix(p, " ") || strings.HasPrefix(p, "@")) {
+			content, vars, skip := readIncluded(strings.TrimSpace(p), o)
+			if skip != "" {
+				r.Skip = skip
+				return nil
+			}
+			add(content, !vars)
+			continue
+		}
+		add(l, false)
+	}
+	add("\r\n", true)
+	return parts
 }
 
 // loadHTTPEnvs loads the environment named by o.Env from
@@ -419,7 +518,7 @@ func loadHTTPEnvs(o HTTPFileOptions, vs *varSet) (notes []string, err error) {
 			}
 			continue
 		}
-		m, perr := parseEnvJSON(b)
+		m, perr := parseEnvJSON(textenc.Decode(b))
 		if perr != nil {
 			return nil, fmt.Errorf("%s: %v", filepath.Base(f.p), perr)
 		}

@@ -25,7 +25,7 @@ func TestVsInsecureIsRecorded(t *testing.T) {
 	x, y := mk(), mk()
 	jsonPath := filepath.Join(t.TempDir(), "vs.json")
 	a, out, errb, _ := testApp(t)
-	if code := a.Main([]string{"vs", x.URL, y.URL, "--allow-private", "-k", "-c", "1", "--rounds", "2", "--round", "1s", "--json", jsonPath}); code != ExitOK {
+	if code := a.Main([]string{"vs", x.URL, y.URL, "--allow-private", "-k", "-c", "1", "--rounds", "3", "--round", "1s", "--json", jsonPath}); code != ExitOK {
 		t.Fatalf("exit %d\n%s", code, errb.String())
 	}
 	raw, err := os.ReadFile(jsonPath)

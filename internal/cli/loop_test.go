@@ -51,11 +51,20 @@ func TestRedactArgs(t *testing.T) {
 		{"curl", []string{"curl", "-d", "5s", "--", "curl", "https://h/", "-H", "Cookie: a=b", "-d", "x=1", "-d", "@f.json", "-H", "Accept: y"},
 			[]string{"curl", "-d", "5s", "--", "curl", "https://h/", "-H", "Cookie: " + redactedValue, "-d", redactedValue, "-d", "@f.json", "-H", "Accept: y"},
 			[]string{"-H Cookie", "-d"}, false},
+		{"curl attached short values", []string{"curl", "--", "curl", "https://h/", "-HAuthorization: Bearer x", "-uuser:pw", "-sSbsid=1", "-dpw=1", "-d@f.json", "-HAccept: y", "-XPOST", "-sSL"},
+			[]string{"curl", "--", "curl", "https://h/", "-HAuthorization: " + redactedValue, "-u" + redactedValue, "-sSb" + redactedValue, "-d" + redactedValue, "-d@f.json", "-HAccept: y", "-XPOST", "-sSL"},
+			[]string{"-H Authorization", "-u", "-b", "-d"}, false},
+		{"curl bundled short then value", []string{"curl", "--", "curl", "https://h/", "-sSu", "user:pw"},
+			[]string{"curl", "--", "curl", "https://h/", "-sSu", redactedValue}, []string{"-u"}, false},
 		{"curl one string", []string{"curl", "curl https://h/ -H 'Authorization: x'"}, []string{"curl", redactedValue}, []string{"curl command"}, false},
 		{"curl stdin", []string{"curl", "-"}, []string{"curl", "-"}, nil, true},
 		{"request items", []string{"POST", ":8080/login", "Authorization:Bearer x", "X-Trace:abc", "name=ada", "password=pw", "api_key:=123", "token==t1", "page==2", "avatar=@me.png", `a\:token=v`},
 			[]string{"POST", ":8080/login", "Authorization:" + redactedValue, "X-Trace:abc", "name=ada", "password=" + redactedValue, "api_key:=" + redactedValue, "token==" + redactedValue, "page==2", "avatar=@me.png", `a\:token=` + redactedValue},
 			[]string{"request item Authorization", "request item password", "request item api_key", "request item token", "request item a:token"}, false},
+		{"request item URL shorthand and nested secrets", []string{"POST", ":8080/login?token=t1&page=2", "name=ada", "private_key=PK", "access_key=AK", `creds:={"user":"ann","password":"pw"}`, `tags:=["a","b"]`, "note=ann@example.com"},
+			[]string{"POST", ":8080/login?token=redacted&page=2", "name=ada", "private_key=" + redactedValue, "access_key=" + redactedValue, "creds:=" + redactedValue, `tags:=["a","b"]`, "note=ann@example.com"},
+			[]string{"URL", "request item private_key", "request item access_key", "request item creds"}, false},
+		{"bare URL shorthand", []string{":8080/?api_key=k"}, []string{":8080/?api_key=redacted"}, []string{"URL"}, false},
 		{"loop flags", []string{"run", "http://h/", "--watch", "--exec", "go run .", "--no-save"},
 			[]string{"run", "http://h/", "--watch", "--exec", "go run .", "--no-save"}, nil, false},
 	} {
@@ -86,8 +95,15 @@ func TestAgainArgs(t *testing.T) {
 		want      []string
 		err       string
 	}{
-		{"overrides go last", saved("run", "http://h/", "--rate", "100"), []string{"--rate", "200"},
-			[]string{"run", "http://h/", "--rate", "100", "--rate", "200"}, ""},
+		{"overrides go last", saved("run", "http://h/", "--rate", "100", "-c", "4"), []string{"--rate", "200"},
+			[]string{"run", "http://h/", "-c", "4", "--rate", "200"}, ""},
+		// an again of an again does not pile up "-q -d 1s -q -d 1s"
+		{"overridden flags replace the saved ones", saved("grpc", "127.0.0.1:1", "--method", "s/M", "--plaintext", "-d", "1s", "--allow-private", "-q", "--workers=3"), []string{"-q", "-d", "2s", "-c", "5"},
+			[]string{"grpc", "127.0.0.1:1", "--method", "s/M", "--plaintext", "--allow-private", "-q", "-d", "2s", "-c", "5"}, ""},
+		{"repeatable flags add up", saved("run", "http://h/", "--check", "status=200", "-o", "json"), []string{"--check", "max-ms=9", "-o", "md"},
+			[]string{"run", "http://h/", "--check", "status=200", "--check", "max-ms=9", "-o", "md"}, ""},
+		{"curl words are not brench flags", saved("curl", "-d", "2s", "curl", "http://h/", "-X", "PUT"), []string{"-d", "5s", "-X", "GET"},
+			[]string{"curl", "-d", "5s", "-X", "GET", "curl", "http://h/", "-X", "PUT"}, ""},
 		{"before --", saved("run", "-c", "2", "--", "http://h/"), []string{"-d", "3s"},
 			[]string{"run", "-c", "2", "-d", "3s", "--", "http://h/"}, ""},
 		{"secret missing", saved("run", "http://h/", "--bearer", "t"), nil, nil, `--bearer "$TOKEN"`},
@@ -298,15 +314,19 @@ func TestFindRun(t *testing.T) {
 	for _, id := range []string{"cli-1798000000123456", "cli-1798000000999999", "0f8a2c1e-aaaa-bbbb-cccc-000000000000"} {
 		e = append(e, runLogEntry{Run: models.FinalResult{Test: models.Test{ID: id}}})
 	}
-	for ref, want := range map[string]int{"": 0, "last": 0, "~2": 2, "00123456": 0, "0f8a": 2, "cli-1798000000999999": 1, "1798000000999": 1} {
+	for ref, want := range map[string]int{"": 0, "last": 0, "~2": 2, "last~2": 2, "latest~1": 1, "last~0": 0, "00123456": 0, "0f8a": 2, "cli-1798000000999999": 1, "1798000000999": 1} {
 		if got, err := findRun(e, ref); err != nil || got != want {
 			t.Errorf("%q = %d, %v; want %d", ref, got, err, want)
 		}
 	}
-	for _, ref := range []string{"~9", "~x", "zzz", "1798"} {
+	for _, ref := range []string{"~9", "~x", "last~9", "zzz", "1798"} {
 		if _, err := findRun(e, ref); err == nil {
 			t.Errorf("%q: no error", ref)
 		}
+	}
+	// ~0 after bash or zsh expanded it into the current folder
+	if _, err := findRun(e, t.TempDir()); err == nil || !strings.Contains(err.Error(), "your shell turned ~N into a folder; write last~N") {
+		t.Errorf("expanded ~0: %v", err)
 	}
 }
 
@@ -416,11 +436,14 @@ func TestProjectBenchmarks(t *testing.T) {
 		t.Fatalf("merged config: %+v", cfg)
 	}
 	a, out, errb, hist := loopApp(t, nil)
-	if code := a.Main([]string{"run", "-f", p, "api", "--allow-private", "-q"}); code != ExitOK || !strings.Contains(out.String(), "api completed, 20 requests") {
+	if code := a.Main([]string{"run", "-f", p, "api", "--allow-private", "-q"}); code != ExitOK || !strings.Contains(out.String(), "api completed, ") {
 		t.Fatalf("run api: %d %s %s", code, out, errb)
 	}
+	// The merged config is what ran (the request count itself depends on
+	// how many of the 20 slots finish within the second on a busy machine).
 	entries, _ := loadRunLog(hist)
-	if len(entries) != 1 || entries[0].Meta.Benchmark != "api" {
+	if len(entries) != 1 || entries[0].Meta.Benchmark != "api" ||
+		entries[0].Run.Test.Config.RequestsPerSecond != 20 || entries[0].Run.Test.Config.URL != srv.URL+"/api" {
 		t.Fatalf("history: %+v", entries)
 	}
 	for _, tc := range []struct {
@@ -442,9 +465,26 @@ func TestProjectBenchmarks(t *testing.T) {
 	if s := out.String(); !strings.Contains(s, "home") || !strings.Contains(s, "never run") || !strings.Contains(s, "20 req/s") || !strings.Contains(s, "p99 ") {
 		t.Fatalf("ls:\n%s", s)
 	}
+	if !strings.Contains(out.String(), "Run one: brench run -f "+shellQuote(p)+" home") {
+		t.Fatalf("ls -f should say how to run from that file:\n%s", out)
+	}
 	out.Reset()
 	if code := a.Main([]string{"ls", "-f", p, "--names"}); code != ExitOK || out.String() != "home\napi\n" {
 		t.Fatalf("names: %q", out)
+	}
+
+	// Another project with an "api" of its own shares the history: its ls
+	// must not show this project's run.
+	other := filepath.Join(t.TempDir(), "brench.yaml")
+	if err := os.WriteFile(other, []byte("url: "+srv.URL+"/\nbenchmarks:\n  api:\n    url: "+srv.URL+"/api\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := a.Main([]string{"ls", "-f", other, "--no-color"}); code != ExitOK {
+		t.Fatal(errb)
+	}
+	if s := out.String(); !strings.Contains(s, "never run") || strings.Contains(s, "p99 ") {
+		t.Fatalf("ls of another project shows this one's run:\n%s", s)
 	}
 }
 
@@ -643,5 +683,21 @@ func TestDiffFooterSaysConfidenceOnce(t *testing.T) {
 		if got := diffFooter(tc.conf, tc.notes); got != tc.want {
 			t.Errorf("diffFooter(%q) = %q, want %q", tc.conf, got, tc.want)
 		}
+	}
+}
+
+// A baseUrl with an unset ${env:NAME} listed relative urls as bare paths
+// ("GET /items"), hiding that they go to the env's host.
+func TestLsShowsUnsetBaseURL(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "brench.yaml")
+	if err := os.WriteFile(p, []byte("baseUrl: ${env:BRENCH_TEST_UNSET_BASE}\nbenchmarks:\n  items:\n    url: /items?x=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, out, errb, _ := loopApp(t, nil)
+	if code := a.Main([]string{"ls", "-f", p, "--no-color"}); code != ExitOK {
+		t.Fatal(errb)
+	}
+	if !strings.Contains(out.String(), "GET ${env:BRENCH_TEST_UNSET_BASE}/items?x=1") {
+		t.Fatalf("ls hides the baseUrl:\n%s", out)
 	}
 }

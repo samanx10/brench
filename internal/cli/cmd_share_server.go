@@ -66,8 +66,8 @@ Flags:
       --admin-token T       enable the admin API with "Authorization: Bearer T"
                             (default $BRENCH_SHARE_ADMIN_TOKEN; empty = off)
       --max-bytes N         largest upload in bytes (default 2097152, 2 MiB)
-      --max-age D           delete reports this long after upload: 90d (default),
-                            12h, or 0 for never; checked every minute
+      --max-age D           delete reports this long after upload: 90d
+                            (default), 12h, or 0 for never; checked every minute
       --max-reports N       keep at most N reports, evicting the oldest
                             (default 0 = no limit)
       --max-total-bytes N   keep at most N bytes of stored reports, evicting
@@ -83,7 +83,7 @@ Put it behind a TLS reverse proxy to expose it, and pass that proxy's address
 with --trusted-proxies so the rate limit sees real client addresses.
 
 Examples:
-  brench share-server --data ./shares                 local only, links on http://127.0.0.1:8090
+  brench share-server --data ./shares    local only: http://127.0.0.1:8090
   brench share-server --data ./shares --public-url https://bench.example.com \
     --token "$TOKEN" --trusted-proxies 127.0.0.1 --max-age 30d
 `
@@ -528,6 +528,9 @@ func checkShareDoc(d share.Doc) error {
 	case share.KindComparison:
 		if len(d.Comparison.Metrics) > 64 {
 			return errors.New("comparison: too many metrics")
+		}
+		if d.Comparison.A.Target == "" || d.Comparison.B.Target == "" {
+			return errors.New("comparison: a.target and b.target are required")
 		}
 	case share.KindLLM:
 		if len(d.LLM.Levels) == 0 || len(d.LLM.Levels) > 64 {

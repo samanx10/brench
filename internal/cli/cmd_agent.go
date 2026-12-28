@@ -55,23 +55,26 @@ MAX_DURATION_SECONDS and private-address blocking); a controller cannot raise
 them. See docs/distributed.md.
 
 Examples:
-  brench run https://api.example.com/ --rate 2000 -d 1m --agents ssh://load1,ssh://load2
-  brench agent --listen 127.0.0.1:7070 --token "$BRENCH_AGENT_TOKEN" --tls-cert agent.pem --tls-key agent-key.pem
-  brench run https://api.example.com/ -c 100 --agents 10.0.0.5:7070#sha256:AB12... --agent-token "$BRENCH_AGENT_TOKEN"
+  brench run https://example.com/ --rate 2000 -d 1m --agents ssh://l1,ssh://l2
+  brench agent --listen 127.0.0.1:7070 --token "$BRENCH_AGENT_TOKEN" \
+      --tls-cert agent.pem --tls-key agent-key.pem
+  brench run -c 100 --agents 10.0.0.5:7070#sha256:AB12... \
+      https://api.example.com/ --agent-token "$BRENCH_AGENT_TOKEN"
 `
 
 const distRunHelp = `
 Distributed runs (see docs/distributed.md):
   --agents LIST        comma-separated agents: ssh://[user@]host[:port] starts
-                       'brench agent --stdio' over ssh (preferred, no open ports);
-                       host:port dials 'brench agent --listen'
+                       'brench agent --stdio' over ssh (preferred, no open
+                       ports); host:port dials 'brench agent --listen'
   --agent-token T      token for TCP agents (or BRENCH_AGENT_TOKEN)
   --agent-fingerprint FP
                        pin TCP agents' TLS certificates (sha256:..., printed by
                        brench agent; comma-separated); host:port#sha256:... in
                        --agents pins one agent
   --agent-insecure     talk plaintext TCP to agents started with --insecure
-  --agent-cmd CMD      remote command for ssh agents (default: brench agent --stdio)
+  --agent-cmd CMD      remote command for ssh agents
+                       (default: brench agent --stdio)
 `
 
 // agent is the `brench agent` command.
@@ -299,11 +302,13 @@ func (a *App) runOrDistOnce(args []string) int {
 	return a.runDist(rest, d)
 }
 
-func (a *App) runDist(args []string, d distFlags) int {
+// distConnect reads the agent flags: the agents, the token (or
+// BRENCH_AGENT_TOKEN) and how to dial TCP agents. It warns about
+// --agent-insecure on stderr.
+func (a *App) distConnect(d *distFlags) ([]dist.AgentSpec, dist.DialOptions, error) {
 	specs, err := dist.ParseAgents(d.agents)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		return ExitUsage
+		return nil, dist.DialOptions{}, err
 	}
 	if d.token == "" {
 		d.token = a.getenv("BRENCH_AGENT_TOKEN")
@@ -315,23 +320,62 @@ func (a *App) runDist(args []string, d distFlags) int {
 		}
 		fp, err := dist.NormalizeFingerprint(f)
 		if err != nil {
-			fmt.Fprintf(a.stderr, "brench: --agent-fingerprint: %v\n", err)
-			return ExitUsage
+			return nil, dial, fmt.Errorf("--agent-fingerprint: %v", err)
 		}
 		dial.Pins = append(dial.Pins, fp)
 	}
 	if d.insecure {
 		if len(dial.Pins) > 0 {
-			fmt.Fprintln(a.stderr, "brench: --agent-insecure turns TLS off; drop it or --agent-fingerprint")
-			return ExitUsage
+			return nil, dial, errors.New("--agent-insecure turns TLS off; drop it or --agent-fingerprint")
 		}
 		for _, s := range specs {
 			if s.Fingerprint != "" {
-				fmt.Fprintf(a.stderr, "brench: --agent-insecure turns TLS off, but agent %s has a fingerprint pin\n", s.Addr)
-				return ExitUsage
+				return nil, dial, fmt.Errorf("--agent-insecure turns TLS off, but agent %s has a fingerprint pin", s.Addr)
 			}
 		}
 		a.printWrapped(a.stderr, "warning: --agent-insecure: TCP agents are reached in plaintext; the token and the run config travel in clear text. Use it only on loopback or inside an ssh tunnel.")
+	}
+	return specs, dial, nil
+}
+
+// distConfig makes cfg ready to travel to n agents: proto descriptors,
+// the TLS and connection flags, CA files and data files are read here and
+// inlined (agents never read a path from the network); a client key or a
+// proxy is refused before any agent is dialled.
+func distConfig(opts runOptions, cfg models.TestConfig, limits models.Limits, n int) (models.TestConfig, error) {
+	cfg, err := loadtest.InlineDescriptors(context.Background(), cfg)
+	if err != nil {
+		return cfg, err
+	}
+	// Data files travel as rows, dealt out per agent by the controller
+	// (loadtest.PartitionData); the largest share must fit an agent's limit.
+	if cfg, err = opts.withClientFlags(cfg); err != nil {
+		return cfg, err
+	}
+	if cfg, err = inlineClientFiles(cfg); err != nil {
+		return cfg, err
+	}
+	sets, err := loadtest.LoadDataSets(cfg)
+	if err == nil {
+		cfg, err = loadtest.InlineDataFiles(cfg, sets)
+	}
+	if err == nil {
+		var first models.TestConfig
+		if first, err = loadtest.PartitionData(cfg, 0, n, 0); err == nil {
+			err = loadtest.CheckAgentConfig(first)
+		}
+	}
+	if err == nil {
+		err = loadtest.ValidateConfig(cfg, limits)
+	}
+	return cfg, err
+}
+
+func (a *App) runDist(args []string, d distFlags) int {
+	specs, dial, err := a.distConnect(&d)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench: %v\n", err)
+		return ExitUsage
 	}
 	opts, err := parseRunArgs(args)
 	if err != nil {
@@ -357,36 +401,9 @@ func (a *App) runDist(args []string, d distFlags) int {
 		return ExitUsage
 	}
 	// Agents never read a path from the network: --proto and --protoset are
-	// compiled here and travel inline (grpc.descriptorSet).
-	if cfg, err = loadtest.InlineDescriptors(context.Background(), cfg); err != nil {
-		fmt.Fprintf(a.stderr, "brench: %v\n", err)
-		return ExitUsage
-	}
-	// The TLS and connection flags travel in the config's tls, http and
-	// connection sections; tls.caFile and --cacert are read here (inlined as
-	// tls.caPem); a client key or a proxy is refused before any agent is
-	// dialled, from a flag or the config file alike.
-	// Data files are read here too and travel as rows, dealt out per agent
-	// by the controller (loadtest.PartitionData); the largest share must
-	// fit an agent's limit.
-	if cfg, err = opts.withClientFlags(cfg); err == nil {
-		if cfg, err = inlineClientFiles(cfg); err == nil {
-			var sets loadtest.DataSets
-			if sets, err = loadtest.LoadDataSets(cfg); err == nil {
-				cfg, err = loadtest.InlineDataFiles(cfg, sets)
-			}
-			if err == nil {
-				var first models.TestConfig
-				if first, err = loadtest.PartitionData(cfg, 0, len(specs), 0); err == nil {
-					err = loadtest.CheckAgentConfig(first)
-				}
-			}
-			if err == nil {
-				err = loadtest.ValidateConfig(cfg, limits)
-			}
-		}
-	}
-	if err != nil {
+	// compiled here and travel inline (grpc.descriptorSet), and so do the
+	// TLS, connection and data files.
+	if cfg, err = distConfig(opts, cfg, limits, len(specs)); err != nil {
 		fmt.Fprintf(a.stderr, "brench: %v\n", err)
 		return ExitUsage
 	}
@@ -408,6 +425,9 @@ func (a *App) runDist(args []string, d distFlags) int {
 		return ExitUsage
 	}
 	targets, err := opts.outputTargets()
+	if err == nil {
+		err = checkStepsTargets(targets, cfg)
+	}
 	if err == nil {
 		err = opts.checkMetricsFlags()
 	}

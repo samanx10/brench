@@ -1,3 +1,7 @@
+# Sprint board — Sprint 17: finish and harden for v0.2.0
+
+Status 2026-12-28: **integrated on `sprint17`** and shipped as commit 15 on `main` with the CHANGELOG `[0.2.0]` section. Round 1: `s17/checks`, `import`, `find`, `web`, `lib`, `hunt-cli`, `hunt-engine`. Round 2: `s17/r2-cli`, `r2-engine`, `r2-import`, `r2-security`. Round 3: `s17/r3-envhosts`, `r3-surface`, `r3-fresh-cli`, `r3-fresh-web`, `r3-faker`, `r3-polish`. Handoffs: `.agents/handoff/s17-*.md` (each lists what it found but did not fix). Owner decision: `--expand-env` requires `--env-hosts`. Open after release: owner GitHub steps (`docs/maintainers.md`), the "found, not fixed" lists in the round-3 handoffs, `TestTraceExemplarsEveryPath` precondition under heavy local load.
+
 # Sprint board — Sprint 16: a developer's daily loop
 
 Status 2026-12-27: **integrated on local branch `sprint16`** (from `sprint15` `9cc6310`; Windows 11, Go 1.27.5). Not pushed, not tagged. Eleven workstream branches were cut from `9cc6310` and merged with `--no-ff` in this order: `s16/loop` (4ab34e9), `s16/import` (d639a2d), `s16/lib` (acd886f), `s16/webux` (f7f2871), `s16/docs` (102a94d), `s16/site` (a764b59), `s16/config` (33dfeb3), `s16/stats` (ea54d8a), `s16/insight` (63cb46d), `s16/trace` (178602d, with `s16/trace-mcp`), `s16/cliux` (054801d). Handoffs: `.agents/handoff/s16-*.md`. The landing page ("Lab" design) is merged onto `sprint16` by a separate builder after this integration.

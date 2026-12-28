@@ -162,7 +162,7 @@ func TestRptHeatGrid(t *testing.T) {
 				if g != nil {
 					t.Fatal("want no grid")
 				}
-				if s, n := rptHeatSVG(tt.samples, tt.xMax); s != "" || n != 0 {
+				if s, n, _ := rptHeatSVG(nil, tt.samples, tt.xMax); s != "" || n != 0 {
 					t.Fatal("want no svg")
 				}
 				return
@@ -185,7 +185,7 @@ func TestRptHeatGrid(t *testing.T) {
 			if sum != g.N || g.N != len(tt.samples) {
 				t.Errorf("cells hold %d, plotted %d, samples %d", sum, g.N, len(tt.samples))
 			}
-			s, n := rptHeatSVG(tt.samples, tt.xMax)
+			s, n, _ := rptHeatSVG(nil, tt.samples, tt.xMax)
 			if n != g.N {
 				t.Errorf("rptHeatSVG n = %d, want %d", n, g.N)
 			}

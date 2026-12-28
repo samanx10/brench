@@ -15,6 +15,7 @@ import (
 	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
+	"github.com/samanx10/brench/internal/slo"
 	"github.com/samanx10/brench/internal/store"
 )
 
@@ -42,6 +43,9 @@ type runArgs struct {
 	Trace             bool                `json:"trace"`
 	TraceURL          string              `json:"traceUrl"`
 	Assertions        *models.Assertions  `json:"assertions"`
+	SLO               string              `json:"slo"`
+	AbortOnFail       bool                `json:"abortOnFail"`
+	AbortAfterSeconds *int                `json:"abortAfterSeconds"`
 	Scenario          *models.Scenario    `json:"scenario"`
 	Data              *models.DataSource  `json:"data"`
 	Check             []models.Check      `json:"check"`
@@ -83,6 +87,7 @@ func (a runArgs) config() models.TestConfig {
 		MaxInFlight: a.MaxInFlight, MaxDialsPerSec: a.MaxDialsPerSec, WarmupSeconds: a.WarmupSeconds, Assertions: a.Assertions, Scenario: a.Scenario,
 		HTTP: a.HTTP, Data: a.Data, Check: a.Check,
 		Arrival: a.Arrival, ArrivalSeed: a.ArrivalSeed, Trace: a.Trace, TraceURL: a.TraceURL,
+		SLO: a.SLO, AbortOnFail: a.AbortOnFail,
 	}
 	if t := a.TLS; t != nil {
 		c.TLS = &models.TLSOptions{Insecure: t.Insecure, SNI: t.SNI, MinVersion: t.MinVersion, CAPEM: t.CAPEM}
@@ -105,10 +110,13 @@ func remoteOnlyHint(err error) error {
 	return err
 }
 
-// callLimits applies the two-key rule for private targets and the MCP duration cap.
+// callLimits applies the two-key rule for private targets (loopback too:
+// ALLOW_LOOPBACK in brench mcp's environment is the server's key, the
+// call's "allowPrivate" the other) and the MCP duration cap.
 func (s *Server) callLimits(allowPrivate bool) models.Limits {
 	l := s.opts.Limits
 	l.AllowPrivate = s.opts.Limits.AllowPrivate && allowPrivate
+	l.AllowLoopback = s.opts.Limits.AllowLoopback && allowPrivate
 	if l.MaxDurationSeconds <= 0 || l.MaxDurationSeconds > s.opts.MaxDurationSeconds {
 		l.MaxDurationSeconds = s.opts.MaxDurationSeconds
 	}
@@ -121,14 +129,35 @@ func (s *Server) privateHint(err error, asked bool) error {
 	if !strings.Contains(msg, "private") && !strings.Contains(msg, "localhost") && !strings.Contains(msg, "loopback") {
 		return err
 	}
+	server := s.opts.Limits.AllowPrivate || (s.opts.Limits.AllowLoopback && loadtest.AllowFlag(err) == "--allow-loopback")
+	// The engine's refusal names brench run's and serve's switches; brench
+	// mcp has no --allow-loopback flag, only ALLOW_LOOPBACK in its environment.
+	if strings.Contains(err.Error(), loadtest.LoopbackHint) {
+		err = mcpHintError{err}
+	}
 	switch {
-	case !s.opts.Limits.AllowPrivate:
+	case !server:
 		return fmt.Errorf("%w (this MCP server was started without --allow-private, so private and loopback targets are blocked; the user must restart it with `brench mcp --allow-private`)", err)
 	case !asked:
 		return fmt.Errorf("%w (set \"allowPrivate\": true in the call if the user owns this target)", err)
 	}
 	return err
 }
+
+// mcpHintError is a private-target refusal whose loopback hint names what
+// brench mcp takes (ALLOW_LOOPBACK in its environment), not a flag it lacks.
+type mcpHintError struct{ err error }
+
+const mcpLoopbackHint = "; to allow only this machine, start brench mcp with ALLOW_LOOPBACK=true in its environment"
+
+func (e mcpHintError) Error() string {
+	return strings.Replace(e.err.Error(), loadtest.LoopbackHint, mcpLoopbackHint, 1)
+}
+
+func (e mcpHintError) Unwrap() error { return e.err }
+
+// envHostsFlag names the setting in refusals.
+const envHostsFlag = "brench mcp --env-hosts"
 
 func (s *Server) runBenchmark(ctx context.Context, call *callContext, raw json.RawMessage) (toolResult, error) {
 	var a runArgs
@@ -140,6 +169,9 @@ func (s *Server) runBenchmark(ctx context.Context, call *callContext, raw json.R
 	if cfg.Scenario == nil && strings.TrimSpace(cfg.URL) == "" {
 		return toolResult{}, argErrorf("url is required (or a scenario)")
 	}
+	if err := a.applySLO(&cfg); err != nil {
+		return toolResult{}, err
+	}
 	applyDefaults(&cfg, limits)
 	if s.opts.Prepare != nil {
 		s.opts.Prepare(&cfg)
@@ -147,16 +179,22 @@ func (s *Server) runBenchmark(ctx context.Context, call *callContext, raw json.R
 	if err := loadtest.CheckRemoteConfig(cfg); err != nil {
 		return toolResult{}, argErrorf("%v", err)
 	}
-	var shown *envexpand.Text // placeholders to put back into the result
+	var shown *envexpand.Text   // placeholders to put back into the result
+	var rec *envexpand.Recorder // the filled-in values, hidden from errors
 	if s.opts.EnvLookup != nil && envexpand.Uses(cfg) {
+		if err := envexpand.CheckHosts(cfg, s.opts.EnvHosts, envHostsFlag); err != nil {
+			return toolResult{}, argErrorf("%v", err)
+		}
 		t := envexpand.Save(cfg)
-		if err := envexpand.Config(&cfg, s.opts.EnvLookup); err != nil {
+		rec = envexpand.Record(s.opts.EnvLookup)
+		if err := envexpand.Config(&cfg, rec.Lookup); err != nil {
 			return toolResult{}, argErrorf("%v", err)
 		}
 		shown = &t
+		limits.EnvHosts = s.opts.EnvHosts.String()
 	}
 	if err := loadtest.ValidateConfig(cfg, limits); err != nil {
-		return toolResult{}, s.privateHint(err, a.AllowPrivate)
+		return toolResult{}, s.privateHint(rec.HideErr(err), a.AllowPrivate)
 	}
 
 	id := fmt.Sprintf("mcp-%d", time.Now().UnixNano())
@@ -200,7 +238,7 @@ wait:
 	}
 
 	sum := summarize(res, a.IncludeHistogram, a.IncludeIntervals)
-	sum.Findings = ExplainWith(res, s.history()).Findings
+	sum.Findings = ExplainWith(toolWords(res), s.history()).Findings
 	if a.Save == nil || *a.Save {
 		if err := s.withStore(func(st *store.FileStore) error { return st.Save(res) }); err != nil {
 			sum.Notes = append(sum.Notes, "could not save to history: "+err.Error())
@@ -219,6 +257,33 @@ wait:
 		sum.Notes = append(sum.Notes, "the call was cancelled; numbers cover the part that ran")
 	}
 	return toolResult{Structured: sum, Text: sum.text(), IsError: res.Test.Status == models.StatusFailed}, nil
+}
+
+// applySLO checks slo, abortOnFail and abortAfterSeconds with brench run's
+// rules (--slo, --abort-on-fail, --abort-after): the slo is stored in
+// canonical form, abortAfterSeconds implies abortOnFail (0 judges from the
+// first second), and stopping early needs an slo to judge.
+func (a runArgs) applySLO(cfg *models.TestConfig) error {
+	if a.AbortAfterSeconds != nil {
+		if *a.AbortAfterSeconds < 0 {
+			return argErrorf("abortAfterSeconds must be 0 or more")
+		}
+		cfg.AbortOnFail = true
+		cfg.AbortAfterSeconds = max(*a.AbortAfterSeconds, 1)
+	}
+	if strings.TrimSpace(a.SLO) == "" {
+		cfg.SLO = ""
+		if cfg.AbortOnFail {
+			return argErrorf("abortOnFail stops a run on a failed slo check: give the checks in slo, for example \"slo\": \"p99<300ms,error-rate<1%%\"")
+		}
+		return nil
+	}
+	checks, err := slo.Parse(a.SLO)
+	if err != nil {
+		return argErrorf("slo: %v", err)
+	}
+	cfg.SLO = slo.Spec(checks)
+	return nil
 }
 
 // applyDefaults fills what the CLI flags would: GET, 10 s, 10 workers, the
@@ -257,7 +322,8 @@ func writeReport(dir string, r models.FinalResult) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(p, append(b, '\n'), 0o644); err != nil {
+	// 0600 like the run history (a report names the target and settings)
+	if err := os.WriteFile(p, append(b, '\n'), 0o600); err != nil {
 		return "", err
 	}
 	abs, err := filepath.Abs(p)
@@ -290,6 +356,8 @@ type Summary struct {
 	StatusCodes map[string]int64         `json:"statusCodes"`
 	TopErrors   []countedError           `json:"topErrors,omitempty"`
 	Assertions  *assertionsBrief         `json:"assertions,omitempty"`
+	SLO         *sloBrief                `json:"slo,omitempty"`
+	Aborted     *models.AbortInfo        `json:"aborted,omitempty"`
 	Steps       []stepBrief              `json:"steps,omitempty"`
 	Checks      []models.CheckStat       `json:"checks,omitempty"`
 	Data        []models.DataReport      `json:"data,omitempty"`
@@ -331,6 +399,14 @@ type assertionsBrief struct {
 	Failures []string `json:"failures,omitempty"`
 }
 
+// sloBrief is the slo outcome: pass, and one plain line per check
+// ("p99 was 412 ms (want < 300 ms)").
+type sloBrief struct {
+	Spec   string   `json:"spec"`
+	Pass   bool     `json:"pass"`
+	Checks []string `json:"checks"`
+}
+
 type stepBrief struct {
 	Name     string  `json:"name"`
 	Requests int64   `json:"requests"`
@@ -369,7 +445,20 @@ func executorOf(c models.TestConfig) string {
 	return models.ExecutorClosed
 }
 
+// toolWords is r as a tool caller reads it: the engine's abort reason
+// names the CLI flag (--abort-on-fail), the caller set abortOnFail. The
+// findings quote the reason, so they read it from here too.
+func toolWords(r models.FinalResult) models.FinalResult {
+	if a := r.Aborted; a != nil {
+		c := *a
+		c.Reason = strings.ReplaceAll(c.Reason, "--abort-on-fail", "abortOnFail")
+		r.Aborted = &c
+	}
+	return r
+}
+
 func summarize(r models.FinalResult, hist, intervals bool) Summary {
+	r = toolWords(r)
 	c := r.Test.Config
 	s := Summary{
 		ID: r.Test.ID, Name: c.Name, Status: r.Test.Status, Error: r.Test.Error,
@@ -407,6 +496,18 @@ func summarize(r models.FinalResult, hist, intervals bool) Summary {
 	if a := r.Assertions; a != nil {
 		s.Assertions = &assertionsBrief{Passed: a.Passed, Failures: a.Failures}
 	}
+	if o := r.SLO; o != nil {
+		b := &sloBrief{Spec: o.Spec, Pass: o.Pass, Checks: []string{}}
+		for _, c := range o.Checks {
+			mark := "ok: "
+			if !c.Pass {
+				mark = "miss: "
+			}
+			b.Checks = append(b.Checks, mark+slo.Describe(c))
+		}
+		s.SLO = b
+	}
+	s.Aborted = r.Aborted
 	for _, st := range r.Steps {
 		s.Steps = append(s.Steps, stepBrief{st.Name, st.Requests, st.Failed, r2(st.Latency.P50), r2(st.Latency.P99)})
 	}
@@ -423,7 +524,11 @@ func summarize(r models.FinalResult, hist, intervals bool) Summary {
 
 func (s Summary) text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s %s (%s, %.0fs measured): %s\n", s.ID, s.Method, s.Target, s.Executor, s.DurationSec, s.Status)
+	status := s.Status
+	if s.Aborted != nil {
+		status = "stopped early by abortOnFail" // the engine's status is cancelled
+	}
+	fmt.Fprintf(&b, "%s %s %s (%s, %.0fs measured): %s\n", s.ID, s.Method, s.Target, s.Executor, s.DurationSec, status)
 	if s.Error != "" {
 		fmt.Fprintf(&b, "error: %s\n", s.Error)
 	}
@@ -436,6 +541,19 @@ func (s Summary) text() string {
 	for _, d := range s.Data {
 		if d.Note != "" {
 			fmt.Fprintf(&b, "data: %s\n", d.Note)
+		}
+	}
+	if s.Aborted != nil && s.Aborted.Reason != "" {
+		fmt.Fprintf(&b, "%s\n", s.Aborted.Reason)
+	}
+	if o := s.SLO; o != nil {
+		verdict := "met"
+		if !o.Pass {
+			verdict = "missed"
+		}
+		fmt.Fprintf(&b, "slo %s: %s\n", verdict, o.Spec)
+		for _, c := range o.Checks {
+			fmt.Fprintf(&b, "  %s\n", c)
 		}
 	}
 	if s.Omission != nil && s.Omission.Verdict != "" {

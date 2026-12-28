@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
 )
@@ -95,16 +96,30 @@ func buildRunView(r models.FinalResult) runView {
 		v.title = "brench run"
 	}
 
+	rateUnit := v.u.Rate
+	if u := insights.RateUnit(r); u != "req/s" {
+		rateUnit = u // a sequence scenario's rate counts iterations
+	}
 	if v.executor == models.ExecutorConstantRate {
-		v.load = fmt.Sprintf("constant rate %s %s", fmtRate(v.target_rps), v.u.Rate)
+		v.load = fmt.Sprintf("constant rate %s %s", fmtRate(v.target_rps), rateUnit)
+		if len(cfg.Stages) > 0 {
+			v.load = fmt.Sprintf("stages up to %s %s", fmtRate(float64(cfg.RequestsPerSecond)), rateUnit)
+		} else if cfg.RampUpSeconds > 0 && cfg.RequestsPerSecond > 0 {
+			// the target is the schedule's average, under the rate asked for
+			v.load = fmt.Sprintf("constant rate %s %s after a %ds ramp", fmtRate(float64(cfg.RequestsPerSecond)), rateUnit, cfg.RampUpSeconds)
+		}
 	} else {
 		w := cfg.Workers
 		if w <= 0 {
 			w = r.Metrics.ActiveWorkers
 		}
-		v.load = fmt.Sprintf("closed loop · %d connections", w)
+		conns := "connections"
+		if w == 1 {
+			conns = "connection"
+		}
+		v.load = fmt.Sprintf("closed loop · %d %s", w, conns)
 		if cfg.RequestsPerSecond > 0 {
-			v.load += fmt.Sprintf(" · throttled to %s %s", fmtRate(float64(cfg.RequestsPerSecond)), v.u.Rate)
+			v.load += fmt.Sprintf(" · throttled to %s %s", fmtRate(float64(cfg.RequestsPerSecond)), rateUnit)
 		}
 	}
 

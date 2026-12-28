@@ -23,6 +23,7 @@ const f = [`+"`"+frame(compare.Progress{Status: "running", Rounds: 3, Steps: 6})
   `+"`"+frame(compare.Progress{Status: "stopping", Round: 2, Rounds: 3, Step: 4, Steps: 6})+"`"+`].map((s) => c.progressLine(JSON.parse(s), cfg));
 f.push(c.progressLine({ status: 'running' }, cfg), c.progressLine(null, cfg));
 f.push(c.progressLine(JSON.parse(`+"`"+frame(compare.Progress{Status: "running", Round: 1, Rounds: 3, Side: "a", Label: "node", Warmup: true})+"`"+`), cfg));
+f.push(c.progressLine(JSON.parse(`+"`"+frame(compare.Progress{Status: "running", Round: 7, Rounds: 30, Side: "b", Label: "rust", Step: 13, Steps: 60, Look: 2, Looks: 5})+"`"+`), cfg));
 process.stdout.write(JSON.stringify(f));`)
 	var lines []*struct {
 		Text string
@@ -45,6 +46,10 @@ process.stdout.write(JSON.stringify(f));`)
 	}
 	if lines[5] == nil || lines[5].Text != "Warming up node (not counted)…" {
 		t.Errorf("warmup frame: %+v", lines[5])
+	}
+	// --until-confident: up to the most rounds, and which look is next
+	if lines[6] == nil || lines[6].Text != "Round 7 of up to 30 · look 2 of up to 5 · measuring rust" {
+		t.Errorf("sequential frame: %+v", lines[6])
 	}
 }
 

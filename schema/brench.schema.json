@@ -3,6 +3,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "description": "A brench run config (brench run -f FILE). Every field: https://github.com/samanx10/brench/blob/main/docs/guide/config.md",
+  "patternProperties": {
+    "^x-": {
+      "description": "ignored by brench: a place for YAML anchors (x-common: &common, then <<: *common), as in docker compose"
+    }
+  },
   "properties": {
     "$schema": {
       "description": "The JSON Schema an editor checks this file against. brench ignores it.",
@@ -191,6 +196,9 @@
                   "type": "string"
                 },
                 "notContains": {
+                  "type": "string"
+                },
+                "notMatches": {
                   "type": "string"
                 },
                 "status": {
@@ -446,6 +454,9 @@
                         "type": "string"
                       },
                       "notContains": {
+                        "type": "string"
+                      },
+                      "notMatches": {
                         "type": "string"
                       },
                       "status": {
@@ -794,6 +805,9 @@
                                 "notContains": {
                                   "type": "string"
                                 },
+                                "notMatches": {
+                                  "type": "string"
+                                },
                                 "status": {
                                   "description": "text, a number, true/false or a list of numbers",
                                   "items": {
@@ -1013,6 +1027,9 @@
                     "type": "string"
                   },
                   "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
                   "type": "object"
                 },
                 "warmup": {
@@ -1279,6 +1296,9 @@
                           "notContains": {
                             "type": "string"
                           },
+                          "notMatches": {
+                            "type": "string"
+                          },
                           "status": {
                             "description": "text, a number, true/false or a list of numbers",
                             "items": {
@@ -1498,6 +1518,9 @@
               "type": "string"
             },
             "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
             "type": "object"
           },
           "warmup": {
@@ -1544,6 +1567,9 @@
         "type": "object"
       },
       "description": "Named runs of this project file: brench run NAME (or brench NAME), brench ls lists them. The top-level keys are their defaults.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"
+      },
       "type": "object"
     },
     "body": {
@@ -1609,6 +1635,9 @@
             "type": "string"
           },
           "notContains": {
+            "type": "string"
+          },
+          "notMatches": {
             "type": "string"
           },
           "status": {
@@ -1864,6 +1893,9 @@
                   "type": "string"
                 },
                 "notContains": {
+                  "type": "string"
+                },
+                "notMatches": {
                   "type": "string"
                 },
                 "status": {
@@ -2212,6 +2244,9 @@
                           "notContains": {
                             "type": "string"
                           },
+                          "notMatches": {
+                            "type": "string"
+                          },
                           "status": {
                             "description": "text, a number, true/false or a list of numbers",
                             "items": {
@@ -2431,6 +2466,9 @@
               "type": "string"
             },
             "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
             "type": "object"
           },
           "warmup": {
@@ -2697,6 +2735,9 @@
                     "notContains": {
                       "type": "string"
                     },
+                    "notMatches": {
+                      "type": "string"
+                    },
                     "status": {
                       "description": "text, a number, true/false or a list of numbers",
                       "items": {
@@ -2916,6 +2957,9 @@
         "type": "string"
       },
       "description": "Fixed values for {{.Vars.NAME}}, filled in when the file is loaded. May use ${env:NAME}.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
       "type": "object"
     },
     "warmup": {

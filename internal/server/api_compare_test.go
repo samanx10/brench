@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/samanx10/brench/internal/compare"
 	"github.com/samanx10/brench/internal/config"
 	"github.com/samanx10/brench/internal/models"
 )
@@ -170,5 +171,36 @@ func TestCompareAPIUntilConfidentValidation(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), want) {
 			t.Errorf("%s: %d %s, want 400 with %q", body, resp.StatusCode, b, want)
 		}
+	}
+}
+
+// A fixed comparison needs 3 rounds a side, as brench vs: refused before any
+// load, not run and then reported as "not enough rounds".
+func TestCompareAPIRefusesTooFewRounds(t *testing.T) {
+	l := models.DefaultLimits()
+	l.AllowPrivate = true
+	s := New(l, nil)
+	api := httptest.NewServer(s.Handler())
+	defer api.Close()
+	for _, body := range []string{
+		`{"targetA":"http://127.0.0.1:1/","targetB":"http://127.0.0.1:2/","rounds":1}`,
+		`{"targetA":"http://127.0.0.1:1/","targetB":"http://127.0.0.1:2/","rounds":2}`,
+	} {
+		resp, err := http.Post(api.URL+"/api/compare", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), "too few to compare: use 3 or more") {
+			t.Errorf("%s: %d %s, want 400 too few", body, resp.StatusCode, b)
+		}
+	}
+	// with untilConfident rounds is the batch per look: a small one is fine
+	if err := compare.CheckRounds(2, true); err != nil {
+		t.Errorf("until-confident batch of 2: %v", err)
+	}
+	if err := compare.CheckRounds(0, false); err != nil {
+		t.Errorf("default rounds: %v", err)
 	}
 }

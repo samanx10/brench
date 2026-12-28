@@ -29,6 +29,7 @@ const (
 type LiveLine struct {
 	// ID is the rule: "errors", "rate", "latency" (LiveHint's problems),
 	// "behind" (a growing backlog), "planned", "catchup" (a backlog clearing),
+	// "paused" (a live control paused the load),
 	// "below" (a fixed rate not yet clearly behind) or "running".
 	ID   string `json:"id"`
 	Tone string `json:"tone"`
@@ -52,6 +53,17 @@ func LiveStatus(l Live) LiveLine {
 		// the terminal's short "errors failing:" reads better as a sentence
 		h = strings.Replace(h, "errors failing:", w.Title()+" failing:", 1)
 		return LiveLine{ID: id, Tone: ToneBad, Text: capFirst(h)}
+	}
+	if l.Paused {
+		// no target while paused: a "below target" reading would blame the
+		// server for load nobody sends; the last windows drain the backlog
+		parts := []string{"Paused: nothing is sent until you resume"}
+		if l.Total > 0 && l.Failed == 0 {
+			parts = append(parts, "no errors so far")
+		} else if l.Total > 0 {
+			parts = append(parts, fmtPct(100*float64(l.Failed)/float64(l.Total))+" failed so far")
+		}
+		return LiveLine{ID: "paused", Tone: ToneInfo, Text: strings.Join(parts, "; ")}
 	}
 	open := l.OpenModel && l.TargetRPS > 0
 	if open && l.Lag >= LiveLagSeconds && l.Completed > 0 && l.Completed < LiveRateShort*l.TargetRPS {

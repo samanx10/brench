@@ -58,6 +58,10 @@ files stay readable.</p>
 </header>
 <nav class="toc" aria-label="On this page"><p class="label">On this page</p><ul>
 <li><a href="#unreleased">Unreleased</a></li>
+<li><a href="#020---2026-12-28">0.2.0 - 2026-12-28</a></li>
+<li class="toc-sub"><a href="#added-sprint-17">Added (Sprint 17)</a></li>
+<li class="toc-sub"><a href="#breaking-and-behaviour-changes-sprint-17">Breaking and behaviour changes (Sprint 17)</a></li>
+<li class="toc-sub"><a href="#fixed-sprint-17">Fixed (Sprint 17)</a></li>
 <li class="toc-sub"><a href="#added-sprint-16">Added (Sprint 16)</a></li>
 <li class="toc-sub"><a href="#breaking-and-behaviour-changes-sprint-16">Breaking and behaviour changes (Sprint 16)</a></li>
 <li class="toc-sub"><a href="#fixed-sprint-16">Fixed (Sprint 16)</a></li>
@@ -86,8 +90,57 @@ files stay readable.</p>
 </ul></nav>
 <article class="doc">
 <h2 id="unreleased">Unreleased</h2>
-<p>Nothing has been tagged yet. Everything below is planned to ship as <strong>v0.2.0</strong>,
-the first release of brench under this name.</p>
+<h2 id="020---2026-12-28">0.2.0 - 2026-12-28</h2>
+<p>The first release of brench under this name.</p>
+<h3 id="added-sprint-17">Added (Sprint 17)</h3>
+<ul><li><code>brench find</code> runs across distributed agents (<code>--agents</code>), in the web UI (a
+Find tab) and over MCP (<code>find_rate</code>); MCP <code>run_benchmark</code> takes <code>slo</code>,
+<code>abortOnFail</code> and <code>abortAfterSeconds</code>.</li><li><code>--allow-loopback</code> / <code>ALLOW_LOOPBACK</code>: allow only this machine
+(127.0.0.0/8, <code>::1</code>, <code>localhost</code>) without opening other private ranges.</li><li><code>brench serve</code>/<code>brench mcp</code> <code>--env-hosts</code>: <code>${env:NAME}</code> values are filled
+only into requests to the listed hosts (required with <code>--expand-env</code>);
+redirects to unlisted hosts are refused.</li><li>Checks: <code>notMatches</code>; json checks and extract read <code>text/event-stream</code>
+bodies; checks and extract read gzip/deflate bodies; MCP sessions that expire
+mid-run are renewed and counted (<code>sessionRenewals</code>).</li><li>Go library: <code>bench.LoadFile</code>, scenarios in <code>bench.Options</code>, and an API
+compatibility test for the semver promise.</li><li>Imports: <code>.http</code> multipart and time variables, Postman/JetBrains assertions
+as checks, Bruno folder headers/auth and multipart, httpie-style nested keys
+and <code>field@file</code> uploads in request items, HAR skips preflight/blocked/cached
+entries (<code>--keep-*</code> to keep them), and faker variables (all 118 Postman
+<code>$random*</code>, JetBrains <code>$random.*</code>, REST Client <code>$dotenv</code>).</li><li>Templates: <code>fake "KIND"</code> (100 kinds, seeded, example-only values),
+<code>randAlpha</code>, <code>randHex</code>, <code>randFloat</code>, <code>timestamp</code>, <code>now</code>, <code>localNow</code>.</li><li>Web UI: undo for deleting runs and setups (server-side trash), an exact
+latency heatmap from per-second band counts, the <code>--until-confident</code> compare
+form, an optional "Stop after" request count.</li><li>Reports count what used to be silent: bodies cut at the size limit,
+check templates that failed, extracts that found nothing, and requests the
+HTTP/1.1 path resent on a reset connection (<code>resent</code>), each with a finding.</li><li><code>-o</code> can be repeated; <code>last~N</code> run references; <code>-n</code> runs record their count
+(<code>test.config.requests</code>) so trends and gates compare like with like.</li></ul>
+<h3 id="breaking-and-behaviour-changes-sprint-17">Breaking and behaviour changes (Sprint 17)</h3>
+<ul><li><code>--expand-env</code> without <code>--env-hosts</code> is a usage error (exit 2).</li><li>Exit 2 instead of running: <code>vs</code>/<code>gate</code> with <code>--dry-run</code>/<code>--once</code>;
+<code>-d 0</code>, <code>duration: 0s</code>, <code>vs --rounds 0|1|2</code> (without <code>--until-confident</code>);
+YAML fractions in whole-number fields; YAML <code>yes</code>/<code>no</code> booleans; a check
+template typo; <code>*</code> in a json check path; a <code>{{.Vars.x}}</code> only a later step
+extracts; gRPC unknown method or bad <code>--data</code> (was 3); two outputs pointed at
+one file.</li><li><code>POST /api/tests</code>, <code>/api/find</code>, <code>/api/compare</code>, <code>/api/llm</code> refuse unknown
+keys with 400; stopping a finished run answers 200 with its status.</li><li><code>brench llm</code> exits 1 when every request failed.</li><li><code>equals: ""</code> means the empty string (it used to mean "exists").</li><li><code>-n</code> counts iterations without once (set-up) steps in a closed loop too.</li><li>Help text fits 80 columns, also when piped.</li><li>Comparison history, MCP report files and <code>--exec</code> logs are 0600; more
+secrets are redacted in the run log, reports and error messages; imported URL
+logins and signature headers become <code>${env:}</code> placeholders.</li><li>Imported env names keep camelCase word breaks (<code>ADMIN_TOKEN</code>).</li><li>The web UI deletes without a confirm dialog (Undo instead).</li><li>Comparison CSV: <code>ratio_b_over_a</code> is now <code>median_round_ratio_b_over_a</code>
+(the median of per-round ratios), next to a new <code>merged_ratio_b_over_a</code>
+(b / a); <code>POST /api/compare</code> and MCP <code>compare_targets</code> refuse fewer than 3
+rounds before any load, as the CLI does.</li><li>The API answers a wrong method with 405 and <code>Allow</code>; MCP sends no response
+to a cancelled call (the partial run is still saved to history).</li></ul>
+<h3 id="fixed-sprint-17">Fixed (Sprint 17)</h3>
+<p>Three rounds of bug hunting fixed more than 150 proven bugs, each with a test.
+Among them: <code>vs --dry-run</code> and <code>gate --dry-run</code> sent the whole load; the gate
+said PASS when it had too few runs to test; <code>-o a.json -o b.md</code> dropped a
+file; checks read compressed bytes when <code>Accept-Encoding: gzip</code> was set;
+sequence scenarios sent <code>&lt;no value&gt;</code> for a value a later step extracts;
+<code>-n</code> with burst arrivals sent fewer requests than asked; a ramp's live target
+and the Little's law warning ignored the ramp; rate advice counted requests
+instead of iterations in sequence scenarios; an unbuildable later step
+reported 292-year latencies; MCP ran two load tools at once; files with a
+UTF-8 BOM or UTF-16 (Windows) failed to load; <code>--print-curl</code> could not send
+uploads; OpenAPI arrays and objects were serialized wrong; <code>.http</code> Basic auth
+was sent unencoded; the API capped a rate-only run at 10 in flight; the badge
+stayed blue when the SLO failed; private IPv4 addresses in NAT64 form passed
+the private-address guard; Markdown let HTML through in names.</p>
 <h3 id="added-sprint-16">Added (Sprint 16)</h3>
 <ul><li><strong>A dev loop.</strong> Every CLI run (<code>run</code>, <code>curl</code>, <code>ws</code>, <code>grpc</code>, <code>run --agents</code>) is saved to one run history that <code>serve</code>, <code>mcp</code> and <code>history</code>
 share. <code>brench last [-o text|json|md|html] [--open]</code> shows the newest run;

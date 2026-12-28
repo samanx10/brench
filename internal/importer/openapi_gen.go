@@ -53,6 +53,146 @@ const (
 // value returns an example for schema, or false when it cannot make one
 // (no schema, a cycle, too deep).
 func (g *gen) value(schema any, depth int) (any, bool) {
+	v, ok := g.value0(schema, depth)
+	if o, isObj := v.(*omap); ok && isObj {
+		g.discriminate(schema, o)
+	}
+	return v, ok
+}
+
+// discriminate sets the discriminator property of an object made for
+// schema to the value that names its type: for a oneOf/anyOf with a
+// discriminator, the alternative that was made; for a schema that inherits
+// one (allOf with a parent that has it) or has its own, the schema itself.
+// The value is the mapping key that points at the schema, else the
+// schema's name, as the OpenAPI specification says. A property whose own
+// schema fixes it (const, enum) is left alone.
+func (g *gen) discriminate(schema any, o *omap) {
+	sc := g.s.obj(schema)
+	if sc == nil {
+		return
+	}
+	for _, f := range []string{"oneOf", "anyOf"} {
+		alts, ok := g.s.deref(sc.get(f)).([]any)
+		d := g.s.obj(sc.get("discriminator"))
+		if !ok || d == nil {
+			continue
+		}
+		// The alternative the value was made from is the first that makes
+		// one, as value0 picks it; match it by its properties.
+		for _, a := range alts {
+			if g.madeFrom(a, o) {
+				g.setDiscriminator(d, refOf(a), a, o)
+				return
+			}
+		}
+		return
+	}
+	ref := refOf(schema)
+	if ref == "" {
+		return
+	}
+	if d := g.s.obj(sc.get("discriminator")); d != nil && sc.get("oneOf") == nil && sc.get("anyOf") == nil {
+		g.setDiscriminator(d, ref, schema, o)
+		return
+	}
+	if parts, ok := g.s.deref(sc.get("allOf")).([]any); ok {
+		for _, part := range parts {
+			if ps := g.s.obj(part); ps != nil {
+				if d := g.s.obj(ps.get("discriminator")); d != nil {
+					g.setDiscriminator(d, ref, schema, o)
+					return
+				}
+			}
+		}
+	}
+}
+
+// madeFrom reports whether o could have been made from schema a: every
+// property o has is one a declares (directly or through allOf).
+func (g *gen) madeFrom(a any, o *omap) bool {
+	props := map[string]bool{}
+	g.collectProps(a, props, 0)
+	for _, k := range o.keys {
+		if !props[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *gen) collectProps(schema any, into map[string]bool, depth int) {
+	sc := g.s.obj(schema)
+	if sc == nil || depth > maxGenDepth {
+		return
+	}
+	if ps := g.s.obj(sc.get("properties")); ps != nil {
+		for _, k := range ps.keys {
+			into[k] = true
+		}
+	}
+	if parts, ok := g.s.deref(sc.get("allOf")).([]any); ok {
+		for _, p := range parts {
+			g.collectProps(p, into, depth+1)
+		}
+	}
+}
+
+// propSchema finds the schema of property name in schema or its allOf.
+func (g *gen) propSchema(schema any, name string, depth int) *omap {
+	sc := g.s.obj(schema)
+	if sc == nil || depth > maxGenDepth {
+		return nil
+	}
+	if ps := g.s.obj(sc.get("properties")); ps != nil {
+		if p := g.s.obj(ps.get(name)); p != nil {
+			return p
+		}
+	}
+	if parts, ok := g.s.deref(sc.get("allOf")).([]any); ok {
+		for _, p := range parts {
+			if found := g.propSchema(p, name, depth+1); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+func (g *gen) setDiscriminator(d *omap, ref string, schema any, o *omap) {
+	prop, _ := d.get("propertyName").(string)
+	if prop == "" || ref == "" {
+		return
+	}
+	if p := g.propSchema(schema, prop, 0); p != nil && (p.get("const") != nil || p.get("enum") != nil) {
+		return
+	}
+	val := ref[strings.LastIndexByte(ref, '/')+1:]
+	if m := g.s.obj(d.get("mapping")); m != nil {
+		for _, k := range m.keys {
+			if target, _ := m.get(k).(string); target == ref || target == val {
+				val = k
+				break
+			}
+		}
+	}
+	if _, has := o.m[prop]; !has {
+		o.keys = append(o.keys, prop)
+	}
+	o.m[prop] = val
+}
+
+// refOf is the local $ref a schema is written as ("#/components/schemas/Cat"), or "".
+func refOf(schema any) string {
+	if o, ok := schema.(*omap); ok {
+		if r, _ := o.get("$ref").(string); strings.HasPrefix(r, "#/") {
+			return r
+		}
+	}
+	return ""
+}
+
+func (g *gen) value0(schema any, depth int) (any, bool) {
 	if depth == 0 {
 		g.nodes = 0
 	}
@@ -219,8 +359,10 @@ func (g *gen) object(sc *omap, depth int) (*omap, bool) {
 			}
 			p := g.s.obj(props.get(k))
 			if p != nil {
-				if ro, _ := p.get("readOnly").(bool); ro && !required[k] {
-					continue // the server sets it; a request leaves it out
+				if ro, _ := p.get("readOnly").(bool); ro {
+					// The server sets it; a request leaves it out, even
+					// when required (that applies to responses only).
+					continue
 				}
 			}
 			v, ok := g.value(props.get(k), depth+1)

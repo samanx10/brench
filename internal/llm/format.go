@@ -33,8 +33,9 @@ func WriteText(w io.Writer, run models.LLMRun) {
 		if l.TokensEstimated {
 			est = "*"
 		}
-		fmt.Fprintf(w, "%5d %6d %6d  %9s %9s  %8s %8s  %9s  %9.1f%s %9.1f\n", l.Concurrency, l.Requests, l.Failed,
-			ms(l.TTFT.P50), ms(l.TTFT.P99), ms(l.ITL.P50), ms(l.ITL.P99), ms(l.E2E.P50), l.OutputTokensPerSec, est, l.PerStreamTokensPerSec.P50)
+		fmt.Fprintf(w, "%5d %6d %6d  %9s %9s  %8s %8s  %9s  %9s%s %9s\n", l.Concurrency, l.Requests, l.Failed,
+			msOf(l.TTFT, l.TTFT.P50), msOf(l.TTFT, l.TTFT.P99), msOf(l.ITL, l.ITL.P50), msOf(l.ITL, l.ITL.P99), msOf(l.E2E, l.E2E.P50),
+			tokRate(l, l.OutputTokensPerSec), est, tokRate(l, l.PerStreamTokensPerSec.P50))
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "  TTFT: request sent to the first content token (what a user waits before text appears).")
@@ -74,8 +75,9 @@ func WriteMarkdown(w io.Writer, run models.LLMRun) {
 		if l.TokensEstimated {
 			est = " (est.)"
 		}
-		fmt.Fprintf(w, "| %d | %d | %d | %s | %s | %s | %s | %s | %.1f%s | %.1f |\n", l.Concurrency, l.Requests, l.Failed,
-			ms(l.TTFT.P50), ms(l.TTFT.P99), ms(l.ITL.P50), ms(l.ITL.P99), ms(l.E2E.P50), l.OutputTokensPerSec, est, l.PerStreamTokensPerSec.P50)
+		fmt.Fprintf(w, "| %d | %d | %d | %s | %s | %s | %s | %s | %s%s | %s |\n", l.Concurrency, l.Requests, l.Failed,
+			msOf(l.TTFT, l.TTFT.P50), msOf(l.TTFT, l.TTFT.P99), msOf(l.ITL, l.ITL.P50), msOf(l.ITL, l.ITL.P99), msOf(l.E2E, l.E2E.P50),
+			tokRate(l, l.OutputTokensPerSec), est, tokRate(l, l.PerStreamTokensPerSec.P50))
 	}
 	if g := run.Goodput; g != nil {
 		fmt.Fprintf(w, "\nGoodput, SLO `%s` (a level meets it when %s%% of its requests are good):\n\n", mdEscape(g.Spec), strconv.FormatFloat(g.Attainment, 'f', -1, 64))
@@ -93,6 +95,25 @@ func WriteMarkdown(w io.Writer, run models.LLMRun) {
 	if e := run.Environment; e != nil {
 		fmt.Fprintf(w, "\n<sub>brench %s, %s, %s/%s, %d CPUs. TTFT = request sent to first content token; ITL = gap between streamed tokens.</sub>\n", e.BrenchVersion, e.GoVersion, e.OS, e.Arch, e.CPUs)
 	}
+}
+
+// msOf formats one quantile of a latency, or "-" when nothing was
+// measured: a level where every request failed has no TTFT, and "0.0 ms"
+// would read as instant.
+func msOf(st models.LatencyStats, v float64) string {
+	if st.Count == 0 {
+		return "-"
+	}
+	return ms(v)
+}
+
+// tokRate formats a tokens-per-second figure, or "-" when no request of
+// the level succeeded.
+func tokRate(l models.LLMLevel, v float64) string {
+	if l.Requests-l.Failed <= 0 {
+		return "-"
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64)
 }
 
 func anyEstimated(ls []models.LLMLevel) bool {

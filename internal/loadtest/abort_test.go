@@ -1,10 +1,13 @@
 package loadtest
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,11 +27,17 @@ func TestAbortOnFailStopsTheRun(t *testing.T) {
 	}
 	start := time.Now()
 	e := NewEngine("t", cfg, testLimits())
+	// The engine's log lines, this one included, go to its own logger.
+	var logBuf lockedBuffer
+	e.SetLogger(slog.New(slog.NewTextHandler(&logBuf, nil)))
 	if err := e.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, e, 15*time.Second)
 	fr := e.FinalResult()
+	if !strings.Contains(logBuf.String(), "SLO failed, stopping the run") {
+		t.Errorf("the abort was not logged to the engine's logger:\n%s", logBuf.String())
+	}
 	if took := time.Since(start); took > 8*time.Second {
 		t.Fatalf("the run took %v: it should stop about a second after the delay", took)
 	}
@@ -104,4 +113,22 @@ func TestSLOStepNamesChecked(t *testing.T) {
 	if err := ValidateConfig(c, testLimits()); err == nil || !strings.Contains(err.Error(), "needs a scenario") {
 		t.Errorf("no scenario: err = %v", err)
 	}
+}
+
+// lockedBuffer is a bytes.Buffer safe for a logger and a test to share.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

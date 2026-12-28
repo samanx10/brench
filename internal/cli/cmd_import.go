@@ -36,8 +36,9 @@ Read from curl: the URL, -X/--request, -H/--header, -d/--data, --data-raw,
 -b/--cookie (name=value), -e/--referer, -G/--get, -I/--head, -m/--max-time,
 --oauth2-bearer, -F/--form and --form-string (multipart body with a generated
 boundary; name=value, name=@file uploads, name=<file, ;type= and ;filename=),
---variable and --expand-<option> (curl 8.3+: {{name}}, {{name:trim|json|url|b64|64dec}},
-%NAME reads the environment), -K/--config FILE (curl config syntax).
+--variable and --expand-<option> (curl 8.3+: {{name}},
+{{name:trim|json|url|b64|64dec}}, %NAME reads the environment), -K/--config FILE
+(curl config syntax).
 URL globs ([1-10], [01-10], [a-z], [1-10:2], {a,b}) become one weighted
 scenario step per URL, at most 20; -g/--globoff sends brackets as written.
 Output and transport options (-s, -o, -v, -L, --compressed, -k ...) do not
@@ -45,7 +46,8 @@ change the request and are ignored with a note. -T and --next are refused.
 
 Flags:
       --print-config   print the config as YAML instead of running (save it and
-                       use brench run -f); secrets become ${env:NAME} placeholders
+                       use brench run -f); secrets become ${env:NAME}
+                       placeholders
       --show-secrets   keep Authorization, Cookie, API-key and token values in
                        the printed config
 
@@ -53,7 +55,8 @@ Examples:
   brench curl -c 50 -d 30s -- curl -X POST https://api.example.com/items \
     -H 'Content-Type: application/json' -d '{"name":"x"}'
   brench curl https://api.example.com/health
-  brench curl --print-config -- curl https://api.example.com/me -H "Authorization: Bearer $TOKEN" > me.yaml
+  brench curl --print-config -- curl https://api.example.com/me \
+      -H "Authorization: Bearer $TOKEN" > me.yaml
 `
 
 const importHelp = `Usage:
@@ -73,7 +76,8 @@ the environment when it loads the file.
 
 Common flags:
   -o, --output PATH       write the config here instead of stdout
-      --name S            name for the run (default: the file name, or info.title)
+      --name S            name for the run (default: the file name, or
+                          info.title)
       --max-steps N       most steps to keep (default and maximum 20)
 
 har: one scenario step per request, in order (sequence mode), with the pause
@@ -83,22 +87,31 @@ the browser made before the next request as thinkTimeMs.
                               weighted by how often it was recorded (values are
                               still chained; a step waits until the step that
                               produces its value has run for that user)
-      --include-host H        keep only this host and its subdomains (repeat, or a,b)
+      --include-host H        keep only this host and its subdomains (repeat, or
+                              a,b)
       --exclude-static        leave out images, CSS, scripts, fonts and media
                               (default true; --exclude-static=false keeps them)
       --keep-browser-headers  keep sec-ch-*, sec-fetch-* and similar headers
       --no-dedupe             keep repeated identical requests (sequence mode)
       --no-think-time         no pauses between steps
-      --keep-redirects        keep a recorded 3xx and the request that followed it
-                              as two steps; by default they are one step (named
-                              "GET /a -> /b"), since brench follows redirects itself
+      --keep-redirects        keep a recorded 3xx and the request that followed
+                              it as two steps; by default they are one step
+                              (named "GET /a -> /b"), since brench follows
+                              redirects itself
+      --keep-preflight        keep CORS preflights (OPTIONS the browser sent
+                              itself)
+      --keep-failed           keep requests that got no response (status 0:
+                              blocked, cancelled or failed in the browser)
+      --keep-cached           keep requests the browser answered from its cache
+                              or a service worker (the server never saw them)
       --no-checks             no status checks; by default each step checks that
                               it gets the status the recording got
-      --no-correlate          send recorded values as they are; by default a value
-                              a response produced (JSON field, header, Set-Cookie,
-                              hidden input) and a later request sent back becomes
-                              an extract rule and {{.Vars.NAME}}, and cookies go to
-                              a per-user cookie jar (cookies: true)
+      --no-correlate          send recorded values as they are; by default a
+                              value a response produced (JSON field, header,
+                              Set-Cookie, hidden input) and a later request sent
+                              back becomes an extract rule and {{.Vars.NAME}},
+                              and cookies go to a per-user cookie jar (cookies:
+                              true)
 
 openapi (Swagger 2.0, OpenAPI 3.0 and 3.1): one weighted step per operation.
 The spec may be a file or an http(s) URL (fetched with the run's safety rules:
@@ -106,14 +119,15 @@ private and loopback addresses need --allow-private; $refs on the spec's own
 host are fetched too).
       --methods LIST          operations to import (default GET; e.g. GET,POST)
       --base-url URL          target instead of servers[0]
-      --param NAME=VALUE      value for a path, query or header parameter (repeat);
-                              beats examples and defaults in the spec
+      --param NAME=VALUE      value for a path, query or header parameter
+                              (repeat); beats examples and defaults in the spec
       --seed N                seed for values generated from schemas (default 0;
                               the same seed gives the same config)
       --no-generate           never invent values: skip operations whose
                               parameters or body have no example
-      --allow-remote-refs     fetch $refs to http(s) URLs (off by default; private
-                              and loopback addresses also need --allow-private)
+      --allow-remote-refs     fetch $refs to http(s) URLs (off by default;
+                              private and loopback addresses also need
+                              --allow-private)
       --allow-private         fetch the spec or $refs from private and loopback
                               addresses
   Swagger 2.0 is read too (host, basePath, schemes, body/formData parameters,
@@ -138,7 +152,8 @@ from a variable with a value: a request whose host stays a variable is skipped.
   http (VS Code REST Client and JetBrains HTTP Client: .http, .rest):
       --env NAME              environment from http-client.env.json and
                               http-client.private.env.json next to the file, or
-                              REST Client's environments in .vscode/settings.json
+                              REST Client's environments in
+                              .vscode/settings.json
       --env-file FILE         public environment file to use instead
       --private-env-file FILE private environment file; its values are never
                               written out, they become ${env:NAME} placeholders
@@ -154,7 +169,8 @@ Examples:
   brench import http api.http --env dev -o api.yaml
   brench import postman shop.json -e staging.json -o shop.yaml
   brench import har checkout.har --include-host api.example.com -o checkout.yaml
-  brench import openapi openapi.yaml --base-url https://staging.example.com -o api.yaml
+  brench import openapi openapi.yaml --base-url https://staging.example.com \
+      -o api.yaml
   brench run -f api.yaml -c 20 -d 30s
 `
 
@@ -225,7 +241,13 @@ func (a *App) curl(args []string) int {
 	}
 	req, notes, err := importer.ParseCurl(curlArgs, importer.CurlOptions{})
 	if err != nil {
-		fmt.Fprintf(a.stderr, "brench curl: %v\nRun 'brench help curl' for usage.\n", err)
+		fmt.Fprintf(a.stderr, "brench curl: %v\n", err)
+		if f := brenchFlagAmongCurl(err); f != "" {
+			// brench curl --allow-private URL -H ...: with no -- every word
+			// is curl's, so a brench flag lands in the curl command
+			fmt.Fprintf(a.stderr, "%s is a brench flag: put brench flags before -- and the curl command after it, for example brench curl %s -- curl URL ...\n", f, f)
+		}
+		fmt.Fprintln(a.stderr, "Run 'brench help curl' for usage.")
 		return ExitUsage
 	}
 	for _, n := range notes {
@@ -282,7 +304,7 @@ func (a *App) printImported(cfg models.TestConfig, header string, show bool, out
 // comment header and tells the user how to run it and which environment
 // variables (names) it needs. note goes to stderr when not empty.
 func (a *App) writeImported(cfg models.TestConfig, header, out string, names []string, note string) int {
-	return a.writeImportedRun(cfg, header, out, names, note, "")
+	return a.writeImportedRun(cfg, header, out, names, note, privateRunFlag(cfg))
 }
 
 // writeImportedRun is writeImported with extra flags (" --allow-private")
@@ -425,6 +447,8 @@ func (a *App) importCmd(args []string) int {
 		weighted, keepBrowser, noDedupe bool
 		noThink, noCorrelate            bool
 		keepRedirects, noChecks         bool
+		keepPreflight, keepFailed       bool
+		keepCached                      bool
 		excludeStatic                   = true
 		hosts, methods                  listFlag
 		baseURL                         string
@@ -448,6 +472,9 @@ func (a *App) importCmd(args []string) int {
 		fs.BoolVar(&noCorrelate, "no-correlate", false, "")
 		fs.BoolVar(&keepRedirects, "keep-redirects", false, "")
 		fs.BoolVar(&noChecks, "no-checks", false, "")
+		fs.BoolVar(&keepPreflight, "keep-preflight", false, "")
+		fs.BoolVar(&keepFailed, "keep-failed", false, "")
+		fs.BoolVar(&keepCached, "keep-cached", false, "")
 	} else {
 		fs.Var(&methods, "methods", "")
 		fs.StringVar(&baseURL, "base-url", "", "")
@@ -498,7 +525,7 @@ func (a *App) importCmd(args []string) int {
 			return ExitUsage
 		}
 	default:
-		if data, err = os.ReadFile(file); err != nil {
+		if data, err = readInputFile(file); err != nil {
 			fmt.Fprintf(a.stderr, "brench import %s: %v\n", kind, err)
 			return ExitUsage
 		}
@@ -521,6 +548,7 @@ func (a *App) importCmd(args []string) int {
 			Weighted: weighted, IncludeHosts: hosts, KeepStatic: !excludeStatic, NoDedupe: noDedupe,
 			NoThinkTime: noThink, MaxSteps: maxSteps, KeepBrowserHd: keepBrowser, NoCorrelate: noCorrelate,
 			KeepRedirects: keepRedirects, NoChecks: noChecks,
+			KeepPreflight: keepPreflight, KeepFailed: keepFailed, KeepCached: keepCached,
 		})
 		cfg, skipped, corr = res.Config, res.Skipped, res.Correlations
 		harRes = res
@@ -702,4 +730,25 @@ func quotedCurl(args []string) int {
 		}
 	}
 	return -1
+}
+
+// brenchFlagAmongCurl is the flag a curl parse error names ("unknown curl
+// option --allow-private") when it is a brench run flag, else "".
+func brenchFlagAmongCurl(err error) string {
+	rest, ok := strings.CutPrefix(err.Error(), "unknown curl option ")
+	if !ok {
+		return ""
+	}
+	f, _, _ := strings.Cut(rest, ":")
+	f, _, _ = strings.Cut(f, " ")
+	name := strings.TrimLeft(f, "-")
+	if len([]rune(name)) < 2 {
+		return "" // -c, -d, -n mean something else to curl
+	}
+	for _, n := range runFlagNames() {
+		if n == name {
+			return f
+		}
+	}
+	return ""
 }

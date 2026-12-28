@@ -177,6 +177,15 @@ func (e *Engine) Start(parent context.Context) error {
 	}
 	e.status = models.StatusStarting
 	cfg := normalizeConfig(e.config, e.limits)
+	// The -n count is part of the run's load shape: recorded in the config
+	// (history groups by it), and a stored config that carries it (a rerun)
+	// runs that many again.
+	if e.maxRequests <= 0 && cfg.Requests > 0 {
+		e.maxRequests = cfg.Requests
+	}
+	if e.maxRequests > 0 {
+		cfg.Requests = e.maxRequests
+	}
 	e.config = cfg
 	// Under the lock: Stop may run while the run is still starting and must
 	// see the cancel func (it cancels the context; the run then ends at once).
@@ -213,13 +222,13 @@ func (e *Engine) Start(parent context.Context) error {
 	}
 	// After applyConfigClient: a proxy or connectTo from the config (serve,
 	// MCP, agents) is checked like one from the CLI.
-	if err := e.transportOpts.checkPrivate(e.limits.AllowPrivate); err != nil {
+	if err := e.transportOpts.checkPrivate(policyOf(e.limits)); err != nil {
 		e.cancel()
 		return e.fail(err)
 	}
 	e.client = newHTTPClient(cfg, e.limits, conc, e.tlsConfig, dials)
 	e.transport = e.client.Transport.(*http.Transport)
-	e.client.Transport = e.transportOpts.apply(e.transport, e.limits.AllowPrivate)
+	e.client.Transport = e.transportOpts.apply(e.transport, policyOf(e.limits))
 	// Outermost: each connection carries its own dial phases (phases.go).
 	e.transport.DialContext = recordDials(e.transport.DialContext)
 	if e.proto, err = newProtoClient(e, cfg); err != nil {
@@ -287,7 +296,7 @@ func (e *Engine) Start(parent context.Context) error {
 			// would have been due (a partial last second).
 			first := e.sched.fullCountBefore(e.measureStart.Sub(e.runStart))
 			e.sched.limit = first + e.maxRequests
-			if end := e.runStart.Add(e.sched.fullAt(e.sched.limit)); end.Before(e.measureEnd) {
+			if end := e.runStart.Add(e.sched.countEnd(e.sched.limit)); end.Before(e.measureEnd) {
 				e.measureEnd = end
 			}
 		}
@@ -554,8 +563,15 @@ func (s *sender) closedLoop(limiter *rate.Limiter, until time.Time) {
 			return
 		}
 		s.state.sec.Store(e.windowOf(now))
+		setUp := measured && e.maxRequests > 0 && s.ps == nil && len(e.plan.once) > 0 && !s.onceDone
 		s.iteration(now, measured)
 		s.state.sec.Store(idleSec)
+		if setUp {
+			// A virtual user's set-up (its once steps) is not one of the
+			// -n iterations, as at a fixed rate, where set-ups run beside
+			// the schedule's slots.
+			e.requestBudget.Add(-1)
+		}
 		if measured && e.countReached() {
 			e.noteCountDone()
 		}

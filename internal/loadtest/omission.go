@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/samanx10/brench/internal/models"
@@ -35,6 +36,15 @@ func buildOmission(executor string, t *totals, dropped int64) *models.OmissionRe
 	}
 	r.Verdict = omissionVerdict(r, corrected, service, t.service.Quantile(0.5), ttfb, total, t.backlogged)
 	return r
+}
+
+// slotWording names dropped slots as iterations in a sequence scenario,
+// where a slot of the schedule is one pass through the steps.
+func slotWording(r *models.OmissionReport, cfg models.TestConfig) {
+	if r == nil || cfg.Scenario == nil || cfg.Scenario.Mode != models.ScenarioSequence || len(cfg.Scenario.Steps) < 2 {
+		return
+	}
+	r.Verdict = strings.Replace(r.Verdict, " scheduled requests were never sent", " scheduled iterations were never sent", 1)
 }
 
 // closedLoopNote is the honest comparison with a closed-loop tool. A

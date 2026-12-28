@@ -52,3 +52,6 @@ func killTree(cmd *exec.Cmd) {
 		_ = cmd.Process.Kill()
 	}
 }
+
+// privateTempDir is dir: the temp folder on Windows is the user's own.
+func privateTempDir(dir string) string { return dir }

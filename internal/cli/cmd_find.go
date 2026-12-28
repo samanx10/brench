@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samanx10/brench/internal/dist"
 	"github.com/samanx10/brench/internal/find"
 	"github.com/samanx10/brench/internal/loadtest"
 	"github.com/samanx10/brench/internal/models"
@@ -29,9 +30,10 @@ explained with the run's findings (queueing, errors, where the p99 went).
 
 The search stops early when most requests fail (the target is down, not
 slow) and when brench itself is the limit (its CPU, or it could not send on
-schedule): then the verdict says the target's limit is above what this
-machine can send. With 6 or more steps a capacity model (Universal
-Scalability Law) is fitted and shown when the fit is good.
+schedule) twice at the same rate (one busy moment repeats the step): then
+the verdict says the target's limit is above what this machine can send.
+With 6 or more steps a capacity model (Universal Scalability Law) is
+fitted and shown when the fit is good.
 
 Find flags:
       --slo LIST          the objective every step must meet (required), e.g.
@@ -45,8 +47,20 @@ Find flags:
       --max-steps N       most steps (default 20)
       --warmup D          load before each step, not measured (default 2s)
 
+Distributed (see brench help run and docs/distributed.md):
+      --agents LIST       send every step from these agents, which share its
+                          rate (each needs at least 1 req/s, so the search
+                          stops at the number of agents); a step an agent
+                          does not finish stops the search
+      --agent-token T     token for TCP agents (or BRENCH_AGENT_TOKEN)
+      --agent-fingerprint FP
+                          pin TCP agents' TLS certificates
+      --agent-insecure    plaintext TCP to agents started with --insecure
+      --agent-cmd CMD     remote command for ssh agents (see brench help run)
+
 Output:
-  -o, --output F          print json, md or text to stdout, or write FILE.json or .md
+  -o, --output F          print json, md or text to stdout, or write FILE.json
+                          or .md
       --json FILE         write the search as JSON (- for stdout)
       --md FILE           write a Markdown summary (- for stdout)
   -q, --quiet             print only the verdict
@@ -66,9 +80,14 @@ defaults. One client machine: confirm the verdict with a longer run at that
 rate (the verdict prints the command).
 
 Examples:
-  brench find http://127.0.0.1:8080/api --allow-private --slo 'p99<200ms,error-rate<1%'
-  brench find https://staging.example.com/search --slo 'p95<100ms' --start 100 --max 5000
-  brench find https://staging.example.com/ --slo 'p99<300ms' --step-duration 20s -o md
+  brench find http://127.0.0.1:8080/api --allow-private \
+      --slo 'p99<200ms,error-rate<1%'
+  brench find https://staging.example.com/search --slo 'p95<100ms' --start 100 \
+      --max 5000
+  brench find https://staging.example.com/ --slo 'p99<300ms' \
+      --step-duration 20s -o md
+  brench find https://staging.example.com/ --slo 'p99<300ms' \
+      --agents ssh://load1,ssh://load2
 `
 
 // findValueFlags are the flags only find has (they take a value).
@@ -153,7 +172,15 @@ func findFlagNames() []string {
 }
 
 func (a *App) findCmd(args []string) int {
-	fa, err := parseFindArgs(args)
+	d, args, err := splitDistFlags(args)
+	if err != nil {
+		fmt.Fprintf(a.stderr, "brench find: %v\nRun 'brench help find' for usage.\n", err)
+		return ExitUsage
+	}
+	var fa findArgs
+	if err == nil {
+		fa, err = parseFindArgs(args)
+	}
 	var opts runOptions
 	if err == nil {
 		opts, err = parseRunArgs(fa.rest, findFlagNames()...)
@@ -161,6 +188,7 @@ func (a *App) findCmd(args []string) int {
 			a.showHelp(findHelp)
 			return ExitOK
 		}
+		err = dropRefused(err, append(append([]string{}, findRefusedFlags...), loopFlagNames...), findFlagNames()...)
 	}
 	if err == nil {
 		err = opts.rejectFlags(findRefusedFlags, findRefusedWhy)
@@ -171,8 +199,8 @@ func (a *App) findCmd(args []string) int {
 	var targets []outputTarget
 	quiet := false
 	if err == nil {
-		targets, _, err = docTargets([]outputTarget{{"--json", "json", opts.jsonOut}, {"--md", "md", opts.mdOut}},
-			opts.output, opts.set["output"], findOutputFormats, false, findOutputUsage)
+		targets, _, err = docTargetsAll([]outputTarget{{"--json", "json", opts.jsonOut}, {"--md", "md", opts.mdOut}},
+			opts.outputList(), findOutputFormats, false, findOutputUsage)
 		quiet = opts.quiet
 	}
 	if err != nil {
@@ -193,8 +221,13 @@ func (a *App) findCmd(args []string) int {
 			err = usagef("--slo: %v", err)
 		}
 	}
-	if err == nil && cfg.Protocol != "" && cfg.Protocol != models.ProtocolHTTP {
-		err = usagef("find measures HTTP targets; use brench ws or brench grpc with --rate for %s", cfg.Protocol)
+	var specs []dist.AgentSpec
+	var dial dist.DialOptions
+	if err == nil && d.agents != "" {
+		if specs, dial, err = a.distConnect(&d); err != nil {
+			err = usageError{err}
+		}
+		fa.opts.MinRate = len(specs)
 	}
 	if err == nil {
 		if !fa.maxSet {
@@ -211,22 +244,26 @@ func (a *App) findCmd(args []string) int {
 		return ExitUsage
 	}
 	if !fa.stepSet {
-		fa.stepSec = 10
+		fa.stepSec = find.DefaultStepSeconds
 	}
 	if fa.stepRound {
 		notes = append(notes, fmt.Sprintf("step duration rounded up to %ds (brench measures whole seconds)", fa.stepSec))
 	}
-	cfg.Executor = models.ExecutorConstantRate
-	cfg.RequestsPerSecond = fa.opts.Start
-	cfg.DurationSeconds = fa.stepSec
-	cfg.RampUpSeconds = 0
 	if !opts.set["warmup"] && cfg.WarmupSeconds == 0 {
-		cfg.WarmupSeconds = 2
+		cfg.WarmupSeconds = find.DefaultWarmupSeconds
 	}
 	if cfg.MaxInFlight == 0 && !opts.set["concurrency"] {
 		cfg.MaxInFlight = min(defaultMaxInFlight, limits.MaxWorkers)
 	}
-	setup, err := opts.engineSetup(cfg)
+	cfg, err = find.StepConfig(cfg, fa.opts, fa.stepSec)
+	var setup func(*loadtest.Engine)
+	if err == nil {
+		if len(specs) > 0 {
+			cfg, err = distConfig(opts, cfg, limits, len(specs))
+		} else {
+			setup, err = opts.engineSetup(cfg)
+		}
+	}
 	if err == nil {
 		err = loadtest.ValidateConfig(cfg, limits)
 	}
@@ -262,35 +299,16 @@ func (a *App) findCmd(args []string) int {
 			url, slo.Spec(fa.opts.SLO), cfg.DurationSeconds, cfg.WarmupSeconds, cfg.DurationSeconds+cfg.WarmupSeconds)
 		fmt.Fprintln(a.stderr, find.StepHeader())
 	}
-	probe := func(ctx context.Context, rate int) (models.FinalResult, error) {
-		c := cfg
-		c.RequestsPerSecond = rate
-		if err := loadtest.ValidateConfig(c, limits); err != nil {
-			return models.FinalResult{}, err
-		}
-		eng := loadtest.NewEngine(fmt.Sprintf("find-%d-%d", time.Now().UnixNano(), rate), c, limits)
-		if setup != nil {
-			setup(eng)
-		}
-		if err := eng.Start(context.Background()); err != nil {
-			return models.FinalResult{}, err
-		}
-		done := make(chan struct{})
-		go func() { eng.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			eng.Stop()
-			<-done
-		}
-		return redactResult(eng.FinalResult()), nil
+	probe := find.EngineProbe(cfg, limits, setup, redactResult)
+	if len(specs) > 0 {
+		probe = a.findDistProbe(cfg, specs, dial, d)
 	}
 	var progress func(find.Step)
 	if !quiet {
 		progress = func(s find.Step) { fmt.Fprintln(a.stderr, find.StepLine(s)) }
 	}
 	res := find.Search(ctx, fa.opts, probe, progress)
-	res.URL, res.StepSeconds, res.WarmupSec = url, cfg.DurationSeconds, cfg.WarmupSeconds
+	res.URL, res.StepSeconds, res.WarmupSec, res.Agents = url, cfg.DurationSeconds, cfg.WarmupSeconds, len(specs)
 	res.Caveats = findCaveats(res)
 	if res.Environment != nil && (res.Environment.BrenchVersion == "" || res.Environment.BrenchVersion == "dev") {
 		env := *res.Environment
@@ -348,4 +366,48 @@ func findExit(r find.Result) int {
 		return ExitAssertions
 	}
 	return ExitOK
+}
+
+// findDistProbe runs every step from the agents: they are dialled again for
+// each step (an agent serves one run per session) and share the step's
+// rate. A step an agent did not finish stops the search: its merged
+// numbers would blame the target for a share that was never sent.
+func (a *App) findDistProbe(cfg models.TestConfig, specs []dist.AgentSpec, dial dist.DialOptions, d distFlags) find.Probe {
+	warned := map[string]bool{}
+	return func(ctx context.Context, rate int) (models.FinalResult, error) {
+		c := cfg
+		c.RequestsPerSecond = rate
+		if _, err := dist.SplitConfig(c, len(specs)); err != nil {
+			return models.FinalResult{}, err
+		}
+		var eps []dist.Endpoint
+		for _, s := range specs {
+			ep, err := dist.Connect(ctx, s, d.cmd, a.stderr, dial)
+			if err != nil {
+				ep = dist.UnreachableEndpoint(s.String(), err)
+			}
+			eps = append(eps, ep)
+		}
+		res, err := dist.Run(ctx, fmt.Sprintf("find-%d-%d", time.Now().UnixNano(), rate), c, eps, dist.Options{Token: d.token})
+		if res != nil {
+			for _, w := range res.Warnings { // why an agent failed, clock skew
+				if !warned[w] {
+					warned[w] = true
+					a.printWrapped(a.stderr, "warning: "+w)
+				}
+			}
+		}
+		if err != nil {
+			return models.FinalResult{}, fmt.Errorf("distributed step at %d req/s failed: %w", rate, err)
+		}
+		fr := redactResult(res.Final)
+		if res.Partial && ctx.Err() == nil {
+			why := fr.Test.Error
+			if why == "" {
+				why = "an agent did not report"
+			}
+			return fr, fmt.Errorf("step at %d req/s: %s; its numbers would miss that agent's share", rate, why)
+		}
+		return fr, nil
+	}
 }

@@ -190,7 +190,7 @@ func fakeDNS(t *testing.T, table map[string]string) {
 func guardedClient(proxy string, roots *x509.CertPool, connectTo map[string]string) *http.Client {
 	pu, _ := url.Parse(proxy)
 	t := &http.Transport{DialContext: (&net.Dialer{}).DialContext, TLSClientConfig: &tls.Config{RootCAs: roots}}
-	return &http.Client{Transport: TransportOptions{Proxy: pu, ConnectTo: connectTo}.apply(t, false)}
+	return &http.Client{Transport: TransportOptions{Proxy: pu, ConnectTo: connectTo}.apply(t, addrPolicy{})}
 }
 
 // The regression: through a proxy the dialer only saw the proxy, so a name

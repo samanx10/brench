@@ -86,6 +86,8 @@ type PartialStep struct {
 	StatusCodes map[int]int64    `json:"statusCodes,omitempty"`
 	Errors      map[string]int64 `json:"errors,omitempty"`
 	Skipped     int64            `json:"skipped,omitempty"`
+	Renewals    int64            `json:"sessionRenewals,omitempty"`
+	Misses      map[string]int64 `json:"extractMisses,omitempty"`
 }
 
 // Partial is everything one engine measured, in a form that merges exactly.
@@ -109,6 +111,7 @@ type Partial struct {
 	Tail            []TailWire            `json:"tail,omitempty"`
 	LateStarts      int64                 `json:"lateStarts,omitempty"`
 	Backlogged      int64                 `json:"backlogged,omitempty"`
+	Resent          int64                 `json:"resent,omitempty"`
 	MaxQueueDelayNs int64                 `json:"maxQueueDelayNs,omitempty"`
 	Dropped         int64                 `json:"dropped,omitempty"`
 	Steps           []PartialStep         `json:"steps,omitempty"`
@@ -176,13 +179,13 @@ func (e *Engine) Partial() *Partial {
 	p.NewConns, p.ReusedConns = t.phases.newConns, t.phases.reusedConns
 	p.Tail = t.phases.tail.encode()
 	p.ServerTiming = t.serverTiming.partial()
-	p.LateStarts, p.Backlogged = t.lateStarts, t.backlogged
+	p.LateStarts, p.Backlogged, p.Resent = t.lateStarts, t.backlogged, t.resent
 	p.MaxQueueDelayNs = int64(t.maxQueueDelay)
 	for i := range t.steps {
 		s := &t.steps[i]
 		p.Steps = append(p.Steps, PartialStep{
 			Name: e.rec.stepNames[i], OK: s.ok, Failed: s.failed,
-			Latency: s.latency.Encode(), StatusCodes: s.status, Errors: s.errors, Skipped: s.skipped,
+			Latency: s.latency.Encode(), StatusCodes: s.status, Errors: s.errors, Skipped: s.skipped, Renewals: s.renewals, Misses: s.misses,
 		})
 	}
 	return p
@@ -276,6 +279,7 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		t.phases.tail.mergeWire(p.Tail)
 		t.lateStarts += p.LateStarts
 		t.backlogged += p.Backlogged
+		t.resent += p.Resent
 		t.maxQueueDelay = max(t.maxQueueDelay, time.Duration(p.MaxQueueDelayNs))
 		dropped += p.Dropped
 		durSec = max(durSec, p.DurationSec)
@@ -297,6 +301,13 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 			acc.ok += s.OK
 			acc.failed += s.Failed
 			acc.skipped += s.Skipped
+			acc.renewals += s.Renewals
+			for k, v := range s.Misses {
+				if acc.misses == nil {
+					acc.misses = map[string]int64{}
+				}
+				acc.misses[k] += v
+			}
 			for k, v := range s.StatusCodes {
 				acc.status[k] += v
 			}
@@ -373,6 +384,7 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 		}
 	}
 	fr.Omission = buildOmission(test.Config.Executor, t, dropped)
+	slotWording(fr.Omission, test.Config)
 	fr.Phases = t.phases.stats()
 	if tailMissing && fr.Phases != nil {
 		fr.Phases.Tail = nil
@@ -380,6 +392,7 @@ func MergePartials(test models.Test, parts []*Partial) (models.FinalResult, erro
 	fr.Steps = t.stepStats(stepNames)
 	fr.Exemplars = MergeExemplars(exemplars...)
 	fr.ServerTiming = t.serverTiming.report()
+	fr.Resent = t.resent
 	fr.Checks = mergeChecks(parts)
 	fr.Data = mergeDataReports(parts)
 	fr.Intervals = mergeIntervals(parts)
@@ -452,6 +465,8 @@ func mergeChecks(parts []*Partial) []models.CheckStat {
 			}
 			out[i].Passes += c.Passes
 			out[i].Fails += c.Fails
+			out[i].Cut += c.Cut
+			out[i].TemplateErrors += c.TemplateErrors
 		}
 	}
 	return out

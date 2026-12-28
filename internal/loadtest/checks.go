@@ -43,18 +43,21 @@ type compiledCheck struct {
 	contains, notContains string
 	hasContains, hasNot   bool
 	containsB, notB       []byte
-	re                    *regexp.Regexp
+	re, notRe             *regexp.Regexp
 	equals                string
 	hasEquals             bool
 	exists                *bool
 	lt, lte, gt, gte      *float64
 	maxLatency            time.Duration
-	// containsTmpl and equalsTmpl render contains and equals per request
-	// when they hold {{ }} ({{.Data.username}}, {{.Vars.id}}).
-	containsTmpl, equalsTmpl *template.Template
+	// containsTmpl, notTmpl and equalsTmpl render contains, notContains
+	// and equals per request when they hold {{ }} ({{.Data.username}},
+	// {{.Vars.id}}).
+	containsTmpl, notTmpl, equalsTmpl *template.Template
 }
 
-func (c *compiledCheck) templated() bool { return c.containsTmpl != nil || c.equalsTmpl != nil }
+func (c *compiledCheck) templated() bool {
+	return c.containsTmpl != nil || c.notTmpl != nil || c.equalsTmpl != nil
+}
 
 func (c *compiledCheck) needsBody() bool { return c.subject == checkJSON || c.subject == checkBody }
 
@@ -105,7 +108,7 @@ func compileCheck(c models.Check) (compiledCheck, error) {
 	if c.MaxMs != 0 {
 		subjects++
 	}
-	conds := c.Contains != "" || c.NotContains != "" || c.Matches != "" || c.Equals != "" || c.Exists != nil || c.LT != nil || c.LTE != nil || c.GT != nil || c.GTE != nil
+	conds := c.Contains != "" || c.NotContains != "" || c.Matches != "" || c.NotMatches != "" || c.Equals != nil || c.Exists != nil || c.LT != nil || c.LTE != nil || c.GT != nil || c.GTE != nil
 	if subjects > 1 {
 		return cc, errors.New("a check tests one thing: use one of status, header, json or maxMs per check (write several checks)")
 	}
@@ -141,17 +144,22 @@ func compileCheck(c models.Check) (compiledCheck, error) {
 		if err != nil || x.kind != extractJSON {
 			return cc, fmt.Errorf("json path %q: want a path such as data.id or items.0.price", c.JSON)
 		}
+		if x.multi {
+			// lookupPath reads one value: a * segment never matched, so the
+			// check always failed (and exists: false always passed).
+			return cc, fmt.Errorf("json path %q: a check reads one value, so * is not allowed (it is for extract lists): write a position such as items.0.id", c.JSON)
+		}
 		cc.subject, cc.path = checkJSON, x.path
 		cc.name = "json " + strings.TrimPrefix(c.JSON, ".")
 	default:
-		if c.Contains == "" && c.NotContains == "" && c.Matches == "" {
+		if c.Contains == "" && c.NotContains == "" && c.Matches == "" && c.NotMatches == "" {
 			if conds {
 				return cc, errors.New("equals, exists and number comparisons need a subject: add header: NAME or json: PATH")
 			}
-			return cc, errors.New("an empty check: give status, header, json, contains, notContains, matches or maxMs")
+			return cc, errors.New("an empty check: give status, header, json, contains, notContains, matches, notMatches or maxMs")
 		}
-		if c.Equals != "" || c.Exists != nil || c.LT != nil || c.LTE != nil || c.GT != nil || c.GTE != nil {
-			return cc, errors.New("a body check takes contains, notContains or matches; equals, exists and number comparisons need a header or json check")
+		if c.Equals != nil || c.Exists != nil || c.LT != nil || c.LTE != nil || c.GT != nil || c.GTE != nil {
+			return cc, errors.New("a body check takes contains, notContains, matches or notMatches; equals, exists and number comparisons need a header or json check")
 		}
 		cc.subject = checkBody
 		cc.name = "body"
@@ -164,6 +172,7 @@ func compileCheck(c models.Check) (compiledCheck, error) {
 	}
 	if c.NotContains != "" {
 		cc.notContains, cc.hasNot, cc.notB = c.NotContains, true, []byte(c.NotContains)
+		cc.notTmpl = compileTemplate("check", c.NotContains)
 		parts = append(parts, fmt.Sprintf("does not contain %q", c.NotContains))
 	}
 	if c.Matches != "" {
@@ -174,10 +183,18 @@ func compileCheck(c models.Check) (compiledCheck, error) {
 		cc.re = re
 		parts = append(parts, "matches /"+c.Matches+"/")
 	}
-	if c.Equals != "" {
-		cc.equals, cc.hasEquals = string(c.Equals), true
-		cc.equalsTmpl = compileTemplate("check", string(c.Equals))
-		parts = append(parts, fmt.Sprintf("is %q", string(c.Equals)))
+	if c.NotMatches != "" {
+		re, err := regexp.Compile(c.NotMatches)
+		if err != nil {
+			return cc, fmt.Errorf("notMatches: bad regular expression: %v", err)
+		}
+		cc.notRe = re
+		parts = append(parts, "does not match /"+c.NotMatches+"/")
+	}
+	if c.Equals != nil {
+		cc.equals, cc.hasEquals = string(*c.Equals), true
+		cc.equalsTmpl = compileTemplate("check", cc.equals)
+		parts = append(parts, fmt.Sprintf("is %q", cc.equals))
 	}
 	if c.Exists != nil {
 		cc.exists = c.Exists
@@ -253,8 +270,49 @@ type checkInput struct {
 	body    []byte
 	json    *jsonCache
 	latency time.Duration
-	// render fills a templated contains or equals (nil: use them as written).
-	render func(t *template.Template, raw string) string
+	// render fills a templated contains or equals (nil: use them as
+	// written); ok is false when the template failed while it ran.
+	render func(t *template.Template, raw string) (string, bool)
+	// cut: the body was longer than MaxResponseBodyBytes and holds only
+	// its first part.
+	cut bool
+	// tmplFailed is set by fill when a check's template failed; the check
+	// then fails (the caller resets it per check).
+	tmplFailed bool
+}
+
+// fill renders a check's template; a template that fails while it runs
+// (index out of range, a nil value) fails the check: comparing its raw
+// text would let a notContains pass.
+func (in *checkInput) fill(t *template.Template, raw string) (string, bool) {
+	out, ok := in.render(t, raw)
+	if !ok {
+		in.tmplFailed = true
+	}
+	return out, ok
+}
+
+// Why a check failed, besides its condition (models.CheckStat.Cut,
+// TemplateErrors).
+const (
+	checkWhyNone uint8 = iota
+	checkWhyCut
+	checkWhyTemplate
+)
+
+// evalWhy is eval plus the reason a failed check counts under.
+func (c *compiledCheck) evalWhy(in *checkInput) (bool, uint8) {
+	in.tmplFailed = false
+	if c.eval(in) {
+		return true, checkWhyNone
+	}
+	switch {
+	case in.tmplFailed:
+		return false, checkWhyTemplate
+	case in.cut && !in.failed && c.needsBody():
+		return false, checkWhyCut
+	}
+	return false, checkWhyNone
 }
 
 // eval reports whether the check passes on in.
@@ -273,13 +331,22 @@ func (c *compiledCheck) eval(in *checkInput) bool {
 	case checkLatency:
 		return in.latency <= c.maxLatency
 	case checkBody:
-		if c.containsTmpl != nil && in.render != nil {
-			want := in.render(c.containsTmpl, c.contains)
-			if !bytes.Contains(in.body, []byte(want)) {
-				return false
+		if in.render != nil && (c.containsTmpl != nil || c.notTmpl != nil) {
+			if c.containsTmpl != nil {
+				want, ok := in.fill(c.containsTmpl, c.contains)
+				if !ok || !bytes.Contains(in.body, []byte(want)) {
+					return false
+				}
+			}
+			if c.notTmpl != nil {
+				not, ok := in.fill(c.notTmpl, c.notContains)
+				if !ok || bytes.Contains(in.body, []byte(not)) {
+					return false
+				}
 			}
 			cp := *c
-			cp.hasContains = false
+			cp.hasContains = cp.hasContains && c.containsTmpl == nil
+			cp.hasNot = cp.hasNot && c.notTmpl == nil
 			return cp.text(in.body)
 		}
 		return c.text(in.body)
@@ -334,26 +401,38 @@ func (c *compiledCheck) text(b []byte) bool {
 	if c.re != nil && !c.re.Match(b) {
 		return false
 	}
+	if c.notRe != nil && c.notRe.Match(b) {
+		return false
+	}
 	return true
 }
 
 func (c *compiledCheck) textString(s string, in *checkInput) bool {
-	contains, equals := c.contains, c.equals
+	contains, notContains, equals := c.contains, c.notContains, c.equals
 	if in.render != nil {
-		if c.containsTmpl != nil {
-			contains = in.render(c.containsTmpl, c.contains)
-		}
-		if c.equalsTmpl != nil {
-			equals = in.render(c.equalsTmpl, c.equals)
+		var ok bool
+		for _, f := range []struct {
+			t   *template.Template
+			out *string
+		}{{c.containsTmpl, &contains}, {c.notTmpl, &notContains}, {c.equalsTmpl, &equals}} {
+			if f.t == nil {
+				continue
+			}
+			if *f.out, ok = in.fill(f.t, *f.out); !ok {
+				return false
+			}
 		}
 	}
 	if c.hasContains && !strings.Contains(s, contains) {
 		return false
 	}
-	if c.hasNot && strings.Contains(s, c.notContains) {
+	if c.hasNot && strings.Contains(s, notContains) {
 		return false
 	}
 	if c.re != nil && !c.re.MatchString(s) {
+		return false
+	}
+	if c.notRe != nil && c.notRe.MatchString(s) {
 		return false
 	}
 	if c.hasEquals && s != equals {
@@ -363,7 +442,7 @@ func (c *compiledCheck) textString(s string, in *checkInput) bool {
 }
 
 // ParseCheckFlag reads a --check value: KEY=VALUE with KEY status,
-// contains, not-contains, matches, header (NAME, or NAME~TEXT for contains),
+// contains, not-contains, matches, not-matches, header (NAME, or NAME~TEXT for contains),
 // json (PATH, or PATH=VALUE for equals) or max-ms.
 func ParseCheckFlag(s string) (models.Check, error) {
 	k, v, ok := strings.Cut(s, "=")
@@ -380,6 +459,8 @@ func ParseCheckFlag(s string) (models.Check, error) {
 		c.NotContains = v
 	case "matches", "regex":
 		c.Matches = v
+	case "not-matches", "notmatches":
+		c.NotMatches = v
 	case "header":
 		name, text, has := strings.Cut(v, "~")
 		c.Header = name
@@ -390,7 +471,9 @@ func ParseCheckFlag(s string) (models.Check, error) {
 		path, eq, has := strings.Cut(v, "=")
 		c.JSON = path
 		if has {
-			c.Equals = models.Text(eq)
+			// json=PATH= wants the empty string; json=PATH is exists.
+			e := models.Text(eq)
+			c.Equals = &e
 		}
 	case "max-ms", "maxms", "latency":
 		f, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(v), "ms"), 64)
@@ -399,7 +482,7 @@ func ParseCheckFlag(s string) (models.Check, error) {
 		}
 		c.MaxMs = f
 	default:
-		return c, fmt.Errorf("--check %q: unknown key %q (use status, contains, not-contains, matches, header, json or max-ms)", s, k)
+		return c, fmt.Errorf("--check %q: unknown key %q (use status, contains, not-contains, matches, not-matches, header, json or max-ms)", s, k)
 	}
 	if _, err := compileCheck(c); err != nil {
 		return c, fmt.Errorf("--check %q: %w", s, err)

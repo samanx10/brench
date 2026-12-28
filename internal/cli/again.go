@@ -154,7 +154,68 @@ func againArgs(m runMeta, overrides []string) ([]string, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("that run used %s, which brench never saves: pass it again, for example brench again %s", strings.Join(missing, " and "), strings.Join(hints, " "))
 	}
-	return insertOverrides(args, overrides), nil
+	return insertOverrides(dropOverridden(args, overrides), overrides), nil
+}
+
+// dropOverridden removes the saved flags that an override gives again, so
+// brench again -d 5s repeated twice runs "... -d 5s", not "... -d 1s -d 5s
+// -d 5s": the command shown and saved stays the one that ran. Repeatable
+// flags (-H, --check, --slo, ...) are kept and added to. Only brench run
+// flags are matched; flags of ws, grpc and the curl command are left alone.
+func dropOverridden(args, overrides []string) []string {
+	var o runOptions
+	fs, canon := newRunFlags(&o)
+	isBool := func(name string) bool {
+		f := fs.Lookup(name)
+		b, ok := f.Value.(interface{ IsBoolFlag() bool })
+		return ok && b.IsBoolFlag()
+	}
+	repeatable := func(name string) bool {
+		switch fs.Lookup(name).Value.(type) {
+		case *stringList, *headerList:
+			return true
+		}
+		return false
+	}
+	over := map[string]bool{}
+	for _, x := range overrides {
+		if !strings.HasPrefix(x, "-") || x == "-" || x == "--" {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimLeft(x, "-"), "=")
+		if c, ok := canon[name]; ok && !repeatable(name) {
+			over[c] = true
+		}
+	}
+	if len(over) == 0 {
+		return args
+	}
+	curl := len(args) > 0 && args[0] == "curl"
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "--" || (curl && i > 0 && importer.IsCurlWord(x)) {
+			return append(out, args[i:]...)
+		}
+		if strings.HasPrefix(x, "-") && x != "-" {
+			name, _, hasVal := strings.Cut(strings.TrimLeft(x, "-"), "=")
+			c, known := canon[name]
+			takesValue := known && !hasVal && !isBool(name) && i+1 < len(args)
+			switch {
+			case known && over[c]:
+				if takesValue {
+					i++
+				}
+				continue
+			case takesValue:
+				out = append(out, x, args[i+1])
+				i++
+				continue
+			}
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // againHint is how to give a redacted flag again.

@@ -43,6 +43,9 @@ type Live struct {
 	// while a backlog builds the windows still read the target; these two
 	// show it. Read by LiveStatus only.
 	Completed, Lag float64
+	// Paused: the load is paused by a live control (nothing is sent), so
+	// there is no target to fall short of. Read by LiveStatus only.
+	Paused bool
 }
 
 // LiveHint returns one short line when something is clearly wrong in the

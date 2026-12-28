@@ -87,13 +87,13 @@ func (s *sender) execProto(intended time.Time, measured bool) {
 // really connects to, after DNS.
 func protoDialer(limits models.Limits, dialRate int) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if !limits.AllowPrivate {
+	if pol := policyOf(limits); !pol.open() {
 		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
 			}
-			if ip := net.ParseIP(host); ip != nil && isPrivateIP(ip) {
+			if ip := net.ParseIP(host); ip != nil && pol.blockedIP(ip) {
 				return errPrivateAddress
 			}
 			return nil

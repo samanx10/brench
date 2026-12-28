@@ -10,6 +10,7 @@ import { HINT } from './hints.js';
 import { sideCpuRows } from './results.js';
 import { getJson, mountShare, fmtP, times, capabilities, compareMarkdown, copyText, exportMenuMarkup, wireExportMenu } from './share.js';
 import { dialsVal, dialsError, clearDialsIfValid, applyConfig } from './config.js';
+import { privateFlag } from './local.js';
 import { initHelp } from './help.js';
 import { protoOf, wsFieldsMarkup, grpcFieldsMarkup, wireProto, showProto, readProto, protoError, markInvalid, wsUrlError, grpcTargetError } from './proto.js';
 
@@ -145,9 +146,14 @@ function formMarkup() {
       <div class="grid4">
         <label class="field" id="cfRateF"><span>Rate (per second)</span><input id="cfRate" type="number" min="1" max="10000" value="200"><span class="hint">Sent on schedule, to each side.</span></label>
         <label class="field" id="cfWorkersF" hidden><span>Workers</span><input id="cfWorkers" type="number" min="1" max="1000" value="32"><span class="hint">Clients that wait for each reply.</span></label>
-        <label class="field"><span>Rounds</span><input id="cfRounds" type="number" min="3" max="50" value="6"><span class="hint">Per side. At least 3 for a test.</span></label>
+        <label class="field"><span id="cfRoundsLbl">Rounds</span><input id="cfRounds" type="number" min="3" max="50" value="6"><span class="hint" id="cfRoundsHint">Per side. At least 3 for a test.</span></label>
         <label class="field"><span>Round (s)</span><input id="cfRoundS" type="number" min="1" max="600" value="10"><span class="hint">Load per side per round.</span></label>
         <label class="field"><span>Warmup (s)</span><input id="cfWarm" type="number" min="0" max="600" value="5"><span class="hint">Once per side, never counted.</span></label>
+      </div>
+      <div class="cmp-seq">
+        <label class="check"><input type="checkbox" id="cfUntil"><span>Stop as soon as the answer is clear</span></label>
+        <p class="hint">Runs the rounds above at a time and, after each batch (a look), stops when p99 clearly differs or is within the smallest change either way. Each look tests at its share of alpha, so stopping early does not raise the chance of calling noise a difference (<code>--until-confident</code>).</p>
+        <label class="field" id="cfMaxRoundsF" hidden><span>Most rounds per side</span><input id="cfMaxRounds" type="number" min="3" max="100" value="30" inputmode="numeric"><span class="hint">Where it stops without a clear answer. At least the rounds per look.</span></label>
       </div>
       <details class="sect cmp-adv" id="cfAdvanced">
         <summary><span class="label">Advanced</span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
@@ -205,6 +211,7 @@ function vsCli(f, pr) {
   if (v('cfLabelA') && v('cfLabelA') !== 'A') p.push('--label-a', vshq(v('cfLabelA')));
   if (v('cfLabelB') && v('cfLabelB') !== 'B') p.push('--label-b', vshq(v('cfLabelB')));
   p.push('--rounds', v('cfRounds') || 6, '--round', `${v('cfRoundS') || 10}s`);
+  if (f.querySelector('#cfUntil').checked) { p.push('--until-confident'); if (v('cfMaxRounds') && Number(v('cfMaxRounds')) !== 30) p.push('--max-rounds', v('cfMaxRounds')); }
   // the same load the form sends: 64 senders and 256 in flight at a fixed rate
   if (closed) p.push('-c', v('cfWorkers') || 32); else p.push('--rate', v('cfRate') || 200, '-c', 64, '--max-in-flight', 256);
   if (v('cfWarm') && v('cfWarm') !== '0') p.push('--warmup', `${v('cfWarm')}s`);
@@ -216,7 +223,8 @@ function vsCli(f, pr) {
   if (v('cfMinChange') !== '' && Number(v('cfMinChange')) !== 5) p.push('--min-change', `${v('cfMinChange')}%`);
   const d = dialsVal(f.querySelector('#cfDials'));
   if (d === -1) p.push('--max-dials-per-sec', 0); else if (d > 0) p.push('--max-dials-per-sec', d);
-  if (/^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[::1\])/i.test(v('cfTargetA') + ' ') || /^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[::1\])/i.test(v('cfTargetB'))) p.push('--allow-private');
+  const pf = privateFlag([v('cfTargetA'), v('cfTargetB')]);
+  if (pf) p.push(pf);
   return p.join(' ');
 }
 
@@ -236,13 +244,22 @@ function wireForm() {
     if (sub && fixed.checked) f.querySelector('input[name="cfExec"][value="closed"]').checked = true;
     const closed = f.querySelector('input[name="cfExec"]:checked').value === 'closed';
     $f('cfRateF').hidden = closed; $f('cfWorkersF').hidden = !closed;
-    const rounds = Number($f('cfRounds').value) || 0, rs = Number($f('cfRoundS').value) || 0, w = Number($f('cfWarm').value) || 0;
+    const until = $f('cfUntil').checked;
+    $f('cfMaxRoundsF').hidden = !until;
+    $f('cfRoundsLbl').textContent = until ? 'Rounds per look' : 'Rounds';
+    $f('cfRoundsHint').textContent = until ? 'Per side, between looks. At least 3.' : 'Per side. At least 3 for a test.';
+    const perLook = Number($f('cfRounds').value) || 0;
+    const rounds = until ? Math.max(perLook, Number($f('cfMaxRounds').value) || 30) : perLook;
+    const rs = Number($f('cfRoundS').value) || 0, w = Number($f('cfWarm').value) || 0;
     const total = rounds * rs * 2 + w * 2;
     $f('cfHttpAdv').querySelector('#cfMethod').closest('.field').hidden = pr !== 'http';
     $f('cfBodyF').hidden = pr !== 'http';
     render($f('cfHdrLbl'), html`${pr === 'grpc' ? 'Metadata' : pr === 'websocket' ? 'Upgrade headers' : 'Headers'} <span class="muted">(one per line)</span>`);
     $f('cfCli').textContent = vsCli(f, pr);
-    $f('cfTotal').textContent = total ? `Takes about ${total >= 120 ? `${Math.round(total / 60)} min` : `${total}\u202Fs`} (${rounds} rounds × ${rs}\u202Fs × 2 sides${w ? ` + ${w}\u202Fs warmup each` : ''}).` : '';
+    const dur = (x) => (x >= 120 ? `${Math.round(x / 60)} min` : `${x}\u202Fs`);
+    $f('cfTotal').textContent = !total ? '' : until
+      ? `Takes at most ${dur(total)} (up to ${rounds} rounds × ${rs}\u202Fs × 2 sides${w ? ` + ${w}\u202Fs warmup each` : ''}); often less, when an early look is clear.`
+      : `Takes about ${dur(total)} (${rounds} rounds × ${rs}\u202Fs × 2 sides${w ? ` + ${w}\u202Fs warmup each` : ''}).`;
   };
   wireProto(f, 'cf', { onChange: () => sync(), target: () => $f('cfTargetA').value, headers: () => readHeaderLines($f('cfHeaders').value).headers });
   initHelp(f);
@@ -253,7 +270,7 @@ function wireForm() {
   if (demoBtn) demoBtn.addEventListener('click', async () => {
     const caps = await capabilities();
     if (!caps.demo || !caps.demo.url) { toast('This brench server has no demo target. Enter two URLs instead.', true); return; }
-    if (!caps.demo.usable) { toast('The demo runs on this machine, so the server must allow local targets: restart with brench serve --allow-private.', true); return; }
+    if (!caps.demo.usable) { toast('The demo runs on this machine, so the server must allow it: restart with brench serve --allow-loopback.', true); return; }
     f.querySelector('input[name="cfProto"][value="http"]').checked = true;
     f.querySelector('input[name="cfExec"][value="constant-rate"]').checked = true;
     const set = { cfLabelA: 'fast', cfTargetA: `${caps.demo.url}?ms=5&jitter=2`, cfLabelB: 'slower', cfTargetB: `${caps.demo.url}?ms=10&jitter=2`, cfRate: 50, cfRounds: 5, cfRoundS: 3, cfWarm: 1 };
@@ -278,7 +295,10 @@ function wireForm() {
     if (pe) { markInvalid(f, pe[1]); toast(pe[0], true); return; }
     const dialsMsg = dialsError($f('cfDials'));
     if (dialsMsg) { $f('cfAdvanced').open = true; $f('cfDials').focus(); toast(dialsMsg, true); return; }
-    if (num('cfRounds') < 3) { toast('Use at least 3 rounds, or the significance test cannot say anything', true); return; }
+    if (num('cfRounds') < 3) { $f('cfRounds').focus(); toast('Use at least 3 rounds, or the significance test cannot say anything', true); return; }
+    const until = $f('cfUntil').checked;
+    const maxRounds = until ? (num('cfMaxRounds') || 30) : 0;
+    if (until && (maxRounds < num('cfRounds') || maxRounds > 100)) { $f('cfMaxRounds').setAttribute('aria-invalid', 'true'); $f('cfMaxRounds').focus(); toast(`Most rounds per side must be from ${num('cfRounds')} (the rounds per look) to 100`, true); return; }
     const hl = readHeaderLines($f('cfHeaders').value);
     if (hl.bad) { $f('cfAdvanced').open = true; $f('cfHeaders').setAttribute('aria-invalid', 'true'); $f('cfHeaders').focus(); toast(`Headers: "${hl.bad.slice(0, 40)}" is not Name: value`, true); return; }
     const alpha = num('cfAlpha'), minPct = $f('cfMinChange').value.trim() === '' ? 5 : num('cfMinChange');
@@ -300,6 +320,7 @@ function wireForm() {
       targetA: tA, targetB: tB,
       labelA: $f('cfLabelA').value.trim() || 'A', labelB: $f('cfLabelB').value.trim() || 'B',
       rounds: num('cfRounds') || 6, roundSeconds, alpha, minChange: minPct / 100,
+      ...(until ? { untilConfident: true, maxRounds } : {}),
     };
     const btn = $f('cfStart'); btn.disabled = true;
     const r = await getJson('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
@@ -330,7 +351,8 @@ export function progressLine(frame, cfg) {
   const who = m.label || (m.side === 'a' ? cfg && cfg.labelA : m.side === 'b' ? cfg && cfg.labelB : '') || '';
   if (m.status === 'stopping') return { text: 'Stopping after the current side…', pct };
   if (m.warmup || (m.snapshot && m.snapshot.phase === 'warmup')) return { text: who ? `Warming up ${who} (not counted)…` : 'Warming up (not counted)…', pct };
-  if (isNum(m.round) && m.round > 0 && rounds) return { text: `Round ${Math.min(m.round, rounds)} of ${rounds}${who ? ` · measuring ${who}` : ''}`, pct };
+  const looks = m.looks ? ` · look ${Math.min(m.look || 1, m.looks)} of up to ${m.looks}` : '';
+  if (isNum(m.round) && m.round > 0 && rounds) return { text: `Round ${Math.min(m.round, rounds)} of ${m.looks ? 'up to ' : ''}${rounds}${looks}${who ? ` · measuring ${who}` : ''}`, pct };
   if (m.status === 'running') return { text: who ? `Warming up ${who}…` : 'Starting…', pct };
   return m.status ? { text: m.status, pct } : null;
 }
@@ -344,7 +366,7 @@ function follow(id, cfg) {
       <h2 id="cmp-run-h">${cfg ? `${cfg.labelA} vs ${cfg.labelB}` : 'Comparison'}</h2>
       <p class="rhead-meta" id="cmpProg" role="status" aria-live="polite">Starting…</p></div>
     <div class="progress" style="margin-top:var(--s-4)"><i id="cmpBar"></i></div>
-    <p class="hint" style="margin-top:var(--s-3)">Rounds alternate between the two sides. The verdict appears when every round is done.</p>
+    <p class="hint" style="margin-top:var(--s-3)">${cfg && cfg.untilConfident ? 'Rounds alternate between the two sides. After each look it stops if the answer is clear, so it may end well before the last round.' : 'Rounds alternate between the two sides. The verdict appears when every round is done.'}</p>
     <p style="margin-top:var(--s-4)"><button class="btn btn-stop btn-sm" type="button" data-cmp-stop>${icon('stop')}Stop</button></p>
   </section>`);
   const prog = root.querySelector('#cmpProg'), bar = root.querySelector('#cmpBar');
@@ -429,6 +451,19 @@ function mhint(name) {
 }
 export const fmtX = (r) => (!isNum(r) || r <= 0 ? '—' : `${r < 0.1 || (r > 0.95 && r < 1.05) ? r.toFixed(3) : r >= 10 ? r.toFixed(1) : r.toFixed(2)}×`);
 
+/**
+ * noWinnerHint(c): why a comparison has no winner. It said "no metric
+ * differed" even when the table below marks p50 significant: until-confident
+ * decides on p99 alone, and sides that each win a metric are no winner either.
+ */
+export function noWinnerHint(c) {
+  const sig = (Array.isArray(c && c.metrics) ? c.metrics : []).filter((m) => m.significant && m.better);
+  if (!sig.length) return 'Neither side won: no metric differed by more than run-to-run noise and the minimum change. That is a real result, not a failure.';
+  const names = sig.map((m) => NAMES[m.name] || m.name).join(', ');
+  if (c.sequential || c.untilConfident || (c.config && c.config.untilConfident)) return `No winner on p99, the one metric --until-confident decides on. ${names} differed significantly: see the rows marked below.`;
+  return `No overall winner: ${names} differed significantly, but not all in one side's favour. See the rows marked below.`;
+}
+
 /** "rust 2.9× faster", or "no significant difference" */
 function phrase(m, la, lb) {
   if (!m.significant || !m.better) return 'no significant difference';
@@ -453,7 +488,15 @@ export function compareNext(c) {
   const rounds = cfg.rounds || 0;
   const la = sideLabel(c, 'a'), lb = sideLabel(c, 'b');
   const out = [];
-  if (!c.winner || c.winner === 'none' || c.winner === 'tie') {
+  const seq = c.sequential;
+  if (seq && (!c.winner || c.winner === 'none' || c.winner === 'tie')) {
+    if (seq.stopped === 'max-rounds' && (seq.maxRounds || 0) < 100) {
+      const r = Math.min(100, Math.max((seq.maxRounds || 30) * 2, rounds));
+      out.push({ id: 'more', label: `Run again with up to ${r} rounds`, why: 'No clear answer by the last look. More rounds per side let a smaller difference show, or show there is none.', patch: { untilConfident: true, maxRounds: r } });
+    } else {
+      out.push({ id: 'again', label: 'Run it again', why: seq.stopped === 'equivalent' ? 'p99 was shown to be within the smallest change either way. A second run that agrees settles it.' : 'A second comparison that agrees is stronger evidence than one.', patch: {} });
+    }
+  } else if (!c.winner || c.winner === 'none' || c.winner === 'tie') {
     if (rounds < 10) {
       const r = Math.min(50, Math.max(rounds * 2, 6));
       out.push({ id: 'more', label: `Run again with ${r} rounds`, why: 'No clear winner yet. More rounds narrow the confidence interval, so a real difference smaller than the noise can show.', patch: { rounds: r } });
@@ -503,6 +546,8 @@ function fillCompareForm(cfg, patch = {}) {
   const set = (id, v) => { const e = f.querySelector(`#${id}`); if (e && v !== undefined && v !== null && v !== '') e.value = v; };
   set('cfTargetA', c.targetA); set('cfTargetB', c.targetB); set('cfLabelA', c.labelA); set('cfLabelB', c.labelB);
   set('cfRounds', c.rounds); set('cfRoundS', c.roundSeconds); set('cfWarm', base.warmupSeconds ?? 0);
+  const until = f.querySelector('#cfUntil'); if (until && !('untilConfident' in patch)) until.checked = !!c.untilConfident;
+  if (c.untilConfident) set('cfMaxRounds', c.maxRounds);
   const closed = base.executor === 'closed';
   const ex = f.querySelector(`input[name="cfExec"][value="${closed ? 'closed' : 'constant-rate'}"]`); if (ex) ex.checked = true;
   if (closed) set('cfWorkers', base.workers); else set('cfRate', base.requestsPerSecond);
@@ -524,6 +569,9 @@ export function showComparison(c, ctx = {}) {
   const next = ctx.fixture ? [] : compareNext(c);
   const served = !ctx.fixture && !!c.id && c.status !== 'running';
   cw = words;
+  // --until-confident: the rounds that really ran, and why it stopped
+  const seq = c.sequential || null;
+  const roundsRun = seq ? seq.roundsUsed : cfg.rounds;
   // an API config without an executor and without a rate runs as a closed loop
   const load = base.executor === 'closed' || (!base.executor && !base.requestsPerSecond)
     ? `${fmtInt(base.workers)} concurrent ${words.proto === 'http' ? 'clients' : 'connections'}${base.requestsPerSecond ? `, throttled to ${fmtInt(base.requestsPerSecond)}\u202F${words.rate}` : ''}`
@@ -547,7 +595,7 @@ export function showComparison(c, ctx = {}) {
       </dl>
       <p class="rhead-meta">
         <span>${whenTag(c.createdAt)}</span>
-        <span><span class="num">${fmtInt(cfg.rounds)}</span> rounds × <span class="num">${fmtInt(cfg.roundSeconds)}\u202Fs</span> per side</span>
+        <span><span class="num">${fmtInt(roundsRun)}</span> rounds × <span class="num">${fmtInt(cfg.roundSeconds)}\u202Fs</span> per side${seq ? html` <span class="muted">(stopped at look ${fmtInt(seq.looks)} of ${fmtInt(seq.looksPlanned)})</span>` : ''}</span>
         <span>${load}</span>
         ${env ? html`<span>brench ${env.brenchVersion} · ${env.os}/${env.arch}</span>` : ''}
       </p>
@@ -559,7 +607,7 @@ export function showComparison(c, ctx = {}) {
       <p class="quote">${c.verdict ? times(c.verdict) : (winner ? `${winner} is better.` : 'No significant difference.')}</p>
       <p class="hint">${winner
         ? `Winner: ${tagged(c.winner.toUpperCase(), winner)}. Based on the metrics marked significant below; the ratio is always shown next to the raw numbers.`
-        : 'Neither side won: no metric differed by more than run-to-run noise and the minimum change. That is a real result, not a failure.'}</p>
+        : noWinnerHint(c)}</p>
     </section>
 
     ${next.length ? html`<section class="panel" aria-labelledby="cmp-n-h">
@@ -593,11 +641,12 @@ export function showComparison(c, ctx = {}) {
       <div class="two-col">
         <div class="stack">
           <p class="explain"><strong>Interleaved rounds.</strong> Each round runs ${fmtInt(cfg.roundSeconds)}\u202Fs of the same load on A and then B, and the order flips every round (A B, B A, …), so a warming cache or a noisy neighbour hits both sides.</p>
-          <p class="explain"><strong>Mann–Whitney U</strong> compares the ${fmtInt(cfg.rounds)} per-round values of each side without assuming a bell curve. <strong>Bootstrap CI</strong>: the per-round values are resampled thousands of times to get a 95% range for the ratio ${ratioName(la, lb)}.</p>
+          <p class="explain"><strong>Mann–Whitney U</strong> compares the ${fmtInt(roundsRun)} per-round values of each side without assuming a bell curve. <strong>Bootstrap CI</strong>: the per-round values are resampled thousands of times to get a 95% range for the ratio ${ratioName(la, lb)}.</p>
           <p class="explain">A metric counts as different only if p is below ${cfg.alpha ?? '—'} <em>and</em> the change is at least ${isNum(cfg.minChange) ? fmtPct(cfg.minChange * 100, 0) : '—'}. A ratio is always shown with the raw numbers next to it.</p>
         </div>
         <dl class="env">
-          <div><dt>Rounds</dt><dd>${fmtInt(cfg.rounds)} × ${fmtInt(cfg.roundSeconds)}\u202Fs per side</dd></div>
+          <div><dt>Rounds</dt><dd>${fmtInt(roundsRun)} × ${fmtInt(cfg.roundSeconds)}\u202Fs per side${seq ? ` (up to ${fmtInt(seq.maxRounds)}, ${fmtInt(seq.batch)} per look)` : ''}</dd></div>
+          ${seq ? html`<div><dt>Looks</dt><dd>${fmtInt(seq.looks)} of ${fmtInt(seq.looksPlanned)}; this look tested p99 at alpha ${seq.nominalAlpha}</dd></div>` : ''}
           <div><dt>Load</dt><dd>${load}</dd></div>
           ${base.executor !== 'closed' && base.maxInFlight ? html`<div><dt>Max in-flight</dt><dd>${fmtInt(base.maxInFlight)}</dd></div>` : ''}
           <div><dt>Warmup</dt><dd>${fmtInt(base.warmupSeconds || 0)}\u202Fs per side</dd></div>

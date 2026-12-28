@@ -13,6 +13,7 @@ import (
 
 	"github.com/samanx10/brench/internal/envexpand"
 	"github.com/samanx10/brench/internal/flagx"
+	"github.com/samanx10/brench/internal/hostlist"
 	"github.com/samanx10/brench/internal/models"
 )
 
@@ -34,6 +35,9 @@ type Config struct {
 	// API, but only for the names in EnvAllow (opt-in; default literal).
 	ExpandEnv bool
 	EnvAllow  []string
+	// EnvHosts are the only hosts a filled-in config may send requests to
+	// (--env-hosts); --expand-env needs it.
+	EnvHosts *hostlist.List
 
 	Limits models.Limits
 }
@@ -81,6 +85,8 @@ func LoadFromEnvFunc(getenv func(string) string) Config {
 	if e.bool("BRENCH_ALLOW_PRIVATE", false) { // the same, under brench's own prefix
 		c.Limits.AllowPrivate = true
 	}
+	// this machine only: loopback targets, other private ranges stay blocked
+	c.Limits.AllowLoopback = e.bool("ALLOW_LOOPBACK", c.Limits.AllowLoopback) || e.bool("BRENCH_ALLOW_LOOPBACK", false)
 	return c
 }
 
@@ -100,12 +106,15 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 	fs.IntVar(&c.Limits.MaxDurationSeconds, "max-duration", c.Limits.MaxDurationSeconds, "max duration seconds (env MAX_DURATION_SECONDS)")
 	fs.IntVar(&c.Limits.MaxRPS, "max-rps", c.Limits.MaxRPS, "max RPS (env MAX_REQUESTS_PER_SECOND)")
 	fs.BoolVar(&c.Limits.AllowPrivate, "allow-private", c.Limits.AllowPrivate, "allow private IPs (env ALLOW_PRIVATE)")
+	fs.BoolVar(&c.Limits.AllowLoopback, "allow-loopback", c.Limits.AllowLoopback, "allow loopback targets only (env ALLOW_LOOPBACK)")
 	fs.StringVar(&c.StorePath, "store-path", c.StorePath, "history store path (env STORE_PATH)")
 	fs.StringVar(&c.StorePath, "history", c.StorePath, "same as --store-path, the name brench run and brench history use")
 	fs.IntVar(&c.MaxHistory, "max-history", c.MaxHistory, "max history runs (env MAX_HISTORY)")
 	fs.BoolVar(&c.ExpandEnv, "expand-env", c.ExpandEnv, "fill ${env:NAME} in submitted configs, for --env-allow names only")
 	envAllow := strings.Join(c.EnvAllow, ",")
 	fs.StringVar(&envAllow, "env-allow", envAllow, "comma-separated variable names --expand-env may read")
+	envHosts := c.EnvHosts.String()
+	fs.StringVar(&envHosts, "env-hosts", envHosts, "comma-separated hosts filled-in configs may be sent to")
 	if err := fs.Parse(args); err != nil {
 		return c, flagx.Explain(err, fs)
 	}
@@ -117,11 +126,20 @@ func ApplyFlags(c Config, args []string) (Config, error) {
 		return c, fmt.Errorf("--env-allow: %v", err)
 	}
 	c.EnvAllow = allow
+	hosts, err := hostlist.Parse(envHosts)
+	if err != nil {
+		return c, fmt.Errorf("--env-hosts: %v", err)
+	}
+	c.EnvHosts = hosts
 	switch {
 	case c.ExpandEnv && len(c.EnvAllow) == 0:
 		return c, fmt.Errorf("--expand-env needs --env-allow NAME[,NAME2]: list the variables a caller may use, so a remote caller cannot read the rest of the environment")
+	case c.ExpandEnv && c.EnvHosts.Len() == 0:
+		return c, fmt.Errorf("--expand-env needs --env-hosts HOST[,HOST2]: list the hosts the values may be sent to, for example --env-hosts api.example.com,*.staging.example.com, so a caller cannot send them to a host of its choosing")
 	case !c.ExpandEnv && len(c.EnvAllow) > 0:
 		return c, fmt.Errorf("--env-allow has no effect without --expand-env")
+	case !c.ExpandEnv && c.EnvHosts.Len() > 0:
+		return c, fmt.Errorf("--env-hosts has no effect without --expand-env")
 	}
 	return c, nil
 }

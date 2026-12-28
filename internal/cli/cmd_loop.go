@@ -92,8 +92,8 @@ test (low confidence).
 Without A and B: the newest run against the run before it with the same
 target (and load shape, when there is one). With A only: A against the
 newest run. A and B are ids from brench history list (a prefix is enough),
-last, ~N (N runs before the newest), or result files (--json,
---save-baseline).
+last, last~N (N runs before the newest; ~N too, where the shell leaves it),
+or result files (--json, --save-baseline).
 
 Flags:
   -o, --output F          text (default), json or md
@@ -183,11 +183,19 @@ func (a *App) historyFile(flagPath string) (string, error) {
 // errNoRun is returned by findRun for a ref that names no run.
 var errNoRun = errors.New("no such run")
 
-// findRun picks a run: "" or last (the newest), ~N (N before the newest),
-// an id, or the start of one (the short id brench history list prints).
+// findRun picks a run: "" or last (the newest), last~N or ~N (N before the
+// newest), an id, or the start of one (the short id brench history list
+// prints). last~N exists because shells expand a word that starts with ~:
+// bash and zsh turn ~0 into the current folder, zsh refuses ~1 without a
+// directory stack.
 func findRun(entries []runLogEntry, ref string) (int, error) {
 	if len(entries) == 0 {
 		return -1, errors.New("the run history is empty")
+	}
+	for _, p := range []string{"last~", "latest~"} {
+		if n, ok := strings.CutPrefix(ref, p); ok {
+			ref = "~" + n
+		}
 	}
 	switch {
 	case ref == "" || ref == "last" || ref == "latest":
@@ -195,7 +203,7 @@ func findRun(entries []runLogEntry, ref string) (int, error) {
 	case strings.HasPrefix(ref, "~"):
 		n, err := strconv.Atoi(ref[1:])
 		if err != nil || n < 0 {
-			return -1, usagef("%s: want ~N, the run N before the newest (~1 is the one before it)", ref)
+			return -1, usagef("%s: want last~N, the run N before the newest (last~1 is the one before it)", ref)
 		}
 		if n >= len(entries) {
 			return -1, usagef("%s: the history holds %d runs", ref, len(entries))
@@ -214,6 +222,10 @@ func findRun(entries []runLogEntry, ref string) (int, error) {
 	}
 	switch len(hits) {
 	case 0:
+		if strings.ContainsAny(ref, `/\`) && isDir(ref) {
+			// ~0 (or ~+, ~-) after the shell expanded it into a folder
+			return -1, fmt.Errorf("%w %q in the history: your shell turned ~N into a folder; write last~N (last~1 is the run before the newest)", errNoRun, ref)
+		}
 		return -1, fmt.Errorf("%w %q in the history (brench history list shows the ids)", errNoRun, ref)
 	case 1:
 		return hits[0], nil

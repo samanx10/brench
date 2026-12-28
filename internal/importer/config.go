@@ -134,12 +134,32 @@ func (r *redactor) placeholder(base, value string) string {
 }
 
 // envName turns a header or parameter name into an environment variable name.
-func envName(s string) string {
+func envName(s string) string { return EnvName(s) }
+
+// EnvName turns a header, parameter or variable name into an environment
+// variable name: upper case, every other character an underscore, and a
+// word break in camelCase kept (adminToken -> ADMIN_TOKEN, APIKey ->
+// API_KEY, X-Auth-Token -> X_AUTH_TOKEN).
+func EnvName(s string) string {
 	var b strings.Builder
-	for _, c := range strings.ToUpper(s) {
-		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+	rs := []rune(s)
+	lower := func(r rune) bool { return r >= 'a' && r <= 'z' }
+	upper := func(r rune) bool { return r >= 'A' && r <= 'Z' }
+	digit := func(r rune) bool { return r >= '0' && r <= '9' }
+	for i, c := range rs {
+		if upper(c) && i > 0 {
+			prev := rs[i-1]
+			next := i+1 < len(rs) && lower(rs[i+1])
+			if lower(prev) || digit(prev) || (upper(prev) && next) {
+				b.WriteByte('_')
+			}
+		}
+		switch {
+		case upper(c) || digit(c):
 			b.WriteRune(c)
-		} else {
+		case lower(c):
+			b.WriteRune(c - 'a' + 'A')
+		default:
 			b.WriteByte('_')
 		}
 	}
@@ -158,7 +178,7 @@ func SensitiveHeader(name string) bool {
 	case "authorization", "proxy-authorization", "cookie", "set-cookie":
 		return true
 	}
-	for _, s := range []string{"token", "secret", "key", "password", "auth", "session", "csrf", "xsrf"} {
+	for _, s := range []string{"token", "secret", "key", "password", "auth", "session", "signature", "csrf", "xsrf"} {
 		if strings.Contains(n, s) {
 			return true
 		}
@@ -259,6 +279,7 @@ func (r *redactor) query(raw string) string {
 }
 
 func (r *redactor) url(u string) string {
+	u = r.userinfo(u)
 	base, q, ok := strings.Cut(u, "?")
 	if !ok {
 		return u
@@ -268,6 +289,39 @@ func (r *redactor) url(u string) string {
 		q, frag = q[:i], q[i:]
 	}
 	return base + "?" + r.query(q) + frag
+}
+
+// userinfo replaces the password of a URL's user:password@ with a
+// placeholder, or the whole userinfo when it has no password (a token in
+// the user part: https://TOKEN@host/). A value with reserved characters
+// must be percent-encoded in the variable, as it would be in the URL.
+func (r *redactor) userinfo(u string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	rest := u[i+3:]
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	at := strings.LastIndex(rest[:end], "@")
+	if at < 0 {
+		return u
+	}
+	info := rest[:at]
+	if info == "" || hasPlaceholder(info) || varRef(info) {
+		return u
+	}
+	if user, pass, ok := strings.Cut(info, ":"); ok {
+		if pass == "" || hasPlaceholder(pass) {
+			return u
+		}
+		info = user + ":" + r.placeholder("URL_PASSWORD", pass)
+	} else {
+		info = r.placeholder("URL_USERINFO", info)
+	}
+	return u[:i+3] + info + rest[at:]
 }
 
 // body redacts JSON fields and form fields with secret-looking names.

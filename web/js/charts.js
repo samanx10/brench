@@ -397,10 +397,11 @@ export class NinesChart extends Base {
   }
 }
 
-/** Latency heatmap from sampled requests: seconds across, log latency bands up. */
+/** Latency heatmap: seconds across, log latency bands up (bins from nines.js heatFor). */
 export class HeatChart extends Base {
   constructor(canvas, opts = {}) { super(canvas, opts.label); this.opts = opts; this.bins = null; }
-  update(samples, opts) { if (opts) Object.assign(this.opts, opts); this.bins = heatBins(samples, this.opts.xMax); this.draw(); }
+  /** samples ([{t, latencyMs}]) or ready bins ({cells, ...}). */
+  update(data, opts) { if (opts) Object.assign(this.opts, opts); this.bins = data && data.cells ? data : heatBins(data, this.opts.xMax); this.draw(); }
   draw() {
     const c = this.setup(); const h = this.bins;
     if (!h) return;
@@ -427,7 +428,7 @@ export class HeatChart extends Base {
       const { i, r } = this.hc; const n = h.cells[i * h.rows + r];
       const a = Math.pow(10, h.e0 + r / h.perDecade), b = Math.pow(10, h.e0 + (r + 1) / h.perDecade);
       c.strokeStyle = cssVar('--ink'); c.strokeRect(P.l + i * cw + 0.5, P.t + ph - (r + 1) * rh + 0.5, cw - 1, rh - 1);
-      this.showTip(`<div><b>${escapeHtml(fmtInt(n))}</b> sampled</div><div>${escapeHtml(fmtMs(a))}–${escapeHtml(fmtMs(b))}\u202Fms</div><div class="muted">${h.colSec === 1 ? `second ${i}` : `${i * h.colSec}–${(i + 1) * h.colSec}\u202Fs`}</div>`, P.l + (i + 1) * cw, P.t + ph - (r + 0.5) * rh);
+      this.showTip(`<div><b>${escapeHtml(fmtInt(n))}</b> ${escapeHtml(h.exact ? (n === 1 ? (this.opts.one || 'request') : (this.opts.many || 'requests')) : 'sampled')}</div><div>${escapeHtml(fmtMs(a))}–${escapeHtml(fmtMs(b))}\u202Fms</div><div class="muted">${h.colSec === 1 ? `second ${i}` : `${i * h.colSec}–${(i + 1) * h.colSec}\u202Fs`}</div>`, P.l + (i + 1) * cw, P.t + ph - (r + 0.5) * rh);
     }
   }
   hover(e) {

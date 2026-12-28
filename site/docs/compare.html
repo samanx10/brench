@@ -183,7 +183,7 @@ brench vs http://127.0.0.1:3000/ http://127.0.0.1:3001/ --allow-private \
 <th>Default</th>
 <th>Meaning</th>
 </tr></thead><tbody>
-<tr><td><code>--rounds N</code></td><td>6</td><td>Rounds per side.</td></tr>
+<tr><td><code>--rounds N</code></td><td>6</td><td>Rounds per side, 3 or more (fewer is refused, except with <code>--until-confident</code>, where it is the rounds per look).</td></tr>
 <tr><td><code>--round D</code></td><td>10s</td><td>Load per side in one round: <code>10s</code>, <code>1m</code> or plain seconds.</td></tr>
 <tr><td><code>--label-a S</code>, <code>--label-b S</code></td><td>A, B</td><td>Names for the two sides in every report.</td></tr>
 <tr><td><code>--alpha X</code></td><td>0.05</td><td>Significance level. A difference needs a p-value below this.</td></tr>
@@ -220,6 +220,7 @@ Stopped after 12 rounds per side (look 2 of 5): the p99 difference was clear
 <p>A metric is <strong>significant</strong> only when p is below <code>--alpha</code>, the median ratio moves by more than <code>--min-change</code>, <strong>and</strong> the confidence interval does not include 1.0x. The verdict is decided by p99 first, then throughput, then p50; if two significant headline metrics disagree, the verdict says the result is mixed and no side wins. If nothing is significant, the verdict says there is no significant difference.</p>
 <p>Metrics compared: p50, p95, p99, p99.9, throughput and error rate. For latency and error rate lower is better; for throughput higher is better, and brench flips the direction so "better" always means better.</p>
 <p>Each side's headline numbers come from <strong>merging the histograms of all its rounds</strong>, not from averaging the rounds. The per-round values are kept for the statistical test and shown as dots in the web UI.</p>
+<p>So the ratio is not always the two headline numbers divided: one slow round pulls a merged tail percentile such as p99.9 up a lot, but moves the median of the per-round ratios little. In one run p99.9 read A 9.103 ms, B 16.247 ms (merged, B / A 1.78) with a median round ratio of 0.72. The CSV has both columns: <code>merged_ratio_b_over_a</code> and <code>median_round_ratio_b_over_a</code>; the verdict, the CI and <code>--min-change</code> use the median round ratio.</p>
 <p><code>brench vs</code> exits with 0 whenever the comparison ran, whatever the verdict. It exits 2 on a usage error, 3 when a round failed or an output could not be written, and 130 when interrupted (finished rounds are still reported). To fail a build on a regression, use <a href="ci.html"><code>brench gate</code></a>.</p>
 <h2 id="json-output">JSON output</h2>
 <p><code>--json</code> writes a <code>Comparison</code> object:</p>
@@ -231,7 +232,7 @@ Stopped after 12 rounds per side (look 2 of 5): the p99 difference was clear
 <tr><td><code>schemaVersion</code>, <code>id</code>, <code>name</code>, <code>createdAt</code>, <code>status</code></td><td>Identity and lifecycle, as for a run.</td></tr>
 <tr><td><code>config</code></td><td><code>base</code> (the shared run config), <code>targetA</code>, <code>targetB</code>, <code>labelA</code>, <code>labelB</code>, <code>rounds</code>, <code>roundSeconds</code>, <code>alpha</code>, <code>minChange</code>, and with <code>--until-confident</code> <code>untilConfident</code> and <code>maxRounds</code>.</td></tr>
 <tr><td><code>a</code>, <code>b</code></td><td>Each side: <code>label</code>, <code>target</code>, <code>result</code> (a full run report with all rounds merged) and <code>rounds</code> (per-round <code>index</code>, <code>startedAt</code>, <code>throughput</code>, <code>errorRate</code>, <code>latency</code>).</td></tr>
-<tr><td><code>metrics</code></td><td>One entry per metric: <code>name</code>, <code>unit</code>, <code>lowerIsBetter</code>, <code>a</code>, <code>b</code>, <code>ratio</code> (B / A), <code>ciLow</code>, <code>ciHigh</code>, <code>p</code>, <code>significant</code>, <code>better</code>, and the per-round values <code>roundsA</code>, <code>roundsB</code>.</td></tr>
+<tr><td><code>metrics</code></td><td>One entry per metric: <code>name</code>, <code>unit</code>, <code>lowerIsBetter</code>, <code>a</code>, <code>b</code> (merged values), <code>ratio</code> (the median of the per-round B / A ratios, not <code>b / a</code>), <code>ciLow</code>, <code>ciHigh</code>, <code>p</code>, <code>significant</code>, <code>better</code>, and the per-round values <code>roundsA</code>, <code>roundsB</code>.</td></tr>
 <tr><td><code>verdict</code></td><td>The one-sentence verdict.</td></tr>
 <tr><td><code>winner</code></td><td><code>"a"</code>, <code>"b"</code>, or <code>""</code> for no significant difference.</td></tr>
 <tr><td><code>environment</code></td><td>brench and Go version, OS, architecture and CPUs.</td></tr>

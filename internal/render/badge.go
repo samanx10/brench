@@ -95,11 +95,13 @@ func RunBadge(r models.FinalResult) string {
 
 // RunBadgeText returns the label, message and colour of a run badge.
 func RunBadgeText(r models.FinalResult) (string, string, string) {
+	// Assertions and an SLO are both pass/fail gates (brench run exits 1 on
+	// either): red when one failed, green only when every gate set passed.
 	color := BadgeNeutral
-	if r.Assertions != nil {
-		color = BadgeFail
-		if r.Assertions.Passed {
-			color = BadgePass
+	if r.Assertions != nil || r.SLO != nil {
+		color = BadgePass
+		if (r.Assertions != nil && !r.Assertions.Passed) || (r.SLO != nil && !r.SLO.Pass) || r.Aborted != nil {
+			color = BadgeFail
 		}
 	}
 	if r.Test.Status == models.StatusFailed {

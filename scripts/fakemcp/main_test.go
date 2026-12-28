@@ -205,3 +205,60 @@ func TestImportedConfigRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestExpiredSessionsRenewed: a server that ends each session after a few
+// tool calls answers 404; brench runs the set-up again for that user, once
+// per expiry, and says how often.
+func TestExpiredSessionsRenewed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs load")
+	}
+	for _, sse := range []bool{false, true} {
+		s := New(Config{ExpireAfter: 7, SSE: sse, Slow: time.Millisecond})
+		srv := httptest.NewServer(s)
+		dir := t.TempDir()
+		args := filepath.Join(dir, "args.yaml")
+		if err := os.WriteFile(args, []byte("echo: {text: hi}\nadd: {a: 1, b: 2}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(dir, "mcp.yaml")
+		if code, out, errb := brench(t, "import", "mcp", srv.URL+"/mcp", "--allow-private", "--args", args, "--tools", "echo,add", "-o", cfgPath); code != 0 {
+			t.Fatalf("import: exit %d\n%s\n%s", code, out, errb)
+		}
+		jsonPath := filepath.Join(dir, "out.json")
+		_, out, errb := brench(t, "run", "-f", cfgPath, "-c", "2", "-d", "2s", "--allow-private", "--no-live", "--json", jsonPath)
+		srv.Close()
+		data, err := os.ReadFile(jsonPath)
+		if err != nil {
+			t.Fatalf("%v\n%s\n%s", err, out, errb)
+		}
+		var res models.FinalResult
+		if err := json.Unmarshal(data, &res); err != nil {
+			t.Fatal(err)
+		}
+		var renewals, notFound int64
+		for _, st := range res.Steps {
+			renewals += st.SessionRenewals
+			notFound += st.StatusCodes[404]
+		}
+		st := s.Stats()
+		if st.Expired == 0 || renewals == 0 {
+			t.Fatalf("sse=%v: expired %d, renewals %d", sse, st.Expired, renewals)
+		}
+		// Each expiry is one 404 and one renewal (the run's last expiries may
+		// fall after the measured window ends).
+		if renewals != notFound || renewals > int64(st.Expired) || renewals < int64(st.Expired)-2 {
+			t.Fatalf("sse=%v: server expired %d sessions, brench saw %d 404s and renewed %d", sse, st.Expired, notFound, renewals)
+		}
+		var calls int
+		for _, n := range st.Calls {
+			calls += n
+		}
+		if int64(calls) < 5*notFound {
+			t.Fatalf("sse=%v: %d calls answered for %d 404s: the users kept expired sessions", sse, calls, notFound)
+		}
+		if !strings.Contains(out, "MCP session renewed") {
+			t.Fatalf("sse=%v: the report does not say the sessions were renewed:\n%s", sse, out)
+		}
+	}
+}

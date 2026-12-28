@@ -194,3 +194,28 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("%v %+v", err, c)
 	}
 }
+
+// A level where every request failed measured no latency or token rate: the
+// table says "-" (not measured), not "0.0 ms", which reads as instant.
+func TestAllFailedLevelIsNotMeasured(t *testing.T) {
+	run := models.LLMRun{Status: "completed", Config: models.LLMConfig{BaseURL: "http://127.0.0.1:1/v1", Model: "m"},
+		Levels: []models.LLMLevel{
+			{Concurrency: 1, Requests: 2, Failed: 2},
+			{Concurrency: 2, Requests: 2, TTFT: models.LatencyStats{Count: 2, P50: 104, P99: 110},
+				ITL: models.LatencyStats{Count: 38, P50: 10, P99: 12}, E2E: models.LatencyStats{Count: 2, P50: 295},
+				OutputTokensPerSec: 135.5, PerStreamTokensPerSec: models.LatencyStats{Count: 2, P50: 99.8}},
+		}}
+	for _, write := range []func(io.Writer, models.LLMRun){WriteText, WriteMarkdown} {
+		var b strings.Builder
+		write(&b, run)
+		out := b.String()
+		if strings.Contains(out, " 0.0 ms") || strings.Contains(out, "| 0.0 ms") || strings.Contains(out, " 0.0 ") || strings.Contains(out, "| 0.0 |") {
+			t.Fatalf("all-failed level reads as measured:\n%s", out)
+		}
+		for _, want := range []string{"104 ms", "10.0 ms", "295 ms", "135.5", "99.8"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("measured level lacks %q:\n%s", want, out)
+			}
+		}
+	}
+}

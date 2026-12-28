@@ -12,26 +12,44 @@ Starts the local web UI and HTTP API. Binds to 127.0.0.1 by default.
 Flags:
       \-\-host H              listen address (default 127.0.0.1, env HOST)
       \-\-port P              listen port (default 8080, env PORT)
-      \-\-allow\-private       allow loopback and private targets (env ALLOW_PRIVATE)
-      \-\-store\-path PATH     history file (default: the run history brench run and mcp
-                            share, see brench help history; env STORE_PATH; empty =
-                            memory only); \-\-history PATH is the same
+      \-\-allow\-private       allow loopback and private targets (env
+                            ALLOW_PRIVATE)
+      \-\-allow\-loopback      allow this machine only: loopback targets, while
+                            other private addresses stay blocked (env
+                            ALLOW_LOOPBACK)
+      \-\-store\-path PATH     history file (default: the run history brench run
+                            and mcp share, see brench help history; env
+                            STORE_PATH; empty = memory only); \-\-history PATH is
+                            the same
       \-\-max\-history N       runs kept in history (default 1000, env MAX_HISTORY)
-      \-\-max\-workers N       safety cap on workers (default 1000, env MAX_WORKERS)
-      \-\-max\-duration N      safety cap on duration in seconds (default 3600, env MAX_DURATION_SECONDS)
-      \-\-max\-rps N           safety cap on requests per second (default 10000, env MAX_REQUESTS_PER_SECOND)
-      \-\-cors ORIGINS        other origins allowed to call the API (default same origin, env CORS_ALLOW_ORIGINS)
-      \-\-allowed\-hosts LIST  Host names the UI answers to, e.g. loopback,bench.internal
-                            ("loopback" = localhost and 127.0.0.1; default: loopback
-                            names on a loopback listener; env ALLOWED_HOSTS). Set it
-                            with \-\-host 0.0.0.0 so DNS\-rebinding pages are refused
+      \-\-max\-workers N       safety cap on workers (default 1000, env
+                            MAX_WORKERS)
+      \-\-max\-duration N      safety cap on duration in seconds (default 3600, env
+                            MAX_DURATION_SECONDS)
+      \-\-max\-rps N           safety cap on requests per second (default 10000,
+                            env MAX_REQUESTS_PER_SECOND)
+      \-\-cors ORIGINS        other origins allowed to call the API (default same
+                            origin, env CORS_ALLOW_ORIGINS)
+      \-\-allowed\-hosts LIST  Host names the UI answers to, e.g.
+                            loopback,bench.internal ("loopback" = localhost and
+                            127.0.0.1; default: loopback names on a loopback
+                            listener; env ALLOWED_HOSTS). Set it with \-\-host
+                            0.0.0.0 so DNS\-rebinding pages are refused
       \-\-open                open the web UI in the browser once it is listening
       \-\-pprof               expose /debug/pprof (env ENABLE_PPROF)
-      \-\-shutdown\-timeout D  graceful shutdown timeout (default 10s, env SHUTDOWN_TIMEOUT)
-      \-\-expand\-env          fill ${env:NAME} placeholders in configs sent to the API
-                            (off by default: placeholders are sent as written)
-      \-\-env\-allow LIST      the only variables \-\-expand\-env may read, e.g. TOKEN,API_KEY;
-                            a config naming any other variable is refused
+      \-\-shutdown\-timeout D  graceful shutdown timeout (default 10s, env
+                            SHUTDOWN_TIMEOUT)
+      \-\-expand\-env          fill ${env:NAME} placeholders in configs sent to the
+                            API (off by default: placeholders are sent as
+                            written)
+      \-\-env\-allow LIST      the only variables \-\-expand\-env may read, e.g.
+                            TOKEN,API_KEY; a config naming any other variable is
+                            refused
+      \-\-env\-hosts LIST      the only hosts a filled\-in config may send requests
+                            to: host, host:port or *.domain (subdomains), e.g.
+                            api.example.com,*.staging.example.com; a config
+                            for any other host is refused (needed by
+                            \-\-expand\-env)
 
 Do not combine \-\-host 0.0.0.0 with \-\-allow\-private: anyone on your network could
 then use brench to send load to your private network.

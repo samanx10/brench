@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/samanx10/brench/internal/importer"
 )
@@ -26,7 +27,8 @@ import (
 // The command is split into words and started directly, without a shell,
 // unless it uses shell syntax (pipes, &&, ;, redirects, $VAR, %VAR%, globs,
 // a leading NAME=value): then it runs through sh -c (cmd /C on Windows), as
-// the user wrote it.
+// the user wrote it. On Windows a leading NAME=value is set by brench (cmd
+// cannot), and the rest is started as above.
 
 // execProc is a server --exec started.
 type execProc struct {
@@ -125,13 +127,65 @@ func splitWindowsWords(s string) ([]string, error) {
 	return out, nil
 }
 
-// execLogPath is where a server's output goes when --exec-log is not given.
+// execLogPath is where a server's output goes when --exec-log is not given:
+// one file per brench process, so two runs at once (make -j, a CI matrix on
+// one machine) never truncate or mix each other's logs.
 func execLogPath(label string) string {
-	return filepath.Join(os.TempDir(), "brench-exec", label+".log")
+	return filepath.Join(privateTempDir(filepath.Join(os.TempDir(), "brench-exec")), fmt.Sprintf("%s-%d.log", label, os.Getpid()))
+}
+
+// splitEnvPrefix takes the leading NAME=value words off command (the POSIX
+// "FOO=bar ./server" form) and returns them as environment entries, quotes
+// around a value removed. cmd.exe has no such form ('FOO' is not
+// recognized), so on Windows brench sets them itself.
+func splitEnvPrefix(command string) (env []string, rest string) {
+	rest = strings.TrimSpace(command)
+	for {
+		end, quote := 0, rune(0)
+		for i, r := range rest {
+			if quote != 0 {
+				if r == quote {
+					quote = 0
+				}
+			} else if r == '"' || r == '\'' {
+				quote = r
+			} else if r == ' ' || r == '\t' {
+				break
+			}
+			end = i + utf8.RuneLen(r)
+		}
+		word := rest[:end]
+		name, val, ok := strings.Cut(word, "=")
+		after := strings.TrimLeft(rest[end:], " \t")
+		if !ok || !isEnvName(name) || after == "" {
+			return env, rest
+		}
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			val = val[1 : len(val)-1]
+		}
+		env = append(env, name+"="+val)
+		rest = after
+	}
+}
+
+func isEnvName(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for _, r := range s {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // startExec starts command with its output in logPath.
 func startExec(command, logPath string) (*execProc, error) {
+	var env []string
+	if runtime.GOOS == "windows" {
+		env, command = splitEnvPrefix(command)
+	}
 	argv, err := execArgv(command)
 	if err != nil {
 		return nil, usageError{err}
@@ -139,11 +193,16 @@ func startExec(command, logPath string) (*execProc, error) {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return nil, fmt.Errorf("--exec log %s: %v", logPath, err)
 	}
-	f, err := os.Create(logPath)
+	// a server's output can hold its secrets (a DSN, a token it prints):
+	// readable by this user only
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("--exec log %s: %v", logPath, err)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout, cmd.Stderr = f, f
 	setProcessGroup(cmd)
 	if needsShell(command) {

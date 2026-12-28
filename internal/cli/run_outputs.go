@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/samanx10/brench/internal/models"
@@ -54,8 +55,8 @@ func (o *runOptions) outputTargets() ([]outputTarget, error) {
 			out = append(out, t)
 		}
 	}
-	if o.set["output"] {
-		v := strings.TrimSpace(o.output)
+	for _, raw := range o.outputList() {
+		v := strings.TrimSpace(raw)
 		if f, ok := outputFormats[strings.ToLower(v)]; ok {
 			switch f {
 			case "text":
@@ -67,7 +68,7 @@ func (o *runOptions) outputTargets() ([]outputTarget, error) {
 		} else if f, ok := formatFor(v); ok {
 			out = append(out, outputTarget{"-o", f, v})
 		} else {
-			return nil, usagef("-o %q: give a format (json, md, junit, html, csv, csv:steps, text, quiet) to print it, or a file ending in .json, .md, .xml, .html, .csv or .steps.csv", o.output)
+			return nil, usagef("-o %q: give a format (json, md, junit, html, csv, csv:steps, text, quiet) to print it, or a file ending in .json, .md, .xml, .html, .csv or .steps.csv", raw)
 		}
 	}
 	stdout := 0
@@ -79,12 +80,41 @@ func (o *runOptions) outputTargets() ([]outputTarget, error) {
 	if stdout > 1 {
 		return nil, usagef("only one output can go to stdout (-o FORMAT or a flag with -): send the others to files")
 	}
+	// one file named twice: the same format is written once, two formats
+	// would leave only the last one in it
+	var uniq []outputTarget
+	for _, t := range out {
+		dup := false
+		for _, u := range uniq {
+			if t.path != "-" && sameOutputPath(t.path, u.path) {
+				if t.format != u.format {
+					return nil, usagef("%s %s and %s %s write to the same file: give each output its own file", u.flag, u.path, t.flag, t.path)
+				}
+				dup = true
+			}
+		}
+		if !dup {
+			uniq = append(uniq, t)
+		}
+	}
+	out = uniq
 	for _, t := range out {
 		if t.path != "-" && o.configPath != "" && o.configPath != "-" && samePath(t.path, o.configPath) {
 			return nil, usagef("%s %s would overwrite the config file the run reads (-f %s): write the result to another file", t.flag, t.path, o.configPath)
 		}
 	}
 	return out, nil
+}
+
+// sameOutputPath reports whether two output paths name one file: the same
+// path once cleaned (ignoring case on Windows and macOS, whose file
+// systems usually do), or the same existing file.
+func sameOutputPath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb || ((runtime.GOOS == "windows" || runtime.GOOS == "darwin") && strings.EqualFold(ca, cb)) {
+		return true
+	}
+	return samePath(a, b)
 }
 
 // samePath reports whether a and b are the same existing file.
@@ -200,4 +230,30 @@ func exitFor(res models.FinalResult, outputs int, interrupted bool) int {
 		return ExitAssertions
 	}
 	return ExitOK
+}
+
+// outputList is every -o given, in order.
+func (o *runOptions) outputList() []string {
+	if len(o.outputs) == 0 && o.set["output"] {
+		return []string{o.output}
+	}
+	return o.outputs
+}
+
+// checkStepsTargets refuses the per-step table for a run that has no steps
+// before any load is sent, rather than after the whole run.
+func checkStepsTargets(targets []outputTarget, cfg models.TestConfig) error {
+	if cfg.Scenario != nil && len(cfg.Scenario.Steps) > 0 {
+		return nil
+	}
+	for _, t := range targets {
+		if t.format == "csv:steps" {
+			what := t.flag + " " + t.path
+			if t.path == "-" {
+				what = "-o csv:steps"
+			}
+			return usagef("%s: the per-step table is for scenario runs (steps in a config, or brench import har); this run has one request: use -o csv for its per-second windows", what)
+		}
+	}
+	return nil
 }

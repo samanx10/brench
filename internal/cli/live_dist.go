@@ -153,7 +153,7 @@ func distFrame(cfg models.TestConfig, l dist.Live, now time.Time) tui.RunFrame {
 		Checks:      l.Checks, Data: l.Data, ChecksPartial: l.ChecksPartial,
 	}
 	if open {
-		f.TargetRPS = float64(cfg.RequestsPerSecond)
+		f.TargetRPS = distTarget(cfg, l, elapsed)
 		f.MaxInFlight = cfg.MaxInFlight
 	} else {
 		f.MaxInFlight = cfg.Workers
@@ -167,4 +167,19 @@ func distFrame(cfg models.TestConfig, l dist.Live, now time.Time) tui.RunFrame {
 		})
 	}
 	return f
+}
+
+// distTarget is the live target rate of a distributed run: the sum of the
+// agents' own live targets, which follow --ramp and stages as a single
+// engine's do, so a ramping run is not shown falling behind its final rate.
+// Before the agents report one it is the configured rate, unless a ramp or
+// stages make that the wrong number to show.
+func distTarget(cfg models.TestConfig, l dist.Live, elapsed float64) float64 {
+	switch {
+	case l.TargetRPS > 0:
+		return l.TargetRPS
+	case (cfg.RampUpSeconds > 0 || len(cfg.Stages) > 0) && elapsed > 0:
+		return 0 // ramping from 0: no target to show yet
+	}
+	return float64(cfg.RequestsPerSecond)
 }

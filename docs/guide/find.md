@@ -41,17 +41,27 @@ A failing step names the check that missed ("p99 was 410 ms (want < 200 ms)") an
 The search stops instead of guessing when:
 
 - half or more of a step's requests fail: the target is down or refusing, not slow;
-- a failing step shows **brench itself** was the limit (its CPU above 85%, or it could not send on schedule). The verdict then says the target's limit is *above* what this machine can send. Rerun from a faster machine, or measure fixed rates with `brench run --agents`.
+- a failing step shows **brench itself** was the limit (its CPU above 85%, or it could not send on schedule) twice at the same rate. The first time, the step is marked "run again" and repeated, so one busy moment on this machine (another program, a late timer) does not end the search. The verdict then says the target's limit is *above* what this machine can send. Rerun from a faster machine, or spread every step over several machines with `--agents`.
 
 The `cpu` column is brench's own CPU share during each step; a note names the busiest step when it was over 85%.
 
+## From several machines
+
+When one machine cannot send enough, `--agents` sends every step from [agents](../distributed.md) that share its rate, with the same search and verdict:
+
+```bash
+brench find https://staging.example.com/api --slo 'p99<200ms' --agents ssh://load1,ssh://load2
+```
+
+Each step dials the agents again and merges their histograms. Every agent needs at least 1 req/s, so the lowest rate tried is the number of agents. The `cpu` column is the busiest agent's. A step an agent did not finish stops the search with exit 3: its merged numbers would blame the target for a share nobody sent.
+
 ## The capacity model
 
-With 6 or more steps, brench fits Gunther's **Universal Scalability Law** to reached rate against requests in flight (Little's law: rate x mean service time) and shows it only when it explains at least 95% of the variance: where throughput peaks, or the ceiling contention puts on it. It is a model of the steps measured, not a measurement; the report says how far it extrapolates.
+With 6 or more steps, brench fits Gunther's **Universal Scalability Law** to reached rate against requests in flight (Little's law: rate x mean service time) and shows it only when it explains at least 95% of the variance: where throughput peaks, or the ceiling contention puts on it. It is a model of the steps measured, not a measurement; the report says how far it extrapolates. A peak is named only when the steps show it: throughput falling at two or more steps past the best one, or holding flat over several; one step that queued for a moment (in a sweep, requests in flight follow the rate, they do not set it) is not a fall-off.
 
 ## Honest limits
 
-- One client machine, short steps: a rate that passes 10 s may still fail over an hour (memory, GC, caches filling). The verdict prints the command to confirm it: `brench run URL --rate N -d 5m --slo '...'`.
+- One client machine (or the same agents), short steps: a rate that passes 10 s may still fail over an hour (memory, GC, caches filling). The verdict prints the command to confirm it: `brench run URL --rate N -d 5m --slo '...'`.
 - Without `-c` or `--max-in-flight`, up to 1,000 requests may be in flight, so the cap is not what fails a step.
 - Exit codes: 0 a rate met the SLO, 1 none did, 2 usage error, 3 a step could not run, 130 interrupted.
 

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -66,7 +65,7 @@ func (d *distAbort) judge(l dist.Live) {
 		return
 	}
 	info := &models.AbortInfo{
-		Check:     slo.Label(c.Metric, c.Step, c.Status) + c.Op + strconv.FormatFloat(c.Threshold, 'f', -1, 64) + c.Unit,
+		Check:     slo.CheckText(c.Metric, c.Step, c.Status, c.Op, c.Threshold),
 		Actual:    c.Actual,
 		Unit:      c.Unit,
 		AtSeconds: elapsed.Seconds(),

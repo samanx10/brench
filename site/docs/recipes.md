@@ -109,7 +109,7 @@ API_TOKEN=... brench run -f me.yaml -c 5 -d 30s
 Forget the variable and nothing is sent:
 
 ```text
-brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running
+brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running (or give a default: ${env:API_TOKEN:-value})
 ```
 
 From the command line, `--bearer "$TOKEN"`, `-u user:pass` or `-H "X-Api-Key: $KEY"`. Reports never store the value: the JSON has `"Authorization": "[redacted]"`. A 401 or 403 under load gets its own line in the report ("Add the credentials the target expects").
@@ -147,7 +147,7 @@ scenario:
         - json: access_token
     - name: list items
       url: http://127.0.0.1:18520/api/items
-      headers: {Authorization: Bearer {{.Vars.token}}}
+      headers: {Authorization: "Bearer {{.Vars.token}}"}
 ```
 
 The report has a row per step and per check:

@@ -142,3 +142,19 @@ func TestNames(t *testing.T) {
 		t.Fatalf("Names = %s", got)
 	}
 }
+
+func TestRecorderHide(t *testing.T) {
+	rec := Record(FromEnv(func(k string) string { return map[string]string{"A": "abc-long", "B": "abc", "C": "x"}[k] }))
+	for _, n := range []string{"A", "B", "C"} {
+		if _, err := rec.Lookup(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := rec.Hide("u=abc-long&v=abc&w=x"); got != "u=${env:A}&v=${env:B}&w=x" {
+		t.Errorf("Hide = %s", got)
+	}
+	var none *Recorder
+	if none.Hide("abc") != "abc" || none.HideErr(nil) != nil {
+		t.Error("a nil recorder changes nothing")
+	}
+}

@@ -149,6 +149,17 @@ func Round(d time.Duration) Option { return func(c *config) { c.round = d } }
 // Labels names Compare's two sides in its verdict.
 func Labels(a, b string) Option { return func(c *config) { c.labelA, c.labelB = a, b } }
 
+// Steps make the run a scenario (bench.Options.Steps). A step URL that
+// starts with / is a path on the target; an empty one is the target's URL
+// (with Path).
+func Steps(steps ...bench.Step) Option {
+	return func(c *config) { c.opts.Steps = append(c.opts.Steps, steps...) }
+}
+
+// Sequence runs every step in order on each iteration (login, then the
+// calls that use its token) instead of picking one by weight.
+func Sequence() Option { return func(c *config) { c.opts.Sequence = true } }
+
 // With edits the bench.Options directly, for settings without an Option.
 func With(f func(*bench.Options)) Option { return func(c *config) { f(&c.opts) } }
 
@@ -218,6 +229,16 @@ func (c *config) target(t testing.TB, target any) string {
 		c.trust(srv)
 	default:
 		t.Fatalf("brenchtest: cannot load-test a %T: pass a URL string, an http.Handler or an *httptest.Server", target)
+	}
+	if len(c.opts.Steps) > 0 {
+		steps := make([]bench.Step, len(c.opts.Steps))
+		copy(steps, c.opts.Steps)
+		for i := range steps {
+			if strings.HasPrefix(steps[i].URL, "/") {
+				steps[i].URL = strings.TrimSuffix(base, "/") + steps[i].URL
+			}
+		}
+		c.opts.Steps = steps
 	}
 	return joinPath(base, c.path)
 }
@@ -289,6 +310,71 @@ func Run(t testing.TB, target any, opts ...Option) *bench.Result {
 		t.Fatalf("brenchtest: %v", err)
 	}
 	return res
+}
+
+// RunFile runs a brench config file (bench.LoadFile) and returns the
+// result, like Run: fo picks an environment, an env file or one benchmark
+// of a project file, and opts override the file as brench run flags do
+// (Rate, Duration, Header, Check, SLO, Steps, ...; Path and TLS do not
+// apply). As with brench run -f, a loopback or private target needs
+// allowPrivate: true in the file or the AllowPrivate option. Under go test
+// -short the run lasts at most 1s with no warmup, as with Run.
+func RunFile(t testing.TB, path string, fo bench.FileOptions, opts ...Option) *bench.Result {
+	t.Helper()
+	short := testing.Short() && !newConfig(opts).fullShort
+	if testing.Short() && newConfig(opts).skipShort {
+		t.Skip("brenchtest: load test skipped with -short")
+	}
+	if short {
+		fo.NoWarmup = true
+	}
+	o, err := bench.LoadFile(path, fo)
+	if err != nil {
+		t.Fatalf("brenchtest: %v", err)
+	}
+	c := &config{opts: o}
+	for _, f := range opts {
+		if f != nil {
+			f(c)
+		}
+	}
+	if short {
+		t.Log(c.shortenFile())
+	}
+	if c.allowPrivate {
+		c.opts.AllowPrivate = true
+	}
+	if c.opts.Name == "" {
+		c.opts.Name = t.Name()
+	}
+	res, err := bench.Run(testContext(t), c.opts)
+	if res != nil {
+		keepReport(t, res)
+	}
+	if err != nil {
+		t.Fatalf("brenchtest: %v", err)
+	}
+	return res
+}
+
+// shortenFile is shorten for a config file run, whose own duration is not
+// known here: it sets one as -d would (the warmup is dropped by
+// FileOptions.NoWarmup).
+func (c *config) shortenFile() string {
+	o := &c.opts
+	switch {
+	case o.Requests > 0 && o.Rate > 0:
+		if o.Requests > int64(o.Rate) {
+			o.Requests = int64(o.Rate)
+			o.Duration = 0
+		}
+	case o.Requests > 0:
+		// the count ends it; the file's rate (if any) sets how fast
+	case o.Duration == 0 || o.Duration > ShortDuration:
+		o.Duration = ShortDuration
+	}
+	o.Warmup = 0
+	return "brenchtest: -short: the run lasts at most 1s with no warmup (FullInShort keeps the full run, SkipInShort skips it)"
 }
 
 // Compare runs an interleaved A/B comparison between a and b (each a URL,

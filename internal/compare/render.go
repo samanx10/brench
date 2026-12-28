@@ -226,9 +226,9 @@ func Method(cfg models.VsConfig) string {
 	case b.Executor == models.ExecutorConstantRate || (b.Executor == "" && b.RequestsPerSecond > 0):
 		load = fmt.Sprintf("fixed rate %s req/s", commas(int64(b.RequestsPerSecond)))
 	case b.RequestsPerSecond > 0:
-		load = fmt.Sprintf("%d connections, throttled to %s req/s", b.Workers, commas(int64(b.RequestsPerSecond)))
+		load = fmt.Sprintf("%s, throttled to %s req/s", connsText(b.Workers), commas(int64(b.RequestsPerSecond)))
 	default:
-		load = fmt.Sprintf("%d connections (closed loop)", b.Workers)
+		load = connsText(b.Workers) + " (closed loop)"
 	}
 	s := fmt.Sprintf("%s · %d rounds x %ds per side, interleaved A,B,B,A", load, cfg.Rounds, cfg.RoundSeconds)
 	if cfg.UntilConfident {
@@ -459,3 +459,11 @@ var mdReplacer = strings.NewReplacer("|", "\\|", "<", "&lt;", ">", "&gt;", "*", 
 func mdEscape(s string) string { return mdReplacer.Replace(s) }
 
 func mdCode(s string) string { return strings.ReplaceAll(s, "`", "'") }
+
+// connsText is "1 connection" or "10 connections".
+func connsText(n int) string {
+	if n == 1 {
+		return "1 connection"
+	}
+	return fmt.Sprintf("%d connections", n)
+}

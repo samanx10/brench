@@ -60,6 +60,7 @@ type proxyGuard struct {
 	dial      dialFunc // guarded, paced dialer (connects to the proxy only)
 	connectTo map[string]string
 	tlsCfg    *tls.Config // for an https:// proxy
+	policy    addrPolicy  // which target addresses the proxy may be handed
 	lookup    func(ctx context.Context, host string) ([]net.IPAddr, error)
 
 	now  func() time.Time // a test hook
@@ -87,12 +88,12 @@ type pinned struct {
 // proxyLookup resolves target names for the proxy guard (a test hook).
 var proxyLookup = net.DefaultResolver.LookupIPAddr
 
-func newProxyGuard(proxy *url.URL, dial dialFunc, connectTo map[string]string, tlsCfg *tls.Config) *proxyGuard {
+func newProxyGuard(proxy *url.URL, dial dialFunc, connectTo map[string]string, tlsCfg *tls.Config, p addrPolicy) *proxyGuard {
 	ct := make(map[string]string, len(connectTo))
 	for from, to := range connectTo {
 		ct[strings.ToLower(from)] = to
 	}
-	return &proxyGuard{proxy: proxy, proxyAddr: proxyHostPort(proxy), dial: dial, connectTo: ct, tlsCfg: tlsCfg,
+	return &proxyGuard{proxy: proxy, proxyAddr: proxyHostPort(proxy), dial: dial, connectTo: ct, tlsCfg: tlsCfg, policy: p,
 		lookup: proxyLookup, now: time.Now, pins: map[string]*pinned{}}
 }
 
@@ -171,12 +172,12 @@ func (g *proxyGuard) resolve(ctx context.Context, key string) (addrs []string, l
 	if err != nil {
 		return nil, false, err
 	}
-	l := strings.ToLower(host)
-	if l == "localhost" || strings.HasSuffix(l, ".localhost") {
+	if localName(host) {
+		// a proxy resolves "localhost" itself (its own loopback, not ours)
 		return nil, false, errPrivateAddress
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if isPrivateIP(ip) {
+		if g.policy.blockedIP(ip) {
 			return nil, false, errPrivateAddress
 		}
 		return []string{net.JoinHostPort(ip.String(), port)}, true, nil
@@ -189,7 +190,7 @@ func (g *proxyGuard) resolve(ctx context.Context, key string) (addrs []string, l
 		return nil, false, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
 	for _, a := range ips {
-		if isPrivateIP(a.IP) {
+		if g.policy.blockedIP(a.IP) {
 			return nil, false, errPrivateAddress
 		}
 	}

@@ -67,6 +67,22 @@ func countShared(cfg models.TestConfig, n int64) bool {
 	return n > 0 && !staged(cfg) && fixedRate(cfg)
 }
 
+// rampShare reports whether cfg is a fixed-rate ramp the agents run as
+// interleaved slots of one schedule (CapRampShare).
+func rampShare(cfg models.TestConfig) bool {
+	return cfg.RampUpSeconds > 0 && !staged(cfg) && fixedRate(cfg)
+}
+
+// allHave reports whether every agent announced capability c.
+func allHave(agents []*agentState, c string) bool {
+	for _, a := range agents {
+		if !a.has(c) {
+			return false
+		}
+	}
+	return true
+}
+
 // fixedRate reports whether cfg runs on a fixed schedule (an empty
 // executor with a rate is constant-rate, as the engine reads it).
 func fixedRate(cfg models.TestConfig) bool {
@@ -306,6 +322,12 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 	if opts.Grace <= 0 {
 		opts.Grace = 30 * time.Second
 	}
+	// A config that carries its -n count (a stored run) is a count run;
+	// agents get their part of it in the run message, never in the config.
+	if opts.MaxRequests <= 0 && cfg.Requests > 0 {
+		opts.MaxRequests = cfg.Requests
+	}
+	cfg.Requests = 0
 	defer func() {
 		for _, ep := range eps {
 			ep.RW.Close()
@@ -511,7 +533,10 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		}
 		workerOffset += shares[i].Workers
 	}
-	shared := countShared(cfg, opts.MaxRequests) && len(live) > 1
+	// A ramp is shared like a -n count when every agent can run its share:
+	// each agent ramping its own part starts one slot per agent early.
+	rampShared := rampShare(cfg) && len(live) > 1 && allHave(live, CapRampShare)
+	shared := (countShared(cfg, opts.MaxRequests) || rampShared) && len(live) > 1
 	if shared {
 		for i := range shares {
 			// The whole schedule; the agent runs its slots of it.
@@ -619,10 +644,16 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		}
 		var budget int64
 		switch {
-		case shared:
+		case shared && opts.MaxRequests > 0:
 			slots = &Share{Index: i, Of: len(live)}
 			a.rep.Schedule = fmt.Sprintf("%d of %d requests at %d/s (slot %d of every %d)", partOf(opts.MaxRequests, i, len(live)), opts.MaxRequests, cfg.RequestsPerSecond, i+1, len(live))
+			if cfg.RampUpSeconds > 0 {
+				a.rep.Schedule += fmt.Sprintf(", ramped over %ds", cfg.RampUpSeconds)
+			}
 			budget = opts.MaxRequests
+		case shared:
+			slots = &Share{Index: i, Of: len(live)}
+			a.rep.Schedule = fmt.Sprintf("slot %d of every %d of a %d/s schedule ramped over %ds", i+1, len(live), cfg.RequestsPerSecond, cfg.RampUpSeconds)
 		case opts.MaxRequests > 0 && fixedRate(cfg):
 			budget = opts.MaxRequests // one agent, or rate stages: n slots of the shared schedule
 		case opts.MaxRequests > 0:
@@ -743,6 +774,7 @@ func Run(ctx context.Context, id string, cfg models.TestConfig, eps []Endpoint, 
 		return res, errors.New("no agent returned a result: " + strings.Join(failed, "; "))
 	}
 	test := models.Test{ID: id, Config: cfg, Status: status, CreatedAt: time.Now()}
+	test.Config.Requests = opts.MaxRequests // the run's load shape
 	started := startAt
 	ended := time.Now()
 	test.StartedAt, test.EndedAt = &started, &ended

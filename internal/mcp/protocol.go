@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
+	"strings"
 	"sync"
 )
 
@@ -90,7 +92,10 @@ type conn struct {
 
 	mu       sync.Mutex
 	inflight map[string]context.CancelFunc
-	wg       sync.WaitGroup
+	// cancelled holds in-flight ids the client cancelled: MCP says the
+	// receiver should not respond to them
+	cancelled map[string]bool
+	wg        sync.WaitGroup
 }
 
 func (c *conn) write(v any) {
@@ -128,7 +133,7 @@ func (c *conn) notify(method string, params any) {
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &conn{srv: s, out: out, inflight: map[string]context.CancelFunc{}}
+	c := &conn{srv: s, out: out, inflight: map[string]context.CancelFunc{}, cancelled: map[string]bool{}}
 	defer c.wg.Wait()
 
 	lines := make(chan []byte)
@@ -208,7 +213,7 @@ func (c *conn) handle(ctx context.Context, line []byte) {
 	}
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
-		c.fail(nil, &rpcError{Code: codeParseError, Message: "parse error: " + err.Error()})
+		c.fail(nil, &rpcError{Code: codeParseError, Message: "parse error: " + jsonProblem(err)})
 		return
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
@@ -246,6 +251,7 @@ func (c *conn) handle(ctx context.Context, line []byte) {
 			defer func() {
 				c.mu.Lock()
 				delete(c.inflight, key)
+				delete(c.cancelled, key)
 				c.mu.Unlock()
 				cancel()
 			}()
@@ -256,6 +262,15 @@ func (c *conn) handle(ctx context.Context, line []byte) {
 				}
 			}()
 			res, rerr := c.srv.callTool(callCtx, c, req.Params)
+			c.mu.Lock()
+			dropped := c.cancelled[key]
+			c.mu.Unlock()
+			if dropped {
+				// MCP 2025-06-18 cancellation: no response for a cancelled
+				// request; run_benchmark has saved what ran to history
+				c.srv.log.Info("mcp: cancelled request finished, not answered", "id", key)
+				return
+			}
 			if rerr != nil {
 				c.fail(req.ID, rerr)
 				return
@@ -284,6 +299,9 @@ func (c *conn) handleNotification(req request) {
 		if json.Unmarshal(req.Params, &p) == nil {
 			c.mu.Lock()
 			cancel := c.inflight[string(p.RequestID)]
+			if cancel != nil {
+				c.cancelled[string(p.RequestID)] = true
+			}
 			c.mu.Unlock()
 			if cancel != nil {
 				c.srv.log.Info("mcp: request cancelled", "id", string(p.RequestID), "reason", p.Reason)
@@ -307,7 +325,7 @@ func (s *Server) dispatch(req request) (any, *rpcError) {
 		}
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
-				return nil, errInvalidParams("initialize: %v", err)
+				return nil, errInvalidParams("initialize: params %s", jsonProblem(err))
 			}
 		}
 		version := ProtocolVersion
@@ -340,3 +358,63 @@ Use run_benchmark to measure one URL, then explain_result to get a plain-English
 
 // silentLogger discards everything; used when Options.Log is nil.
 func silentLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// jsonProblem words a decode error for a client without Go type names:
+// "must be a JSON object", `"id" must be a string, not a number`.
+func jsonProblem(err error) string {
+	var te *json.UnmarshalTypeError
+	var se *json.SyntaxError
+	switch {
+	case errors.As(err, &te):
+		want := jsonKind(te.Type)
+		if te.Field == "" {
+			return fmt.Sprintf("must be %s, not %s", want, article(te.Value))
+		}
+		return fmt.Sprintf("%q must be %s, not %s", te.Field, want, article(te.Value))
+	case errors.As(err, &se):
+		return "not valid JSON"
+	}
+	return strings.TrimPrefix(err.Error(), "json: ")
+}
+
+// jsonKind names the JSON value a Go type decodes from.
+func jsonKind(t reflect.Type) string {
+	if t == nil {
+		return "another type"
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a whole number"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	case reflect.Map, reflect.Struct:
+		return "a JSON object"
+	case reflect.Pointer:
+		return jsonKind(t.Elem())
+	}
+	return "another type"
+}
+
+// article puts "a"/"an" before a JSON kind as encoding/json names it
+// ("string", "number", "array", "object", "bool").
+func article(v string) string {
+	switch v {
+	case "":
+		return "this value"
+	case "array", "object":
+		return "an " + v
+	case "bool":
+		return "true or false"
+	}
+	if strings.HasPrefix(v, "number") { // "number 1.5"
+		return "a number"
+	}
+	return "a " + v
+}

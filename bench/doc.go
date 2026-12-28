@@ -41,5 +41,6 @@
 // fields, functions and options may be added. Result.JSON is the report
 // documented in docs/report-schema.md and follows that schema's own rule
 // (additive within a schemaVersion). Packages under internal/ are not part
-// of the promise.
+// of the promise. TestAPI checks the exported API against
+// testdata/api.txt, so a removed or changed name fails go test.
 package bench

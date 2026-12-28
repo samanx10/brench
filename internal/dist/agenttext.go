@@ -92,7 +92,8 @@ func (s *checkShape) holdChecks(in []models.CheckStat) []models.CheckStat {
 		}
 		seen[i] = true
 		k := s.names[i]
-		out = append(out, models.CheckStat{Step: k.Step, Name: k.Name, Passes: max(c.Passes, 0), Fails: max(c.Fails, 0)})
+		out = append(out, models.CheckStat{Step: k.Step, Name: k.Name, Passes: max(c.Passes, 0), Fails: max(c.Fails, 0),
+			Cut: min(max(c.Cut, 0), max(c.Fails, 0)), TemplateErrors: min(max(c.TemplateErrors, 0), max(c.Fails, 0))})
 	}
 	return out
 }

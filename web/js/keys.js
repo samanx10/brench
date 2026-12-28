@@ -84,7 +84,8 @@ function dynamicCommands() {
     const when = relTime(v.createdAt);
     return { id: `run-${v.id}`, label: `Open run: ${v.name || shortUrl(v.target)}${when ? ` · ${when}` : ''}`, keys: [], group: 'Recent runs', run: () => openRun(v.id) };
   });
-  if (localSt && !localSt.allowed && localSt.toggle) list.push({ id: 'local-allow', label: 'Allow local targets (until brench serve stops)', keys: [], group: 'Actions', run: async () => { if (await allowLocal()) refreshLocal(); } });
+  if (localSt && !localSt.allowed && !localSt.loopback && localSt.toggle) list.push({ id: 'local-allow-loopback', label: 'Allow this machine only (loopback, until brench serve stops)', keys: [], group: 'Actions', run: async () => { if (await allowLocal(null, 'loopback')) refreshLocal(); } });
+  if (localSt && !localSt.allowed && localSt.toggle) list.push({ id: 'local-allow', label: 'Allow local and private targets (until brench serve stops)', keys: [], group: 'Actions', run: async () => { if (await allowLocal(null, 'private')) refreshLocal(); } });
   if (localSt && localSt.session) list.push({ id: 'local-block', label: 'Block local targets again', keys: [], group: 'Actions', run: async () => { if (await blockLocal()) refreshLocal(); } });
   return list;
 }
@@ -214,7 +215,7 @@ function openPalette() {
 // ---------- key handling ----------
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 let gPending = 0;
-const G_TARGETS = { r: 'run', h: 'history', c: 'compare', l: 'llm' };
+const G_TARGETS = { r: 'run', h: 'history', c: 'compare', l: 'llm', f: 'find' };
 
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {

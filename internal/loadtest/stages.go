@@ -86,7 +86,10 @@ func (s rateSchedule) stagedCount(t time.Duration) float64 {
 func (e *Engine) targetRPS(cfg models.TestConfig) float64 {
 	rampInWindow := cfg.RampUpSeconds > cfg.WarmupSeconds
 	sched := e.schedule()
-	if (len(cfg.Stages) == 0 || len(sched.segs) == 0) && !rampInWindow && len(sched.tails) == 0 {
+	// A counted schedule (-n) is also read from its slots: with burst
+	// arrivals its window runs to the next group, past the last counted
+	// slot, so the configured rate would read as falling behind.
+	if (len(cfg.Stages) == 0 || len(sched.segs) == 0) && !rampInWindow && len(sched.tails) == 0 && sched.limit == 0 {
 		return float64(cfg.RequestsPerSecond) * sched.share()
 	}
 	off := e.measureStart.Sub(e.runStart)
@@ -104,10 +107,14 @@ func (e *Engine) liveTargetRPS(cfg models.TestConfig, now time.Time) float64 {
 	if r, ok := e.schedule().rateAt(now.Sub(e.runStart)); ok {
 		return r // a live change (control.go), already this engine's share
 	}
-	if len(cfg.Stages) == 0 || len(e.sched.segs) == 0 {
-		return float64(cfg.RequestsPerSecond) * e.sched.share()
-	}
 	t := now.Sub(e.runStart)
+	if len(cfg.Stages) == 0 || len(e.sched.segs) == 0 {
+		rate := float64(cfg.RequestsPerSecond)
+		if ramp := e.sched.ramp; ramp > 0 && t < ramp {
+			rate *= max(t, 0).Seconds() / ramp.Seconds() // --ramp: linear from 0
+		}
+		return rate * e.sched.share()
+	}
 	for _, g := range e.sched.segs {
 		if t < g.start+g.dur {
 			x := math.Max((t - g.start).Seconds(), 0)

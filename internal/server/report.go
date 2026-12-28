@@ -16,6 +16,7 @@ import (
 	"github.com/samanx10/brench/internal/insights"
 	"github.com/samanx10/brench/internal/models"
 	"github.com/samanx10/brench/internal/protowords"
+	"github.com/samanx10/brench/internal/render"
 )
 
 // serveReportHTML renders the self-contained HTML report for one run.
@@ -183,6 +184,8 @@ type reportView struct {
 	Checks                                     []rvCheck
 	DataNotes                                  []string
 	StepNote                                   string
+	CheckNotes, ExtractNotes                   []string // render.CheckNotes, render.ExtractNotes
+	ResentNote                                 string
 	Codes                                      []rvCode
 	Errors                                     []rvErr
 	Setup                                      []rvKV
@@ -551,9 +554,15 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 	}
 	v.Open = open
 	planned := float64(cfg.DurationSeconds)
+	count := rptCount(fr)
+	if count != "" {
+		planned = 0 // a -n run's duration is its safety cap, or what the schedule needed
+	}
 	if fr.Test.Status == models.StatusCancelled {
 		body := "The measured window ran " + v.Measured
-		if planned > 0 {
+		if count != "" {
+			body += ", before the planned " + count + " were done"
+		} else if planned > 0 {
 			body += " of the planned " + rptFmtSec(planned)
 		}
 		if a := fr.Aborted; a != nil {
@@ -596,7 +605,7 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 	v.Summary = []rvMetric{
 		{Label: keyLabel, Value: rptLat(lat.P99), Unit: map[bool]string{true: "", false: "ms"}[lat.P99 == 0], Sub: "p50 " + rptLatU(lat.P50) + " · max " + rptLatU(lat.Max), Hint: keyHint, Key: true},
 		{Label: "Throughput", Value: rptFmtRate(fr.Throughput), Unit: "req/s", Sub: tputSub, Hint: "Finished per second, on average."},
-		{Label: "Success", Value: rptFmtPct(fr.SuccessRate), Sub: rptFmtInt(failed) + " failed", Hint: "Got a 2xx or 3xx."},
+		{Label: "Success", Value: successValue(total, fr.SuccessRate), Sub: rptFmtInt(failed) + " failed", Hint: "Got a 2xx or 3xx."},
 		{Label: "Requests", Value: rptFmtInt(total), Sub: map[bool]string{true: "warmup excluded", false: ""}[fr.WarmupSec > 0], Hint: "Measured window only, no warmup."},
 		{Label: "Dropped", Value: dropVal, Sub: dropSub, Hint: dropHint},
 	}
@@ -646,7 +655,7 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 			v.Om.Verdict = fr.Omission.Verdict
 		}
 		if fr.Throughput > 0 {
-			v.Om.Suggest = fmt.Sprintf("To see what users would wait, re-run in fixed-rate mode at about %s req/s (80%% of what this run achieved).", rptFmtInt(int64(math.Max(1, math.Round(fr.Throughput*0.8)))))
+			v.Om.Suggest = fmt.Sprintf("To see what users would wait, re-run in fixed-rate mode at about %s %s (80%% of what this run achieved).", rptFmtInt(int64(math.Max(1, math.Round(insights.RateThroughput(fr)*0.8)))), insights.RateUnit(fr))
 		}
 	}
 
@@ -737,9 +746,12 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 		v.HistSVG = rptHistSVG(fr.Histogram, lat)
 		v.NinesSVG = rptNinesSVG(fr.Histogram, lat)
 	}
-	if heat, n := rptHeatSVG(fr.Samples, xMax); heat != "" {
+	if heat, n, exact := rptHeatSVG(fr.Intervals, fr.Samples, xMax); heat != "" {
 		v.HeatSVG = heat
 		v.HeatNote = fmt.Sprintf("Each column is a second, each row a latency band; darker means more requests. Bands that come and go show stalls or a second mode the percentiles blur. Drawn from the %s sampled requests, so it shows shape, not totals.", rptFmtInt(int64(n)))
+		if exact {
+			v.HeatNote = fmt.Sprintf("Each column is a second, each row a latency band; darker means more requests. Bands that come and go show stalls or a second mode the percentiles blur. Every one of the %s requests, counted by second from the engine's histograms.", rptFmtInt(int64(n)))
+		}
 	}
 
 	// percentiles
@@ -873,6 +885,17 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 		if v.StepSkipped {
 			v.StepNote += "Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures). "
 		}
+		var renewals int64
+		for _, st := range fr.Steps {
+			renewals += st.SessionRenewals
+		}
+		if renewals > 0 {
+			times := "times"
+			if renewals == 1 {
+				times = "time"
+			}
+			v.StepNote += fmt.Sprintf("MCP session renewed %s %s: a step got 404 for its Mcp-Session-Id (session expired), so that user ran its once steps again; the 404s count as failed. ", rptFmtInt(renewals), times)
+		}
 	}
 
 	if len(fr.Segments) > 0 {
@@ -892,6 +915,9 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 			if !row.Empty {
 				row.Requests, row.RPS, row.Errors = rptFmtInt(g.Requests), rptFmtRate(g.Throughput), rptFmtPct(g.ErrorRate)
 				row.HasFailed = g.Failed > 0
+				if g.Requests == 0 {
+					row.Errors = "n/a" // a paused load sent nothing: 0% would read as healthy
+				}
 				row.P50, row.P95, row.P99 = "n/a", "n/a", "n/a"
 				if g.Latency != nil {
 					row.P50, row.P95, row.P99 = rptLat(g.Latency.P50), rptLat(g.Latency.P95), rptLat(g.Latency.P99)
@@ -1009,7 +1035,7 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 		add("Executor", "closed (fixed workers)")
 	}
 	if open {
-		add("Rate", rptFmtInt(int64(cfg.RequestsPerSecond))+" req/s")
+		add("Rate", rptFmtInt(int64(cfg.RequestsPerSecond))+" "+insights.RateUnit(fr))
 		mif := cfg.MaxInFlight
 		if mif == 0 {
 			mif = cfg.Workers
@@ -1018,8 +1044,11 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 	} else {
 		add("Workers", rptFmtInt(int64(cfg.Workers)))
 		if cfg.RequestsPerSecond > 0 {
-			add("Throttle", rptFmtInt(int64(cfg.RequestsPerSecond))+" req/s")
+			add("Throttle", rptFmtInt(int64(cfg.RequestsPerSecond))+" "+insights.RateUnit(fr))
 		}
+	}
+	if count != "" {
+		add("Stop after", count+" (-n)")
 	}
 	if planned > 0 && math.Abs(dur-planned) > 0.05 {
 		add("Measured", v.Measured+" of "+rptFmtSec(planned)+" planned")
@@ -1086,6 +1115,13 @@ func buildReportView(fr models.FinalResult, history []models.FinalResult) report
 	if w := rptWordsOf(cfg, fr.Environment); w.proto != "http" {
 		rptProtoView(&v, fr, w, total, failed)
 	}
+	v.CheckNotes = render.CheckNotes(fr.Checks)
+	mode := models.ScenarioWeighted
+	if cfg.Scenario != nil && cfg.Scenario.Mode != "" {
+		mode = cfg.Scenario.Mode
+	}
+	v.ExtractNotes = render.ExtractNotes(fr.Steps, mode)
+	v.ResentNote = render.ResentNote(fr)
 	v.Insight = rptInsight(fr, history)
 	v.ServerTiming = rptServerTiming(fr)
 	v.Trace = rptTrace(fr)
@@ -1612,6 +1648,7 @@ a.tid{color:var(--accent);text-underline-offset:2px}.stbar{display:inline-block;
 .pill{font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:4px 7px;border-radius:3px;border:1px solid var(--strong);color:var(--muted)}
 .pill.warn{color:var(--warn);background:var(--warnbg);border-color:var(--warn)}.pill.fail{color:var(--fail);background:var(--failbg);border-color:var(--fail)}.pill.pass{color:var(--pass);background:var(--passbg);border-color:var(--pass)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px;break-inside:avoid}
+.cnote{margin:10px 0 0;padding-left:10px;border-left:3px solid var(--warn);font-size:13px}
 .banner{border:1px solid var(--warn);background:var(--warnbg);border-radius:8px;padding:12px 16px;font-size:13px}.banner.fail{border-color:var(--fail);background:var(--failbg)}
 .flag{display:inline-block;margin-left:6px;padding:1px 4px;border-radius:3px;border:1px solid var(--warn);background:var(--warnbg);color:var(--warn);font:600 10px/1.2 var(--sans);letter-spacing:.04em;text-transform:uppercase;vertical-align:1px}
 .verdict{border-radius:8px;padding:12px 16px;font-size:13px;border:1px solid}.verdict.pass{border-color:var(--pass);background:var(--passbg)}.verdict.fail{border-color:var(--fail);background:var(--failbg)}.verdict ul{margin:6px 0 0;padding-left:20px}.verdict ul.slo-list{list-style:none;padding-left:0}.verdict ul.slo-list li{margin-top:4px}
@@ -1699,7 +1736,7 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 
 <section class="panel"><div class="chead"><div><h2>Every {{.One}}, over time</h2><p class="hint">{{.ScatterHint}}</p></div>
 {{if .Proto}}<span class="legend"><span><i class="dot" style="background:var(--ok)"></i>{{if .SampleOutcomes}}succeeded{{else}}{{.One}}{{end}}</span>{{if .SampleOutcomes}}<span><i class="dot" style="background:var(--c5xx)"></i>failed</span>{{end}}<span><i class="ln dash" style="color:var(--p99)"></i>p99</span></span>{{else}}<span class="legend"><span><i class="dot" style="background:var(--ok)"></i>2xx/3xx</span><span><i class="dot" style="background:var(--c4xx)"></i>4xx</span><span><i class="dot" style="background:var(--c5xx)"></i>5xx</span><span><i class="dot" style="background:var(--net)"></i>no response</span><span><i class="ln dash" style="color:var(--p99)"></i>p99</span></span>{{end}}</div>
-{{if .HasSamples}}{{.ScatterSVG}}<p class="hint">{{.SamplesNote}}</p>{{else}}<p class="empty">Per-request samples were not recorded for this run.</p>{{end}}</section>
+{{if .HasSamples}}{{.ScatterSVG}}<p class="hint">{{.SamplesNote}}</p>{{else}}<p class="empty">Per-{{.One}} samples were not recorded for this run.</p>{{end}}</section>
 
 <div class="two pd">
 <section class="panel"><h2>Latency percentiles</h2><p class="hint">{{.PctHint}}</p>
@@ -1710,10 +1747,10 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{if .HasHist}}<div style="margin-top:12px">{{.HistSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">No histogram was recorded for this run.</p>{{end}}</section>
 </div>
 
-<section class="panel"><h2>Latency by percentile</h2><p class="hint">Read it left to right: how slow the typical request was, then the slowest 1 in 10, 1 in 100, 1 in 1,000. A line that bends up sharply on the right is a tail problem the average hides.</p>
+<section class="panel"><h2>Latency by percentile</h2><p class="hint">Read it left to right: how slow the typical {{.One}} was, then the slowest 1 in 10, 1 in 100, 1 in 1,000. A line that bends up sharply on the right is a tail problem the average hides.</p>
 {{if .NinesSVG}}<div style="margin-top:12px">{{.NinesSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">No histogram was recorded for this run.</p>{{end}}</section>
 
-<section class="panel"><h2>Latency heatmap</h2>{{if .HeatSVG}}<p class="hint">{{.HeatNote}}</p><div style="margin-top:12px">{{.HeatSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">Too few sampled requests for a heatmap.</p>{{end}}</section>
+<section class="panel"><h2>Latency heatmap</h2>{{if .HeatSVG}}<p class="hint">{{.HeatNote}}</p><div style="margin-top:12px">{{.HeatSVG}}</div>{{else}}<p class="empty" style="margin-top:12px">Too few sampled {{.One}}s for a heatmap.</p>{{end}}</section>
 
 {{if not .Proto}}<section class="panel"><h2>Where the time went</h2>{{if .Phases}}<p class="hint">{{.PhaseNote}}</p>
 <span class="label" style="display:block;margin-top:12px">share of an average request</span>
@@ -1728,7 +1765,7 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{if .Steps}}<section class="panel"><h2>Per step</h2><p class="hint">{{.StepNote}}</p>
 <div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Step</th><th class="r">Requests</th><th class="r">Failed</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th><th class="r">Max ms</th>{{if $.StepSkipped}}<th class="r">Skipped</th>{{end}}<th>Statuses</th></tr></thead><tbody>
 {{range .Steps}}<tr><td class="c-head"><span class="hint num">{{.Idx}}</span> <b>{{.Name}}</b></td><td class="num r" data-label="Requests">{{.Requests}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="p50">{{na .P50}}</td><td class="num r" data-label="p95">{{na .P95}}</td><td class="num r" data-label="p99"><b>{{na .P99}}</b></td><td class="num r" data-label="Max">{{na .Max}}</td>{{if $.StepSkipped}}<td class="num r" data-label="Skipped">{{.Skipped}}</td>{{end}}<td class="mono hint c-wide" data-label="Statuses">{{.Codes}}</td></tr>{{end}}
-</tbody></table></div></section>{{end}}
+</tbody></table></div>{{range $.ExtractNotes}}<p class="cnote">{{.}}</p>{{end}}</section>{{end}}
 
 {{if .Segments}}<section class="panel"><h2>Load changes</h2><p class="hint">{{.SegmentNote}}</p>
 <div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Seconds</th><th>Load</th><th class="r">Requests</th><th class="r">req/s</th><th class="r">Errors</th><th class="r">p50 ms</th><th class="r">p95 ms</th><th class="r">p99 ms</th></tr></thead><tbody>
@@ -1738,7 +1775,7 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 {{if .Checks}}<section class="panel"><h2>Checks</h2><p class="hint">Response checks counted over the measured window. A failed check is not a failed request; gate on them with --slo checks&gt;99%.</p>
 <div class="tscroll" style="overflow-x:auto"><table class="cards" style="margin-top:10px"><thead><tr><th>Check</th><th class="r">Passed</th><th class="r">Failed</th><th class="r">Pass</th></tr></thead><tbody>
 {{range .Checks}}<tr><td class="c-head"><b>{{.Name}}</b></td><td class="num r" data-label="Passed">{{.Passed}}</td><td class="num r" data-label="Failed"{{if .HasFailed}} style="color:var(--fail)"{{end}}>{{.Failed}}</td><td class="num r" data-label="Pass">{{.Pct}}</td></tr>{{end}}
-</tbody></table></div></section>{{end}}
+</tbody></table></div>{{range $.CheckNotes}}<p class="cnote">{{.}}</p>{{end}}</section>{{end}}
 {{if .DataNotes}}<section class="panel"><h2>Test data</h2>{{range .DataNotes}}<p class="hint">{{.}}</p>{{end}}</section>{{end}}
 
 {{with .Stream}}<section class="panel"><h2>{{.Head}}</h2><p class="hint">{{.Hint}}</p><dl style="margin-top:8px">{{range .Totals}}<div><dt>{{.K}}</dt><dd class="num">{{.V}}</dd></div>{{end}}</dl>{{if .Rows}}<table class="cards" style="margin-top:8px"><thead><tr><th>Timing</th><th class="r">Count</th><th class="r">p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">max</th></tr></thead><tbody>
@@ -1757,7 +1794,7 @@ code{font:12px var(--mono);background:var(--sunk);padding:1px 4px;border-radius:
 </tbody></table></section>
 <section class="panel"><h2>Network errors</h2><table class="cards" style="margin-top:8px"><thead><tr><th>Error</th><th class="r">Count</th><th class="r">Of all</th></tr></thead><tbody>
 {{range .Errors}}<tr><td class="c-head"><span class="mono">{{.Name}}</span>{{if .Hint}}<br><span class="hint">{{.Hint}}</span>{{end}}</td><td class="num r" data-label="Count">{{.Count}}</td><td class="num r" data-label="Of all">{{.Share}}</td></tr>{{else}}<tr><td colspan="3" class="hint">No network errors.</td></tr>{{end}}
-</tbody></table></section>
+</tbody></table>{{if .ResentNote}}<p class="cnote">{{.ResentNote}}</p>{{end}}</section>
 </div>{{end}}
 
 <section class="panel"><h2>Setup</h2><p class="hint" style="margin-bottom:12px">Compare runs only when these match. brench never records host names, user names or IPs; header values and bodies are never written to reports.</p>
@@ -1801,4 +1838,27 @@ func reportTail(tc *models.TailCause) *rvTail {
 		}
 	}
 	return t
+}
+
+// successValue is the success rate, or "n/a" for a run that made no request
+// (0 of 0 did not "0% succeed").
+func successValue(total int64, rate float64) string {
+	if total == 0 {
+		return "n/a"
+	}
+	return rptFmtPct(rate)
+}
+
+// rptCount is a -n run's count with its noun ("500 requests", or
+// iterations in a sequence scenario), or "" for a run of a set length.
+func rptCount(fr models.FinalResult) string {
+	n := fr.Test.Config.Requests
+	if n <= 0 {
+		return ""
+	}
+	noun := insights.SlotNoun(fr)
+	if n == 1 {
+		noun = strings.TrimSuffix(noun, "s")
+	}
+	return rptFmtInt(n) + " " + noun
 }

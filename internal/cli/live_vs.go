@@ -24,6 +24,7 @@ type vsDashboard struct {
 
 	mu       sync.Mutex
 	a, b     []tui.VsRound
+	looks    []string // --until-confident: one line per look taken
 	stopping bool
 
 	quit chan struct{}
@@ -53,6 +54,13 @@ func (a *App) startVsLive(opts runOptions, toStdout bool, runner *compare.Runner
 		}
 		d.mu.Unlock()
 	})
+	if d.cfg.UntilConfident {
+		runner.OnLook(func(l compare.LookInfo) {
+			d.mu.Lock()
+			d.looks = append(d.looks, l.Line())
+			d.mu.Unlock()
+		})
+	}
 	go d.loop()
 	return d
 }
@@ -83,11 +91,13 @@ func (d *vsDashboard) frame() tui.VsFrame {
 		LabelA: d.cfg.LabelA, LabelB: d.cfg.LabelB, TargetA: d.cfg.TargetA, TargetB: d.cfg.TargetB,
 		Method: compare.Method(d.cfg),
 		Round:  p.Round, Rounds: p.Rounds, Side: p.Side, Step: p.Step, Steps: p.Steps,
-		Elapsed:  time.Since(d.started).Seconds(),
-		Total:    float64(compare.TotalSeconds(d.cfg)),
-		A:        append([]tui.VsRound(nil), d.a...),
-		B:        append([]tui.VsRound(nil), d.b...),
-		Stopping: d.stopping,
+		Elapsed:    time.Since(d.started).Seconds(),
+		Total:      float64(compare.TotalSeconds(d.cfg)),
+		A:          append([]tui.VsRound(nil), d.a...),
+		B:          append([]tui.VsRound(nil), d.b...),
+		Stopping:   d.stopping,
+		Sequential: d.cfg.UntilConfident,
+		Looks:      append([]string(nil), d.looks...),
 	}
 	d.mu.Unlock()
 	if s := p.Snapshot; s != nil {

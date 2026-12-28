@@ -191,3 +191,22 @@ func TestShortIDTellsRunsApart(t *testing.T) {
 		}
 	}
 }
+
+// A -n run's duration is only a cap (3600 s): its shape is its count, so
+// -n 5 and -n 100000 are not compared, and neither reads "3600s".
+func TestShapeOfCountRuns(t *testing.T) {
+	five, big, timed := run("a", 0, 1, 100, 0), run("b", 1, 1, 100, 0), run("c", 2, 1, 100, 0)
+	five.Test.Config.DurationSeconds, five.Test.Config.Requests = 3600, 5
+	big.Test.Config.DurationSeconds, big.Test.Config.Requests = 3600, 100000
+	if got := Shape(five); got != "closed loop, 10 workers, 5 requests" {
+		t.Fatalf("shape %q", got)
+	}
+	if Shape(five) == Shape(big) || Shape(big) == Shape(timed) {
+		t.Fatalf("shapes %q %q %q must differ", Shape(five), Shape(big), Shape(timed))
+	}
+	one := five
+	one.Test.Config.Requests = 1
+	if got := Shape(one); !strings.HasSuffix(got, ", 1 request") {
+		t.Fatalf("shape %q", got)
+	}
+}

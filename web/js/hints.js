@@ -69,7 +69,7 @@ export const SCENARIO_EXPLAIN = {
 export const HELP = {
   name: ['A label for this run in history and reports.', 'Something you will recognise later: "checkout, after cache fix".'],
   method: ['The HTTP verb sent with every request.', 'GET for reads. POST, PUT and PATCH usually need a body and a Content-Type header.'],
-  url: ['Where the load goes: the full address, starting with http:// or https://.', 'Test one endpoint at a time, on a system you own. Local addresses need brench serve --allow-private.'],
+  url: ['Where the load goes: the full address, starting with http:// or https://.', 'Test one endpoint at a time, on a system you own. Local addresses need brench serve --allow-loopback (this machine) or --allow-private.'],
   headers: ['Extra HTTP headers sent with every request, such as Authorization or Accept.', 'Values are sent as typed and never written to reports. Content-Type is only sent when there is a body.'],
   body: ['The request body, sent as typed with every request.', 'JSON for most APIs. {{.RandInt}} puts a random number in each request so caches cannot answer every one.'],
   rate: ['How many requests start every second, on a fixed schedule, whether or not earlier ones came back. This is how real users arrive.', 'Start near your real peak traffic. 50 to 200 is a good first try for an API.'],
@@ -77,6 +77,7 @@ export const HELP = {
   wsPerConn: ['Echo mode: messages per second on each connection. The total rate becomes this times the number of connections.', 'Leave empty to set the total rate instead.'],
   workers: ['Clients that each send a request, wait for the reply, then send the next. Answers "how fast can N clients go".', '10 to 50 to start. More workers than the server has threads mostly measures queueing.'],
   throttle: ['A cap on requests per second across all workers. 0 means as fast as the workers can go.', '0 to find the maximum throughput.'],
+  requests: ['Ends the run after this many measured requests (iterations, in a sequence scenario), like brench run -n. At a fixed rate the run lasts as long as the schedule needs; in Concurrency mode Duration is the most it may run.', 'Leave empty to run for the duration.'],
   duration: ['How long the measured part of the run lasts. Warmup comes before it and is not counted.', '30 to 60 seconds catches slow moments such as garbage collection. 10 seconds is fine for a quick check.'],
   warmup: ['Load sent first to open connections and fill caches. It is never counted in any number.', '5 seconds. Use 0 only when you want to see cold-start behaviour.'],
   rampUp: ['Fixed rate: the rate climbs from 0 to the target over this time. Concurrency: workers start one by one over this time.', '0 for steady load. 10 to 30 seconds to see how latency changes as load grows.'],

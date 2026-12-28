@@ -54,12 +54,21 @@ func docFormatFor(path string, rounds bool) (string, bool) {
 // docTargets lists every output asked for: the fixed flags, then -o (when
 // set). quiet reports -o quiet (vs only).
 func docTargets(fixed []outputTarget, output string, outputSet bool, formats map[string]string, rounds bool, usage string) (targets []outputTarget, quiet bool, err error) {
+	var outputs []string
+	if outputSet {
+		outputs = []string{output}
+	}
+	return docTargetsAll(fixed, outputs, formats, rounds, usage)
+}
+
+// docTargetsAll is docTargets for every -o given (-o r.json -o r.html).
+func docTargetsAll(fixed []outputTarget, outputs []string, formats map[string]string, rounds bool, usage string) (targets []outputTarget, quiet bool, err error) {
 	for _, t := range fixed {
 		if t.path != "" {
 			targets = append(targets, t)
 		}
 	}
-	if outputSet {
+	for _, output := range outputs {
 		v := strings.TrimSpace(output)
 		if f, ok := formats[strings.ToLower(v)]; ok {
 			switch f {

@@ -106,7 +106,7 @@ func DiscoverGRPC(ctx context.Context, limits models.Limits, o GRPCDiscoverOptio
 	if o.Plaintext && o.Insecure {
 		return nil, &DiscoverError{"target", "plaintext turns TLS off, so insecure (skip certificate checks) has nothing to do: use one of them"}
 	}
-	if err := checkHost(host, limits.AllowPrivate); err != nil {
+	if err := checkHost(host, policyOf(limits)); err != nil {
 		return nil, &DiscoverError{"target", err.Error()}
 	}
 	md, err := discoverMetadata(o.Metadata)

@@ -107,7 +107,13 @@ func completionCommands() []completionCmd {
 			m[f] = true
 		}
 		for _, f := range list {
-			m["--"+f] = true
+			for _, n := range flagAliases(f) { // --once refused drops --debug too
+				if len([]rune(n)) == 1 {
+					m["-"+n] = true
+				} else {
+					m["--"+n] = true
+				}
+			}
 		}
 		return m
 	}

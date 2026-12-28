@@ -192,7 +192,7 @@ func TestGRPCMethodsExpandsEnvOnlyWhenAllowed(t *testing.T) {
 	if code, out := postMethods(t, s, body); code == http.StatusOK {
 		t.Fatalf("expanded without --expand-env: %s", out)
 	}
-	s.config.ExpandEnv, s.config.EnvAllow = true, []string{"TOKEN"}
+	expandOn(s, "TOKEN")
 	if code, out := postMethods(t, s, body); code != http.StatusOK || strings.Contains(out, "s3cret") {
 		t.Fatalf("allowed: %d %s", code, out)
 	}

@@ -242,6 +242,10 @@ func TestHeadlineAndCells(t *testing.T) {
 		{Report{Metrics: []Metric{lat("p99", 0.4, StatusImprovement)}}, "no regression; current is 2.5x faster than baseline at p99"},
 		{Report{Noisy: true, Noise: 0.386, Mode: ModeInterleaved, Options: Options{MaxNoise: 0.2}}, "p50 varies 38.6% between rounds (limit 20%)"},
 		{Report{Options: Options{MaxRegression: 0.1}}, "no regression: no gated metric changed by more than 10%"},
+		// p50 4.7x slower with 2 vs 1 runs: nothing could be tested, and the
+		// headline must not claim nothing changed by more than 25%
+		{Report{BaselineRuns: 2, CurrentRuns: 1, Options: Options{MaxRegression: 0.25}, Metrics: []Metric{lat("p50", 4.7, StatusTooFewRuns), {Name: "p99", Ratio: 5, Status: StatusTooFewRuns}}},
+			"no regression found, but none could be: 2 baseline and 1 current runs are too few to test (3 or more a side, 5 or more to reach significance)"},
 	} {
 		if got := Headline(tc.r); got != tc.want {
 			t.Errorf("Headline = %q, want %q", got, tc.want)

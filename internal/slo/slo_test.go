@@ -14,9 +14,9 @@ func TestParse(t *testing.T) {
 	}{
 		{"p99<200ms", "p99<200ms"},
 		{"p99 < 0.2s, error-rate<=1%", "p99<200ms,error-rate<=1%"},
-		{"rps>1000;median<5", "rps>1000rps,p50<5ms"},
+		{"rps>1000;median<5", "rps>1000,p50<5ms"},
 		{"p99.9 <= 500us", "p999<=0.5ms"},
-		{"throughput >= 20/s", "rps>=20rps"},
+		{"throughput >= 20/s", "rps>=20"},
 		{"errors<0.5", "error-rate<0.5%"},
 		{"success-rate>=99.9%", "success-rate>=99.9%"},
 		{"requests>=100,failed<1,dropped<=0", "requests>=100,failed<1,dropped<=0"},
@@ -84,7 +84,7 @@ func TestEvaluate(t *testing.T) {
 	if r.Checks[1].Actual != 1 || r.Checks[1].Unit != "%" {
 		t.Errorf("error-rate actual = %v%s, want 1%%", r.Checks[1].Actual, r.Checks[1].Unit)
 	}
-	if r.Spec != "p99<200ms,error-rate<1%,rps>1000rps,p50<=15ms,max<300ms,dropped<=2" {
+	if r.Spec != "p99<200ms,error-rate<1%,rps>1000,p50<=15ms,max<300ms,dropped<=2" {
 		t.Errorf("spec = %q", r.Spec)
 	}
 	if Evaluate(nil, result()) != nil {

@@ -3,13 +3,13 @@ import { html, render, trusted, icon, fmtMs, fmtSecExact, fmtDur, fmtInt, fmtRat
 import { HINT, TILE } from './hints.js';
 import { normalize } from './normalize.js';
 import { TimeChart, ScatterChart, HistChart, NinesChart, HeatChart } from './charts.js';
-import { heatBins, HEAT_MIN_SAMPLES } from './nines.js';
+import { heatFor, HEAT_MIN_SAMPLES } from './nines.js';
 import { tipMarkup, isDemoUrl, copyCli, needsFile, downloadConfig, collectConfig } from './config.js';
 import { reading, whatNext, applyPatch, sloLines } from './summary.js';
 import { getJson, runMarkdown, copyText, exportMenuMarkup, wireExportMenu } from './share.js';
 import { protoOf, GRPC_CODES, WS_ERRORS, redactedSize } from './proto.js';
 import { serverTimingMarkup, tracesMarkup, arrivalText } from './tracing.js';
-import { baselineRows, baselineHead, baselinePill, checkRows, dataLines, cpuText, agentRows, CPU_WARN_PCT } from './results.js';
+import { baselineRows, baselineHead, baselinePill, checkRows, checkNotes, extractNotes, resentNote, dataLines, cpuText, agentRows, CPU_WARN_PCT } from './results.js';
 
 const HTTP_WORDS = protoOf({});
 // say: a hint written for HTTP, in the words of another protocol (protowords.Words.Say in Go)
@@ -174,7 +174,7 @@ function omissionMarkup(v) {
       </div>
     </section>`;
   }
-  const rate = v.throughput ? Math.max(1, Math.round(v.throughput * 0.8)) : null;
+  const rate = v.throughput ? Math.max(1, Math.round((v.rateThroughput || v.throughput) * 0.8)) : null;
   const w = v.words;
   if (w.gap) {
     return html`<section class="omission" aria-labelledby="om-h">
@@ -187,7 +187,7 @@ function omissionMarkup(v) {
     <h3 id="om-h">Queueing is not visible in this run</h3>
     <p>${v.schema < 2 ? 'This run used the concurrency (closed) model of an older brench.' : 'This run used the concurrency (closed) model.'} Each ${w.proto === 'http' ? 'client' : 'connection'} waits for its reply before sending again, so when the target slows down, brench slows down with it and never records the wait a real user would have had. These latencies are <strong>service time</strong>.</p>
     ${o && o.verdict ? html`<p>${say(o.verdict, w)}</p>` : ''}
-    <p class="hint">To see what users would wait, run in <strong>Fixed rate</strong> mode${rate ? html` at about <span class="num">${fmtInt(rate)}</span> ${w.rate} (80% of what this run achieved)` : ''}.</p>
+    <p class="hint">To see what users would wait, run in <strong>Fixed rate</strong> mode${rate ? html` at about <span class="num">${fmtInt(rate)}</span> ${v.rateUnit || w.rate} (80% of what this run achieved)` : ''}.</p>
   </section>`;
 }
 
@@ -282,7 +282,8 @@ function statusTable(v) {
     <section class="panel" aria-labelledby="sc-h"><div class="panel-head"><div class="panel-title"><h3 id="sc-h">Status codes</h3><p class="hint">${HINT.successRate}</p></div></div>
       <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Code</th><th scope="col">Meaning</th><th scope="col" class="r">Count</th><th scope="col" class="r">Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>
     <section class="panel" aria-labelledby="er-h"><div class="panel-head"><div class="panel-title"><h3 id="er-h">Network errors</h3><p class="hint">Requests that got no HTTP response at all.</p></div></div>
-      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Error</th><th scope="col" class="r">Count</th><th scope="col" class="r">Of all</th></tr></thead><tbody>${erows}</tbody></table></div></section>
+      <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Error</th><th scope="col" class="r">Count</th><th scope="col" class="r">Of all</th></tr></thead><tbody>${erows}</tbody></table></div>
+      ${notesMarkup(resentNote(v.raw) ? [resentNote(v.raw)] : [])}</section>
   </div>`;
 }
 
@@ -360,6 +361,7 @@ function stepsMarkup(v) {
   const mode = (v.cfg.scenario && v.cfg.scenario.mode) || 'weighted';
   // weighted picks that waited for a value a step uses; the column shows only when a run has any
   const skipped = v.steps.some((s) => s.skipped > 0);
+  const renewals = v.steps.reduce((n, s) => n + (s.sessionRenewals || 0), 0);
   const rows = v.steps.map((s, i) => {
     const L = s.latency || {};
     const codes = Object.entries(s.statusCodes || {}).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${statusLabel(c)} ×${fmtInt(n)}`).join(', ');
@@ -368,8 +370,9 @@ function stepsMarkup(v) {
       <td class="mono c-wide" style="font-size:var(--t-12)" data-label="Statuses">${codes}</td></tr>`;
   });
   return html`<section class="panel" aria-labelledby="st-h">
-    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'}${skipped ? ' Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures).' : ''}</p></div></div>
+    <div class="panel-head"><div class="panel-title"><h3 id="st-h">Per step</h3><p class="hint">${mode === 'sequence' ? 'Sequence mode: every iteration ran these steps in order.' : 'Weighted mode: each request picked one step by weight.'}${skipped ? ' Skipped counts picks of a step before a value it uses was set for that user; a ready step ran instead (not failures).' : ''}${renewals ? ` MCP session renewed ${fmtInt(renewals)} ${renewals === 1 ? 'time' : 'times'}: a step got 404 for its Mcp-Session-Id (session expired), so that user ran its once steps again; the 404s count as failed.` : ''}</p></div></div>
     <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Step</th><th scope="col" class="r">Requests</th><th scope="col" class="r">Failed</th><th scope="col" class="r">p50 ms</th><th scope="col" class="r">p95 ms</th><th scope="col" class="r">p99 ms</th><th scope="col" class="r">Max ms</th>${skipped ? html`<th scope="col" class="r">Skipped</th>` : ''}<th scope="col">Statuses</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${notesMarkup(extractNotes(v.steps, mode))}
   </section>`;
 }
 
@@ -385,7 +388,7 @@ function segmentsMarkup(raw) {
     const span = `${fmtInt(g.fromSec)}–${fmtInt(g.toSec)} s`;
     if (!g.windows) return html`<tr><td class="c-head"><b>${span}</b></td><td data-label="Load">${g.label}</td><td class="hint" colspan="6">changed again within a second: not measured</td></tr>`;
     return html`<tr><td class="c-head"><b>${span}</b></td><td data-label="Load">${g.label}</td><td class="num r" data-label="Requests">${fmtInt(g.requests)}</td><td class="num r" data-label="req/s">${fmtRate(g.throughput)}</td>
-      <td class="num r ${g.failed ? 'delta-up' : ''}" data-label="Errors">${fmtPct(g.errorRate)}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td></tr>`;
+      <td class="num r ${g.failed ? 'delta-up' : ''}" data-label="Errors">${g.requests ? fmtPct(g.errorRate) : 'n/a'}</td><td class="num r" data-label="p50 ms">${lat(L.p50, { unit: '' })}</td><td class="num r" data-label="p95 ms">${lat(L.p95, { unit: '' })}</td><td class="num r" data-label="p99 ms"><b>${lat(L.p99, { unit: '' })}</b></td></tr>`;
   });
   return html`<section class="panel" aria-labelledby="seg-h">
     <div class="panel-head"><div class="panel-title"><h3 id="seg-h">Load changes</h3><p class="hint">The load was changed ${fmtInt(changes)} ${changes === 1 ? 'time' : 'times'} while the run was measured, so the totals above mix loads. Here each load on its own; the second a change happened in belongs to neither row.</p></div></div>
@@ -411,6 +414,10 @@ export function baselineMarkup(raw, opts = {}) {
   </section>`;
 }
 
+// Count notes under a table (results.js checkNotes, ...): what a number
+// hides, in one line each.
+const notesMarkup = (ns) => (ns.length ? html`<ul class="cnotes">${ns.map((n) => html`<li>${icon('alert')}<span>${n}</span></li>`)}</ul>` : '');
+
 // Response checks (--check, check:) and test data (--data, data:).
 function checksMarkup(raw) {
   const rows = checkRows(raw && raw.checks);
@@ -420,6 +427,7 @@ function checksMarkup(raw) {
     <div class="panel-head"><div class="panel-title"><h3 id="ck-h">Checks</h3><p class="hint">Response checks counted over the measured window. A failed check is not a failed request; gate on them with an SLO such as checks&gt;99%.</p></div></div>
     <div class="tbl-scroll"><table class="tbl tbl-cards"><thead><tr><th scope="col">Check</th><th scope="col" class="r">Passed</th><th scope="col" class="r">Failed</th><th scope="col" class="r">Pass</th></tr></thead>
     <tbody>${rows.map((r) => html`<tr><td class="c-head"><b>${r.name}</b></td><td class="num r" data-label="Passed">${fmtInt(r.passes)}</td><td class="num r ${r.fails ? 'delta-up' : ''}" data-label="Failed">${fmtInt(r.fails)}</td><td class="num r" data-label="Pass">${r.pct}</td></tr>`)}</tbody></table></div>
+    ${notesMarkup(checkNotes(raw && raw.checks))}
   </section>` : ''}${data.length ? html`<section class="panel" aria-labelledby="td-h"><div class="panel-head"><div class="panel-title"><h3 id="td-h">Test data</h3></div></div>${data.map((l) => html`<p class="hint">${l}</p>`)}</section>` : ''}`;
 }
 
@@ -439,8 +447,9 @@ function envMarkup(v) {
     <dl class="env" style="margin:0">
       ${proto}
       ${item('Executor', v.executor === 'constant-rate' ? 'constant-rate (open model)' : w.proto === 'http' ? 'closed (fixed workers)' : 'closed (fixed connections)')}
-      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}`) : item(w.proto === 'http' ? 'Workers' : 'Connections', fmtInt(c.workers))}
-      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : w.gap ? '' : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202F${w.rate}` : 'none')}
+      ${v.executor === 'constant-rate' ? item('Rate', `${fmtInt(c.requestsPerSecond)}\u202F${v.rateUnit || w.rate}`) : item(w.proto === 'http' ? 'Workers' : 'Connections', fmtInt(c.workers))}
+      ${v.executor === 'constant-rate' ? item('Max in-flight', fmtInt(c.maxInFlight || c.workers || 1000)) : w.gap ? '' : item('Throttle', c.requestsPerSecond ? `${fmtInt(c.requestsPerSecond)}\u202F${v.rateUnit || w.rate}` : 'none')}
+      ${v.count ? item('Stop after', `${fmtInt(v.count)} ${v.count === 1 ? v.slotNoun.replace(/s$/, '') : v.slotNoun} (-n)`) : ''}
       ${arrivalText(c) ? item('Arrivals', arrivalText(c)) : ''}
       ${c.trace ? item('Trace context', 'traceparent on every request') : ''}
       ${item('Measured', v.plannedSec && Math.abs(v.durationSec - v.plannedSec) > 0.05 ? `${fmtSecExact(v.durationSec)} of ${fmtSec(v.plannedSec)} planned` : fmtSecExact(v.durationSec))}
@@ -487,7 +496,7 @@ export function samplesNote(v) {
 function runBanners(v) {
   const out = [];
   if (v.status === 'cancelled') {
-    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>Stopped early.</strong> The measured window ran <span class="num">${fmtSecExact(v.durationSec)}</span>${v.plannedSec ? html` of the planned <span class="num">${fmtSec(v.plannedSec)}</span>` : ''}. Every number below covers only that part.</p></div>`);
+    out.push(html`<div class="banner banner-warn">${icon('alert')}<p><strong>Stopped early.</strong> The measured window ran <span class="num">${fmtSecExact(v.durationSec)}</span>${v.count ? html`, before the planned <span class="num">${fmtInt(v.count)}</span> ${v.count === 1 ? v.slotNoun.replace(/s$/, '') : v.slotNoun} were done` : v.plannedSec ? html` of the planned <span class="num">${fmtSec(v.plannedSec)}</span>` : ''}. Every number below covers only that part.</p></div>`);
   }
   const w = v.words;
   if (v.total && v.failed === v.total) {
@@ -607,7 +616,7 @@ export function exportItems(v, served) {
 const reportXMax = (v) => Math.max(v.durationSec || 0, v.series.length ? v.series[v.series.length - 1].t : 0);
 function ninesMarkup(v) {
   const w = v.words;
-  const heat = heatBins(v.samples, reportXMax(v));
+  const heat = heatFor(v.series, v.samples, reportXMax(v));
   return html`<div class="two-col nines-row">
     <section class="panel" aria-labelledby="nines-h">
       <div class="panel-head"><div class="panel-title"><h3 id="nines-h">${w.gap ? 'Gap by percentile' : 'Latency by percentile'}</h3><p class="hint">Read it left to right: how slow the typical ${w.one} was, then the slowest 1 in 10, 1 in 100, 1 in 1,000. A line that bends up sharply on the right is a tail problem the average hides.</p></div></div>
@@ -616,7 +625,9 @@ function ninesMarkup(v) {
     </section>
     <section class="panel" aria-labelledby="heat-h">
       <div class="panel-head"><div class="panel-title"><h3 id="heat-h">Latency heatmap</h3><p class="hint">Each column is a second, each row a latency band; darker means more ${w.many}. Bands that come and go show stalls or a second mode the percentiles blur.</p></div></div>
-      ${heat ? html`<div class="chart-wrap"><canvas class="chart" id="rep-heat"></canvas></div><p class="hint" style="margin-top:var(--s-2)">Drawn from the ${fmtInt(heat.plotted)} sampled ${w.many}${heat.colSec > 1 ? `, ${heat.colSec}\u202Fs per column` : ''}, so it shows shape, not totals.</p>`
+      ${heat ? html`<div class="chart-wrap"><canvas class="chart" id="rep-heat"></canvas></div><p class="hint" style="margin-top:var(--s-2)">${heat.exact
+        ? `Every one of the ${fmtInt(heat.plotted)} ${w.many}, counted by second from the engine's histograms${heat.colSec > 1 ? `, ${heat.colSec}\u202Fs per column` : ''}.`
+        : `Drawn from the ${fmtInt(heat.plotted)} sampled ${w.many}${heat.colSec > 1 ? `, ${heat.colSec}\u202Fs per column` : ''}, so it shows shape, not totals.`}</p>`
         : html`<p class="chart-empty">${v.samples.length ? `Too few sampled ${w.many} for a heatmap (${fmtInt(v.samples.length)}; it needs ${HEAT_MIN_SAMPLES}).` : 'No sampled requests in this run.'}</p>`}
     </section>
   </div>`;
@@ -630,7 +641,11 @@ function mountNines(v) {
     track(new NinesChart(cn, { markers, label: `Latency by percentile: p50 ${fmtMs(L.p50)} ms, p99 ${fmtMs(L.p99)} ms${L.p999 ? `, p99.9 ${fmtMs(L.p999)} ms` : ''}.` })).update(v.histogram);
   }
   const ch = document.getElementById('rep-heat');
-  if (ch) track(new HeatChart(ch, { xMax: reportXMax(v), label: `Latency heatmap of ${v.samples.length} sampled requests by second and latency band.` })).update(v.samples);
+  if (ch) {
+    const heat = heatFor(v.series, v.samples, reportXMax(v));
+    const label = heat && heat.exact ? `Latency heatmap of all ${heat.plotted} ${v.words.many} by second and latency band.` : `Latency heatmap of ${v.samples.length} sampled ${v.words.many} by second and latency band.`;
+    track(new HeatChart(ch, { xMax: reportXMax(v), label, one: v.words.one, many: v.words.many })).update(heat);
+  }
 }
 
 export function renderReport(root, raw, ctx = {}) {

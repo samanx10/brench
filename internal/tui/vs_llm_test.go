@@ -65,3 +65,30 @@ func TestRenderLLMContent(t *testing.T) {
 		}
 	}
 }
+
+// --until-confident: the badge and time say "up to"/"at most", and each look's
+// line shows (the last three, wrapped to the width).
+func TestRenderVsSequentialLooks(t *testing.T) {
+	f := vsFrame()
+	f.Sequential, f.Rounds = true, 30
+	got := squash(RenderVs(f, Options{Width: 80}))
+	for _, want := range []string{"● round 3 of up to 30", "at most", "looks p99 is tested after each batch"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("before the first look: missing %q\n%s", want, got)
+		}
+	}
+	f.Looks = []string{
+		"look 1 of 5 after 6 rounds: p99 p = 0.31, needs p < 0.015; next look at 12 rounds",
+		"look 2 of 5 after 12 rounds: p99 p = 0.09, needs p < 0.011; next look at 18 rounds",
+		"look 3 of 5 after 18 rounds: p99 p = 0.04, needs p < 0.0093; next look at 24 rounds",
+		"look 4 of 5 after 24 rounds: p99 p = 0.002, needs p < 0.0078; the difference is clear, stopping",
+	}
+	for _, w := range []int{60, 80, 120} {
+		out := RenderVs(f, Options{Width: w})
+		checkWidth(t, fmt.Sprintf("vs-seq-%d", w), out, w)
+		s := squash(out)
+		if strings.Contains(s, "look 1 of 5") || !strings.Contains(s, "look 4 of 5") || !strings.Contains(s, "stopping") {
+			t.Errorf("width %d: want the last three looks\n%s", w, out)
+		}
+	}
+}

@@ -19,21 +19,22 @@ A run where every request failed exits 1, and its verdict names the top cause an
 ### "is a private or loopback address"
 
 ```text
-brench: 127.0.0.1 is a private or loopback address: brench blocks private and loopback targets by default so it cannot be aimed at internal networks; if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve)
+brench: 127.0.0.1 is a private or loopback address: brench blocks private and loopback targets by default so it cannot be aimed at internal networks; if you own this server, pass --allow-private (or set ALLOW_PRIVATE=true for brench serve); to allow only this machine, pass --allow-loopback (ALLOW_LOOPBACK=true)
 If the server is yours:
-  brench run http://127.0.0.1:20480/ -n 5 --allow-private
+  brench run http://127.0.0.1:20480/ -n 5 --allow-loopback
 ```
 
-brench refuses loopback, private (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and link-local targets so it cannot be pointed at an internal network by mistake. If the server is yours, copy the command it prints, or set `ALLOW_PRIVATE=true` in the environment (works for `run` too). `brench serve` and `brench mcp` take `--allow-private` when they start; MCP calls also need `"allowPrivate": true`. Exit 2. The full list of blocked ranges is in the [FAQ](faq.md#privateinternal-ip-addresses-are-blocked).
+brench refuses loopback, private (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) and link-local targets so it cannot be pointed at an internal network by mistake. If the server is yours, copy the command it prints (`--allow-loopback` for this machine, `--allow-private` otherwise), or set `ALLOW_PRIVATE=true` in the environment (works for `run` too). For a service on this machine, `--allow-loopback` (`ALLOW_LOOPBACK=true`) is the narrower switch: 127.0.0.1, `::1` and `localhost` only, the rest of the private network stays blocked. `brench serve` and `brench mcp` take `--allow-private` when they start; MCP calls also need `"allowPrivate": true`. Exit 2. The full list of blocked ranges is in the [FAQ](faq.md#privateinternal-ip-addresses-are-blocked).
 
 ### "unknown command" for a host name
 
 ```text
 brench: unknown command "localhost:20480"
-To benchmark a URL, include the scheme: brench https://localhost:20480
+To benchmark a URL, include the scheme: brench http://localhost:20480
+On this machine, brench :20480 is short for http://localhost:20480
 ```
 
-A first argument without `://` is read as a command. Write the full URL. For a local dev server that is usually `http://`, not the `https://` the hint suggests. A port alone works as a shorthand: `brench :20480/` is `brench http://localhost:20480/`.
+A first argument without `://` is read as a command. Write the full URL (`https://` if the server speaks TLS). A port alone works as a shorthand: `brench :20480/` is `brench http://localhost:20480/`.
 
 ### "URL scheme ... is not supported"
 
@@ -136,10 +137,10 @@ Paths on the command line are relative to where you run brench; paths inside a c
 
 ```text
 brench: config file typo.yaml: line 1: unknown field "worker" (did you mean "workers"?)
-brench: config file typo2.yaml: line 2: unknown field "duration" (did you mean "durationSeconds"?)
+brench: config file typo2.yaml: line 2: unknown field "rps" (did you mean "requestsPerSecond"?)
 ```
 
-Configs are strict so a typo never falls back to a default silently. Field names are camelCase, and times end in their unit: `durationSeconds`, `timeoutSeconds`, `thinkTimeMs` ([all fields](config.md#top-level-fields)).
+Configs are strict so a typo never falls back to a default silently. Field names are camelCase. Times either end in their unit (`durationSeconds`, `timeoutSeconds`, `thinkTimeMs`) or take a duration string (`duration: 30s`, `timeout: 5s`) ([all fields](config.md#top-level-fields)).
 
 ### "not valid YAML"
 
@@ -160,7 +161,7 @@ A step URL that is only a path is joined to `baseUrl` when the file has one. Add
 ### "the environment variable ... is not set"
 
 ```text
-brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running
+brench: config file me.yaml: headers.Authorization: ${env:API_TOKEN} is used but the environment variable API_TOKEN is not set (or is empty): set it before running (or give a default: ${env:API_TOKEN:-value})
 ```
 
 The file uses `${env:API_TOKEN}`. Set the variable in the shell or in CI secrets, then run again. Nothing was sent. Write `$${env:NAME}` for the literal text.
@@ -188,7 +189,7 @@ When requests fail, the run still finishes and the report says why under "What t
 | `Reached 75.0 of the 500 req/s target (15%)` and `Requests queued` | The target, or the in-flight cap, could not keep up with `--rate`. | The finding prints numbers to try: raise `--max-in-flight`, or lower `--rate` to what it sustains. With `--rate`, `-c N` also caps requests in flight at N. |
 | `Dropped N scheduled requests` | Requests fell due while `--max-in-flight` were already open. | The same as above; or treat it as the answer: at this rate the service falls behind ([Concepts](concepts.md#dropped-requests)). |
 | `Under 1,000 requests: p99.9 is close to the max` | Too few requests for that percentile. | Run longer or faster before you quote p99.9. |
-| `Slow tail: p99 is 10x p50` | A few requests were much slower: GC pauses, locks, cold caches, or a noisy machine. | Run longer with `--warmup`, check `brench doctor`, and compare with `brench vs` before blaming the code. |
+| `Slow tail: p99 is 10x p50` (`service time p99` in a fixed-rate run) | A few requests were much slower: GC pauses, locks, cold caches, or a noisy machine. | Run longer with `--warmup`, check `brench doctor`, and compare with `brench vs` before blaming the code. |
 
 A request that was still in flight when the run ended is counted as `cut off at end of run`, never dropped silently.
 

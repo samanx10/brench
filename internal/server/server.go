@@ -30,11 +30,14 @@ type Server struct {
 	limits     models.Limits
 	mu         sync.Mutex
 	current    *loadtest.Engine
-	engines    map[string]*loadtest.Engine // history
-	webFS      fs.FS
-	store      store.Store
-	cmp        compareState // brench vs comparisons (api_compare.go)
-	profiles   *profileStore
+	// draining is a test deleted while it ran: it keeps the run slot until
+	// it has stopped, so the next run does not overlap its drain
+	draining *loadtest.Engine
+	engines  map[string]*loadtest.Engine // history
+	webFS    fs.FS
+	store    store.Store
+	cmp      compareState // brench vs comparisons (api_compare.go)
+	profiles *profileStore
 	// shownConfigs holds, per test id, the submitted config with its
 	// ${env:NAME} placeholders (--expand-env), shown instead of the values.
 	shownConfigs sync.Map
@@ -44,9 +47,13 @@ type Server struct {
 	// loopback is set by Serve when the listener is on a loopback address:
 	// requests must then name a loopback host (DNS rebinding guard).
 	loopback atomic.Bool
-	// localTargets: the web UI allowed private and local targets until
-	// the server stops (api_local.go; loopback listeners only).
-	localTargets atomic.Bool
+	// localTargets: what the web UI allowed until the server stops
+	// (api_local.go; loopback listeners only): scopeOff, scopeLoopback
+	// (this machine) or scopePrivate (every private address).
+	localTargets atomic.Int32
+	// trash: deleted runs and saved setups the page can still restore
+	// (trash.go)
+	trash *trash
 	// version backs GET /api/version/check (api_version.go).
 	version versionChecker
 	// demoURL is the loopback (or own-address) URL of the demo target,
@@ -55,6 +62,9 @@ type Server struct {
 	// testStarting: a test holds the slot but its engine has not started
 	// yet (guarded by mu).
 	testStarting bool
+	// findRunning is the id of the brench find search in progress
+	// (api_find.go), "" when none. Guarded by mu.
+	findRunning string
 	// bigPosts bounds the result uploads decoded at once (bigPost).
 	bigPosts chan struct{}
 }
@@ -81,6 +91,7 @@ func NewWithConfig(cfg config.Config, webFS fs.FS) *Server {
 		bigPosts: make(chan struct{}, maxBigPosts),
 	}
 	s.profiles = newProfileStore(cfg.StorePath)
+	s.trash = newTrash()
 	mux := http.NewServeMux()
 	s.mux = mux
 	s.routes()
@@ -166,8 +177,12 @@ func (s *Server) Serve(ln net.Listener) error {
 		slog.Warn("--allowed-hosts '*': any Host header is answered, so the DNS-rebinding guard is off; use it only behind a proxy that checks Host itself")
 	}
 	slog.Info("brench server listening", "addr", addr)
-	if !s.limits.AllowPrivate {
-		slog.Info("SSRF protection enabled: private IPs blocked", "hint", "set ALLOW_PRIVATE=true to allow")
+	switch {
+	case s.limits.AllowPrivate:
+	case s.limits.AllowLoopback:
+		slog.Info("SSRF protection enabled: loopback targets allowed, other private IPs blocked", "hint", "set ALLOW_PRIVATE=true to allow them")
+	default:
+		slog.Info("SSRF protection enabled: private IPs blocked", "hint", "set ALLOW_LOOPBACK=true for this machine only, or ALLOW_PRIVATE=true")
 	}
 	slog.Info("limits", "maxWorkers", s.limits.MaxWorkers, "maxDuration", s.limits.MaxDurationSeconds, "maxRPS", s.limits.MaxRPS, "maxBodyBytes", s.limits.MaxBodyBytes, "pprof", s.config.EnablePprof, "cors", s.config.CORSAllowOrigins)
 	// pprof is registered via import _ "net/http/pprof" on DefaultServeMux; mount it under /debug/pprof if enabled
@@ -187,6 +202,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 // allowCreate enforces 10 POST /api/tests per minute per IP
+// rlPruneAt is how many rate-limit keys trigger a sweep of idle ones.
+const rlPruneAt = 1000
+
 func (s *Server) allowCreate(ip string) bool { return s.allow(ip, 10) }
 
 // allow enforces n hits per minute for key (an IP, or a prefixed IP for
@@ -209,10 +227,12 @@ func (s *Server) allow(ip string, n int) bool {
 	}
 	kept = append(kept, now)
 	s.rlHits[ip] = kept
-	// cleanup old ips occasionally
-	if len(s.rlHits) > 1000 {
+	// drop keys idle for a minute once there are many: hits are in time
+	// order, so the last one says when the key was last seen. Bounds the
+	// map by the clients of the last minute (a --host 0.0.0.0 server).
+	if len(s.rlHits) > rlPruneAt {
 		for k, v := range s.rlHits {
-			if len(v) == 0 {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) >= time.Minute {
 				delete(s.rlHits, k)
 			}
 		}
@@ -227,7 +247,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/profiles", s.handleProfiles)
 	s.mux.HandleFunc("/api/grpc/methods", s.handleGRPCMethods)
 	s.registerLLM()
+	s.registerFind()
 	s.mux.HandleFunc("/api/profiles/", s.handleProfileByName)
+	s.mux.HandleFunc("/api/trash", s.handleTrash)
+	s.mux.HandleFunc("/api/trash/restore", s.handleTrashRestore)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readyz", s.handleReadyz)
 	s.mux.HandleFunc("/metrics", s.handleMetrics)

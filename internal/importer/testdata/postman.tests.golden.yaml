@@ -1,0 +1,59 @@
+name: Users API tests
+scenario:
+  mode: sequence
+  steps:
+    - name: Create user
+      method: POST
+      url: https://api.example.com/api/users
+      headers:
+        Content-Type: application/json
+        X-Request-Time: '{{now "iso8601"}}'
+      body: |-
+        {
+          "name": "Ada",
+          "age": 36,
+          "clientTs": {{timestamp}}
+        }
+      extract:
+        userId: id
+      check:
+        - status: "201"
+        - name: Content-Type is JSON
+          header: Content-Type
+        - name: Content-Type is JSON (2)
+          header: Content-Type
+          contains: application/json
+        - name: user is created
+          json: id
+          exists: true
+        - name: user is created (2)
+          json: name
+          equals: Ada
+        - name: user is created (3)
+          json: age
+          gt: 18
+        - name: Response time is less than 2000ms
+          maxMs: 2000
+    - name: Get user
+      method: GET
+      url: https://api.example.com/api/users/{{.Vars.userId}}
+      check:
+        - name: ok
+          status: "200"
+        - name: has the name
+          json: name
+          equals: Ada
+        - name: body has roles
+          contains: roles
+        - notContains: error
+    - name: Upload avatar
+      method: POST
+      url: https://api.example.com/api/users/{{.Vars.userId}}/avatar
+      headers:
+        Content-Type: multipart/form-data; boundary=------------------------brench971dda5f7ef317205dde68e1
+      body: "--------------------------brench971dda5f7ef317205dde68e1\r\nContent-Disposition: form-data; name=\"userId\"\r\n\r\n{{.Vars.userId}}\r\n--------------------------brench971dda5f7ef317205dde68e1\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nfirst upload\r\n--------------------------brench971dda5f7ef317205dde68e1\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"avatar.bin\"\r\nContent-Type: application/octet-stream\r\n\r\nAVATAR\0\x01\x02\r\n--------------------------brench971dda5f7ef317205dde68e1--\r\n"
+# env: 
+# chained userId = id of step 1 -> step 2 URL, step 3 URL, step 3 body
+# not imported: Create user: 1 test script line was not imported (brench reads variables set from the response and pm.expect / pm.response.to checks on the status, a header, the body, a JSON value or the response time): pm.expect(jsonData.roles).to.have.lengthOf(2);
+# not imported: Create user: the pre-request script (1 line) was not imported; scripts do not run in brench: pm.collectionVariables.set("requestedAt", new Date().toISOString());
+# not imported: Get user: 1 test script line was not imported (brench reads variables set from the response and pm.expect / pm.response.to checks on the status, a header, the body, a JSON value or the response time): postman.setNextRequest(null);

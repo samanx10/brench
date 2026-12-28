@@ -75,7 +75,13 @@ func TestLLMReportAndCSV(t *testing.T) {
 
 	var want bytes.Buffer
 	_ = render.LLMLevelsCSV(&want, llmExportRun())
-	for name, w := range map[string]*httptest.ResponseRecorder{"get": get("/api/llm/llm-x1/csv"), "post": post("/api/csv", one, "")} {
+	// an unknown kind is refused as for runs and comparisons; "levels" is the table
+	for name, w := range map[string]*httptest.ResponseRecorder{"get": get("/api/llm/llm-x1/csv?kind=steps"), "post": post("/api/csv?kind=windows", one, "")} {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "one table, levels") {
+			t.Errorf("%s unknown kind: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+	for name, w := range map[string]*httptest.ResponseRecorder{"get": get("/api/llm/llm-x1/csv"), "post": post("/api/csv", one, ""), "levels": post("/api/csv?kind=levels", one, "")} {
 		if w.Code != 200 || w.Body.String() != want.String() || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/csv") {
 			t.Fatalf("%s csv: %d %q", name, w.Code, w.Body.String())
 		}

@@ -248,13 +248,54 @@ export async function copyWithFeedback(btn, text) {
 }
 
 let toastTimer;
+let toastClose = null; // the action toast's close, when one is showing
 export function toast(msg, isError = false) {
   const t = $('toast');
+  if (toastClose) toastClose(false);
   t.textContent = msg;
   t.classList.toggle('err', isError);
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 5000 : 3000);
+}
+
+/**
+ * A toast with one button (Undo). It stays ms milliseconds, longer while the
+ * pointer or focus is on it; Esc on the button closes it. onClose(hadFocus) runs
+ * when it goes, with whether focus was inside it. Returns the button.
+ */
+export function toastAction(msg, actionText, onAction, { ms = 10000, label = '', onClose = null } = {}) {
+  const t = $('toast');
+  if (toastClose) toastClose(false);
+  clearTimeout(toastTimer);
+  const text = document.createElement('span');
+  text.textContent = msg;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'toast-act'; b.textContent = actionText;
+  if (label) b.setAttribute('aria-label', label);
+  t.replaceChildren(text, b);
+  t.classList.remove('err'); t.classList.add('has-act');
+  t.hidden = false;
+  let left = ms, since = Date.now(), done = false;
+  const close = (byUser) => {
+    if (done) return;
+    done = true; toastClose = null;
+    clearTimeout(toastTimer);
+    const hadFocus = t.contains(document.activeElement);
+    t.hidden = true; t.classList.remove('has-act');
+    t.onmouseenter = t.onmouseleave = t.onfocusin = t.onfocusout = null;
+    if (onClose) onClose(hadFocus || byUser);
+  };
+  toastClose = close;
+  const arm = () => { since = Date.now(); clearTimeout(toastTimer); toastTimer = setTimeout(() => close(false), Math.max(1000, left)); };
+  const hold = () => { clearTimeout(toastTimer); left -= Date.now() - since; };
+  t.onmouseenter = hold; t.onfocusin = hold;
+  t.onmouseleave = () => { if (!t.contains(document.activeElement)) arm(); };
+  t.onfocusout = (e) => { if (!t.contains(e.relatedTarget)) arm(); };
+  b.addEventListener('click', () => { close(true); onAction(); });
+  b.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } });
+  arm();
+  return b;
 }
 
 export function download(name, text, type) {

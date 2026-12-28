@@ -101,13 +101,14 @@ type mcpLLM struct {
 }
 
 func (l mcpLLM) BenchmarkLLM(ctx context.Context, cfg models.LLMConfig, limits models.Limits) (models.LLMRun, error) {
-	if err := llm.Validate(&cfg, limits.AllowPrivate); err != nil {
+	// limits carries both server keys: ALLOW_LOOPBACK allows this machine only
+	if err := llm.ValidateWith(&cfg, limits); err != nil {
 		return models.LLMRun{}, err
 	}
 	if err := llm.CheckServerLimits(cfg, limits); err != nil {
 		return models.LLMRun{}, err
 	}
-	opt := llm.Options{AllowPrivate: limits.AllowPrivate}
+	opt := llm.Options{AllowPrivate: limits.AllowPrivate, AllowLoopback: limits.AllowLoopback}
 	key, err := llm.ServiceKey(cfg.BaseURL, l.getenv)
 	if err != nil {
 		return models.LLMRun{}, err

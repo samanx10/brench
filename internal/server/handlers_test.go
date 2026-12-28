@@ -262,3 +262,55 @@ func TestAPIRefusesProtosetPath(t *testing.T) {
 		}
 	}
 }
+
+// TestListLimitClamp: a limit over the documented maximum gets the
+// maximum, not the default (limit=500 used to answer 50 runs).
+func TestListLimitClamp(t *testing.T) {
+	s := newTestServer()
+	for q, want := range map[string]float64{"": 50, "?limit=10": 10, "?limit=200": 200, "?limit=500": 200, "?limit=0": 50, "?limit=x": 50} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tests"+q, nil))
+		var resp map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		if resp["limit"] != want {
+			t.Errorf("/api/tests%s: limit %v, want %v", q, resp["limit"], want)
+		}
+	}
+}
+
+// A rate-only config gets the CLI's and MCP's in-flight cap (1000), not the
+// 10 default workers; a config that names workers keeps them as the cap.
+func TestCreateTestRateOnlyMaxInFlight(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer target.Close()
+	for _, tc := range []struct {
+		body string
+		want float64
+	}{
+		{`{"url":"` + target.URL + `","requestsPerSecond":20,"durationSeconds":1}`, 1000},
+		{`{"url":"` + target.URL + `","requestsPerSecond":20,"workers":4,"durationSeconds":1}`, 0},
+		{`{"url":"` + target.URL + `","durationSeconds":1}`, 0},
+	} {
+		s := newTestServer()
+		req := httptest.NewRequest(http.MethodPost, "/api/tests", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", tc.body, w.Code, w.Body)
+		}
+		var resp struct {
+			ID     string         `json:"id"`
+			Config map[string]any `json:"config"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := resp.Config["maxInFlight"].(float64)
+		if got != tc.want {
+			t.Errorf("%s: maxInFlight %v, want %v", tc.body, got, tc.want)
+		}
+		stop := httptest.NewRequest(http.MethodPost, "/api/tests/"+resp.ID+"/stop", nil)
+		s.Handler().ServeHTTP(httptest.NewRecorder(), stop)
+	}
+}
